@@ -179,7 +179,7 @@ def nao_carregados_recentes(conn: sqlite3.Connection, service_ids: list[int], di
 # ── Tirar da rota ─────────────────────────────────────────────────────────────
 
 def _efeitos_no_painel(rota: sqlite3.Row, parada: sqlite3.Row, resultado: dict, motivo: str,
-                       observacao: str | None) -> None:
+                       observacao: str | None, usuario: str | None = None) -> None:
     """Card do Planejamento + auditoria + romaneio, mesmo caminho do "Tirar da rota" do painel
     (rascunhos_rota.aplicar_efeitos_pos_remocao). Best-effort: a Vuupt ja mudou."""
     try:
@@ -196,7 +196,7 @@ def _efeitos_no_painel(rota: sqlite3.Row, parada: sqlite3.Row, resultado: dict, 
             rascunho=rascunho, resultado={**resultado, "rota_iniciada": False},
             vuupt_route_id=rota["vuupt_route_id"], service_id=parada["service_id"], codigo=parada["codigo"] or "",
             agent_id=rota["agent_id"], motorista_nome=rota["motorista_nome"], motivo=motivo,
-            observacao=observacao or "", usuario=f"app:{rota['motorista_nome'] or rota['agent_id']}",
+            observacao=observacao or "", usuario=usuario or f"app:{rota['motorista_nome'] or rota['agent_id']}",
             data_auditoria=date.fromisoformat(rota["data_rota"]), rota_nome=rota["nome"] or "")
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Carregamento rota {rota['id']}: card/auditoria do painel nao atualizados "
@@ -204,12 +204,15 @@ def _efeitos_no_painel(rota: sqlite3.Row, parada: sqlite3.Row, resultado: dict, 
 
 
 def _tirar_da_vuupt_ou_local(rota: sqlite3.Row, parada: sqlite3.Row, motivo: str, observacao: str | None,
-                             tempo_esgotado=None) -> dict:
+                             tempo_esgotado=None, usuario: str | None = None,
+                             conferir_motorista: bool = True) -> dict:
     """Tira a parada da rota de verdade. Rota APP: so confere se a parada ainda nao comecou
     (os efeitos locais sao de `confirmar`). Rota da Vuupt: edicao_rota.tirar_pedido (status ao
     vivo; recusa pedido comecado e rota que na Vuupt ja e de outro motorista); `fora_da_rota`
     conta como sucesso. Interativo: 1 tentativa e timeout curto, 429/timeout viram erro curto.
     `tempo_esgotado()` e conferido de novo entre a leitura e a escrita na Vuupt.
+    `usuario` (auditoria; padrao app:<motorista>) e `conferir_motorista=False` (galpao: nao exige que a
+    rota ainda seja do motorista) existem pra bipagem do galpao.
     Devolve o formato de tirar_pedido: {"ok", "rota_cancelada", "rota_iniciada"} | {"ok": False, "erro"}."""
     if rota["provedor"] == banco.PROVEDOR_APP:
         if parada["situacao"] not in (banco.PARADA_PENDENTE, banco.PARADA_CANCELADA):
@@ -223,12 +226,13 @@ def _tirar_da_vuupt_ou_local(rota: sqlite3.Row, parada: sqlite3.Row, motivo: str
     token = (ponte_vuupt._config_projeto().get("vuupt_api") or {}).get("token") or ""
     # rota veio de rota_do_motorista: rota["agent_id"] e o motorista que esta confirmando
     resultado = edicao_rota.tirar_pedido(token, rota["vuupt_route_id"], parada["service_id"],
-                                         agent_id_esperado=rota["agent_id"], interativo=True,
+                                         agent_id_esperado=rota["agent_id"] if conferir_motorista else None,
+                                         interativo=True,
                                          tempo_esgotado=tempo_esgotado)
     if not resultado["ok"] and resultado.get("fora_da_rota"):
         resultado = {"ok": True, "ja_fora_da_rota": True, "rota_cancelada": False, "rota_iniciada": False}
     if resultado["ok"]:
-        _efeitos_no_painel(rota, parada, resultado, motivo, observacao)
+        _efeitos_no_painel(rota, parada, resultado, motivo, observacao, usuario=usuario)
     return resultado
 
 
@@ -250,6 +254,30 @@ def _gravar_removido(conn: sqlite3.Connection, rota_id: int, parada: sqlite3.Row
         conn.execute("INSERT INTO nucleo_carregamento_itens (rota_id, service_id, codigo, motivo, observacao, "
                      "removido_em) VALUES (?, ?, ?, ?, ?, ?)",
                      (rota_id, parada["service_id"], parada["codigo"], motivo, observacao, banco.agora()))
+
+
+def _gravar_efeitos_da_remocao(conn: sqlite3.Connection, rota: sqlite3.Row, parada: sqlite3.Row, motivo: str,
+                               observacao: str | None, resultado: dict, replica: bool) -> bool:
+    """Efeitos locais de uma parada que saiu da rota (parada CANCELADA, item removido, contadores,
+    rota cancelada se foi a ultima na Vuupt) + commit + pedido de volta ao pool (salvo replica e
+    `ja_fora_da_rota`). Devolve True se a rota foi cancelada."""
+    rota_cancelada = False
+    agora = banco.agora()
+    conn.execute("UPDATE nucleo_paradas SET situacao = ?, atualizado_em = ? WHERE id = ?",
+                 (banco.PARADA_CANCELADA, agora, parada["id"]))
+    _gravar_removido(conn, rota["id"], parada, motivo, observacao)
+    if resultado.get("rota_cancelada"):
+        rota_cancelada = True
+        conn.execute("UPDATE nucleo_rotas SET status = ?, cancelada_em = COALESCE(cancelada_em, ?), "
+                     "atualizado_em = ? WHERE id = ?", (banco.ROTA_CANCELADA, agora, agora, rota["id"]))
+    operacao._recalcular_contadores(conn, rota["id"])
+    conn.commit()                               # cada remocao fica gravada mesmo se outra falhar
+    if not replica and parada["service_id"] and not resultado.get("ja_fora_da_rota"):
+        try:
+            nucleo_pedidos.marcar_aberto_por_service_ids([parada["service_id"]], conn=conn)
+        except Exception as e:  # noqa: BLE001 - a remocao ja esta gravada; o sync recupera o pedido
+            logger.warning(f"Carregamento rota {rota['id']}: pedido da parada {parada['id']} nao voltou ao pool: {e}")
+    return rota_cancelada
 
 
 def _validar_desmarcados(conn: sqlite3.Connection, rota_id: int, desmarcados: list[dict]) -> list[tuple]:
@@ -366,21 +394,8 @@ def confirmar(conn: sqlite3.Connection, rota: sqlite3.Row, agent_id: int, *, car
                     or resultado.get("tempo_esgotado")):
                 parar = erro                        # rota de outro / Vuupt fora / sem tempo: nenhuma outra sai
             continue
-        agora = banco.agora()
-        conn.execute("UPDATE nucleo_paradas SET situacao = ?, atualizado_em = ? WHERE id = ?",
-                     (banco.PARADA_CANCELADA, agora, parada["id"]))
-        _gravar_removido(conn, rota["id"], parada, motivo, observacao)
-        if resultado.get("rota_cancelada"):
+        if _gravar_efeitos_da_remocao(conn, rota, parada, motivo, observacao, resultado, replica):
             rota_cancelada = True
-            conn.execute("UPDATE nucleo_rotas SET status = ?, cancelada_em = COALESCE(cancelada_em, ?), "
-                         "atualizado_em = ? WHERE id = ?", (banco.ROTA_CANCELADA, agora, agora, rota["id"]))
-        operacao._recalcular_contadores(conn, rota["id"])
-        conn.commit()                               # cada remocao fica gravada mesmo se outra falhar
-        if not replica and parada["service_id"] and not resultado.get("ja_fora_da_rota"):
-            try:
-                nucleo_pedidos.marcar_aberto_por_service_ids([parada["service_id"]], conn=conn)
-            except Exception as e:  # noqa: BLE001 - a remocao ja esta gravada; o sync recupera o pedido
-                logger.warning(f"Carregamento rota {rota['id']}: pedido da parada {parada['id']} nao voltou ao pool: {e}")
         removidos.append(parada["id"])
 
     if falhas:
@@ -431,3 +446,41 @@ def confirmar(conn: sqlite3.Connection, rota: sqlite3.Row, agent_id: int, *, car
     logger.info(f"Carregamento rota {rota['id']} (agent {agent_id}): {contadores['total']} carregados, "
                 f"{qtd_desmarcados} desmarcados, rota_cancelada={rota_cancelada}")
     return {"ok": True, "carregamento": carregamento_da_rota(conn, rota["id"]), "rota_cancelada": rota_cancelada}
+
+
+def tirar_parada_nao_carregada(conn: sqlite3.Connection, rota: sqlite3.Row, parada: sqlite3.Row, motivo: str,
+                               observacao: str | None, *, usuario: str, tirar=None) -> dict:
+    """Tira da rota um pedido que nao foi carregado (bipagem do galpao), com os mesmos efeitos do
+    checklist do motorista, mas sem conferir de quem e a rota na Vuupt e auditando com `usuario`.
+    Ja removida antes -> {"ok": True, "ja_removida": True, "rota_cancelada": False} sem chamar nada.
+    Falha -> {"ok": False, "erro"} sem gravar. Homologacao + rota da Vuupt + `tirar` padrao: simula
+    (registra o envio, nao chama a Vuupt). `tirar(rota, parada, motivo, observacao)` e injetavel."""
+    if _ja_removida(conn, rota["id"], parada):
+        return {"ok": True, "ja_removida": True, "rota_cancelada": False}
+    if tirar is None:
+        if rota["provedor"] != banco.PROVEDOR_APP:
+            from homologacao.ambiente import homolog_ativo
+            if homolog_ativo():
+                from homologacao.registro import registrar_envio
+                registrar_envio("vuupt", "DELETE simulado", f"rota {rota['vuupt_route_id']} servico {parada['service_id']}",
+                                f"galpao: {parada['codigo']} nao carregado ({motivo})", None)
+                tirar = lambda *_a, **_k: {"ok": True, "rota_cancelada": False, "rota_iniciada": False}  # noqa: E731
+        if tirar is None:
+            tirar = partial(_tirar_da_vuupt_ou_local, usuario=usuario, conferir_motorista=False)
+    try:
+        resultado = tirar(rota, parada, motivo, observacao)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "erro": f"Falha ao tirar da rota: {e}"}
+    if not resultado.get("ok"):
+        return {**resultado, "ok": False, "erro": resultado.get("erro") or "Não foi possível tirar da rota."}
+    cancelada = _gravar_efeitos_da_remocao(conn, rota, parada, motivo, observacao, resultado,
+                                           operacao.eh_rota_replica(rota))
+    if (not cancelada and rota["provedor"] == banco.PROVEDOR_APP
+            and operacao._recalcular_contadores(conn, rota["id"])["total"] == 0):
+        # rota do app sem nenhuma parada: cancela como a Vuupt faz com a ultima
+        cancelada = True
+        agora = banco.agora()
+        conn.execute("UPDATE nucleo_rotas SET status = ?, cancelada_em = COALESCE(cancelada_em, ?), "
+                     "atualizado_em = ? WHERE id = ?", (banco.ROTA_CANCELADA, agora, agora, rota["id"]))
+        conn.commit()
+    return {**resultado, "ok": True, "rota_cancelada": cancelada}
