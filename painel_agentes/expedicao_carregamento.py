@@ -19,7 +19,7 @@ import wms
 import wms_separacao as sep
 import expedicao_volumes as ev
 from nucleo import banco
-from nucleo.carregamento import _veiculo
+from nucleo.carregamento import _veiculo, MOTIVOS_DESMARCAR, MOTIVO_OUTROS
 from nucleo.normalizacao import normalizar_codigo
 
 _linhas = ev._linhas
@@ -393,6 +393,106 @@ def desfazer_bipe(conn, rota_id, codigo, operador, numero=None, hoje=None) -> di
         if not n:
             raise wms.ErroWMS(f"Nenhuma caixa bipada do {codigo} nesta rota.")
         return {"desfeitos": n}
+
+
+# ---------------------------------------------------------------------------
+# Gravacao: sem etiqueta e nao carregado (o que o carregador resolve sem bipe)
+# ---------------------------------------------------------------------------
+
+def _quantidade_caixas(caixas) -> int:
+    """int (nao bool) ou texto so de digitos, de 1 a 300."""
+    if isinstance(caixas, str) and caixas.strip().isdigit():
+        caixas = int(caixas.strip())
+    if isinstance(caixas, bool) or not isinstance(caixas, int) or not 1 <= caixas <= 300:
+        raise wms.ErroWMS("Informe quantas caixas subiram (1 a 300).")
+    return caixas
+
+
+def _parada_da_rota(conn, rota_id, service_id) -> dict:
+    for p in _linhas(conn, "SELECT * FROM nucleo_paradas WHERE rota_id = ? AND situacao <> ? ORDER BY ordem, id",
+                     (rota_id, banco.PARADA_CANCELADA)):
+        if str(p["service_id"]) == str(service_id):
+            return p
+    raise wms.ErroWMS("Parada nao encontrada nesta rota.")
+
+
+def confirmar_sem_etiqueta(conn, rota_id, service_id, codigo, caixas, operador, hoje=None) -> dict:
+    """Pedido da parada que subiu sem etiqueta: o carregador informa quantas caixas. Repetir troca a quantidade."""
+    codigo = ev.codigo_base(codigo)
+    caixas = _quantidade_caixas(caixas)
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+        parada = _parada_da_rota(conn, rota_id, service_id)
+        if codigo not in (pedidos_da_parada(parada["codigo"]) or []):
+            raise wms.ErroWMS(f"{codigo} nao e desta parada.")
+        if _ler(conn, "SELECT 1 FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
+                (rota_id, parada["service_id"])):
+            raise wms.ErroWMS(f"{codigo} esta como nao carregado. Desfaca a marcacao antes.")
+        if _ler(conn, "SELECT 1 FROM expedicao_volumes WHERE codigo = ? AND anulado_em IS NULL", (codigo,)):
+            raise wms.ErroWMS(f"{codigo} tem etiqueta: bipe as caixas.")
+        conn.execute("INSERT OR REPLACE INTO expedicao_carregamento_marcas (rota_id, service_id, codigo, situacao, caixas, operador, marcado_em) "
+                     "VALUES (?, ?, ?, 'SEM_ETIQUETA', ?, ?, ?)",
+                     (rota_id, parada["service_id"], codigo, caixas, sep._op(operador)[1], wms.agora()))
+        return {"codigo": codigo, "caixas": caixas}
+
+
+def marcar_nao_carregado(conn, rota_id, service_id, motivo, observacao, operador, hoje=None) -> dict:
+    """Parada que nao foi pro caminhao. Desfaz os bipes dos pedidos dela e apaga os 'sem etiqueta'."""
+    if motivo not in MOTIVOS_DESMARCAR:
+        raise wms.ErroWMS(f"Motivo invalido. Escolha: {', '.join(MOTIVOS_DESMARCAR)}.")
+    observacao = (observacao or "").strip() or None
+    if motivo == MOTIVO_OUTROS and not observacao:
+        raise wms.ErroWMS("Descreva o motivo em Outros.")
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+        parada = _parada_da_rota(conn, rota_id, service_id)
+        pedidos = pedidos_da_parada(parada["codigo"])
+        if not pedidos:
+            raise wms.ErroWMS("Essa parada nao tem caixa pra carregar.")
+        op_nome = sep._op(operador)[1]
+        agora = wms.agora()
+        n = conn.execute(
+            "UPDATE expedicao_carregamento_bipes SET desfeito_em = ?, desfeito_por = ? WHERE rota_id = ? AND desfeito_em IS NULL "
+            f"AND codigo IN ({','.join('?' * len(pedidos))})", (agora, op_nome, rota_id, *pedidos)).rowcount
+        conn.execute("DELETE FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'SEM_ETIQUETA'",
+                     (rota_id, parada["service_id"]))
+        conn.execute("INSERT OR REPLACE INTO expedicao_carregamento_marcas (rota_id, service_id, codigo, situacao, motivo, observacao, "
+                     "operador, marcado_em, removido_em) VALUES (?, ?, '', 'NAO_CARREGADO', ?, ?, ?, ?, NULL)",
+                     (rota_id, parada["service_id"], motivo, observacao, op_nome, agora))
+        return {"pedidos": pedidos, "bipes_desfeitos": n}
+
+
+def desfazer_marca(conn, rota_id, service_id, operador, codigo="", hoje=None) -> dict:
+    """codigo vazio desfaz o 'nao carregado' da parada; com codigo desfaz o 'sem etiqueta' do pedido.
+    Apaga a linha (nao marca removido_em): senao a marca continuaria barrando o bipe."""
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+        parada = _parada_da_rota(conn, rota_id, service_id)
+        if not str(codigo or "").strip():
+            marca = _ler(conn, "SELECT * FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
+                         (rota_id, parada["service_id"]))
+            if not marca:
+                raise wms.ErroWMS("Essa parada nao esta marcada como nao carregada.")
+            if marca["removido_em"]:
+                raise wms.ErroWMS(f"{parada['codigo']} ja saiu da rota. Pra voltar, fale com o escritorio.")
+            conn.execute("DELETE FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND codigo = '' "
+                         "AND situacao = 'NAO_CARREGADO'", (rota_id, parada["service_id"]))
+            return {"desfeita": "NAO_CARREGADO"}
+        codigo = ev.codigo_base(codigo)
+        n = conn.execute("DELETE FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND codigo = ? "
+                         "AND situacao = 'SEM_ETIQUETA'", (rota_id, parada["service_id"], codigo)).rowcount
+        if not n:
+            raise wms.ErroWMS(f"{codigo} nao esta confirmado sem etiqueta.")
+        return {"desfeita": "SEM_ETIQUETA"}
+
+
+def subiram_sem_etiqueta(conn, dias: int = 7) -> list[dict]:
+    """Pedidos confirmados sem etiqueta nos ultimos `dias` dias, do mais novo pro mais antigo."""
+    corte = f"{(date.today() - timedelta(days=dias)).isoformat()} 00:00:00"
+    return _linhas(
+        conn, "SELECT m.codigo, m.caixas, m.operador, m.marcado_em, m.rota_id, r.motorista_nome AS motorista, r.data_rota "
+              "FROM expedicao_carregamento_marcas m JOIN nucleo_rotas r ON r.id = m.rota_id "
+              "WHERE m.situacao = 'SEM_ETIQUETA' AND m.marcado_em >= ? ORDER BY m.marcado_em DESC, m.rota_id DESC", (corte,))
 
 
 def carregamento_conferido(conn, rota_id) -> bool:

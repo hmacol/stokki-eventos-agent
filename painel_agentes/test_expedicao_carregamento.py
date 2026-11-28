@@ -215,5 +215,78 @@ class TestBipar(Base):
             ec.desfazer_bipe(self.conn, self.rota, "PS-1", BIA, hoje=HOJE)
 
 
+class TestMarcas(Base):
+    def setUp(self):
+        super().setUp()
+        self.parada(1, "PS-1"); self.parada(2, "PS-2, PS-3"); self.parada(3, "COLETA QUATRO ESTRELAS")
+        self.qr1 = self.etiquetar("PS-1", 2); self.qr2 = self.etiquetar("PS-2", 1)
+
+    def test_parada_com_dois_pedidos(self):
+        with self.assertRaisesRegex(wms.ErroWMS, "PS-2 tem etiqueta: bipe as caixas"):
+            ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-2", 1, ANA, hoje=HOJE)
+        self.assertEqual(ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "ps-3", 4, ANA, hoje=HOJE), {"codigo": "PS-3", "caixas": 4})
+        self.assertEqual(self.painel()["paradas"][1]["situacao"], "PENDENTE")          # falta bipar o PS-2
+        ec.bipar(self.conn, self.rota, self.qr2[0], ANA, hoje=HOJE)
+        p = self.painel()
+        self.assertEqual((p["paradas"][1]["situacao"], p["totais"]["pedidos_sem_etiqueta"]), ("CARREGADA", 1))
+        self.assertEqual(p["paradas"][1]["pedidos"][1]["sem_etiqueta"]["caixas"], 4)
+
+    def test_sem_etiqueta_continua_valendo_se_etiquetarem_depois(self):
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-3", 4, ANA, hoje=HOJE)
+        self.etiquetar("PS-3", 4)
+        self.assertEqual(self.painel()["paradas"][1]["pedidos"][1]["situacao"], "CONFIRMADO_SEM_ETIQUETA")
+
+    def test_bipe_recusado_enquanto_confirmado_sem_etiqueta(self):
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-3", 4, ANA, hoje=HOJE)
+        qr3 = self.etiquetar("PS-3", 4)
+        with self.assertRaisesRegex(wms.ErroWMS, "foi confirmado sem etiqueta"):
+            ec.bipar(self.conn, self.rota, qr3[0], ANA, hoje=HOJE)
+        self.assertEqual(ec.desfazer_marca(self.conn, self.rota, 2, BIA, codigo="PS-3", hoje=HOJE), {"desfeita": "SEM_ETIQUETA"})
+        self.assertEqual(ec.bipar(self.conn, self.rota, qr3[0], ANA, hoje=HOJE)["bipadas"], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamento_marcas").fetchone()[0], 0)   # apagou, nao marcou
+
+    def test_sem_etiqueta_entradas_ruins(self):
+        for caixas in (0, 301, "x", None, True):
+            with self.assertRaisesRegex(wms.ErroWMS, "Informe quantas caixas subiram"):
+                ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-3", caixas, ANA, hoje=HOJE)
+        with self.assertRaisesRegex(wms.ErroWMS, "PS-1 nao e desta parada"):
+            ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-1", 1, ANA, hoje=HOJE)
+
+    def test_nao_carregado_desfaz_os_bipes_e_resolve_a_parada(self):
+        ec.bipar(self.conn, self.rota, self.qr2[0], ANA, hoje=HOJE)
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-3", 4, ANA, hoje=HOJE)
+        r = ec.marcar_nao_carregado(self.conn, self.rota, 2, "Não coube", None, BIA, hoje=HOJE)
+        self.assertEqual(r, {"pedidos": ["PS-2", "PS-3"], "bipes_desfeitos": 1})
+        par = self.painel()["paradas"][1]
+        self.assertEqual((par["situacao"], par["nao_carregado"]["motivo"], par["nao_carregado"]["operador"]),
+                         ("NAO_CARREGADA", "Não coube", "Bia"))
+        self.assertEqual(self.painel()["totais"]["caixas_bipadas"], 0)
+        with self.assertRaisesRegex(wms.ErroWMS, "PS-2 esta como nao carregado"):
+            ec.bipar(self.conn, self.rota, self.qr2[0], ANA, hoje=HOJE)
+        with self.assertRaisesRegex(wms.ErroWMS, "PS-3 esta como nao carregado. Desfaca a marcacao antes"):
+            ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-3", 1, ANA, hoje=HOJE)
+        self.assertEqual(ec.desfazer_marca(self.conn, self.rota, 2, BIA, hoje=HOJE), {"desfeita": "NAO_CARREGADO"})
+        self.assertEqual(self.painel()["paradas"][1]["situacao"], "PENDENTE")
+
+    def test_nao_carregado_que_ja_saiu_da_rota_nao_desfaz(self):
+        ec.marcar_nao_carregado(self.conn, self.rota, 2, "Não coube", None, BIA, hoje=HOJE)
+        self.conn.execute("UPDATE expedicao_carregamento_marcas SET removido_em = '2026-11-30 08:00:00' WHERE situacao = 'NAO_CARREGADO'")
+        with self.assertRaisesRegex(wms.ErroWMS, r"PS-2, PS-3 ja saiu da rota\. Pra voltar, fale com o escritorio"):
+            ec.desfazer_marca(self.conn, self.rota, 2, BIA, hoje=HOJE)
+
+    def test_nao_carregado_entradas_ruins(self):
+        casos = [(2, "Quebrou", None, "Motivo invalido. Escolha: Não coube, Não Encontrado, Outros."),
+                 (2, "Outros", "  ", "Descreva o motivo em Outros"),
+                 (3, "Não coube", None, "Essa parada nao tem caixa pra carregar"), (99, "Não coube", None, "Parada nao encontrada nesta rota")]
+        for service_id, motivo, obs, erro in casos:
+            with self.assertRaisesRegex(wms.ErroWMS, erro):
+                ec.marcar_nao_carregado(self.conn, self.rota, service_id, motivo, obs, ANA, hoje=HOJE)
+
+    def test_subiram_sem_etiqueta(self):
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-3", 4, ANA, hoje=HOJE)
+        lista = ec.subiram_sem_etiqueta(self.conn)
+        self.assertEqual([(x["codigo"], x["caixas"], x["operador"], x["motorista"]) for x in lista], [("PS-3", 4, "Ana", "João Silva")])
+
+
 if __name__ == "__main__":
     unittest.main()
