@@ -298,6 +298,18 @@ class _Tirar:
         return {"ok": True, "rota_cancelada": False, "rota_iniciada": False}
 
 
+class _TirarComEfeito(_Tirar):
+    """Na primeira chamada faz `efeito()` (outro celular mexendo na rota durante a retirada)."""
+    def __init__(self, efeito):
+        super().__init__()
+        self.efeito = efeito
+    def __call__(self, *a, **kw):
+        if self.efeito:
+            efeito, self.efeito = self.efeito, None
+            efeito()
+        return super().__call__(*a, **kw)
+
+
 class TestFechar(Base):
     def setUp(self):
         super().setUp()
@@ -392,6 +404,66 @@ class TestFechar(Base):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamento_bipes WHERE rota_id = ?", (nova,)).fetchone()[0], 2)
         sem = self.nova_rota("Caio", 12)                                    # sem rascunho: nao herda
         self.assertEqual(ec.estado_da_rota(self.conn, sem)["estado"], "SEM_CONFERENCIA")
+
+    def test_pedido_devolvido_a_rota_depois_de_fechado_volta_a_pendente(self):
+        self.resolver_tudo(); ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'PENDENTE' WHERE service_id = 3"); self.conn.commit()
+        e = ec.estado_da_rota(self.conn, self.rota)
+        self.assertEqual((e["estado"], e["faltam"]), ("PENDENTE", 1))
+        ec.reabrir(self.conn, self.rota, ANA, hoje=HOJE)
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.assertEqual((r["ok"], [p["service_id"] for p in r["pendentes"]]), (False, [3]))
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 3, "PS-3", 2, ANA, hoje=HOJE)       # nao barra mais
+        self.assertTrue(ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)["ok"])
+        # e marcar nao carregado de novo tira de novo
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'PENDENTE' WHERE service_id = 3"); self.conn.commit()
+        ec.reabrir(self.conn, self.rota, ANA, hoje=HOJE)
+        ec.marcar_nao_carregado(self.conn, self.rota, 3, "Não coube", None, ANA, hoje=HOJE)
+        tirar = _Tirar()
+        self.assertTrue(ec.fechar(self.conn, self.rota, ANA, tirar=tirar, hoje=HOJE)["ok"])
+        self.assertEqual(tirar.chamadas, [3])
+
+    def test_rota_reenviada_com_o_nao_carregado_de_volta_fica_pendente(self):
+        self.conn.execute("UPDATE nucleo_rotas SET rascunho_id = 55 WHERE id = ?", (self.rota,))
+        self.resolver_tudo(); ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (self.rota,))
+        nova = self.nova_rota("Bruno", 11, rascunho=55)
+        for sid, cod in ((1, "PS-1"), (2, "PS-2"), (3, "PS-3")):
+            self.parada(sid, cod, rota_id=nova)
+        e = ec.estado_da_rota(self.conn, nova)
+        self.assertEqual((e["estado"], e["faltam"]), ("PENDENTE", 1))
+
+    def test_marca_feita_durante_o_fechamento_nao_fica_para_tras(self):
+        self.resolver_tudo()
+        outra = ec.conectar(self.db); self.addCleanup(outra.close)
+        tirar = _TirarComEfeito(lambda: ec.marcar_nao_carregado(outra, self.rota, 2, "Não coube", None, BIA, hoje=HOJE))
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=tirar, hoje=HOJE)
+        self.assertFalse(r["ok"])
+        self.assertEqual(self.painel()["estado"], "CARREGANDO")
+        ok = _Tirar()
+        self.assertTrue(ec.fechar(self.conn, self.rota, ANA, tirar=ok, hoje=HOJE)["ok"])
+        self.assertEqual(ok.chamadas, [2])
+
+    def test_bipe_desfeito_durante_o_fechamento_nao_fecha_como_conferido(self):
+        self.resolver_tudo()
+        outra = ec.conectar(self.db); self.addCleanup(outra.close)
+        tirar = _TirarComEfeito(lambda: ec.desfazer_bipe(outra, self.rota, "PS-1", BIA, numero=1, hoje=HOJE))
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=tirar, hoje=HOJE)
+        self.assertEqual((r["ok"], [p["falta"] for p in r["pendentes"]]), (False, ["PS-1: faltam 1 de 2 caixas"]))
+        self.assertEqual(self.painel()["estado"], "CARREGANDO")
+
+    def test_rota_reenviada_sem_a_parada_marcada_fecha_normalmente(self):
+        self.conn.execute("UPDATE nucleo_rotas SET rascunho_id = 55 WHERE id = ?", (self.rota,))
+        for qr in self.qr1:
+            ec.bipar(self.conn, self.rota, qr, ANA, hoje=HOJE)
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-2", 3, ANA, hoje=HOJE)
+        ec.marcar_nao_carregado(self.conn, self.rota, 3, "Não coube", None, ANA, hoje=HOJE)      # aberto, nao fechado
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (self.rota,))
+        nova = self.nova_rota("Bruno", 11, rascunho=55)
+        self.parada(1, "PS-1", rota_id=nova); self.parada(2, "PS-2", rota_id=nova)
+        tirar = _Tirar()
+        r = ec.fechar(self.conn, nova, ANA, tirar=tirar, hoje=HOJE)
+        self.assertEqual((r["ok"], tirar.chamadas), (True, []))
 
 
 if __name__ == "__main__":

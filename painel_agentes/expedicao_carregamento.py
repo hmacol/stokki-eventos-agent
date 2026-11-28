@@ -171,9 +171,14 @@ def _herdar_carregamento(conn, rota) -> None:
                   (rota["rascunho_id"], banco.ROTA_CANCELADA, rota["id"]))
     if not antiga:
         return
-    with sep._tx(conn):
+    def _passar():
         for tabela in ("expedicao_carregamentos", "expedicao_carregamento_bipes", "expedicao_carregamento_marcas"):
             conn.execute(f"UPDATE {tabela} SET rota_id = ? WHERE rota_id = ?", (rota["id"], antiga["id"]))
+    if conn.in_transaction:        # chamada de dentro de uma gravacao (_exigir_aberta): a transacao dela cobre
+        _passar()
+    else:
+        with sep._tx(conn):
+            _passar()
 
 
 def _montar(conn, rota_id, hoje=None) -> dict:
@@ -199,6 +204,8 @@ def _montar(conn, rota_id, hoje=None) -> dict:
         pedidos_base = pedidos_da_parada(p["codigo"])
         fora = None if pedidos_base else motivo_fora(p["codigo"])
         marca_parada = nao_carregado.get(p["service_id"])
+        if marca_parada and marca_parada["removido_em"]:
+            marca_parada = None        # ja saiu da rota e a parada voltou a ficar ativa: nao resolve nada, volta a pendente
         pedidos = []
         for codigo in pedidos_base or []:
             ativas = _linhas(conn, "SELECT id_caixa, numero FROM expedicao_volumes WHERE codigo = ? AND anulado_em IS NULL "
@@ -249,7 +256,8 @@ def _montar(conn, rota_id, hoje=None) -> dict:
     elif carreg["estado"] != "FECHADO":
         estado = CARREGANDO
     else:
-        estado = PENDENTE if pendentes else CONFERIDO
+        # fechado com parada marcada nao carregada que ainda nao saiu da rota (marca feita depois) nao esta conferido
+        estado = PENDENTE if pendentes or nao_carregadas else CONFERIDO
     totais = {
         "paradas": len(de_pedido),
         "paradas_resolvidas": sum(1 for p in de_pedido if p["situacao"] in ("CARREGADA", "NAO_CARREGADA")),
@@ -298,6 +306,7 @@ def _exigir_aberta(conn, rota_id, operador, hoje=None) -> dict:
     motivo = _motivo_leitura(rota, hoje)
     if motivo:
         raise wms.ErroWMS(motivo)
+    _herdar_carregamento(conn, rota)       # rota reenviada: antes de criar a linha propria
     carreg = _ler(conn, "SELECT estado FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
     if carreg and carreg["estado"] == "FECHADO":
         raise wms.ErroWMS("Carregamento fechado. Toque em Reabrir pra continuar.")
@@ -443,8 +452,8 @@ def confirmar_sem_etiqueta(conn, rota_id, service_id, codigo, caixas, operador, 
         parada = _parada_da_rota(conn, rota_id, service_id)
         if codigo not in (pedidos_da_parada(parada["codigo"]) or []):
             raise wms.ErroWMS(f"{codigo} nao e desta parada.")
-        if _ler(conn, "SELECT 1 FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
-                (rota_id, parada["service_id"])):
+        if _ler(conn, "SELECT 1 FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO' "
+                      "AND removido_em IS NULL", (rota_id, parada["service_id"])):
             raise wms.ErroWMS(f"{codigo} esta como nao carregado. Desfaca a marcacao antes.")
         if _ler(conn, "SELECT 1 FROM expedicao_volumes WHERE codigo = ? AND anulado_em IS NULL", (codigo,)):
             raise wms.ErroWMS(f"{codigo} tem etiqueta: bipe as caixas.")
@@ -560,6 +569,11 @@ def fechar(conn, rota_id, operador, *, tirar=None, hoje=None) -> dict:
                            "AND removido_em IS NULL ORDER BY marcado_em, service_id", (rota_id,))
     for marca in marcas:
         parada = _ler(conn, "SELECT * FROM nucleo_paradas WHERE rota_id = ? AND service_id = ?", (rota_id, marca["service_id"]))
+        if not parada:      # marca herdada de parada que nao existe nesta rota: ja esta fora
+            conn.execute("UPDATE expedicao_carregamento_marcas SET removido_em = ? WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
+                         (wms.agora(), rota_id, marca["service_id"]))
+            conn.commit()
+            continue
         if interrompido:
             falhas.append({"service_id": marca["service_id"], "codigo": parada["codigo"] if parada else "", "erro": interrompido})
             continue
@@ -578,8 +592,24 @@ def fechar(conn, rota_id, operador, *, tirar=None, hoje=None) -> dict:
     if falhas:
         return {"ok": False, "falhas": falhas, "removidos": removidos}
 
-    t = painel["totais"]
     with sep._tx(conn):
+        # reconfere na mesma transacao da gravacao: outro celular pode ter mexido durante as retiradas
+        painel = _montar(conn, rota_id, hoje)
+        atual = _ler(conn, "SELECT estado FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
+        if atual["estado"] == "FECHADO":
+            fechado = _ler(conn, "SELECT * FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
+            if painel["estado"] == CONFERIDO:
+                return _sucesso_fechado(conn, rota_id, fechado, rota_cancelada)
+            raise wms.ErroWMS("Carregamento fechado. Toque em Reabrir pra continuar.")
+        pendentes = _pendentes(painel)
+        if pendentes:
+            return {"ok": False, "pendentes": pendentes, "removidos": removidos}
+        novas = [p for p in painel["paradas"] if p["situacao"] == "NAO_CARREGADA"]
+        if novas:
+            return {"ok": False, "removidos": removidos, "falhas": [
+                {"service_id": p["service_id"], "codigo": p["codigo"],
+                 "erro": "Marcada como nao carregada durante o fechamento: toque em Fechar de novo."} for p in novas]}
+        t = painel["totais"]
         conn.execute("UPDATE expedicao_carregamentos SET estado = 'FECHADO', fechado_em = ?, fechado_por = ?, caixas_bipadas = ?, "
                      "caixas_digitadas = ?, pedidos_sem_etiqueta = ?, paradas_nao_carregadas = ? WHERE rota_id = ?",
                      (wms.agora(), op_nome, t["caixas_bipadas"], t["caixas_digitadas"], t["pedidos_sem_etiqueta"],
