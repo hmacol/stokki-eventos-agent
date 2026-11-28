@@ -34,6 +34,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 logger = logging.getLogger("aviso_saida_sem_carregamento")
 
 
+from notificar_whatsapp import MAX_SAIDA_SEM_CARREGAMENTO  # noqa: E402  (limite de rotas nomeadas na mensagem)
+
+
 def _carregar_config() -> dict | None:
     import yaml
     caminho = _RAIZ / "config.yaml"
@@ -79,7 +82,8 @@ def main(modo_teste: bool = False, config: dict | None = None) -> str:
         situacao = _modulo_whatsapp().avisar_saida_sem_carregamento(rotas, config, modo_teste=modo_teste)
         logger.info(f"{prefixo}WhatsApp: {situacao}.")
         if situacao == "enviado":
-            ec.marcar_avisadas(conn, [r["rota_id"] for r in rotas])
+            # so as rotas nomeadas na mensagem (as primeiras N); as demais ficam pra rodada seguinte
+            ec.marcar_avisadas(conn, [r["rota_id"] for r in rotas[:MAX_SAIDA_SEM_CARREGAMENTO]])
         return situacao
     finally:
         conn.close()

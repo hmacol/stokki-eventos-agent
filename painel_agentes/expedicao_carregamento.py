@@ -5,9 +5,11 @@ painel_agentes/expedicao_carregamento.py
 Bipagem das caixas no carregamento (28/11/2026): o carregador escolhe a rota no app do galpao
 e bipa a etiqueta de cada caixa (expedicao_volumes). Este modulo guarda o que foi conferido
 e le a rota: paradas, pedidos de cada parada, caixas esperadas x bipadas e o estado do
-carregamento. Bipe, marcacoes e fechamento entram aqui nas proximas etapas.
+carregamento. Tambem grava bipe, marcacoes (sem etiqueta / nao carregado) e o fechamento.
 
-Modulo de dados puro (sem Flask). Nunca chama a Stokki nem a Vuupt: le so o nosso banco.
+Modulo de dados puro (sem Flask). Nunca chama a Stokki. Le e grava o nosso banco; so o fechar() fala com a
+Vuupt: tira da rota (e pode cancelar a rota) cada pedido marcado nao carregado, por nucleo.carregamento
+(tirar_parada_nao_carregada), o mesmo caminho do checklist.
 Tabelas: expedicao_carregamentos (um por rota), _bipes (caixa conferida), _marcas (pedido
 carregado sem etiqueta / parada nao carregada) e _avisos (saida sem conferencia ja avisada).
 """
@@ -162,13 +164,13 @@ def _motivo_leitura(rota: dict, hoje: date) -> str:
 def _herdar_carregamento(conn, rota) -> None:
     """Rota reenviada (mesmo rascunho de uma rota CANCELADA que tinha carregamento) herda o carregamento,
     os bipes e as marcas dela. So vale pra rota que ainda nao tem linha propria."""
-    if not rota["rascunho_id"]:
+    if not rota["rascunho_id"] or rota["status"] == banco.ROTA_CANCELADA:    # cancelada nao puxa de volta (pingue-pongue)
         return
     if _ler(conn, "SELECT 1 FROM expedicao_carregamentos WHERE rota_id = ?", (rota["id"],)):
         return
     antiga = _ler(conn, "SELECT r.id FROM nucleo_rotas r JOIN expedicao_carregamentos c ON c.rota_id = r.id "
-                        "WHERE r.rascunho_id = ? AND r.status = ? AND r.id <> ? ORDER BY r.id DESC LIMIT 1",
-                  (rota["rascunho_id"], banco.ROTA_CANCELADA, rota["id"]))
+                        "WHERE r.rascunho_id = ? AND r.status = ? AND r.data_rota = ? AND r.id <> ? ORDER BY r.id DESC LIMIT 1",
+                  (rota["rascunho_id"], banco.ROTA_CANCELADA, rota["data_rota"], rota["id"]))
     if not antiga:
         return
     def _passar():
@@ -414,8 +416,12 @@ def desfazer_bipe(conn, rota_id, codigo, operador, numero=None, hoje=None) -> di
                "WHERE rota_id = ? AND codigo = ? AND desfeito_em IS NULL")
         params = [wms.agora(), sep._op(operador)[1], rota_id, codigo]
         if numero is not None:
+            try:
+                numero = int(numero)
+            except (TypeError, ValueError):
+                raise wms.ErroWMS("Numero da caixa invalido.")
             sql += " AND numero = ?"
-            params.append(int(numero))
+            params.append(numero)
         n = conn.execute(sql, params).rowcount
         if not n:
             raise wms.ErroWMS(f"Nenhuma caixa bipada do {codigo} nesta rota.")
@@ -467,7 +473,7 @@ def marcar_nao_carregado(conn, rota_id, service_id, motivo, observacao, operador
     """Parada que nao foi pro caminhao. Desfaz os bipes dos pedidos dela e apaga os 'sem etiqueta'."""
     if motivo not in MOTIVOS_DESMARCAR:
         raise wms.ErroWMS(f"Motivo invalido. Escolha: {', '.join(MOTIVOS_DESMARCAR)}.")
-    observacao = (observacao or "").strip() or None
+    observacao = (str(observacao).strip()[:500] if observacao is not None else "") or None
     if motivo == MOTIVO_OUTROS and not observacao:
         raise wms.ErroWMS("Descreva o motivo em Outros.")
     with sep._tx(conn):
@@ -569,7 +575,9 @@ def fechar(conn, rota_id, operador, *, tirar=None, hoje=None) -> dict:
                            "AND removido_em IS NULL ORDER BY marcado_em, service_id", (rota_id,))
     for marca in marcas:
         parada = _ler(conn, "SELECT * FROM nucleo_paradas WHERE rota_id = ? AND service_id = ?", (rota_id, marca["service_id"]))
-        if not parada:      # marca herdada de parada que nao existe nesta rota: ja esta fora
+        if not parada or parada["situacao"] == banco.PARADA_CANCELADA:
+            # parada que nao existe nesta rota (marca herdada) ou ja cancelada (escritorio moveu o pedido, ou a retirada
+            # anterior deu certo e caiu antes de gravar removido_em): ja esta fora, nao passa pelo tirar
             conn.execute("UPDATE expedicao_carregamento_marcas SET removido_em = ? WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
                          (wms.agora(), rota_id, marca["service_id"]))
             conn.commit()
@@ -714,10 +722,11 @@ def _selo(painel) -> dict | None:
         detalhes.append(_plural(t["paradas_nao_carregadas"], "não carregado", "não carregados"))
     if t["caixas_digitadas"]:
         detalhes.append(_plural(t["caixas_digitadas"], "caixa digitada", "caixas digitadas"))
+    visiveis = "".join(f" · {d}" for d in detalhes if "digitada" not in d)    # digitadas ficam so no title
     if estado == CONFERIDO:
-        texto, cor = f"Carregamento conferido · {_plural(t['caixas_esperadas'], 'caixa', 'caixas')}", "verde"
+        texto, cor = f"Carregamento conferido · {_plural(t['caixas_esperadas'], 'caixa', 'caixas')}{visiveis}", "verde"
     elif estado == CARREGANDO:
-        texto, cor = f"Carregando · {t['caixas_bipadas']} de {_plural(t['caixas_esperadas'], 'caixa', 'caixas')}", "amarelo"
+        texto, cor = f"Carregando · {t['caixas_bipadas']} de {_plural(t['caixas_esperadas'], 'caixa', 'caixas')}{visiveis}", "amarelo"
     elif estado == PENDENTE:
         faltam = painel["pendentes"]
         texto = (f"Falta {faltam} pedido" if faltam == 1 else f"Faltam {faltam} pedidos") if faltam else "Conferência pendente"

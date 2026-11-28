@@ -274,6 +274,17 @@ class TestMarcas(Base):
         with self.assertRaisesRegex(wms.ErroWMS, r"PS-2, PS-3 ja saiu da rota\. Pra voltar, fale com o escritorio"):
             ec.desfazer_marca(self.conn, self.rota, 2, BIA, hoje=HOJE)
 
+    def test_observacao_torta_vira_texto_cortado_em_500(self):
+        ec.marcar_nao_carregado(self.conn, self.rota, 2, "Outros", 12345, ANA, hoje=HOJE)
+        obs = lambda: self.conn.execute("SELECT observacao FROM expedicao_carregamento_marcas WHERE service_id = 2 AND situacao = 'NAO_CARREGADO'").fetchone()[0]
+        self.assertEqual(obs(), "12345")
+        ec.marcar_nao_carregado(self.conn, self.rota, 2, "Outros", "  " + "x" * 600, ANA, hoje=HOJE)
+        self.assertEqual(obs(), "x" * 500)
+
+    def test_desfazer_bipe_com_numero_invalido_diz_em_portugues(self):
+        with self.assertRaisesRegex(wms.ErroWMS, "Numero da caixa invalido"):
+            ec.desfazer_bipe(self.conn, self.rota, "PS-1", ANA, numero="abc", hoje=HOJE)
+
     def test_nao_carregado_entradas_ruins(self):
         casos = [(2, "Quebrou", None, "Motivo invalido. Escolha: Não coube, Não Encontrado, Outros."),
                  (2, "Outros", "  ", "Descreva o motivo em Outros"),
@@ -465,6 +476,34 @@ class TestFechar(Base):
         r = ec.fechar(self.conn, nova, ANA, tirar=tirar, hoje=HOJE)
         self.assertEqual((r["ok"], tirar.chamadas), (True, []))
 
+    def test_parada_ja_cancelada_pelo_escritorio_nao_passa_pelo_tirar(self):
+        self.resolver_tudo()
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'CANCELADA' WHERE service_id = 3"); self.conn.commit()   # escritorio moveu o pedido
+        tirar = _Tirar()
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=tirar, hoje=HOJE)
+        self.assertEqual((r["ok"], tirar.chamadas), (True, []))
+        self.assertEqual(self.conn.execute("SELECT status FROM nucleo_pedidos WHERE codigo = 'PS-3'").fetchone()[0], "EM_ROTA")
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT removido_em FROM expedicao_carregamento_marcas WHERE service_id = 3 AND situacao = 'NAO_CARREGADO'").fetchone()[0])
+        self.assertEqual(self.conn.execute("SELECT estado FROM expedicao_carregamentos WHERE rota_id = ?", (self.rota,)).fetchone()[0], "FECHADO")
+
+    def test_rota_cancelada_nao_puxa_o_carregamento_de_volta(self):
+        self.conn.execute("UPDATE nucleo_rotas SET rascunho_id = 77, status = 'CANCELADA' WHERE id = ?", (self.rota,))
+        r2 = self.nova_rota("Bruno", 11, status="CANCELADA", rascunho=77)
+        self.parada(1, "PS-1", rota_id=r2)
+        self.conn.execute("INSERT INTO expedicao_carregamentos (rota_id, estado, aberto_em) VALUES (?, 'ABERTO', '2026-11-30 07:00:00')", (r2,)); self.conn.commit()
+        ec.painel_da_rota(self.conn, self.rota, hoje=HOJE)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamentos WHERE rota_id = ?", (self.rota,)).fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamentos WHERE rota_id = ?", (r2,)).fetchone()[0], 1)
+
+    def test_heranca_so_no_mesmo_dia(self):
+        self.conn.execute("UPDATE nucleo_rotas SET rascunho_id = 55, status = 'CANCELADA', data_rota = '2026-11-27' WHERE id = ?", (self.rota,))
+        self.conn.execute("INSERT INTO expedicao_carregamentos (rota_id, estado, aberto_em) VALUES (?, 'FECHADO', '2026-11-27 07:00:00')", (self.rota,)); self.conn.commit()
+        nova = self.nova_rota("Bruno", 11, rascunho=55)
+        self.parada(1, "PS-1", rota_id=nova)
+        self.assertEqual(ec.estado_da_rota(self.conn, nova)["estado"], "SEM_CONFERENCIA")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamentos WHERE rota_id = ?", (self.rota,)).fetchone()[0], 1)
+
 
 class TestSelos(Base):
     def test_textos_por_estado(self):
@@ -481,9 +520,18 @@ class TestSelos(Base):
         ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
         s = selo()[501]
         self.assertEqual((s["texto"], s["cor"], s["detalhes"]),
-                         ("Carregamento conferido · 2 caixas", "verde", ["1 pedido sem etiqueta", "1 não carregado", "1 caixa digitada"]))
+                         ("Carregamento conferido · 2 caixas · 1 pedido sem etiqueta · 1 não carregado", "verde", ["1 pedido sem etiqueta", "1 não carregado", "1 caixa digitada"]))
         self.parada(8, "PS-8")
         self.assertEqual(selo()[501]["texto"], "Falta 1 pedido")
+
+    def test_selo_mostra_sem_etiqueta_mesmo_sem_nenhuma_caixa_e_carregando(self):
+        self.conn.execute("UPDATE nucleo_rotas SET vuupt_route_id = 501 WHERE id = ?", (self.rota,))
+        self.parada(1, "PS-1"); self.parada(2, "PS-2")
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 1, "PS-1", 3, ANA, hoje=HOJE)
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-2", 3, ANA, hoje=HOJE)
+        ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.assertEqual(ec.selos_por_vuupt_route_id(self.conn, [501])[501]["texto"],
+                         "Carregamento conferido · 0 caixas · 2 pedidos sem etiqueta")
 
     def test_saiu_sem_conferencia_e_rota_so_de_coleta(self):
         self.conn.execute("UPDATE nucleo_rotas SET vuupt_route_id = 501, status = 'EM_ROTA' WHERE id = ?", (self.rota,))

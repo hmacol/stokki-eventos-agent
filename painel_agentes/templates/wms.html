@@ -2143,8 +2143,21 @@
         }
       } catch (e) { recusa(e, 'Não foi possível'); }
     }
+    // Fechar/Reabrir travados durante a requisicao (toque duplo); os botoes sao recriados no desenho, entao busca de novo
+    function travarBotoes(sim) {
+      ['car-fechar', 'car-reabrir'].forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = sim; });
+    }
     async function fechar() {
-      if (painel.totais.todas_nao_carregadas && !confirm('Nenhum pedido foi carregado: a rota será cancelada. Fechar mesmo assim?')) return;
+      const fb = document.getElementById('car-fechar'); if (fb && fb.disabled) return;
+      const nao = painel.paradas.filter((p) => p.situacao === 'NAO_CARREGADA');
+      if (painel.totais.todas_nao_carregadas) {
+        if (!confirm('Nenhum pedido foi carregado: a rota será cancelada. Fechar mesmo assim?')) return;
+      } else if (nao.length) {
+        const cods = nao.reduce((l, p) => l.concat(p.pedidos.map((q) => q.codigo)), []);
+        const n = cods.length;
+        if (!confirm(n + (n === 1 ? ' pedido sai da rota e volta ao pool: ' : ' pedidos saem da rota e voltam ao pool: ') + cods.join(', ') + '. Fechar o carregamento?')) return;
+      }
+      travarBotoes(true);
       try {
         const r = await carPost('/fechar');
         const aviso = document.getElementById('car-aviso');
@@ -2156,8 +2169,14 @@
         }
         toast('Carregamento conferido' + (r.rota_cancelada ? ': a rota foi cancelada' : '')); bip(true);
       } catch (e) { recusa(e, 'Não foi possível fechar'); }
+      finally { travarBotoes(false); }
     }
-    async function reabrir() { try { await carPost('/reabrir'); toast('Carregamento reaberto'); } catch (e) { recusa(e, 'Não foi possível reabrir'); } }
+    async function reabrir() {
+      const rb = document.getElementById('car-reabrir'); if (rb && rb.disabled) return;
+      travarBotoes(true);
+      try { await carPost('/reabrir'); toast('Carregamento reaberto'); } catch (e) { recusa(e, 'Não foi possível reabrir'); }
+      finally { travarBotoes(false); }
+    }
 
     campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = campo.value.trim(); campo.value = ''; if (v) bipar(v); } });
     document.getElementById('car-cam').addEventListener('click', () => abrirCamera(bipar));

@@ -10,10 +10,10 @@ ROTAS = [{"rota_id": i, "nome": f"Rota {i}", "motorista": "M", "estado": "SEM_CO
 
 
 class TestMain(unittest.TestCase):
-    def rodar(self, config, situacao="enviado", modo_teste=False):
+    def rodar(self, config, situacao="enviado", modo_teste=False, rotas=ROTAS):
         ec = MagicMock()
         ec.config_bipagem.return_value = {"ativo": True, "avisar": True}
-        ec.rotas_que_sairam_sem_conferencia.return_value = ROTAS
+        ec.rotas_que_sairam_sem_conferencia.return_value = rotas
         nw = MagicMock()
         nw.avisar_saida_sem_carregamento.return_value = situacao
         with patch.object(av, "_modulo_carregamento", return_value=ec), patch.object(av, "_modulo_whatsapp", return_value=nw):
@@ -33,6 +33,11 @@ class TestMain(unittest.TestCase):
         nw.avisar_saida_sem_carregamento.assert_called_once()
         self.assertEqual(ec.marcar_avisadas.call_args[0][1], [7, 9])
         ec.conectar.return_value.close.assert_called_once()
+
+    def test_mais_de_15_rotas_marca_so_as_listadas(self):
+        vinte = [dict(ROTAS[0], rota_id=i) for i in range(1, 21)]
+        ec, nw = self.rodar({}, rotas=vinte)
+        self.assertEqual(ec.marcar_avisadas.call_args[0][1], list(range(1, 16)))
 
     def test_o_resto_nao_marca(self):
         for situacao in ("nao_enviado", "desligado", "modo_teste", "falhou"):

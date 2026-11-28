@@ -1093,6 +1093,13 @@ class TestAvisarSaidaSemCarregamento(_ComBanco):
         self.assertEqual(self.conn.execute("SELECT origem, tipo, assinatura FROM notificacoes_whatsapp").fetchone(),
                          ("aviso_carregamento", "saida_sem_carregamento", "saida_sem_carregamento:7-9"))
 
+    def test_assinatura_so_com_as_rotas_listadas_no_texto(self):
+        vinte = [dict(ROTAS_SAIDA[0], rota_id=i) for i in range(1, 21)]
+        self.assertEqual(self.avisar(_config(), rotas=vinte), "enviado")
+        self.assertEqual(self.conn.execute("SELECT assinatura FROM notificacoes_whatsapp").fetchone()[0],
+                         "saida_sem_carregamento:" + "-".join(str(i) for i in range(1, 16)))
+        self.assertIn("… e mais 5", self.enviar.call_args[0][2])
+
     def test_sem_grupo_da_logistica_cai_no_grupo_de_alertas(self):
         self.assertEqual(self.avisar(_config()), "enviado")
         self.assertEqual(self.enviar.call_args[0][1], "1@g.us")

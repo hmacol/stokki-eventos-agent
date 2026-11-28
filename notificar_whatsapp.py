@@ -233,6 +233,7 @@ NOMES_DAS_TAREFAS = {
     "notificar-transportadoras": "Aviso às transportadoras",
     "nucleo-sincronizar-servicos": "Atualização dos pedidos fora de rota",
     "nucleo-sincronizar-vuupt": "Atualização das rotas no app dos motoristas",
+    "volumes-prontos": "Volumes conferidos dos pedidos prontos",
     "avisos-app-whatsapp": "Avisos de rota e chat por WhatsApp ao motorista do iPhone",
     "ofertar-rotas-sem-aceite": "Oferta aos motoristas da rota que ficou sem aceite",
     "pipeline-horario": "Importação de pedidos de hora em hora",
@@ -1159,7 +1160,7 @@ def avisar_saida_sem_carregamento(rotas: list, config: dict, modo_teste: bool = 
         if not rotas:
             return "nao_relevante"
         texto = texto_saida_sem_carregamento(rotas, kw.get("agora"))
-        assinatura = "saida_sem_carregamento:" + "-".join(str(r["rota_id"]) for r in rotas)
+        assinatura = "saida_sem_carregamento:" + "-".join(str(r["rota_id"]) for r in rotas[:MAX_SAIDA_SEM_CARREGAMENTO])
         return despachar(config, "aviso_carregamento", "saida_sem_carregamento", texto, assinatura,
                          modo_teste=modo_teste, grupo_id=_cfg(config).get("grupo_logistica_id"), **kw)
     except Exception as exc:
