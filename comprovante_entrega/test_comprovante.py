@@ -2,13 +2,16 @@
 """py -3.11 -m unittest comprovante_entrega.test_comprovante"""
 import io
 import sqlite3
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 from pypdf import PdfReader
 
-from comprovante_entrega import fotos_vuupt, gerar_comprovante, gerar_pdf
+from comprovante_entrega import fotos_nucleo, fotos_vuupt, gerar_comprovante, gerar_pdf
 
 
 def _jpeg(largura=1156, altura=651, cor=(40, 40, 40)) -> bytes:
@@ -126,6 +129,55 @@ class TestFotosVuupt(unittest.TestCase):
         def get(url, **kw):
             raise ConnectionError("fora")
         self.assertEqual(fotos_vuupt.buscar_fotos("tok", {"id": 10}, http_get=get), [])
+
+
+class TestFotosNucleo(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.raiz = Path(self._tmp.name)
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.executescript("""
+            CREATE TABLE nucleo_paradas (id INTEGER PRIMARY KEY, service_id INTEGER);
+            CREATE TABLE nucleo_comprovantes (id INTEGER PRIMARY KEY, parada_id INTEGER, tipo TEXT, caminho_local TEXT);
+            INSERT INTO nucleo_paradas VALUES (1, 10);
+        """)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _foto(self, tipo, nome, gravar=True):
+        if gravar:
+            (self.raiz / nome).write_bytes(_jpeg())
+        self.conn.execute("INSERT INTO nucleo_comprovantes (parada_id, tipo, caminho_local) VALUES (1, ?, ?)", (tipo, nome))
+
+    def test_canhoto_primeiro_e_so_o_que_o_cliente_ja_via(self):
+        self._foto("DOCUMENTO", "doc.jpg")
+        self._foto("NF_DEVOLUCAO", "nf.jpg")
+        self._foto("FACHADA", "fachada.jpg")
+        self._foto("CANHOTO", "canhoto.jpg")
+        fotos = fotos_nucleo.buscar_fotos({"id": 10, "status_done": "success"}, self.conn, self.raiz)
+        self.assertEqual([r for r, _ in fotos], ["Canhoto assinado", "Nota de retorno"])
+
+    def test_ocorrencia_so_entra_no_insucesso(self):
+        self._foto("OCORRENCIA", "oc.jpg")
+        self.assertEqual(fotos_nucleo.buscar_fotos({"id": 10, "status_done": "success"}, self.conn, self.raiz), [])
+        fotos = fotos_nucleo.buscar_fotos({"id": 10, "status_done": "failed"}, self.conn, self.raiz)
+        self.assertEqual([r for r, _ in fotos], ["Foto da ocorrência"])
+
+    def test_arquivo_sumido_e_servico_sem_foto_devolvem_vazio(self):
+        self._foto("CANHOTO", "sumiu.jpg", gravar=False)
+        self.assertEqual(fotos_nucleo.buscar_fotos({"id": 10}, self.conn, self.raiz), [])
+        self.assertEqual(fotos_nucleo.buscar_fotos({"id": 99}, self.conn, self.raiz), [])
+
+    def test_comprovante_usa_a_foto_propria_e_so_sem_ela_pergunta_a_vuupt(self):
+        with mock.patch.object(fotos_nucleo, "buscar_fotos", return_value=[("Canhoto assinado", b"x")]), \
+                mock.patch.object(fotos_vuupt, "buscar_fotos") as vuupt:
+            self.assertEqual(gerar_comprovante.buscar_fotos("tok", {"id": 10}), [("Canhoto assinado", b"x")])
+            vuupt.assert_not_called()
+        with mock.patch.object(fotos_nucleo, "buscar_fotos", return_value=[]), \
+                mock.patch.object(fotos_vuupt, "buscar_fotos", return_value=[("Foto da entrega", b"y")]):
+            self.assertEqual(gerar_comprovante.buscar_fotos("tok", {"id": 10}), [("Foto da entrega", b"y")])
 
 
 class TestMontar(unittest.TestCase):

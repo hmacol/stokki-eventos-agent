@@ -91,6 +91,8 @@ CANHOTOS_DIR = _RAIZ / "dados" / "canhotos"
 
 VUUPT_BASE   = "https://api.vuupt.com/api/v1/services"
 VUUPT_CHECK  = "https://api.vuupt.com/api/v1/checklists"
+FONTE_VUUPT  = "vuupt"
+FONTE_NUCLEO = "nucleo"
 STOKKI_BASE  = "https://freshlog.stokki.com.br"
 URL_SHIPPING = f"{STOKKI_BASE}/pt-br/provider/operation/shipping/store"
 URL_LOGIN         = f"{STOKKI_BASE}/pt-br/administrator/login"
@@ -246,17 +248,33 @@ def _buscar_servicos_por_status_done(token: str, status_done_alvo: str, horas: i
     return encontrados
 
 
-def buscar_servicos_entregues(token: str, horas: int = HORAS_ENTREGUES) -> list:
+def fonte_resultado(config: dict | None) -> str:
+    """De onde a expedicao le o que foi entregue ou falhou:
+    `expedicao.fonte_resultado` no config.yaml ('vuupt' | 'nucleo'; ausente =
+    vuupt). Saida da Vuupt, 28/11: com 'nucleo' a lista vem de
+    nucleo/resultados.py, no mesmo formato. Voltar atras e trocar a chave."""
+    valor = ((config or {}).get("expedicao") or {}).get("fonte_resultado") or FONTE_VUUPT
+    return str(valor).strip().lower()
+
+
+def _concluidos(token: str, status_done: str, horas: int, fonte: str) -> list:
+    if fonte == FONTE_NUCLEO:
+        from nucleo import resultados
+        return resultados.listar_concluidos(status_done, horas)
+    return _buscar_servicos_por_status_done(token, status_done, horas, exigir_canhoto=False)
+
+
+def buscar_servicos_entregues(token: str, horas: int = HORAS_ENTREGUES, fonte: str = FONTE_VUUPT) -> list:
     """Busca serviços entregues com sucesso -- COM ou SEM canhoto (28/08:
     a foto deixou de ser trava, ver docstring do módulo)."""
-    encontrados = _buscar_servicos_por_status_done(token, "success", horas, exigir_canhoto=False)
+    encontrados = _concluidos(token, "success", horas, fonte)
     com_foto = sum(1 for s in encontrados if tem_canhoto(s))
-    logger.info(f"VUUPT: {len(encontrados)} entregue(s) nas ultimas {horas}h "
+    logger.info(f"{fonte.upper()}: {len(encontrados)} entregue(s) nas ultimas {horas}h "
                 f"({com_foto} com canhoto, {len(encontrados) - com_foto} sem foto)")
     return encontrados
 
 
-def buscar_servicos_insucesso(token: str, horas: int = HORAS_PADRAO) -> list:
+def buscar_servicos_insucesso(token: str, horas: int = HORAS_PADRAO, fonte: str = FONTE_VUUPT) -> list:
     """
     Busca serviços com INSUCESSO na entrega (status_done='failed').
 
@@ -264,8 +282,8 @@ def buscar_servicos_insucesso(token: str, horas: int = HORAS_PADRAO) -> list:
     um aviso pra tratamento manual, sem ação automática na Stokki) —
     diferente dos entregues com sucesso, que são expedidos normalmente.
     """
-    encontrados = _buscar_servicos_por_status_done(token, "failed", horas, exigir_canhoto=False)
-    logger.info(f"VUUPT: {len(encontrados)} pedido(s) com insucesso na entrega nas ultimas {horas}h")
+    encontrados = _concluidos(token, "failed", horas, fonte)
+    logger.info(f"{fonte.upper()}: {len(encontrados)} pedido(s) com insucesso na entrega nas ultimas {horas}h")
 
     # Motivo de falha que ainda não está no de-para: registra a
     # descrição oficial do VUUPT automaticamente (pedido do Hugo,
@@ -303,12 +321,27 @@ def baixar_canhoto_pdf(token: str, checklist_id: int, codigo_ps: str) -> Path | 
         return None
 
 
+def _comprovante_proprio(servico: dict, codigo_ps: str) -> Path | None:
+    """PDF do nosso comprovante (foto do app proprio; sem ela, a do checklist
+    da Vuupt como reserva). None quando nao ha foto nenhuma."""
+    try:
+        from comprovante_entrega import gerar_comprovante
+        return gerar_comprovante.salvar_com_foto(servico, _carregar_config(), CANHOTOS_DIR)
+    except Exception as e:  # noqa: BLE001 -- comprovante nunca trava a expedicao
+        logger.warning(f"  {codigo_ps}: comprovante proprio nao gerado: {e}")
+        return None
+
+
 def pdf_do_canhoto(vuupt_token: str, servico: dict, codigo_ps: str) -> Path | None:
-    """PDF do canhoto pra anexar na Stokki: o do checklist da Vuupt e, se
-    nao houver, o enviado pela tela de baixa de motorista sem app
-    (nucleo/canhotos_manuais.py, Hugo 09/10)."""
-    checklist_id = extrair_checklist_id(servico) if tem_canhoto(servico) else None
-    pdf = baixar_canhoto_pdf(vuupt_token, checklist_id, codigo_ps) if checklist_id else None
+    """PDF do canhoto pra anexar na Stokki: o do checklist da Vuupt (ou, com
+    a lista vinda do nucleo, o nosso comprovante) e, se nao houver, o enviado
+    pela tela de baixa de motorista sem app (nucleo/canhotos_manuais.py,
+    Hugo 09/10)."""
+    if servico.get("_fonte") == FONTE_NUCLEO:
+        pdf = _comprovante_proprio(servico, codigo_ps)
+    else:
+        checklist_id = extrair_checklist_id(servico) if tem_canhoto(servico) else None
+        pdf = baixar_canhoto_pdf(vuupt_token, checklist_id, codigo_ps) if checklist_id else None
     if pdf:
         return pdf
     try:
@@ -1409,6 +1442,27 @@ def _soltar_da_oe_e_expedir(page, codigo_ps: str) -> tuple[str, str]:
     return "ja_expedido", f"a OE-{r['oe']} foi finalizada, mas o pedido segue '{situacao or 'sem situação lida'}'"
 
 
+def sombra_resultado(horas: int) -> int:
+    """So leitura (--sombra-resultado): compara o que o nucleo e a Vuupt dizem
+    que foi entregue e que falhou nas ultimas `horas`. Nao abre a Stokki nem
+    avisa ninguem. Saida 2 quando o nucleo da como ENTREGUE algo que a Vuupt
+    nao da: e o unico lado que expediria pedido errado."""
+    from nucleo import resultados
+    token = _carregar_config().get("vuupt_api", {}).get("token", "")
+    perigo = 0
+    for status_done, rotulo in (("success", "ENTREGUES"), ("failed", "INSUCESSOS")):
+        r = resultados.comparar(resultados.listar_concluidos(status_done, horas),
+                                _buscar_servicos_por_status_done(token, status_done, horas))
+        print(f"\n{rotulo} ({horas}h): nucleo {r['total_nucleo']} x Vuupt {r['total_vuupt']}")
+        for chave in ("so_no_nucleo", "so_na_vuupt", "diferentes"):
+            print(f"  {chave}: {len(r[chave])}")
+            for item in r[chave]:
+                print(f"    {item}")
+        if status_done == "success":
+            perigo = len(r["so_no_nucleo"])
+    return 2 if perigo else 0
+
+
 def main(horas: int = HORAS_PADRAO, modo_teste: bool = False, limite: int = 0,
          forcar: list = None, horas_entregues: int = HORAS_ENTREGUES,
          pedidos: list = None, tela_pedidos: bool = False, coleta: int | None = None):
@@ -1420,6 +1474,9 @@ def main(horas: int = HORAS_PADRAO, modo_teste: bool = False, limite: int = 0,
     config_email = config.get("email", {})
     if not vuupt_token:
         raise SystemExit("Token VUUPT nao configurado em config.yaml")
+    fonte = fonte_resultado(config)
+    if fonte != FONTE_VUUPT:
+        logger.info(f"Resultado da entrega lido de: {fonte} (expedicao.fonte_resultado)")
 
     # Modo forcado: expede lista de codigos PS sem verificar VUUPT
     if forcar:
@@ -1452,7 +1509,7 @@ def main(horas: int = HORAS_PADRAO, modo_teste: bool = False, limite: int = 0,
             return
         logger.info(f"MODO SELECIONADO: {len(codigos_alvo)} pedido(s): {sorted(codigos_alvo)}")
 
-        servicos = _desmembrar_combinados(buscar_servicos_entregues(vuupt_token, horas=horas_entregues))
+        servicos = _desmembrar_combinados(buscar_servicos_entregues(vuupt_token, horas=horas_entregues, fonte=fonte))
         validados = [s for s in servicos if _bases_do_code(s.get("code")) & codigos_alvo]
         encontrados = {b for s in validados for b in _bases_do_code(s.get("code"))} & codigos_alvo
         faltando = codigos_alvo - encontrados
@@ -1498,7 +1555,7 @@ def main(horas: int = HORAS_PADRAO, modo_teste: bool = False, limite: int = 0,
     else:
         # 1. Busca entregues (com ou sem canhoto -- 28/08, a foto e a
         # validação deixaram de ser trava; ver docstring do módulo)
-        servicos = _desmembrar_combinados(buscar_servicos_entregues(vuupt_token, horas=horas_entregues))
+        servicos = _desmembrar_combinados(buscar_servicos_entregues(vuupt_token, horas=horas_entregues, fonte=fonte))
         if not servicos:
             # Sem return: mesmo sem entrega nova, a parte de INSUCESSO
             # abaixo precisa rodar (notificação, duplicação, aviso de dia
@@ -1562,7 +1619,7 @@ def main(horas: int = HORAS_PADRAO, modo_teste: bool = False, limite: int = 0,
         # depois -- que por sua vez tinha revogado a regra original de
         # 03/08 de perguntar antes.)
 
-        insucessos = buscar_servicos_insucesso(vuupt_token, horas=horas)
+        insucessos = buscar_servicos_insucesso(vuupt_token, horas=horas, fonte=fonte)
         if insucessos:
             codigos_insucesso = [s.get('code') for s in insucessos]
             logger.info(f"Insucesso na entrega (nao serao expedidos): {codigos_insucesso}")
@@ -1892,7 +1949,13 @@ if __name__ == "__main__":
                              "/expedicao/coletas, confirmada com foto (retirada nova so expede assim)")
     parser.add_argument("--resultado-json", metavar="ARQUIVO",
                         help="grava o resultado por pedido ({PS-N: {ok, mensagem}}) neste arquivo")
+    parser.add_argument("--sombra-resultado", type=int, metavar="HORAS",
+                        help="so leitura: compara entregues/insucessos do nucleo com os da VUUPT nas "
+                             "ultimas HORAS e sai (nao expede nem avisa); saida 2 se o nucleo der como "
+                             "entregue algo que a VUUPT nao da")
     args = parser.parse_args()
+    if args.sombra_resultado:
+        sys.exit(sombra_resultado(args.sombra_resultado))
     try:
         main(horas=args.horas, modo_teste=args.modo_teste, limite=args.limite,
              forcar=args.forcar, horas_entregues=args.horas_entregues, pedidos=args.pedido,
