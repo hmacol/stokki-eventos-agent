@@ -146,10 +146,12 @@ class TestFotosNucleo(unittest.TestCase):
         self.conn.close()
         self._tmp.cleanup()
 
-    def _foto(self, tipo, nome, gravar=True):
+    def _foto(self, tipo, nome, gravar=True, pasta="dados/comprovantes/PS-1"):
         if gravar:
-            (self.raiz / nome).write_bytes(_jpeg())
-        self.conn.execute("INSERT INTO nucleo_comprovantes (parada_id, tipo, caminho_local) VALUES (1, ?, ?)", (tipo, nome))
+            (self.raiz / pasta).mkdir(parents=True, exist_ok=True)
+            (self.raiz / pasta / nome).write_bytes(_jpeg())
+        self.conn.execute("INSERT INTO nucleo_comprovantes (parada_id, tipo, caminho_local) VALUES (1, ?, ?)",
+                          (tipo, f"{pasta}/{nome}"))
 
     def test_canhoto_primeiro_e_so_o_que_o_cliente_ja_via(self):
         self._foto("DOCUMENTO", "doc.jpg")
@@ -169,6 +171,11 @@ class TestFotosNucleo(unittest.TestCase):
         self._foto("CANHOTO", "sumiu.jpg", gravar=False)
         self.assertEqual(fotos_nucleo.buscar_fotos({"id": 10}, self.conn, self.raiz), [])
         self.assertEqual(fotos_nucleo.buscar_fotos({"id": 99}, self.conn, self.raiz), [])
+
+    def test_arquivo_fora_da_pasta_de_comprovantes_nao_entra(self):
+        self._foto("CANHOTO", "segredo.jpg", pasta="dados")
+        self._foto("CANHOTO", "volta.jpg", pasta="dados/comprovantes/../outra")
+        self.assertEqual(fotos_nucleo.buscar_fotos({"id": 10}, self.conn, self.raiz), [])
 
     def test_comprovante_usa_a_foto_propria_e_so_sem_ela_pergunta_a_vuupt(self):
         with mock.patch.object(fotos_nucleo, "buscar_fotos", return_value=[("Canhoto assinado", b"x")]), \

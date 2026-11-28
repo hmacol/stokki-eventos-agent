@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _RAIZ = Path(__file__).parent.parent
 ROTULOS = {"CANHOTO": "Canhoto assinado", "NF_DEVOLUCAO": "Nota de retorno", "OCORRENCIA": "Foto da ocorrência"}
+PASTA = Path("dados") / "comprovantes"
 MAX_FOTOS = 4
 MAX_BYTES_FOTO = 20 * 1024 * 1024
 
@@ -50,8 +51,11 @@ def buscar_fotos(servico: dict, conn: sqlite3.Connection | None = None, raiz: Pa
 
     fotos: list[tuple[str, bytes]] = []
     for tipo, caminho in linhas:
-        arquivo = Path(caminho) if Path(caminho).is_absolute() else raiz / caminho
+        arquivo = (Path(caminho) if Path(caminho).is_absolute() else raiz / caminho).resolve()
         try:
+            # vai pro comprovante do cliente: so arquivo da pasta de comprovantes
+            if not arquivo.is_relative_to((raiz / PASTA).resolve()):
+                raise ValueError("fora da pasta de comprovantes")
             if arquivo.stat().st_size > MAX_BYTES_FOTO:
                 raise ValueError(f"{arquivo.stat().st_size} bytes")
             fotos.append((ROTULOS[tipo], arquivo.read_bytes()))
