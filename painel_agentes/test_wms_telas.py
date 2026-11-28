@@ -213,5 +213,19 @@ class TestTelaEtiquetar(unittest.TestCase):
         self.assertIn("{ codigo: codigo, total: total, confirmado: true }", _WMS)
 
 
+class TestTelaCarregar(unittest.TestCase):
+    def test_telas_e_ligacoes(self):
+        for trecho in ("TELAS.carregar =", "TELAS.carregarRota =", 'data-ir="carregar"', "BOOT.carregar_ativo",
+                       "/carregar/rotas", "/bipe", "/caixa", "/sem-etiqueta", "/nao-carregado", "/fechar", "/reabrir",
+                       "/carregar/sem-etiqueta", "BOOT.motivos_nao_carregado"):
+            self.assertIn(trecho, _WMS, trecho)
+
+    def test_bipe_sem_foco_fica_na_tela_da_rota(self):
+        self.assertIn("S.tela === 'carregarRota'", _WMS)
+
+    def test_fechar_avisa_quando_a_rota_vai_ser_cancelada(self):
+        self.assertIn("todas_nao_carregadas", _WMS)
+
+
 if __name__ == "__main__":
     unittest.main()

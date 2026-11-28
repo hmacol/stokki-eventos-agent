@@ -124,6 +124,10 @@
   button.botao.neutro { background: var(--superficie); color: var(--texto); border: 1px solid var(--borda); }
   button.botao.perigo { background: var(--erro); }
   button.botao:disabled { opacity: .5; cursor: not-allowed; }
+  .car-acoes { display: grid; gap: 6px; margin-top: 6px; }
+  .car-acoes button.botao { min-height: 42px; font-size: 14px; }
+  .car-acoes .linha-caixa { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+  .car-acoes .linha-caixa button.botao { min-height: 34px; padding: 4px 10px; font-size: 12.5px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
   .chip { border: 1px solid var(--borda); background: var(--superficie); border-radius: 100px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--texto); font-family: inherit; }
   .chip.on { background: var(--texto); color: var(--fundo); border-color: var(--texto); }
@@ -320,7 +324,7 @@
     if (empilhar !== false && S.tela !== tela) S.pilha.push({ tela: S.tela, ctx: S.ctx });
     if (S.pilha.length > 12) S.pilha.shift();
     S.tela = tela; S.ctx = ctx || {}; S.aguardando = null;
-    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio' };
+    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio', carregar: 'inicio', carregarRota: 'inicio' };
     document.querySelectorAll('.aba').forEach((a) => a.classList.toggle('on', a.dataset.aba === (abaDe[tela] || tela)));
     render();
     window.scrollTo(0, 0);
@@ -367,6 +371,7 @@
     <div class="acoes">
       <button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>Receber</b><span id="ini-receber">entradas esperadas da Stokki</span></button>
       <button data-ir="etiquetar" style="grid-column:1 / -1"><b>Etiquetar</b><span id="ini-etiquetar">pedido finalizado na Stokki: etiquetas das caixas</span></button>
+      ${BOOT.carregar_ativo ? '<button data-ir="carregar" style="grid-column:1 / -1"><b>Carregar</b><span id="ini-carregar">bipar as caixas que sobem no caminhão</span></button>' : ''}
       <button class="primario" data-ir="mov" data-tipo="ENTRADA"><b>Entrada</b><span>produto chega na posição</span></button>
       <button data-ir="busca"><b>Consultar</b><span>onde está / o que tem</span></button>
       <button data-ir="mov" data-tipo="TRANSFERENCIA"><b>Mover</b><span>de uma posição a outra</span></button>
@@ -395,6 +400,11 @@
     api('/etiquetar/prontos').then((r) => {
       const el = document.getElementById('ini-etiquetar');
       if (el && r.total) el.textContent = r.total + (r.total === 1 ? ' pedido pronto' : ' pedidos prontos') + ' na Stokki sem etiqueta';
+    }).catch(() => { /* sem rede: fica o texto padrão */ });
+    if (BOOT.carregar_ativo) api('/carregar/rotas').then((r) => {
+      const el = document.getElementById('ini-carregar');
+      const n = r.rotas.filter((x) => x.estado !== 'CONFERIDO').length;
+      if (el && n) el.textContent = n + (n === 1 ? ' rota a carregar' : ' rotas a carregar');
     }).catch(() => { /* sem rede: fica o texto padrão */ });
   };
 
@@ -1820,7 +1830,8 @@
     <div id="etq-pedido"></div>
     <div class="sep-titulo" id="etq-prontos-titulo">Prontos na Stokki sem etiqueta</div>
     <div class="lista" id="etq-prontos"><div class="vazio">Carregando…</div></div>
-    <div class="vazio" style="padding-top:0">a lista atualiza a cada rodada do sistema, não na hora</div>`;
+    <div class="vazio" style="padding-top:0">a lista atualiza a cada rodada do sistema, não na hora</div>
+    <div id="etq-sem-etiqueta"></div>`;
   TELAS_POS.etiquetar = () => {
     document.getElementById('btn-voltar').addEventListener('click', () => ir('inicio', {}, false));
     const campo = document.getElementById('etq-campo'), area = document.getElementById('etq-pedido');
@@ -1940,6 +1951,215 @@
     // leitor sem foco no campo (celular não foca sozinho): o bipe continua nesta tela e abre o pedido
     S.ctx.bipar = buscar;
     carregarProntos();
+    // pedidos que subiram no caminhão sem etiqueta (confirmados na tela Carregar): tocar abre o pedido
+    if (BOOT.carregar_ativo) api('/carregar/sem-etiqueta').then((r) => {
+      const el = document.getElementById('etq-sem-etiqueta');
+      if (!el || !r.pedidos.length) return;
+      el.innerHTML = '<div class="sep-titulo">Subiram sem etiqueta (últimos 7 dias)</div><div class="lista">' + r.pedidos.map((p) => `
+        <div class="item" data-sem-etq="${esc(p.codigo)}" style="grid-template-columns:1fr">
+          <div class="cod mono">${esc(p.codigo)}</div>
+          <div class="meta">${p.caixas} ${p.caixas === 1 ? 'caixa' : 'caixas'} · ${esc(p.motorista || 'sem motorista')} · rota de ${esc(dataBr(p.data_rota))} · ${esc(p.operador)} ${esc(dataHoraBr(p.marcado_em))}</div>
+        </div>`).join('') + '</div>';
+      el.querySelectorAll('[data-sem-etq]').forEach((x) => x.addEventListener('click', () => { window.scrollTo(0, 0); buscar(x.dataset.semEtq); }));
+    }).catch(() => { /* sem rede ou chave desligada: o bloco simplesmente não aparece */ });
+  };
+
+  // Carregar (28/11): o carregador escolhe a rota do dia e bipa a etiqueta de cada caixa que sobe.
+  // Regras no servidor (expedicao_carregamento.py): cada resposta de gravação traz o painel da rota
+  // inteiro e a tela só redesenha com ele. Tudo aqui exige rede.
+  const ESTADO_CARGA = { SEM_CONFERENCIA: 'sem conferência', CARREGANDO: 'carregando', CONFERIDO: 'conferido', PENDENTE: 'com pendência' };
+  const CLASSE_CARGA = { SEM_CONFERENCIA: 'badge-neutro', CARREGANDO: 'badge-atencao', CONFERIDO: 'badge-ok', PENDENTE: 'badge-erro' };
+  function diaDaRota(iso) {
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    const h = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    return iso === h ? 'hoje' : (iso > h ? 'amanhã' : dataBr(iso));
+  }
+  TELAS.carregar = () => `
+    <button class="voltar" id="btn-voltar">‹ Início</button>
+    <h1>Carregar<small>escolha a rota e bipe as caixas que sobem no caminhão</small></h1>
+    <div class="lista" id="car-rotas"><div class="vazio">Carregando…</div></div>`;
+  TELAS_POS.carregar = async () => {
+    document.getElementById('btn-voltar').addEventListener('click', () => ir('inicio', {}, false));
+    try {
+      const r = await api('/carregar/rotas');
+      const el = document.getElementById('car-rotas'); if (!el) return;
+      el.innerHTML = r.rotas.map((x) => `
+        <div class="item" data-rota="${x.rota_id}" style="grid-template-columns:1fr">
+          <div class="cod">${esc(x.motorista || 'sem motorista')}${x.placa ? ' · <span class="mono">' + esc(x.placa) + '</span>' : ''}</div>
+          <div class="meta"><span class="badge ${diaDaRota(x.data_rota) === 'hoje' ? 'badge-neutro' : 'badge-atencao'}">${esc(diaDaRota(x.data_rota))}</span>
+            ${x.paradas} ${x.paradas === 1 ? 'parada' : 'paradas'} · ${x.caixas_bipadas} de ${x.caixas_esperadas} caixas
+            <span class="badge ${CLASSE_CARGA[x.estado] || 'badge-neutro'}">${esc(ESTADO_CARGA[x.estado] || x.estado)}</span></div>
+        </div>`).join('') || '<div class="vazio">Nenhuma rota de hoje ou amanhã para carregar.</div>';
+      el.querySelectorAll('[data-rota]').forEach((x) => x.addEventListener('click', () => ir('carregarRota', { rota_id: Number(x.dataset.rota) })));
+    } catch (e) { const el = document.getElementById('car-rotas'); if (el) el.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
+  };
+
+  TELAS.carregarRota = () => `
+    <button class="voltar" id="btn-voltar">‹ Rotas</button>
+    <h1 id="car-titulo">Rota<small>carregando…</small></h1>
+    <div id="car-faixa"></div>
+    <div id="car-leitura" hidden>
+      <div class="leitura">
+        <input type="text" id="car-campo" data-foco placeholder="Bipe a caixa" autocomplete="off">
+        <button type="button" class="btn-cam" id="car-cam" title="Ler com a câmera">📷</button>
+      </div>
+    </div>
+    <div class="sep-resultado" id="sep-resultado"></div>
+    <div id="car-andamento" style="font-weight:700;font-size:14px;margin:14px 0 8px"></div>
+    <div id="car-lista"></div>
+    <div id="car-aviso"></div>
+    <div id="car-rodape"></div>`;
+  TELAS_POS.carregarRota = () => {
+    const rotaId = S.ctx.rota_id;
+    document.getElementById('btn-voltar').addEventListener('click', () => ir('carregar', {}, false));
+    const lista = document.getElementById('car-lista'), campo = document.getElementById('car-campo');
+    let painel = null, aberto = '';   // aberto: pedido com as ações abertas
+    const editavel = () => !!painel && !painel.rota.somente_leitura && !painel.fechado_em;
+
+    async function carPost(caminho, corpo) {
+      if (!S.operador) { toast('Identifique o operador primeiro', true); ir('operador'); throw new Error('sem operador'); }
+      if (!navigator.onLine) throw new Error('Sem conexão. Repita o bipe: nada foi contado.');
+      try {
+        const r = await api('/carregar/rotas/' + rotaId + caminho, { method: 'POST', body: corpo || {} });
+        const aviso = document.getElementById('car-aviso'); if (aviso) aviso.innerHTML = '';
+        if (r.painel) { painel = r.painel; desenhar(); }
+        return r;
+      } catch (e) {
+        if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; ir('operador'); e.message = 'sem operador'; }
+        if (!e.status && e.message !== 'sem operador') e.message = 'Sem conexão. Repita o bipe: nada foi contado.';
+        throw e;
+      }
+    }
+    // recusa do servidor: aviso vermelho com o motivo; sem rede: só o toast (o bipe não foi contado)
+    function recusa(e, titulo) {
+      if (e.message === 'sem operador') return;
+      if (!e.status) { toast(e.message, true); bip(false); } else sepResultado(false, titulo || 'Recusado', e.message);
+    }
+    async function bipar(texto) {
+      if (!editavel()) return;
+      try { const r = await carPost('/bipe', { texto: texto }); sepResultado(true, r.codigo, r.bipadas + ' de ' + r.total + (r.pedido_completo ? ' · pedido completo' : '')); }
+      catch (e) { recusa(e); }
+    }
+
+    function desenhar() {
+      if (!painel || !document.getElementById('car-lista')) return;
+      const r = painel.rota, t = painel.totais, ed = editavel();
+      document.getElementById('car-titulo').innerHTML = esc(r.motorista || 'Sem motorista') + (r.placa ? ' · <span class="mono">' + esc(r.placa) + '</span>' : '')
+        + '<small>' + esc(r.nome || '') + ' · ' + esc(diaDaRota(r.data_rota)) + '</small>';
+      document.getElementById('car-leitura').hidden = !ed;
+      let faixa = '';
+      if (r.somente_leitura) faixa += `<div class="cartao atencao"><div class="sub">${esc(r.motivo_leitura)}</div></div>`;
+      if (painel.fechado_em) {
+        const conf = painel.estado === 'CONFERIDO';
+        faixa += `<div class="cartao ${conf ? 'ok' : 'atencao'}"><div class="valor">${conf ? 'Carregamento conferido' : 'Carregamento fechado, com pendência'}</div>
+          <div class="sub">${esc(painel.fechado_por || '')} · ${esc(dataHoraBr(painel.fechado_em))}</div>
+          ${r.somente_leitura ? '' : '<div class="botoes" style="margin:8px 0 0"><button class="botao neutro" id="car-reabrir">Reabrir</button></div>'}</div>`;
+      }
+      document.getElementById('car-faixa').innerHTML = faixa;
+      document.getElementById('car-andamento').innerHTML = esc(t.caixas_bipadas + ' de ' + t.caixas_esperadas + ' caixas · ' + t.paradas_resolvidas + ' de ' + t.paradas + ' paradas · ' + (ESTADO_CARGA[painel.estado] || painel.estado));
+      lista.innerHTML = painel.paradas.map((p) => parada(p, ed)).join('') || '<div class="vazio">Esta rota não tem paradas.</div>';
+      document.getElementById('car-rodape').innerHTML = ed ? '<div class="botoes"><button class="botao" id="car-fechar">Fechar carregamento</button></div>' : '';
+      const rb = document.getElementById('car-reabrir'); if (rb) rb.addEventListener('click', reabrir);
+      const fb = document.getElementById('car-fechar'); if (fb) fb.addEventListener('click', fechar);
+    }
+    function parada(p, ed) {
+      const cabeca = `${p.ordem} · ${esc(p.embarcador || 'sem embarcador')}`;
+      if (p.situacao === 'FORA') {
+        return `<div class="item feito" style="grid-template-columns:1fr"><div class="meta">${cabeca} · ${esc(p.destinatario || '')} · ${p.fora === 'canhoto' ? 'recoleta de canhoto' : 'coleta'}: nada a carregar</div></div>`;
+      }
+      const sit = { CARREGADA: ['carregada', 'badge-ok'], NAO_CARREGADA: ['não carregada', 'badge-atencao'], PENDENTE: ['a carregar', 'badge-neutro'] }[p.situacao] || [p.situacao, 'badge-neutro'];
+      const nc = p.nao_carregado;
+      const bloco = `<div class="cartao ${p.situacao === 'CARREGADA' ? 'ok' : (p.situacao === 'NAO_CARREGADA' ? 'atencao' : '')}" style="margin:0 0 8px">
+        <div class="rotulo">${cabeca}</div>
+        <div class="valor">${esc(p.destinatario || 'sem destinatário')} <span class="badge ${sit[1]}">${sit[0]}</span></div>
+        ${nc ? `<div class="sub">Não carregada: ${esc(nc.motivo)}${nc.observacao ? ' (' + esc(nc.observacao) + ')' : ''} · ${esc(nc.operador || '')}</div>
+          ${ed ? `<div class="car-acoes"><button class="botao neutro" data-acao="desfazer-marca" data-sid="${p.service_id}">Desfazer marcação</button></div>` : ''}` : ''}
+        <div class="lista" style="margin:6px 0 0">${p.pedidos.map((q) => pedido(p, q, ed && !nc)).join('')}</div>
+      </div>`;
+      return bloco;
+    }
+    function situacaoPedido(q) {
+      if (q.situacao === 'CONFIRMADO_SEM_ETIQUETA') return 'subiu sem etiqueta · ' + esc(q.sem_etiqueta ? q.sem_etiqueta.operador : '');
+      return { COMPLETO: 'completo', FALTAM: 'faltam caixas', SEM_ETIQUETA: 'sem etiqueta: confirme quantas subiram' }[q.situacao] || '';
+    }
+    function pedido(p, q, ed) {
+      const direita = q.situacao === 'SEM_ETIQUETA' ? '<div class="qtd" style="font-size:14px">sem<small>etiqueta</small></div>'
+        : (q.situacao === 'CONFIRMADO_SEM_ETIQUETA' ? `<div class="qtd">${q.sem_etiqueta.caixas}<small>sem etiqueta</small></div>`
+          : `<div class="qtd">${q.bipadas} de ${q.total}<small>${q.situacao === 'COMPLETO' ? 'completo' : 'caixas'}</small></div>`);
+      const linha = `<div class="item ${q.situacao === 'COMPLETO' || q.situacao === 'CONFIRMADO_SEM_ETIQUETA' ? 'feito' : ''}${aberto === q.codigo ? ' escolhido' : ''}" data-ped="${esc(q.codigo)}">
+        <div class="cod mono">${esc(q.codigo)}</div>
+        <div class="meta">${situacaoPedido(q)}</div>
+        ${direita}</div>`;
+      if (!ed || aberto !== q.codigo) return linha;
+      const sid = p.service_id, cod = esc(q.codigo);
+      const caixas = q.caixas.map((c) => `<div class="linha-caixa"><span>Caixa ${c.numero}: ${c.bipada ? (c.origem === 'DIGITADO' ? 'digitada' : 'bipada') + ' · ' + esc(c.operador || '') + ' ' + esc(horaBr(c.bipado_em)) : 'falta'}</span>
+          ${c.bipada ? `<button class="botao neutro" data-acao="desfazer" data-ped="${cod}" data-num="${c.numero}">Desfazer</button>` : ''}</div>`).join('');
+      const motivos = (BOOT.motivos_nao_carregado || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+      return linha + `<div class="cartao" style="margin:0"><div class="car-acoes">
+        ${caixas}
+        ${q.total ? `<button class="botao neutro" data-acao="digitar" data-ped="${cod}">Digitar caixa</button>` : ''}
+        ${q.situacao === 'SEM_ETIQUETA' ? `<button class="botao" data-acao="sem-etiqueta" data-ped="${cod}" data-sid="${sid}">Carregado sem etiqueta</button>` : ''}
+        ${q.situacao === 'CONFIRMADO_SEM_ETIQUETA' ? `<button class="botao neutro" data-acao="sem-etiqueta" data-ped="${cod}" data-sid="${sid}">Mudar quantas caixas</button><button class="botao neutro" data-acao="desfazer-sem" data-ped="${cod}" data-sid="${sid}">Desfazer carregado sem etiqueta</button>` : ''}
+        <div class="campo" style="margin:6px 0 0"><label for="car-motivo">Parada não carregada: motivo</label><select id="car-motivo">${motivos}</select></div>
+        <button class="botao perigo" data-acao="nao-carregado" data-ped="${cod}" data-sid="${sid}">Não carregado</button>
+      </div></div>`;
+    }
+
+    lista.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-acao]');
+      if (b) return acao(b);
+      const linha = e.target.closest('[data-ped]');
+      if (linha) { aberto = aberto === linha.dataset.ped ? '' : linha.dataset.ped; desenhar(); }
+    });
+    async function acao(b) {
+      const ped = b.dataset.ped, sid = Number(b.dataset.sid), a = b.dataset.acao;
+      const p = painel.paradas.find((x) => x.service_id === sid);
+      try {
+        if (a === 'desfazer') { await carPost('/desfazer', { codigo: ped, numero: Number(b.dataset.num) }); toast('Bipe desfeito'); }
+        else if (a === 'digitar') {
+          const n = pedirQuantidade('Qual o número da caixa do ' + ped + '?'); if (n === null) return;
+          const r = await carPost('/caixa', { codigo: ped, numero: n });
+          sepResultado(true, r.codigo, r.bipadas + ' de ' + r.total + ' · digitada');
+        } else if (a === 'sem-etiqueta') {
+          const n = pedirQuantidade('Quantas caixas do ' + ped + ' subiram sem etiqueta?'); if (n === null) return;
+          await carPost('/paradas/' + sid + '/sem-etiqueta', { codigo: ped, caixas: n }); toast(ped + ': carregado sem etiqueta'); bip(true);
+        } else if (a === 'desfazer-sem') { await carPost('/paradas/' + sid + '/desfazer', { codigo: ped }); toast('Marcação desfeita'); }
+        else if (a === 'desfazer-marca') { await carPost('/paradas/' + sid + '/desfazer', {}); toast('Parada voltou a carregar'); }
+        else if (a === 'nao-carregado') {
+          const motivo = document.getElementById('car-motivo').value; let obs = '';
+          if (motivo === 'Outros') { const t = prompt('Descreva o motivo'); if (t === null) return; obs = t; }
+          const bipadas = p.pedidos.reduce((s, q) => s + q.bipadas, 0);
+          const juntos = p.pedidos.length > 1 ? 'Os pedidos ' + p.pedidos.map((q) => q.codigo).join(', ') + ' vão juntos. ' : '';
+          if (bipadas > 0 || juntos) {
+            const msg = bipadas > 0 ? (p.pedidos.length > 1 ? 'Desça as ' + bipadas + ' caixas já bipadas desta parada. Continuar?' : 'Desça as ' + bipadas + ' caixas já bipadas deste pedido. Continuar?') : 'Continuar?';
+            if (!confirm(juntos + msg)) return;
+          }
+          await carPost('/paradas/' + sid + '/nao-carregado', { motivo: motivo, observacao: obs }); aberto = ''; desenhar(); toast('Parada marcada como não carregada');
+        }
+      } catch (e) { recusa(e, 'Não foi possível'); }
+    }
+    async function fechar() {
+      if (painel.totais.todas_nao_carregadas && !confirm('Nenhum pedido foi carregado: a rota será cancelada. Fechar mesmo assim?')) return;
+      try {
+        const r = await carPost('/fechar');
+        const aviso = document.getElementById('car-aviso');
+        if (r.ok === false) {
+          const itens = (r.pendentes || []).map((x) => '<li>' + esc(x.falta) + '</li>').join('') + (r.falhas || []).map((x) => '<li>' + esc(x.codigo) + ': ' + esc(x.erro) + '</li>').join('');
+          aviso.innerHTML = `<div class="cartao erro"><div class="valor">${r.falhas ? 'Não deu para tirar da rota' : 'Ainda falta resolver'}</div><ul style="margin:6px 0 0;padding-left:18px">${itens}</ul>
+            ${r.falhas ? '<div class="sub">O que já saiu da rota ficou gravado: toque em Fechar de novo.</div>' : ''}</div>`;
+          bip(false); return;
+        }
+        toast('Carregamento conferido' + (r.rota_cancelada ? ': a rota foi cancelada' : '')); bip(true);
+      } catch (e) { recusa(e, 'Não foi possível fechar'); }
+    }
+    async function reabrir() { try { await carPost('/reabrir'); toast('Carregamento reaberto'); } catch (e) { recusa(e, 'Não foi possível reabrir'); } }
+
+    campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = campo.value.trim(); campo.value = ''; if (v) bipar(v); } });
+    document.getElementById('car-cam').addEventListener('click', () => abrirCamera(bipar));
+    // leitor sem foco no campo (celular): o bipe continua nesta tela
+    S.ctx.bipar = bipar;
+    api('/carregar/rotas/' + rotaId).then((r) => { painel = r; desenhar(); })
+      .catch((e) => { lista.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; });
   };
 
   // Produto manual
@@ -1976,7 +2196,7 @@
   async function lerCodigo(codigo) {
     codigo = String(codigo || '').trim(); if (!codigo) return;
     if (S.tela === 'inventario' && BOOT.caixas_ativo) return invLer(codigo);
-    if ((S.tela === 'onda' || S.tela === 'conferencia' || S.tela === 'etiquetar') && S.ctx.bipar) return S.ctx.bipar(codigo);
+    if ((S.tela === 'onda' || S.tela === 'conferencia' || S.tela === 'carregarRota' || S.tela === 'etiquetar') && S.ctx.bipar) return S.ctx.bipar(codigo);
     const serialDigitado = serialDe(codigo);
     if (serialDigitado) {
       if (S.tela === 'recebimento') {
