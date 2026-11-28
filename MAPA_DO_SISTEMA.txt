@@ -191,6 +191,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              ficar pendente na fila da estação. Pedido grande: trabalhos de até 50.
                                              Sem trava: nada na rota/romaneio depende da etiqueta (etapa 1 de 3;
                                              bipagem no carregamento e app do motorista vêm depois).
+                                             Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
+                                             Plano: docs/superpowers/plans/2026-11-28-etiqueta-volume-pedidos-stokki.md
  Bipagem do carregamento                     painel_agentes/expedicao_carregamento.py (28/11; sem Flask, nunca chama a
                                              Stokki nem a Vuupt). O carregador escolhe a rota (hoje/amanhã, planejada
                                              ou aceita) no app do galpão e bipa a etiqueta de cada caixa
@@ -208,10 +210,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              (traz também motivos_nao_carregado). Ao FECHAR, cada parada marcada não
                                              carregada sai da rota (nucleo/carregamento.tirar_parada_nao_carregada,
                                              mesmos efeitos do checklist do motorista); rota reenviada herda o
-                                             carregamento. Testes: test_expedicao_carregamento.py (dados) e
+                                             carregamento. Selo por rota (Sem conferência / Carregando / Conferido / Falta N
+                                             pedidos / Saiu sem conferência) nos cards da Torre e do /planejamento: selos_por_vuupt_route_id,
+                                             conexão própria, nunca derruba a tela. Testes: test_expedicao_carregamento.py (dados),
+                                             test_selo_carregamento_telas.py (telas) e
                                              test_expedicao_carregamento_tela.py (rotas).
-                                             Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
-                                             Plano: docs/superpowers/plans/2026-11-28-etiqueta-volume-pedidos-stokki.md
  Portal do cliente ......................... portal_cliente/app.py
  Embarcador novo na Stokki (pré-cadastro) .. embarcadores_stokki.py (timer stokki-embarcadores-novos, 07h-19h)
                                              + cadastro_embarcador.py; tela /cliente/completar-cadastro;
@@ -1581,6 +1584,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  executor.py               Roda o script em subprocess, fila, log, histórico
                            (tabela painel_execucoes).
  torre_controle.py         Dados da Torre (KPIs, fila de exceções, tendência).
+                           Card da rota leva `carregamento` (selo da bipagem, _anotar_carregamento_torre).
                            Filtro por embarcador (05/10) é só no navegador:
                            cada pedido leva sender_id; opções vêm do interno
                            ("GRUPO - FILIAL" vira opção do grupo inteiro).
@@ -1606,7 +1610,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            Nota de retorno só junto da foto do canhoto. Foto
                            reduzida no navegador: templates/_reduzir_imagem.js.html
                            (Torre, Planejamento e /baixa-sem-app).
- planejamento_rotas.py     Dados/ações do Planejamento. Reagendar (um ou
+ planejamento_rotas.py     Dados/ações do Planejamento. Rota enviada leva
+                           `carregamento` (selo da bipagem, _carregamento_das_rotas_enviadas). Reagendar (um ou
                            lote) registra a data como EQUIPE em
                            agendamentos_origem (não vira dedicado sozinho);
                            data fora do dia de visita abre a pergunta

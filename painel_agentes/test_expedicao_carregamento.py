@@ -466,5 +466,33 @@ class TestFechar(Base):
         self.assertEqual((r["ok"], tirar.chamadas), (True, []))
 
 
+class TestSelos(Base):
+    def test_textos_por_estado(self):
+        self.conn.execute("UPDATE nucleo_rotas SET vuupt_route_id = 501 WHERE id = ?", (self.rota,))
+        self.parada(1, "PS-1"); self.parada(2, "PS-2"); self.parada(3, "PS-3")
+        qr = self.etiquetar("PS-1", 2)
+        selo = lambda: ec.selos_por_vuupt_route_id(self.conn, [501, 999])
+        self.assertEqual(selo(), {501: {"estado": "SEM_CONFERENCIA", "texto": "Sem conferência", "cor": "cinza", "detalhes": []}})
+        ec.bipar(self.conn, self.rota, qr[0], ANA, hoje=HOJE)
+        self.assertEqual((selo()[501]["texto"], selo()[501]["cor"]), ("Carregando · 1 de 2 caixas", "amarelo"))
+        ec.digitar_caixa(self.conn, self.rota, "PS-1", 2, ANA, hoje=HOJE)
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-2", 3, ANA, hoje=HOJE)
+        ec.marcar_nao_carregado(self.conn, self.rota, 3, "Não coube", None, ANA, hoje=HOJE)
+        ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        s = selo()[501]
+        self.assertEqual((s["texto"], s["cor"], s["detalhes"]),
+                         ("Carregamento conferido · 2 caixas", "verde", ["1 pedido sem etiqueta", "1 não carregado", "1 caixa digitada"]))
+        self.parada(8, "PS-8")
+        self.assertEqual(selo()[501]["texto"], "Falta 1 pedido")
+
+    def test_saiu_sem_conferencia_e_rota_so_de_coleta(self):
+        self.conn.execute("UPDATE nucleo_rotas SET vuupt_route_id = 501, status = 'EM_ROTA' WHERE id = ?", (self.rota,))
+        self.parada(1, "PS-1")
+        so_coleta = self.nova_rota("Bruno", 11, vuupt=502); self.parada(9, "COLETA QUATRO ESTRELAS", rota_id=so_coleta)
+        s = ec.selos_por_vuupt_route_id(self.conn, [501, 502])
+        self.assertEqual((s[501]["texto"], s[501]["cor"]), ("Saiu sem conferência", "vermelho"))
+        self.assertNotIn(502, s)
+
+
 if __name__ == "__main__":
     unittest.main()

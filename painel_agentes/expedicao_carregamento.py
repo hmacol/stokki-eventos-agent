@@ -663,3 +663,49 @@ def rotas_para_carregar(conn, hoje=None) -> list[dict]:
                       "caixas_esperadas": t["caixas_esperadas"], "caixas_bipadas": t["caixas_bipadas"],
                       "estado": p["estado"]})
     return rotas
+
+
+def _plural(n, singular, plural) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def _selo(painel) -> dict | None:
+    """Selo curto de uma rota pra Torre e o planejamento; None se a rota nao tem parada de pedido."""
+    t, estado = painel["totais"], painel["estado"]
+    if not t["paradas"]:
+        return None
+    detalhes = []
+    if t["pedidos_sem_etiqueta"]:
+        detalhes.append(_plural(t["pedidos_sem_etiqueta"], "pedido sem etiqueta", "pedidos sem etiqueta"))
+    if t["paradas_nao_carregadas"]:
+        detalhes.append(_plural(t["paradas_nao_carregadas"], "não carregado", "não carregados"))
+    if t["caixas_digitadas"]:
+        detalhes.append(_plural(t["caixas_digitadas"], "caixa digitada", "caixas digitadas"))
+    if estado == CONFERIDO:
+        texto, cor = f"Carregamento conferido · {_plural(t['caixas_esperadas'], 'caixa', 'caixas')}", "verde"
+    elif estado == CARREGANDO:
+        texto, cor = f"Carregando · {t['caixas_bipadas']} de {_plural(t['caixas_esperadas'], 'caixa', 'caixas')}", "amarelo"
+    elif estado == PENDENTE:
+        faltam = painel["pendentes"]
+        texto = (f"Falta {faltam} pedido" if faltam == 1 else f"Faltam {faltam} pedidos") if faltam else "Conferência pendente"
+        cor = "amarelo"
+    else:
+        saiu = painel["rota"]["status"] in (banco.ROTA_EM_ROTA, banco.ROTA_CONCLUIDA)
+        return {"estado": estado, "texto": "Saiu sem conferência" if saiu else "Sem conferência",
+                "cor": "vermelho" if saiu else "cinza", "detalhes": []}
+    return {"estado": estado, "texto": texto, "cor": cor, "detalhes": detalhes}
+
+
+def selos_por_vuupt_route_id(conn, vuupt_route_ids) -> dict:
+    """{vuupt_route_id: selo} so das rotas que existem em nucleo_rotas e tem parada de pedido.
+    Uma consulta acha as rotas; o resto sai de _montar (que pode gravar a heranca e commita)."""
+    ids = sorted({int(i) for i in vuupt_route_ids if i is not None})
+    if not ids:
+        return {}
+    marcas = ",".join("?" * len(ids))
+    selos = {}
+    for r in _linhas(conn, f"SELECT id, vuupt_route_id FROM nucleo_rotas WHERE vuupt_route_id IN ({marcas})", tuple(ids)):
+        selo = _selo(_montar(conn, r["id"]))
+        if selo:
+            selos[r["vuupt_route_id"]] = selo
+    return selos

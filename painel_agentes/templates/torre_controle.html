@@ -266,6 +266,10 @@
   .nota-atrasada, .nota-pendencia { display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; margin-top: 3px; margin-left: 4px; }
   .nota-atrasada { color: var(--st-atencao); }
   .nota-pendencia { color: var(--st-falha); }
+  .selo-carregamento { display: block; font-size: 10.5px; font-weight: 700; margin-top: 3px; color: var(--texto-suave); }
+  .selo-carregamento.verde { color: var(--st-sucesso); }
+  .selo-carregamento.amarelo { color: var(--st-atencao); }
+  .selo-carregamento.vermelho { color: var(--st-falha); }
   .botao-encerrar { display: inline-block; margin-left: 6px; margin-top: 3px; font-size: 10.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); cursor: pointer; }
   .botao-encerrar:hover { border-color: var(--st-atencao); color: var(--st-atencao); }
   .nota-recente {
@@ -1158,6 +1162,11 @@ function cabecalhoDiaHtml(r, d) {
   return `<div class="cabecalho-dia${hoje ? "" : " passado"}">${hoje ? "Hoje · " : ""}${esc(r.data_rota_br)}</div>`;
 }
 
+function seloCarregamentoHtml(r) {
+  const c = r.carregamento;
+  return c ? `<span class="selo-carregamento ${esc(c.cor)}" title="${esc((c.detalhes || []).join(" · "))}">${esc(c.texto)}</span>` : "";
+}
+
 function renderRotas(d) {
   const alvo = document.getElementById("rotas");
   renderLegendaRotas();
@@ -1210,6 +1219,7 @@ function renderRotas(d) {
         ${meio}
         <div class="contagem">${finalizados}/${r.total}<span class="pct">${r.percentual}%</span>
           <span class="estado-rota ${r.estado}">${rotuloEstado}</span>
+          ${seloCarregamentoHtml(r)}
           ${notaPendencia}${notaAtrasada}${notaRecente}
         </div>
       </div>`;
