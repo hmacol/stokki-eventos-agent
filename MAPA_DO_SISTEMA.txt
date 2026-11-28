@@ -1098,6 +1098,8 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                             pipeline._lancado_em_da_linha); sem hora ou data antiga, cai no inicio da rodada.
                             No pool do /planejamento (planejamento_rotas.html, badgesPedidoHtml) o card leva o selo HOJE (verde)
                             ou AGENDADO p/ DD/MM (laranja), mesmas cores da legenda do filtro; dentro de rota nao muda.
+                            Data automatica + dia fixo da regiao + dias do cliente: pipeline.ajustar_dia_fixo_e_dias_do_cliente
+                            repete os dois ate servirem aos dois (ate 14 dias depois do dia da regiao; senao vale o da regiao, com aviso no log).
  feriados.py                Calendário de feriados (nacionais, Carnaval, Corpus
                             Christi, 09/07, 25/01; móveis pela Páscoa) e as
                             funções de dia útil usadas por rota do dia, dia
