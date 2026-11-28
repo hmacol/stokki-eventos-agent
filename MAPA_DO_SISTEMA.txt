@@ -191,6 +191,25 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              ficar pendente na fila da estação. Pedido grande: trabalhos de até 50.
                                              Sem trava: nada na rota/romaneio depende da etiqueta (etapa 1 de 3;
                                              bipagem no carregamento e app do motorista vêm depois).
+ Bipagem do carregamento                     painel_agentes/expedicao_carregamento.py (28/11; sem Flask, nunca chama a
+                                             Stokki nem a Vuupt). O carregador escolhe a rota (hoje/amanhã, planejada
+                                             ou aceita) no app do galpão e bipa a etiqueta de cada caixa
+                                             (expedicao_volumes). Tabelas expedicao_carregamentos (1 por rota),
+                                             expedicao_carregamento_bipes (caixa conferida), _marcas (pedido carregado
+                                             SEM etiqueta / parada NÃO carregada) e _avisos. Rotas em painel_agentes.py
+                                             (_carregar_chamar, 1 conexão por requisição): GET /api/wms/carregar/rotas,
+                                             /rotas/<id>, /sem-etiqueta; POST /rotas/<id>/bipe, /caixa, /desfazer,
+                                             /paradas/<service_id>/sem-etiqueta, /nao-carregado, /desfazer, /fechar
+                                             (200 com ok:false se há pendência) e /reabrir. Toda ação devolve o
+                                             resultado + "painel" relido. Chave
+                                             expedicao.carregamento_bipado.{ativo, avisar_saida_sem_conferencia}:
+                                             DESLIGADA por padrão; desligada, tudo responde 400 "Carregamento por
+                                             bipagem desligado." e o bootstrap do /wms diz carregar_ativo:false
+                                             (traz também motivos_nao_carregado). Ao FECHAR, cada parada marcada não
+                                             carregada sai da rota (nucleo/carregamento.tirar_parada_nao_carregada,
+                                             mesmos efeitos do checklist do motorista); rota reenviada herda o
+                                             carregamento. Testes: test_expedicao_carregamento.py (dados) e
+                                             test_expedicao_carregamento_tela.py (rotas).
                                              Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
                                              Plano: docs/superpowers/plans/2026-11-28-etiqueta-volume-pedidos-stokki.md
  Portal do cliente ......................... portal_cliente/app.py
@@ -1320,6 +1339,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            nao_carregados_recentes() alimenta o selo "Não carregado" do pool
                            (planejamento_rotas.anotar_nao_carregados). Config
                            api_motorista.checklist_carregamento.{ativo, pilotos}: DESLIGADA por padrão.
+                           tirar_parada_nao_carregada() (28/11): tira da rota o pedido não carregado
+                           na bipagem do galpão (painel_agentes/expedicao_carregamento.fechar), sem
+                           conferir de quem é a rota; audita com o operador do galpão.
  normalizacao.py           Código do pedido (sem "#", maiúsculo) e fuso. NÃO tira
                            sufixo -R/-C ("PS-1-R2" é outro pedido). Use antes
                            de comparar códigos.
@@ -2404,6 +2426,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    wms_produtos.codigo_interno  código interno do produto (QR da etiqueta, wms.py)
    volumes_conferidos        roteirizacao/atualizar_volumes_conferidos.py (volume conferido na Stokki, por pedido)
    expedicao_volumes         painel_agentes/expedicao_volumes.py (uma caixa etiquetada por linha; id_caixa = id do QR)
+   expedicao_carregamentos, expedicao_carregamento_bipes, expedicao_carregamento_marcas,
+   expedicao_carregamento_avisos   painel_agentes/expedicao_carregamento.py (bipagem das caixas no carregamento)
    clientes_portal, portal_* portal_cliente/ (envios, chamados, cotações)
    confirmacoes_rota, ofertas_rota, ofertas_avisos,
    disponibilidade_motoristas, ajustes_complexidade_cliente   regras/

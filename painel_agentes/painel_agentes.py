@@ -121,6 +121,7 @@ import wms_lotes_planilha
 import wms_etiqueta_volume
 import wms_fila_impressao
 import expedicao_volumes
+import expedicao_carregamento
 import wms_faltas_recebimento
 import acesso_telas
 import avisos_pendencias
@@ -6707,6 +6708,8 @@ def _wms_bootstrap(conn) -> dict:
         "nivel": g.nivel_acesso,
         "pode_administrar": g.nivel_acesso in _NIVEIS_WMS_ADMIN,
         "sessao_operador_horas": wms.SESSAO_OPERADOR_HORAS,
+        "carregar_ativo": expedicao_carregamento.config_bipagem(_carregar_config() or {})["ativo"],
+        "motivos_nao_carregado": list(expedicao_carregamento.MOTIVOS_DESMARCAR),
     }
 
 
@@ -7672,6 +7675,140 @@ def api_wms_etiquetar_impresso():
 @requer_auth(niveis=_NIVEIS_WMS)
 def api_wms_etiquetar_prontos():
     return _sep_chamar(lambda conn: expedicao_volumes.prontos_sem_etiqueta(conn))
+
+
+# ── Galpão: bipagem das caixas no carregamento da rota (28/11) ───────────────
+# Regras em expedicao_carregamento.py (sem Flask). Desligado por
+# expedicao.carregamento_bipado.ativo: com a chave desligada tudo aqui responde 400.
+
+def _carregar_chamar(funcao):
+    """Como _sep_chamar, mas com a conexao do carregamento e a chave conferida antes de abrir o banco.
+    Uma conexao por requisicao."""
+    import sqlite3
+    from nucleo.operacao import OperacaoInvalida
+    if not expedicao_carregamento.config_bipagem(_carregar_config() or {})["ativo"]:
+        return _wms_json_erro("Carregamento por bipagem desligado.")
+    try:
+        conn = expedicao_carregamento.conectar()
+    except sqlite3.Error:
+        return _wms_json_erro("Sistema ocupado agora. Tente de novo em alguns segundos.", 503)
+    try:
+        return jsonify(funcao(conn))
+    except (wms.ErroWMS, OperacaoInvalida, ValueError, TypeError, OverflowError) as e:
+        return _wms_json_erro(e)
+    except sqlite3.Error as e:
+        app.logger.warning("carregamento: banco recusou a operacao: %s", e)
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        return _wms_json_erro("Sistema ocupado agora. Tente de novo em alguns segundos.", 503)
+    finally:
+        conn.close()
+
+
+def _carregar_acao(rota_id, acao):
+    """Roda acao(conn) e devolve o resultado mais o painel da rota relido (mesma conexao)."""
+    def _f(conn):
+        resultado = acao(conn)
+        resultado = dict(resultado) if isinstance(resultado, dict) else {"resultado": resultado}
+        resultado["painel"] = expedicao_carregamento.painel_da_rota(conn, rota_id)
+        return resultado
+    return _carregar_chamar(_f)
+
+
+@app.route("/api/wms/carregar/rotas")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_carregar_rotas():
+    return _carregar_chamar(lambda conn: {"rotas": expedicao_carregamento.rotas_para_carregar(conn)})
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_carregar_rota(rota_id):
+    return _carregar_chamar(lambda conn: expedicao_carregamento.painel_da_rota(conn, rota_id))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/bipe", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_bipe(rota_id):
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.bipar(conn, rota_id, corpo.get("texto"), op))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/caixa", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_caixa(rota_id):
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.digitar_caixa(
+        conn, rota_id, corpo.get("codigo"), corpo.get("numero"), op))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/desfazer", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_desfazer(rota_id):
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.desfazer_bipe(
+        conn, rota_id, corpo.get("codigo"), op, numero=corpo.get("numero")))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/paradas/<int:service_id>/sem-etiqueta", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_sem_etiqueta_parada(rota_id, service_id):
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.confirmar_sem_etiqueta(
+        conn, rota_id, service_id, corpo.get("codigo"), corpo.get("caixas"), op))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/paradas/<int:service_id>/nao-carregado", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_nao_carregado(rota_id, service_id):
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.marcar_nao_carregado(
+        conn, rota_id, service_id, corpo.get("motivo"), corpo.get("observacao"), op))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/paradas/<int:service_id>/desfazer", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_desfazer_marca(rota_id, service_id):
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.desfazer_marca(
+        conn, rota_id, service_id, op, codigo=corpo.get("codigo") or ""))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/fechar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_fechar(rota_id):
+    op = _wms_exige_operador()
+    # ok:false (pendentes/falhas) volta 200: a tela precisa do corpo pra mostrar o que falta
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.fechar(conn, rota_id, op))
+
+
+@app.route("/api/wms/carregar/rotas/<int:rota_id>/reabrir", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_carregar_reabrir(rota_id):
+    op = _wms_exige_operador()
+    return _carregar_acao(rota_id, lambda conn: expedicao_carregamento.reabrir(conn, rota_id, op))
+
+
+@app.route("/api/wms/carregar/sem-etiqueta")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_carregar_sem_etiqueta():
+    return _carregar_chamar(lambda conn: {"pedidos": expedicao_carregamento.subiram_sem_etiqueta(conn)})
 
 
 # Escritório: montar onda, decidir falta e acompanhar (níveis total e operador).
