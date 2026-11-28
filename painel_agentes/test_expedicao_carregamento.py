@@ -130,5 +130,90 @@ class TestLeituraDaRota(Base):
             self.painel(99999)
 
 
+class TestBipar(Base):
+    def setUp(self):
+        super().setUp()
+        self.parada(1, "PS-1"); self.parada(2, "PS-2, PS-3")
+        self.qr1 = self.etiquetar("PS-1", 2); self.qr2 = self.etiquetar("PS-2", 1)
+
+    def bipar(self, texto, op=ANA, rota=None):
+        return ec.bipar(self.conn, rota or self.rota, texto, op, hoje=HOJE)
+
+    def test_bipe_certo_conta_e_abre_o_carregamento(self):
+        r = self.bipar(self.qr1[0])
+        self.assertEqual((r["codigo"], r["numero"], r["total"], r["bipadas"], r["service_id"], r["pedido_completo"]),
+                         ("PS-1", 1, 2, 1, 1, False))
+        self.assertTrue(self.bipar(self.qr1[1])["pedido_completo"])
+        p = self.painel()
+        self.assertEqual((p["estado"], p["paradas"][0]["situacao"], p["totais"]["caixas_bipadas"]), ("CARREGANDO", "CARREGADA", 2))
+        c = self.conn.execute("SELECT estado, aberto_por FROM expedicao_carregamentos WHERE rota_id = ?", (self.rota,)).fetchone()
+        self.assertEqual(tuple(c), ("ABERTO", "Ana"))
+
+    def test_recusas_com_o_motivo(self):
+        outra = self.nova_rota("Bruno", 11)
+        self.parada(9, "PS-9", rota_id=outra); qr9 = self.etiquetar("PS-9", 1)
+        solto = self.etiquetar("PS-50", 1)
+        self.bipar(self.qr1[0])
+        casos = [(self.qr1[0], r"Caixa 1 do PS-1 ja foi bipada \(Ana"), (qr9[0], "Essa caixa e da rota de Bruno, nao desta."),
+                 (solto[0], "PS-50 nao esta nesta rota."), ("7891234567890", "Isso nao e etiqueta de caixa."),
+                 ("FV|PS-1|1|2", "Etiqueta sem identificacao da caixa"), ("FV|PS-1|1|2|ZZZZZZZZ", "Etiqueta nao reconhecida"),
+                 (self.qr1[1].replace("PS-1|", "PS-2|"), "Etiqueta nao reconhecida")]
+        for texto, erro in casos:
+            with self.assertRaisesRegex(wms.ErroWMS, erro, msg=texto):
+                self.bipar(texto)
+        self.assertEqual(self.painel()["totais"]["caixas_bipadas"], 1)
+
+    def test_etiqueta_anulada_e_bipes_antigos_deixam_de_contar(self):
+        self.bipar(self.qr1[0])
+        novas = self.etiquetar("PS-1", 3)                      # total trocado: as 2 antigas foram anuladas
+        with self.assertRaisesRegex(wms.ErroWMS, "Etiqueta antiga do PS-1"):
+            self.bipar(self.qr1[1])
+        q = self.painel()["paradas"][0]["pedidos"][0]
+        self.assertEqual((q["total"], q["bipadas"], q["situacao"]), (3, 0, "FALTAM"))
+        self.assertEqual(self.bipar(novas[0])["bipadas"], 1)
+
+    def test_reentrega_usa_a_mesma_caixa_em_outra_rota_de_outro_dia(self):
+        self.bipar(self.qr1[0])
+        self.conn.execute("UPDATE nucleo_rotas SET data_rota = '2026-11-28', status = 'CONCLUIDA' WHERE id = ?", (self.rota,))
+        nova = self.nova_rota("Bruno", 11)
+        self.parada(7, "PS-1-R1", rota_id=nova)
+        self.assertEqual(self.bipar(self.qr1[0], rota=nova)["bipadas"], 1)
+
+    def test_duas_conexoes_bipando_a_mesma_caixa(self):
+        outra = ec.conectar(self.db); self.addCleanup(outra.close)
+        ec.bipar(self.conn, self.rota, self.qr1[0], ANA, hoje=HOJE)
+        with self.assertRaisesRegex(wms.ErroWMS, "ja foi bipada"):
+            ec.bipar(outra, self.rota, self.qr1[0], BIA, hoje=HOJE)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamento_bipes WHERE desfeito_em IS NULL").fetchone()[0], 1)
+
+    def test_rota_que_ja_saiu_so_consulta(self):
+        self.bipar(self.qr1[0])
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'EM_ROTA' WHERE id = ?", (self.rota,)); self.conn.commit()
+        with self.assertRaisesRegex(wms.ErroWMS, "Essa rota ja saiu"):
+            self.bipar(self.qr1[1])
+        self.assertEqual(self.painel()["totais"]["caixas_bipadas"], 1)        # o que foi bipado fica
+
+    def test_digitar_caixa(self):
+        r = ec.digitar_caixa(self.conn, self.rota, "ps-1", 2, ANA, hoje=HOJE)
+        self.assertEqual((r["numero"], r["bipadas"]), (2, 1))
+        self.assertEqual(self.painel()["totais"]["caixas_digitadas"], 1)
+        for numero, erro in ((2, "ja foi bipada"), (3, "PS-1 tem 2 caixas: a caixa 3 nao existe"), ("x", "caixa x nao existe")):
+            with self.assertRaisesRegex(wms.ErroWMS, erro):
+                ec.digitar_caixa(self.conn, self.rota, "PS-1", numero, ANA, hoje=HOJE)
+        with self.assertRaisesRegex(wms.ErroWMS, "PS-3 nao tem etiqueta"):
+            ec.digitar_caixa(self.conn, self.rota, "PS-3", 1, ANA, hoje=HOJE)
+
+    def test_desfazer_uma_e_todas(self):
+        self.bipar(self.qr1[0]); self.bipar(self.qr1[1])
+        self.assertEqual(ec.desfazer_bipe(self.conn, self.rota, "PS-1", BIA, numero=2, hoje=HOJE), {"desfeitos": 1})
+        self.assertEqual(self.bipar(self.qr1[1])["bipadas"], 2)             # da pra bipar de novo
+        self.assertEqual(ec.desfazer_bipe(self.conn, self.rota, "PS-1", BIA, hoje=HOJE), {"desfeitos": 2})
+        self.assertEqual(self.painel()["totais"]["caixas_bipadas"], 0)
+        desfeito = self.conn.execute("SELECT desfeito_por FROM expedicao_carregamento_bipes WHERE desfeito_em IS NOT NULL").fetchall()
+        self.assertEqual({d[0] for d in desfeito}, {"Bia"})
+        with self.assertRaisesRegex(wms.ErroWMS, "Nenhuma caixa bipada do PS-1"):
+            ec.desfazer_bipe(self.conn, self.rota, "PS-1", BIA, hoje=HOJE)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,9 +12,11 @@ Tabelas: expedicao_carregamentos (um por rota), _bipes (caixa conferida), _marca
 carregado sem etiqueta / parada nao carregada) e _avisos (saida sem conferencia ja avisada).
 """
 import re
+import sqlite3
 from datetime import date, timedelta
 
 import wms
+import wms_separacao as sep
 import expedicao_volumes as ev
 from nucleo import banco
 from nucleo.carregamento import _veiculo
@@ -261,6 +263,136 @@ def estado_da_rota(conn, rota_id) -> dict:
     return {"estado": p["estado"], "caixas_esperadas": t["caixas_esperadas"], "caixas_bipadas": t["caixas_bipadas"],
             "caixas_digitadas": t["caixas_digitadas"], "pedidos_sem_etiqueta": t["pedidos_sem_etiqueta"],
             "paradas_nao_carregadas": t["paradas_nao_carregadas"], "faltam": p["pendentes"]}
+
+
+
+# ---------------------------------------------------------------------------
+# Gravacao: bipar, digitar e desfazer
+# ---------------------------------------------------------------------------
+
+def _exigir_aberta(conn, rota_id, operador, hoje=None) -> dict:
+    """Pre-condicao de toda gravacao (chamar dentro de _tx): rota carregavel e carregamento nao
+    FECHADO. Cria a linha de expedicao_carregamentos na primeira gravacao. Devolve a rota."""
+    hoje = hoje or date.today()
+    rota = _ler(conn, "SELECT * FROM nucleo_rotas WHERE id = ?", (rota_id,))
+    if not rota:
+        raise wms.ErroWMS("Rota nao encontrada.")
+    motivo = _motivo_leitura(rota, hoje)
+    if motivo:
+        raise wms.ErroWMS(motivo)
+    carreg = _ler(conn, "SELECT estado FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
+    if carreg and carreg["estado"] == "FECHADO":
+        raise wms.ErroWMS("Carregamento fechado. Toque em Reabrir pra continuar.")
+    if not carreg:
+        conn.execute("INSERT INTO expedicao_carregamentos (rota_id, estado, aberto_em, aberto_por) VALUES (?, 'ABERTO', ?, ?)",
+                     (rota_id, wms.agora(), sep._op(operador)[1]))
+    return rota
+
+
+def _paradas_do_pedido(conn, rota_id, codigo) -> list[dict]:
+    return [p for p in _linhas(conn, "SELECT * FROM nucleo_paradas WHERE rota_id = ? AND situacao <> ? ORDER BY ordem, id",
+                               (rota_id, banco.PARADA_CANCELADA)) if codigo in (pedidos_da_parada(p["codigo"]) or [])]
+
+
+def _parada_do_pedido(conn, rota_id, codigo, hoje) -> dict:
+    """Parada desta rota que leva o pedido; recusa se ele e de outra rota carregavel ou de nenhuma."""
+    paradas = _paradas_do_pedido(conn, rota_id, codigo)
+    if paradas:
+        return paradas[0]
+    dias = ((hoje or date.today()).isoformat(), ((hoje or date.today()) + timedelta(days=1)).isoformat())
+    for r in _linhas(conn, "SELECT id, motorista_nome FROM nucleo_rotas WHERE id <> ? AND data_rota IN (?, ?) AND status IN (?, ?)",
+                     (rota_id, *dias, banco.ROTA_PLANEJADA, banco.ROTA_ACEITA)):
+        if _paradas_do_pedido(conn, r["id"], codigo):
+            raise wms.ErroWMS(f"Essa caixa e da rota de {r['motorista_nome']}, nao desta.")
+    raise wms.ErroWMS(f"{codigo} nao esta nesta rota.")
+
+
+def _recusar_por_marca(conn, rota_id, codigo) -> None:
+    for p in _paradas_do_pedido(conn, rota_id, codigo):
+        if _ler(conn, "SELECT 1 FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO' "
+                      "AND removido_em IS NULL", (rota_id, p["service_id"])):
+            raise wms.ErroWMS(f"{codigo} esta como nao carregado. Desfaca a marcacao antes de bipar.")
+        if _ler(conn, "SELECT 1 FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND codigo = ? "
+                      "AND situacao = 'SEM_ETIQUETA'", (rota_id, p["service_id"], codigo)):
+            raise wms.ErroWMS(f"{codigo} foi confirmado sem etiqueta. Desfaca a confirmacao antes de bipar.")
+
+
+def _gravar_bipe(conn, rota_id, vol, operador, origem, hoje) -> dict:
+    """vol = linha de expedicao_volumes (ativa). Chamar dentro de _tx, depois de _exigir_aberta."""
+    codigo, numero = vol["codigo"], vol["numero"]
+    parada = _parada_do_pedido(conn, rota_id, codigo, hoje)
+    _recusar_por_marca(conn, rota_id, codigo)
+    op_id, op_nome = sep._op(operador)
+    try:
+        conn.execute("INSERT INTO expedicao_carregamento_bipes (rota_id, id_caixa, codigo, numero, service_id, origem, operador, bipado_em) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (rota_id, vol["id_caixa"], codigo, numero, parada["service_id"], origem, op_nome, wms.agora()))
+    except sqlite3.IntegrityError:
+        antes = _ler(conn, "SELECT operador, bipado_em FROM expedicao_carregamento_bipes WHERE rota_id = ? AND id_caixa = ? "
+                           "AND desfeito_em IS NULL", (rota_id, vol["id_caixa"]))
+        quem = f"{antes['operador']} {antes['bipado_em'][11:16]}" if antes else "outro operador"
+        raise wms.ErroWMS(f"Caixa {numero} do {codigo} ja foi bipada ({quem}).")
+    bipadas = _ler(conn, "SELECT COUNT(*) AS n FROM expedicao_carregamento_bipes b JOIN expedicao_volumes v ON v.id_caixa = b.id_caixa "
+                         "WHERE b.rota_id = ? AND b.desfeito_em IS NULL AND v.anulado_em IS NULL AND v.codigo = ?",
+                   (rota_id, codigo))["n"]
+    return {"codigo": codigo, "numero": numero, "total": vol["total"], "bipadas": bipadas,
+            "service_id": parada["service_id"], "pedido_completo": bipadas >= vol["total"]}
+
+
+def bipar(conn, rota_id, texto, operador, hoje=None) -> dict:
+    """Confere uma caixa pela etiqueta (QR 'FV|PS|n|total|id'). Recusa com ErroWMS e o motivo."""
+    bruto = str(texto or "").strip()
+    partes = bruto.split("|")
+    if partes[0].strip().upper() != "FV" or len(partes) < 4:
+        raise wms.ErroWMS("Isso nao e etiqueta de caixa.")
+    if len(partes) == 4:
+        raise wms.ErroWMS("Etiqueta sem identificacao da caixa (antiga): confirme o pedido a mao.")
+    nao_reconhecida = wms.ErroWMS("Etiqueta nao reconhecida. Reimprima a etiqueta do pedido.")
+    try:
+        codigo = ev.codigo_base(partes[1])
+    except wms.ErroWMS:
+        raise nao_reconhecida
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+        vol = _ler(conn, "SELECT * FROM expedicao_volumes WHERE id_caixa = ?", (partes[4].strip().upper(),))
+        if not vol or vol["codigo"] != codigo:
+            raise nao_reconhecida
+        if vol["anulado_em"]:
+            raise wms.ErroWMS(f"Etiqueta antiga do {codigo}: o total de caixas mudou. Use a etiqueta nova.")
+        return _gravar_bipe(conn, rota_id, vol, operador, "BIPE", hoje)
+
+
+def digitar_caixa(conn, rota_id, codigo, numero, operador, hoje=None) -> dict:
+    """Mesma conferencia, pelo numero digitado (etiqueta que nao le). Grava origem DIGITADO."""
+    codigo = ev.codigo_base(codigo)
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+        _parada_do_pedido(conn, rota_id, codigo, hoje)
+        _recusar_por_marca(conn, rota_id, codigo)
+        caixas = _linhas(conn, "SELECT * FROM expedicao_volumes WHERE codigo = ? AND anulado_em IS NULL ORDER BY numero", (codigo,))
+        if not caixas:
+            raise wms.ErroWMS(f"{codigo} nao tem etiqueta: use Carregado sem etiqueta.")
+        vol = next((c for c in caixas if str(c["numero"]) == str(numero).strip()), None)
+        if not vol:
+            raise wms.ErroWMS(f"{codigo} tem {caixas[0]['total']} caixas: a caixa {numero} nao existe.")
+        return _gravar_bipe(conn, rota_id, vol, operador, "DIGITADO", hoje)
+
+
+def desfazer_bipe(conn, rota_id, codigo, operador, numero=None, hoje=None) -> dict:
+    """Desfaz o bipe de uma caixa (numero) ou de todas as do pedido na rota."""
+    codigo = ev.codigo_base(codigo)
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+        sql = ("UPDATE expedicao_carregamento_bipes SET desfeito_em = ?, desfeito_por = ? "
+               "WHERE rota_id = ? AND codigo = ? AND desfeito_em IS NULL")
+        params = [wms.agora(), sep._op(operador)[1], rota_id, codigo]
+        if numero is not None:
+            sql += " AND numero = ?"
+            params.append(int(numero))
+        n = conn.execute(sql, params).rowcount
+        if not n:
+            raise wms.ErroWMS(f"Nenhuma caixa bipada do {codigo} nesta rota.")
+        return {"desfeitos": n}
 
 
 def carregamento_conferido(conn, rota_id) -> bool:
