@@ -1,0 +1,134 @@
+"""
+Bipagem do carregamento (dados): tabelas, chaves, pedidos de cada parada e leitura da rota
+(paradas, caixas esperadas, situacao e estado do carregamento).
+Rodar (de dentro de painel_agentes): py -3.11 -m unittest test_expedicao_carregamento -v
+"""
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent))
+
+import wms  # noqa: E402
+import wms_separacao as sep  # noqa: E402
+import expedicao_carregamento as ec  # noqa: E402
+import expedicao_volumes as ev  # noqa: E402
+from nucleo import banco  # noqa: E402,F401
+
+HOJE = date(2026, 11, 30)
+ANA, BIA = {"id": "1", "nome": "Ana"}, {"id": "2", "nome": "Bia"}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self._tmp.cleanup)
+        self.db = Path(self._tmp.name) / "dados.db"
+        sep.conectar(self.db).close()        # tabelas do galpao (fila de impressao que o etiquetar usa); em producao ja existem
+        self.conn = ec.conectar(self.db)
+        self.addCleanup(self.conn.close)
+        self.rota = self.nova_rota("João Silva", 10)
+
+    def nova_rota(self, motorista, agent_id, data="2026-11-30", status="ACEITA", provedor="APP", vuupt=None, rascunho=None):
+        cur = self.conn.execute(
+            "INSERT INTO nucleo_rotas (data_rota, nome, agent_id, motorista_nome, status, provedor, vuupt_route_id, rascunho_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (data, f"Rota {motorista}", agent_id, motorista, status, provedor, vuupt, rascunho))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def parada(self, service_id, codigo, ordem=None, rota_id=None, dest="Mercado Bom", emb="FABENNE"):
+        self.conn.execute(
+            "INSERT INTO nucleo_paradas (rota_id, ordem, service_id, codigo, destinatario_nome, remetente_nome) VALUES (?,?,?,?,?,?)",
+            (rota_id or self.rota, ordem or service_id, service_id, codigo, dest, emb))
+        self.conn.execute("INSERT OR REPLACE INTO nucleo_pedidos (codigo, vuupt_service_id, status) VALUES (?, ?, 'EM_ROTA')",
+                          (codigo, service_id))
+        self.conn.commit()
+
+    def etiquetar(self, codigo, total):
+        """Etiqueta o pedido e devolve os QRs das caixas, na ordem 1..total."""
+        ev.etiquetar(self.conn, codigo, total, ANA, confirmado=True)
+        return [ev.conteudo_qr(r["codigo"], r["numero"], r["total"], r["id_caixa"]) for r in self.conn.execute(
+            "SELECT * FROM expedicao_volumes WHERE codigo = ? AND anulado_em IS NULL ORDER BY numero", (ev.codigo_base(codigo),))]
+
+    def painel(self, rota_id=None):
+        return ec.painel_da_rota(self.conn, rota_id or self.rota, hoje=HOJE)
+
+
+class TestConfigETabelas(Base):
+    def test_chaves_desligadas_por_padrao(self):
+        self.assertEqual(ec.config_bipagem({}), {"ativo": False, "avisar": False})
+        self.assertEqual(ec.config_bipagem({"expedicao": {"carregamento_bipado": {"ativo": True}}}), {"ativo": True, "avisar": False})
+        self.assertEqual(ec.config_bipagem({"expedicao": {"carregamento_bipado": {"avisar_saida_sem_conferencia": True}}}),
+                         {"ativo": False, "avisar": False})          # aviso so com a tela ligada
+        self.assertEqual(ec.config_bipagem({"expedicao": {"carregamento_bipado": {"ativo": True, "avisar_saida_sem_conferencia": True}}}),
+                         {"ativo": True, "avisar": True})
+
+    def test_tabelas_criadas(self):
+        nomes = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master")}
+        self.assertTrue({"expedicao_carregamentos", "expedicao_carregamento_bipes", "expedicao_carregamento_marcas",
+                         "expedicao_carregamento_avisos", "idx_exp_carreg_bipes_ativo"} <= nomes)
+
+
+class TestPedidosDaParada(Base):
+    def test_codigos(self):
+        self.assertEqual(ec.pedidos_da_parada("#PS-45352"), ["PS-45352"])
+        self.assertEqual(ec.pedidos_da_parada("PS-1-R2"), ["PS-1"])
+        self.assertEqual(ec.pedidos_da_parada("#PS-1, PS-2-R1"), ["PS-1", "PS-2"])
+        self.assertEqual(ec.pedidos_da_parada("PS-1, PS-2-C1"), ["PS-1"])
+        self.assertIsNone(ec.pedidos_da_parada("PS-9-C1"))
+        self.assertIsNone(ec.pedidos_da_parada("PS-9-R1-C1"))
+        self.assertIsNone(ec.pedidos_da_parada("COLETA QUATRO ESTRELAS"))
+        self.assertIsNone(ec.pedidos_da_parada(None))
+        self.assertEqual((ec.motivo_fora("PS-9-C1"), ec.motivo_fora("COLETA QUATRO ESTRELAS"), ec.motivo_fora("PS-9")),
+                         ("canhoto", "coleta", None))
+
+
+class TestLeituraDaRota(Base):
+    def test_painel_sem_nada_feito(self):
+        self.parada(1, "#PS-1"); self.parada(2, "PS-2, PS-3"); self.parada(3, "COLETA QUATRO ESTRELAS"); self.parada(4, "PS-4-C1")
+        self.etiquetar("PS-1", 2); self.etiquetar("PS-2", 1)
+        p = self.painel()
+        self.assertEqual((p["estado"], p["rota"]["motorista"], p["rota"]["placa"], p["rota"]["somente_leitura"]),
+                         ("SEM_CONFERENCIA", "João Silva", None, False))
+        self.assertEqual([(x["service_id"], x["situacao"], x["fora"]) for x in p["paradas"]],
+                         [(1, "PENDENTE", None), (2, "PENDENTE", None), (3, "FORA", "coleta"), (4, "FORA", "canhoto")])
+        self.assertEqual([(q["codigo"], q["situacao"], q["total"], q["bipadas"]) for q in p["paradas"][1]["pedidos"]],
+                         [("PS-2", "FALTAM", 1, 0), ("PS-3", "SEM_ETIQUETA", None, 0)])
+        t = p["totais"]
+        self.assertEqual((t["paradas"], t["paradas_resolvidas"], t["caixas_esperadas"], t["caixas_bipadas"]), (2, 0, 3, 0))
+        self.assertFalse(ec.carregamento_conferido(self.conn, self.rota))
+
+    def test_placa_vem_do_cadastro_do_motorista(self):
+        self.conn.execute("INSERT INTO motoristas (cpf, nome, pin_hash, pin_salt, agent_id, placa, tipo_veiculo) "
+                          "VALUES ('1', 'João', 'h', 's', 10, 'ABC1D23', 'FIORINO')")
+        self.conn.commit()
+        self.assertEqual(self.painel()["rota"]["placa"], "ABC1D23")
+
+    def test_parada_cancelada_some(self):
+        self.parada(1, "PS-1"); self.parada(2, "PS-2")
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'CANCELADA' WHERE service_id = 2")
+        self.assertEqual([x["service_id"] for x in self.painel()["paradas"]], [1])
+
+    def test_rotas_para_carregar_hoje_e_amanha_nao_iniciadas(self):
+        self.parada(1, "PS-1")
+        amanha = self.nova_rota("Bruno", 11, data="2026-12-01", status="PLANEJADA")
+        self.nova_rota("Saiu", 12, status="EM_ROTA"); self.nova_rota("Cancelada", 13, status="CANCELADA")
+        self.nova_rota("Depois", 14, data="2026-12-02"); self.nova_rota("Ontem", 15, data="2026-11-29")
+        rotas = ec.rotas_para_carregar(self.conn, hoje=HOJE)
+        self.assertEqual([(r["rota_id"], r["motorista"], r["estado"]) for r in rotas],
+                         [(self.rota, "João Silva", "SEM_CONFERENCIA"), (amanha, "Bruno", "SEM_CONFERENCIA")])
+        self.assertEqual(rotas[0]["paradas"], 1)
+
+    def test_rota_que_ja_saiu_e_somente_leitura(self):
+        saiu = self.nova_rota("Saiu", 12, status="EM_ROTA")
+        r = self.painel(saiu)["rota"]
+        self.assertEqual((r["somente_leitura"], r["motivo_leitura"]), (True, "Essa rota ja saiu: so consulta."))
+        with self.assertRaisesRegex(wms.ErroWMS, "Rota nao encontrada"):
+            self.painel(99999)
+
+
+if __name__ == "__main__":
+    unittest.main()
