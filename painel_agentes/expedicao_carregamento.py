@@ -19,7 +19,7 @@ import wms
 import wms_separacao as sep
 import expedicao_volumes as ev
 from nucleo import banco
-from nucleo.carregamento import _veiculo, MOTIVOS_DESMARCAR, MOTIVO_OUTROS
+from nucleo.carregamento import _veiculo, MOTIVOS_DESMARCAR, MOTIVO_OUTROS, tirar_parada_nao_carregada
 from nucleo.normalizacao import normalizar_codigo
 
 _linhas = ev._linhas
@@ -159,6 +159,23 @@ def _motivo_leitura(rota: dict, hoje: date) -> str:
     return ""
 
 
+def _herdar_carregamento(conn, rota) -> None:
+    """Rota reenviada (mesmo rascunho de uma rota CANCELADA que tinha carregamento) herda o carregamento,
+    os bipes e as marcas dela. So vale pra rota que ainda nao tem linha propria."""
+    if not rota["rascunho_id"]:
+        return
+    if _ler(conn, "SELECT 1 FROM expedicao_carregamentos WHERE rota_id = ?", (rota["id"],)):
+        return
+    antiga = _ler(conn, "SELECT r.id FROM nucleo_rotas r JOIN expedicao_carregamentos c ON c.rota_id = r.id "
+                        "WHERE r.rascunho_id = ? AND r.status = ? AND r.id <> ? ORDER BY r.id DESC LIMIT 1",
+                  (rota["rascunho_id"], banco.ROTA_CANCELADA, rota["id"]))
+    if not antiga:
+        return
+    with sep._tx(conn):
+        for tabela in ("expedicao_carregamentos", "expedicao_carregamento_bipes", "expedicao_carregamento_marcas"):
+            conn.execute(f"UPDATE {tabela} SET rota_id = ? WHERE rota_id = ?", (rota["id"], antiga["id"]))
+
+
 def _montar(conn, rota_id, hoje=None) -> dict:
     """Le tudo da rota de uma vez (paradas, pedidos, caixas, marcas) e devolve o painel completo."""
     hoje = hoje or date.today()
@@ -167,6 +184,7 @@ def _montar(conn, rota_id, hoje=None) -> dict:
         raise wms.ErroWMS("Rota nao encontrada.")
     motivo = _motivo_leitura(rota, hoje)
     placa = _veiculo(conn, rota["agent_id"])[0] if rota["agent_id"] is not None else None
+    _herdar_carregamento(conn, rota)
 
     carreg = _ler(conn, "SELECT * FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
     bipes = {b["id_caixa"]: b for b in _linhas(
@@ -467,6 +485,12 @@ def desfazer_marca(conn, rota_id, service_id, operador, codigo="", hoje=None) ->
     Apaga a linha (nao marca removido_em): senao a marca continuaria barrando o bipe."""
     with sep._tx(conn):
         _exigir_aberta(conn, rota_id, operador, hoje)
+        if not str(codigo or "").strip():
+            saiu = _ler(conn, "SELECT p.codigo FROM expedicao_carregamento_marcas m JOIN nucleo_paradas p ON p.rota_id = m.rota_id "
+                              "AND p.service_id = m.service_id WHERE m.rota_id = ? AND m.service_id = ? AND m.situacao = 'NAO_CARREGADO' "
+                              "AND m.removido_em IS NOT NULL", (rota_id, service_id))
+            if saiu:       # a parada ja saiu da rota (CANCELADA): _parada_da_rota nao a acha mais
+                raise wms.ErroWMS(f"{saiu['codigo']} ja saiu da rota. Pra voltar, fale com o escritorio.")
         parada = _parada_da_rota(conn, rota_id, service_id)
         if not str(codigo or "").strip():
             marca = _ler(conn, "SELECT * FROM expedicao_carregamento_marcas WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
@@ -484,6 +508,100 @@ def desfazer_marca(conn, rota_id, service_id, operador, codigo="", hoje=None) ->
         if not n:
             raise wms.ErroWMS(f"{codigo} nao esta confirmado sem etiqueta.")
         return {"desfeita": "SEM_ETIQUETA"}
+
+
+# ---------------------------------------------------------------------------
+# Fechar e reabrir (e aqui, e so aqui, que o nao carregado sai de verdade da rota)
+# ---------------------------------------------------------------------------
+
+def _pendentes(painel) -> list[dict]:
+    lista = []
+    for p in painel["paradas"]:
+        if p["situacao"] != "PENDENTE":
+            continue
+        for q in p["pedidos"]:
+            if q["situacao"] == "SEM_ETIQUETA":
+                falta = f"{q['codigo']} sem etiqueta: confirme ou marque nao carregado"
+            elif q["situacao"] == "FALTAM":
+                falta = f"{q['codigo']}: faltam {q['total'] - q['bipadas']} de {q['total']} caixas"
+            else:
+                continue
+            lista.append({"service_id": p["service_id"], "codigo": q["codigo"], "falta": falta})
+    return lista
+
+
+def _sucesso_fechado(conn, rota_id, carreg, rota_cancelada=None) -> dict:
+    if rota_cancelada is None:
+        rota_cancelada = _ler(conn, "SELECT status FROM nucleo_rotas WHERE id = ?", (rota_id,))["status"] == banco.ROTA_CANCELADA
+    return {"ok": True, "estado": CONFERIDO, "rota_cancelada": rota_cancelada,
+            "totais": {k: carreg[k] for k in ("caixas_bipadas", "caixas_digitadas", "pedidos_sem_etiqueta", "paradas_nao_carregadas")}}
+
+
+def fechar(conn, rota_id, operador, *, tirar=None, hoje=None) -> dict:
+    """Fecha o carregamento. Pendencia -> {ok False, pendentes} sem mudar nada. Depois tira da rota cada
+    parada marcada nao carregada (commit por parada; repetir so tenta as que ainda nao sairam). Qualquer
+    falha deixa o carregamento ABERTO ({ok False, falhas, removidos}); vuupt_indisponivel interrompe as demais."""
+    carreg = _ler(conn, "SELECT * FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
+    if carreg and carreg["estado"] == "FECHADO":
+        if _montar(conn, rota_id, hoje)["estado"] == CONFERIDO:
+            return _sucesso_fechado(conn, rota_id, carreg)
+        raise wms.ErroWMS("Carregamento fechado. Toque em Reabrir pra continuar.")
+    with sep._tx(conn):
+        _exigir_aberta(conn, rota_id, operador, hoje)
+    painel = _montar(conn, rota_id, hoje)
+    pendentes = _pendentes(painel)
+    if pendentes:
+        return {"ok": False, "pendentes": pendentes}
+
+    op_nome = sep._op(operador)[1]
+    usuario = f"galpao:{op_nome}"
+    removidos, falhas, rota_cancelada, interrompido = [], [], False, None
+    marcas = _linhas(conn, "SELECT * FROM expedicao_carregamento_marcas WHERE rota_id = ? AND situacao = 'NAO_CARREGADO' "
+                           "AND removido_em IS NULL ORDER BY marcado_em, service_id", (rota_id,))
+    for marca in marcas:
+        parada = _ler(conn, "SELECT * FROM nucleo_paradas WHERE rota_id = ? AND service_id = ?", (rota_id, marca["service_id"]))
+        if interrompido:
+            falhas.append({"service_id": marca["service_id"], "codigo": parada["codigo"] if parada else "", "erro": interrompido})
+            continue
+        rota = _ler(conn, "SELECT * FROM nucleo_rotas WHERE id = ?", (rota_id,))
+        r = tirar_parada_nao_carregada(conn, rota, parada, marca["motivo"], marca["observacao"], usuario=usuario, tirar=tirar)
+        if not r.get("ok"):
+            falhas.append({"service_id": marca["service_id"], "codigo": parada["codigo"], "erro": r.get("erro") or "Nao foi possivel tirar da rota."})
+            if r.get("vuupt_indisponivel"):
+                interrompido = falhas[-1]["erro"]
+            continue
+        conn.execute("UPDATE expedicao_carregamento_marcas SET removido_em = ? WHERE rota_id = ? AND service_id = ? AND situacao = 'NAO_CARREGADO'",
+                     (wms.agora(), rota_id, marca["service_id"]))
+        conn.commit()
+        removidos.append(marca["service_id"])
+        rota_cancelada = rota_cancelada or bool(r.get("rota_cancelada"))
+    if falhas:
+        return {"ok": False, "falhas": falhas, "removidos": removidos}
+
+    t = painel["totais"]
+    with sep._tx(conn):
+        conn.execute("UPDATE expedicao_carregamentos SET estado = 'FECHADO', fechado_em = ?, fechado_por = ?, caixas_bipadas = ?, "
+                     "caixas_digitadas = ?, pedidos_sem_etiqueta = ?, paradas_nao_carregadas = ? WHERE rota_id = ?",
+                     (wms.agora(), op_nome, t["caixas_bipadas"], t["caixas_digitadas"], t["pedidos_sem_etiqueta"],
+                      t["paradas_nao_carregadas"], rota_id))
+    return _sucesso_fechado(conn, rota_id, _ler(conn, "SELECT * FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,)),
+                            rota_cancelada)
+
+
+def reabrir(conn, rota_id, operador, hoje=None) -> dict:  # operador: so por simetria com as demais acoes
+    """Volta um carregamento FECHADO pra CARREGANDO. Quem ja saiu da rota (nao carregado) nao volta."""
+    with sep._tx(conn):
+        rota = _ler(conn, "SELECT * FROM nucleo_rotas WHERE id = ?", (rota_id,))
+        if not rota:
+            raise wms.ErroWMS("Rota nao encontrada.")
+        motivo = _motivo_leitura(rota, hoje or date.today())
+        if motivo:
+            raise wms.ErroWMS(motivo)
+        carreg = _ler(conn, "SELECT estado FROM expedicao_carregamentos WHERE rota_id = ?", (rota_id,))
+        if not carreg or carreg["estado"] != "FECHADO":
+            raise wms.ErroWMS("Carregamento ja esta aberto.")
+        conn.execute("UPDATE expedicao_carregamentos SET estado = 'ABERTO', fechado_em = NULL, fechado_por = NULL WHERE rota_id = ?", (rota_id,))
+    return {"estado": CARREGANDO}
 
 
 def subiram_sem_etiqueta(conn, dias: int = 7) -> list[dict]:

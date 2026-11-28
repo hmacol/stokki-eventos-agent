@@ -288,5 +288,111 @@ class TestMarcas(Base):
         self.assertEqual([(x["codigo"], x["caixas"], x["operador"], x["motorista"]) for x in lista], [("PS-3", 4, "Ana", "João Silva")])
 
 
+class _Tirar:
+    def __init__(self, falhas=None):
+        self.chamadas, self.falhas = [], dict(falhas or {})
+    def __call__(self, rota, parada, motivo, observacao, **_kw):
+        self.chamadas.append(parada["service_id"])
+        if parada["service_id"] in self.falhas:
+            return {"ok": False, **self.falhas[parada["service_id"]]}
+        return {"ok": True, "rota_cancelada": False, "rota_iniciada": False}
+
+
+class TestFechar(Base):
+    def setUp(self):
+        super().setUp()
+        self.parada(1, "PS-1"); self.parada(2, "PS-2"); self.parada(3, "PS-3"); self.parada(4, "COLETA QUATRO ESTRELAS")
+        self.qr1 = self.etiquetar("PS-1", 2)
+
+    def resolver_tudo(self):
+        for qr in self.qr1:
+            ec.bipar(self.conn, self.rota, qr, ANA, hoje=HOJE)
+        ec.confirmar_sem_etiqueta(self.conn, self.rota, 2, "PS-2", 3, ANA, hoje=HOJE)
+        ec.marcar_nao_carregado(self.conn, self.rota, 3, "Não coube", None, ANA, hoje=HOJE)
+
+    def test_nao_fecha_com_pendencia(self):
+        ec.bipar(self.conn, self.rota, self.qr1[0], ANA, hoje=HOJE)
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.assertFalse(r["ok"])
+        self.assertEqual([(p["service_id"], p["falta"]) for p in r["pendentes"]],
+                         [(1, "PS-1: faltam 1 de 2 caixas"), (2, "PS-2 sem etiqueta: confirme ou marque nao carregado"),
+                          (3, "PS-3 sem etiqueta: confirme ou marque nao carregado")])
+        self.assertEqual(self.painel()["estado"], "CARREGANDO")
+
+    def test_fecha_tira_os_nao_carregados_e_grava_os_totais(self):
+        self.resolver_tudo()
+        tirar = _Tirar()
+        r = ec.fechar(self.conn, self.rota, BIA, tirar=tirar, hoje=HOJE)
+        self.assertEqual((r["ok"], r["estado"], r["rota_cancelada"], tirar.chamadas), (True, "CONFERIDO", False, [3]))
+        c = self.conn.execute("SELECT * FROM expedicao_carregamentos WHERE rota_id = ?", (self.rota,)).fetchone()
+        self.assertEqual((c["estado"], c["fechado_por"], c["caixas_bipadas"], c["caixas_digitadas"], c["pedidos_sem_etiqueta"],
+                          c["paradas_nao_carregadas"]), ("FECHADO", "Bia", 2, 0, 1, 1))
+        self.assertEqual(self.conn.execute("SELECT situacao FROM nucleo_paradas WHERE service_id = 3").fetchone()[0], "CANCELADA")
+        self.assertIsNotNone(self.conn.execute("SELECT removido_em FROM nucleo_carregamento_itens WHERE service_id = 3").fetchone()[0])
+        self.assertTrue(ec.carregamento_conferido(self.conn, self.rota))
+        self.assertEqual(ec.fechar(self.conn, self.rota, BIA, tirar=tirar, hoje=HOJE)["ok"], True)   # repetir nao tira de novo
+        self.assertEqual(tirar.chamadas, [3])
+        with self.assertRaisesRegex(wms.ErroWMS, "Carregamento fechado"):
+            ec.bipar(self.conn, self.rota, self.qr1[0], ANA, hoje=HOJE)
+
+    def test_fechar_com_falha_repete_so_o_que_falta(self):
+        self.resolver_tudo()
+        ec.desfazer_marca(self.conn, self.rota, 2, ANA, codigo="PS-2", hoje=HOJE)
+        ec.marcar_nao_carregado(self.conn, self.rota, 2, "Não Encontrado", None, ANA, hoje=HOJE)
+        falha = _Tirar(falhas={3: {"erro": "Vuupt ocupada, tente de novo.", "vuupt_indisponivel": True}})
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=falha, hoje=HOJE)
+        self.assertEqual((r["ok"], r["removidos"], [f["service_id"] for f in r["falhas"]]), (False, [2], [3]))
+        self.assertEqual(self.painel()["estado"], "CARREGANDO")
+        ok = _Tirar()
+        self.assertTrue(ec.fechar(self.conn, self.rota, ANA, tirar=ok, hoje=HOJE)["ok"])
+        self.assertEqual(ok.chamadas, [3])                       # a 2 ja tinha saido
+
+    def test_vuupt_fora_interrompe_as_demais(self):
+        self.resolver_tudo()
+        ec.desfazer_marca(self.conn, self.rota, 2, ANA, codigo="PS-2", hoje=HOJE)
+        ec.marcar_nao_carregado(self.conn, self.rota, 2, "Não Encontrado", None, ANA, hoje=HOJE)
+        fora = _Tirar(falhas={2: {"erro": "Vuupt sem resposta.", "vuupt_indisponivel": True}})
+        r = ec.fechar(self.conn, self.rota, ANA, tirar=fora, hoje=HOJE)
+        self.assertEqual((fora.chamadas, [f["service_id"] for f in r["falhas"]]), ([2], [2, 3]))
+
+    def test_tudo_nao_carregado_cancela_a_rota(self):
+        for sid in (1, 2, 3):
+            ec.marcar_nao_carregado(self.conn, self.rota, sid, "Não coube", None, ANA, hoje=HOJE)
+        self.assertFalse(self.painel()["totais"]["todas_nao_carregadas"])     # a coleta (parada 4) continua na rota
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'CANCELADA' WHERE service_id = 4"); self.conn.commit()
+        self.assertTrue(self.painel()["totais"]["todas_nao_carregadas"])
+        r = ec.fechar(self.conn, self.rota, ANA, hoje=HOJE)           # rota do app: retirada local de verdade
+        self.assertEqual((r["ok"], r["rota_cancelada"]), (True, True))
+
+    def test_reabrir(self):
+        self.resolver_tudo(); ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.assertEqual(ec.reabrir(self.conn, self.rota, BIA, hoje=HOJE), {"estado": "CARREGANDO"})
+        with self.assertRaisesRegex(wms.ErroWMS, "ja saiu da rota"):
+            ec.desfazer_marca(self.conn, self.rota, 3, ANA, hoje=HOJE)
+        with self.assertRaisesRegex(wms.ErroWMS, "Carregamento ja esta aberto"):
+            ec.reabrir(self.conn, self.rota, BIA, hoje=HOJE)
+
+    def test_fechado_vira_pendente_quando_a_rota_muda(self):
+        self.resolver_tudo(); ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.parada(8, "PS-8")                                              # escritorio incluiu um pedido
+        e = ec.estado_da_rota(self.conn, self.rota)
+        self.assertEqual((e["estado"], e["faltam"]), ("PENDENTE", 1))
+        self.assertFalse(ec.carregamento_conferido(self.conn, self.rota))
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'CANCELADA' WHERE service_id = 8"); self.conn.commit()
+        self.etiquetar("PS-1", 3)                                           # total trocado depois de bipado
+        self.assertEqual(ec.estado_da_rota(self.conn, self.rota)["estado"], "PENDENTE")
+
+    def test_rota_cancelada_e_reenviada_herda_o_carregamento(self):
+        self.conn.execute("UPDATE nucleo_rotas SET rascunho_id = 55 WHERE id = ?", (self.rota,))
+        self.resolver_tudo(); ec.fechar(self.conn, self.rota, ANA, tirar=_Tirar(), hoje=HOJE)
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (self.rota,))
+        nova = self.nova_rota("Bruno", 11, rascunho=55)
+        self.parada(1, "PS-1", rota_id=nova); self.parada(2, "PS-2", rota_id=nova)
+        self.assertEqual(ec.estado_da_rota(self.conn, nova)["estado"], "CONFERIDO")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_carregamento_bipes WHERE rota_id = ?", (nova,)).fetchone()[0], 2)
+        sem = self.nova_rota("Caio", 12)                                    # sem rascunho: nao herda
+        self.assertEqual(ec.estado_da_rota(self.conn, sem)["estado"], "SEM_CONFERENCIA")
+
+
 if __name__ == "__main__":
     unittest.main()
