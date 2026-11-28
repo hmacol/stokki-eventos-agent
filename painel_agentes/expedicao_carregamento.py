@@ -665,9 +665,10 @@ def rotas_para_carregar(conn, hoje=None) -> list[dict]:
     return rotas
 
 
-def rotas_que_sairam_sem_conferencia(conn, agora=None, janela_min: int = 30) -> list[dict]:
+def rotas_que_sairam_sem_conferencia(conn, agora=None, janela_min: int = 90) -> list[dict]:
     """Rotas de hoje que entraram em EM_ROTA nos ultimos janela_min minutos sem o carregamento conferido,
-    com ao menos uma parada de pedido e ainda nao avisadas. Por iniciada_em. NAO chamar com transacao
+    (90 = sync das rotas a cada 30 min + rotina a cada 10 min + folga pra um sync perdido: a rota so chega
+    ao banco depois de sair), com ao menos uma parada de pedido e ainda nao avisadas. Por iniciada_em. NAO chamar com transacao
     aberta: a leitura de cada rota pode gravar (heranca de rota reenviada) e comita. iniciada_em e hora
     local (banco.agora(), vuupt_para_local) ou o ocorrido_em do app, que pode vir com 'T'; tempos.parse_ts
     aceita os dois (e ignora fuso, como o resto do nucleo)."""

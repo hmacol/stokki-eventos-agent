@@ -4,7 +4,7 @@ aviso_saida_sem_carregamento.py
 
 Bipagem do carregamento (28/11/2026): a cada 10 min (04h-19h, ver infra/stokki-aviso-carregamento.timer)
 avisa o grupo da logistica (whatsapp_notificacoes.grupo_logistica_id) das rotas que sairam (EM_ROTA) nos
-ultimos 30 min sem o carregamento conferido. Cada rota e avisada uma vez so (tabela
+ultimos 90 min (o sync das rotas roda a cada 30 min) sem o carregamento conferido. Cada rota e avisada uma vez so (tabela
 expedicao_carregamento_avisos), e so depois que o WhatsApp confirma o envio.
 
 Desligado por chave: expedicao.carregamento_bipado.ativo E avisar_saida_sem_conferencia (config.yaml).
@@ -12,7 +12,9 @@ Nao le Stokki nem Vuupt: so o dados.db.
 
 COMO USAR:
     py -3.11 aviso_saida_sem_carregamento.py                # execucao normal
-    py -3.11 aviso_saida_sem_carregamento.py --modo-teste   # nao envia nem marca nada
+    py -3.11 aviso_saida_sem_carregamento.py --modo-teste   # nao envia e nao marca rota como avisada
+                                                            # (a leitura pode registrar a heranca de carregamento
+                                                            # de rota reenviada, como qualquer leitura da tela)
 """
 import argparse
 import logging
@@ -69,7 +71,7 @@ def main(modo_teste: bool = False, config: dict | None = None) -> str:
     try:
         rotas = ec.rotas_que_sairam_sem_conferencia(conn)
         if not rotas:
-            logger.info(f"{prefixo}Nenhuma rota saiu sem conferencia nos ultimos 30 min.")
+            logger.info(f"{prefixo}Nenhuma rota saiu sem conferencia nos ultimos 90 min.")
             return "nenhuma_rota"
         for r in rotas:
             logger.info(f"{prefixo}  {r['nome']} ({r['motorista'] or 'sem motorista'}): {r['estado']}, "
@@ -85,5 +87,5 @@ def main(modo_teste: bool = False, config: dict | None = None) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Avisa o grupo da logistica das rotas que sairam sem carregamento conferido.")
-    parser.add_argument("--modo-teste", action="store_true", help="Nao envia WhatsApp nem marca as rotas como avisadas.")
+    parser.add_argument("--modo-teste", action="store_true", help="Nao envia WhatsApp nem marca as rotas como avisadas (a leitura pode registrar heranca de carregamento).")
     main(modo_teste=parser.parse_args().modo_teste)

@@ -509,13 +509,22 @@ class TestSairamSemConferencia(Base):
         coleta = self.nova_rota("Coleta", 13); self.parada(4, "COLETA QUATRO ESTRELAS", rota_id=coleta)
         nao_saiu = self.nova_rota("Parada", 14); self.parada(5, "PS-5", rota_id=nao_saiu)
         for rota_id, quando in ((self.rota, "2026-11-30 06:05:00"), (conferida, "2026-11-30 06:06:00"),
-                                (antiga, "2026-11-30 05:00:00"), (coleta, "2026-11-30 06:07:00")):
+                                (antiga, "2026-11-30 04:30:00"), (coleta, "2026-11-30 06:07:00")):
             self.sair(rota_id, quando)
         achadas = ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA)
         self.assertEqual([(r["rota_id"], r["motorista"], r["estado"], r["caixas_bipadas"], r["caixas_esperadas"]) for r in achadas],
                          [(self.rota, "João Silva", "CARREGANDO", 1, 2)])
         ec.marcar_avisadas(self.conn, [self.rota], agora=self.AGORA)
         self.assertEqual(ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA), [])
+
+    def test_janela_cobre_o_atraso_do_sync(self):
+        # a sincronizacao das rotas roda a cada 30 min: a rota so chega ao banco (e ao aviso) bem depois de sair
+        self.parada(1, "PS-1")
+        r2 = self.nova_rota("Ha 100 min", 11); self.parada(2, "PS-2", rota_id=r2)
+        self.sair(self.rota, "2026-11-30 05:32:00")        # 40 min antes de AGORA
+        self.sair(r2, "2026-11-30 04:32:00")               # 100 min antes
+        achadas = ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA)
+        self.assertEqual([r["rota_id"] for r in achadas], [self.rota])
 
     def test_formatos_de_iniciada_em_e_rota_de_outro_dia(self):
         # app grava o ocorrido_em do aparelho (pode vir com 'T'); a Vuupt entra em hora local com espaco

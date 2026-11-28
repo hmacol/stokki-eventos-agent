@@ -219,7 +219,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              19h50 (infra/stokki-aviso-carregamento.service/.timer; UNIT NÃO INSTALADA na VPS, instalar no deploy).
                                              Só roda com expedicao.carregamento_bipado.ativo E avisar_saida_sem_conferencia; desligado, loga e sai 0.
                                              Lê expedicao_carregamento.rotas_que_sairam_sem_conferencia (rota de hoje, EM_ROTA, iniciada_em nos últimos
-                                             30 min, não CONFERIDO, com parada de pedido, sem linha em expedicao_carregamento_avisos) e manda
+                                             90 min (o sync das rotas roda a cada 30 min), não CONFERIDO, com parada de pedido, sem linha em expedicao_carregamento_avisos) e manda
                                              notificar_whatsapp.avisar_saida_sem_carregamento ao grupo_logistica_id (sem ele, ao grupo de alertas).
                                              Só marca a rota em _avisos (marcar_avisadas) quando o envio devolve "enviado". Teste: test_aviso_saida_sem_carregamento.py.
  Portal do cliente ......................... portal_cliente/app.py
@@ -626,7 +626,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  04-19h a cada 10 min       aviso-carregamento              aviso_saida_sem_carregamento.py (28/11; UNIT NÃO INSTALADA na
                                                              VPS; desligado por expedicao.carregamento_bipado.ativo +
                                                              avisar_saida_sem_conferencia; rota que saiu sem
-                                                             carregamento conferido -> grupo da logística, 1x por rota)
+                                                             carregamento conferido (saiu há até 90 min) -> grupo da
+                                                             logística, 1x por rota)
  16:00                       sequencia-tarde                 infra/sequencia_tarde.sh (abaixo)
  18:00                       sequencia-incremento            infra/sequencia_incremento.sh (abaixo)
  18:06                       conferir-cross-diario           stokki/conferir_cross_diario.py --confirmar: Cross de todo embarcador

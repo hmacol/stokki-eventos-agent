@@ -239,8 +239,8 @@ Lista para o escritório cobrar a etiquetagem: na tela Etiquetar do app do galp�
 - **Cada rota entra em uma mensagem só.** A barreira de repetição do `despachar` vale 120
   minutos; aqui a rota avisada fica gravada (padrão `_ja_enviada_alguma_vez`, como em
   `avisar_rotas_fracas`) e não volta.
-- **Só rota que saiu há pouco:** a rodada considera rota com `iniciada_em` nos últimos 30
-  minutos. Assim, ligar a chave no meio do dia não despeja as rotas que já saíram, e uma
+- **Só rota que saiu há pouco:** a rodada considera rota com `iniciada_em` nos últimos 90
+  minutos (a sincronização das rotas roda a cada 30 minutos). Assim, ligar a chave no meio do dia não despeja as rotas que já saíram, e uma
   parada da rotina não gera avalanche depois.
 - Texto: "Saíram sem carregamento conferido:" + uma linha por rota, "<motorista> (<placa>),
   rota <nome>: 12 de 31 caixas bipadas" ou "... sem conferência nenhuma".
@@ -335,7 +335,7 @@ registrado.
 - Troca de motorista não invalida o carregamento.
 - Duas chaves (tela/selo e aviso).
 - Aviso: uma mensagem por rodada listando as rotas novas (não uma por rota), rotina a cada
-  10 minutos das 04h às 20h, só rota que saiu nos últimos 30 minutos, cada rota avisada uma
+  10 minutos das 04h às 20h, só rota que saiu nos últimos 90 minutos (a sincronização das rotas roda a cada 30 minutos), cada rota avisada uma
   vez. O aviso divide o teto diário dos alertas internos (padrão 20).
 - Parada que não é pedido (coleta no cliente) fica fora da conferência.
 - Rota cancelada e reenviada herda o carregamento pelo rascunho de origem.
