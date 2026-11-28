@@ -1375,6 +1375,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  rotas.py                  Materializa rota/paradas ao enviar rascunho.
  pool.py                   listar_pool_not_assigned: pool vem da Vuupt ou do
                            núcleo conforme config planejamento.fonte_pool.
+ resultados.py             28/11 (saida da Vuupt): entregues e insucessos lidos do
+                           nucleo (nucleo_paradas; baixa fora de rota vem de
+                           nucleo_servicos) no formato do servico da Vuupt.
+                           expedir_pedidos.py usa com config
+                           expedicao.fonte_resultado: nucleo (ausente = vuupt) e
+                           ai anexa na Stokki o comprovante proprio. Sombra, so
+                           leitura: expedir_pedidos.py --sombra-resultado HORAS
+                           (saida 2 = nucleo deu entregue o que a Vuupt nao da).
 
  Espelhamento e conferência
  sincronizar_vuupt.py      Rotas/paradas da Vuupt -> núcleo (30 min).
@@ -2232,9 +2240,13 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            Usado no anexo do e-mail de entrega concluida e no
                            portal (/api/canhoto e link publico /c/<token>); se
                            a foto nao baixar ou a geracao falhar, cai no PDF da
-                           Vuupt. Painel e anexo na Stokki ainda usam a Vuupt.
+                           Vuupt. Painel ainda usa a Vuupt; o anexo na Stokki
+                           usa o proprio so com expedicao.fonte_resultado: nucleo.
    gerar_pdf.py (desenha com Pillow: entregue, nao entregue, retirado),
-   fotos_vuupt.py (fotos originais do checklist — trocar ao sair da Vuupt),
+   fotos_nucleo.py (28/11: fotos do app proprio em nucleo_comprovantes; so canhoto,
+   nota de retorno e, no insucesso, a ocorrencia; e a primeira fonte),
+   fotos_vuupt.py (fotos originais do checklist; reserva pra parada baixada pelo
+   app da Vuupt, que so tem foto la),
    gerar_comprovante.py (monta com NF/motorista/rota do banco; salvar_com_foto;
    CLI --pedido PS-x --saida arq.pdf, so le), test_comprovante.py.
 
