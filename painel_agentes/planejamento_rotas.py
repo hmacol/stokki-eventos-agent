@@ -2663,6 +2663,31 @@ def _service_ids_pendentes_do_cliente(documento: str) -> list[int]:
     return [int(r[0]) for r in linhas]
 
 
+def _sem_servico_do_cliente(documento: str) -> list[dict]:
+    """Pedidos ABERTOS do cliente que ainda NÃO têm serviço na Vuupt (pool direto da
+    Stokki), no formato do pool (id sintético = -id_pool). Só o pedido sem serviço
+    legítimo (nucleo.pedidos.eh_sem_servico_legitimo); linha órfã fica com a operação."""
+    from nucleo import banco as banco_nucleo, pedidos as nucleo_pedidos, pool as nucleo_pool
+    digitos = re.sub(r"\D", "", documento or "")
+    if not digitos:
+        return []
+    conn = banco_nucleo.conectar()
+    try:
+        linhas = conn.execute(
+            "SELECT * FROM nucleo_pedidos "
+            "WHERE status = 'ABERTO' AND excluido_em IS NULL AND vuupt_service_id IS NULL AND id_pool IS NOT NULL "
+            "AND COALESCE(fluxo, 'ENTREGA') = 'ENTREGA' "
+            "AND REPLACE(REPLACE(REPLACE(REPLACE(destinatario_codigo, '.', ''), '/', ''), '-', ''), ' ', '') = ?",
+            (digitos,)).fetchall()
+        if not linhas:
+            return []
+        agrupados = nucleo_pedidos.servicos_que_agrupam(conn)
+        return [nucleo_pool.pedido_para_servico(l) for l in linhas
+                if nucleo_pedidos.eh_sem_servico_legitimo(conn, l, agrupados)]
+    finally:
+        conn.close()
+
+
 def _rascunhos_ativos_com(service_ids: list[int]) -> dict[int, dict]:
     """{service_id: rascunho} das rotas ativas de hoje em diante (lote ativo do
     dia + enviadas, igual à tela) que contêm esses pedidos."""
@@ -2701,9 +2726,10 @@ def realocar_pedidos_do_cliente(documento: str, usuario: str | None = None) -> d
     ajustes = carregar_ajustes_manuais()
     resumo = {"realocados": [], "mantidos": [], "rota_iniciada": [], "sem_data": [], "falhas": []}
     ids = _service_ids_pendentes_do_cliente(documento)
-    if not ids:
+    sem_servico = _sem_servico_do_cliente(documento)
+    if not ids and not sem_servico:
         return resumo
-    em_rota = _rascunhos_ativos_com(ids)
+    em_rota = _rascunhos_ativos_com(ids + [s["id"] for s in sem_servico])
 
     config = _carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
@@ -2758,6 +2784,33 @@ def realocar_pedidos_do_cliente(documento: str, usuario: str | None = None) -> d
                 resumo["falhas"].append({"codigo": codigo, "erro": f"saiu da rota mas não reagendou: {e}"})
                 continue
             ok_ids.append(sid)
+            resumo["realocados"].append({"codigo": codigo, "de": dia.isoformat(), "para": nova.isoformat(),
+                                         "rota": rascunho["nome"] if rascunho else None})
+        # Pedido que ainda não tem serviço na Vuupt (pool direto da Stokki, id sintético):
+        # mesma regra, tudo local -- sai do rascunho e a data nova vai pro núcleo
+        # (rdf.reagendar grava como edição local; a materialização manda pra Vuupt no envio).
+        for s in sem_servico:
+            sid, codigo = s["id"], s.get("code") or str(s["id"])
+            rascunho = em_rota.get(sid)
+            if rascunho and rascunho["status"] == rascunhos_rota.STATUS_ENVIADO:
+                continue  # rota enviada não tem id sintético (o envio materializa): não mexe
+            dia = date.fromisoformat(rascunho["data_alvo"]) if rascunho else rdf.data_agendada(s)
+            if dia is None or not rdf.fechado_no_dia(s, dia, ajustes):
+                continue
+            if rdf.data_e_do_cliente(s, dia, conn_origem):
+                resumo["mantidos"].append(codigo)
+                continue
+            nova = rdf.nova_data(s, dia, ajustes, hoje)
+            if nova is None:
+                resumo["sem_data"].append(codigo)
+                continue
+            try:
+                rdf.reagendar(vuupt, s, nova, ajustes)
+            except Exception as e:  # noqa: BLE001
+                resumo["falhas"].append({"codigo": codigo, "erro": f"não reagendou: {e}"})
+                continue
+            if rascunho:
+                rascunhos_rota.remover_parada(rascunho["id"], sid)
             resumo["realocados"].append({"codigo": codigo, "de": dia.isoformat(), "para": nova.isoformat(),
                                          "rota": rascunho["nome"] if rascunho else None})
     finally:

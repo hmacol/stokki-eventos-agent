@@ -266,11 +266,18 @@ Revisao de seguranca do PR #92 (onda 4)
   estimar o volume total de pedidos da plataforma. Informacao de baixo valor, sem acesso a dado de outro cliente.
 - ACEITO (L5): a materializacao roda sincrona dentro do request do painel ("enviar todas"); com 429 pode segurar
   threads do waitress por minutos. As travas (rascunho 15 min, pedido 10 min com heartbeat) impedem duplicar.
-- LACUNA CONHECIDA (apos o merge com o master, commit 6d6d1fd): ao SALVAR os dias que o cliente recebe no modal
-  (`realocar_pedidos_do_cliente`, `painel_agentes/planejamento_rotas.py` ~:2650-2662), os pedidos desse cliente
-  que ainda NAO tem servico na Vuupt nao sao realocados na hora (so as rodadas seguintes fazem). Se alguem
-  enviar um rascunho a mao antes da proxima rodada, o servico nasce para um dia que o cliente nao recebe.
-  Correcao futura: listar tambem os pedidos sem servico legitimos como `-id_pool` nessa funcao. Decisao do Hugo.
+- CORRIGIDO 28/11 (era LACUNA CONHECIDA apos o merge do commit 6d6d1fd): ao SALVAR os dias que o cliente recebe no
+  modal (`realocar_pedidos_do_cliente`), os pedidos sem servico legitimos do cliente (`_sem_servico_do_cliente`,
+  id `-id_pool`) tambem sao realocados na hora, tudo local: saem do rascunho e a data nova vai pro nucleo
+  (`realocar_dia_fechado.reagendar` -> `editar_sem_servico`). Linha orfa da falha com o motivo e fica onde esta.
+
+Virada pedida pelo Hugo em 28/11 (mesmo commit)
+- Linhas fantasma: `reconciliar_pool` passou a gravar o status do servico quando o codigo e fora do padrao
+  ("42967", "PS-TESTE-...") e o `sincronizar_servicos` o ignora; antes a linha ficava ABERTA pra sempre e
+  apareceria no pool lido do nucleo. As 7 linhas de 28/11 fecham sozinhas na 1a rodada do sync apos o deploy.
+- Reentrega automatica (expedicao, 30 min) PAUSADA: `chaves.yaml` `expedicao.reentrega_automatica: false`.
+- Agente "Criar Rotas Diarias" (criava rota direto na Vuupt, sem rascunho) saiu de `painel_agentes/agentes.py`;
+  o `criar_rotas_diarias.py` sem `--gerar-rascunho` segue existindo so por linha de comando.
 
 Limitacao conhecida (fora desta onda)
 - Base do payload: a materializacao parte de `dados_json["payload"]`, que o `upsert_pedido` mescla por `json_patch`

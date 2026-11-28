@@ -237,6 +237,34 @@ class TestReconciliarPool(_Base):
         self.assertEqual(self._pedido("PS-502")["status"], "ABERTO")
         self.assertNotIn("PEDIDO_SUMIU_DA_VUUPT", self._eventos())
 
+    def test_codigo_fora_do_padrao_nao_fica_aberto_pra_sempre(self):
+        """28/11: '42967' e 'PS-TESTE-...' nao casam com o padrao de codigo, o
+        sincronizar_servicos ignora e a linha ficava ABERTA (fantasma no pool)."""
+        for codigo, sid in [("42967", 5601), ("PS-TESTE-1011-1457-4", 5602)]:
+            pedidos.upsert_pedido(self.conn, codigo, {}, origem=banco.ORIGEM_PIPELINE,
+                                         status=banco.PEDIDO_ABERTO, vuupt_service_id=sid)
+        self.conn.commit()
+        na_vuupt = {5601: _servico(service_id=5601, code="#42967", status="canceled"),
+                    5602: _servico(service_id=5602, code="PS-TESTE-1011-1457-4", status="done")}
+        stats = sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: na_vuupt[sid])
+        self.assertEqual(stats["fechados_fora_do_padrao"], 2)
+        self.assertEqual(self._pedido("42967")["status"], "CANCELADO")
+        self.assertEqual(self._pedido("PS-TESTE-1011-1457-4")["status"], "ENTREGUE")
+        # 2a rodada: nao estao mais ABERTOS, nem sao conferidos
+        chamou = []
+        sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: chamou.append(sid))
+        self.assertEqual(chamou, [])
+
+    def test_codigo_fora_do_padrao_ainda_no_pool_ou_sem_resposta_fica_aberto(self):
+        pedidos.upsert_pedido(self.conn, "42968", {}, origem=banco.ORIGEM_PIPELINE,
+                                     status=banco.PEDIDO_ABERTO, vuupt_service_id=5603)
+        self.conn.commit()
+        sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: {"id": sid})          # falha de rede
+        self.assertEqual(self._pedido("42968")["status"], "ABERTO")
+        sinc.reconciliar_pool([], self.conn,
+                              buscar_por_id=lambda sid: _servico(service_id=5603, code="#42968"))  # not_assigned
+        self.assertEqual(self._pedido("42968")["status"], "ABERTO")
+
     def test_pedido_que_continua_no_pool_nem_e_conferido(self):
         self._abrir("#PS-503", 5503)
         chamou = []

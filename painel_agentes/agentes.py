@@ -133,19 +133,8 @@ AGENTES = [
         "args_fixos": [],
         "categoria": "Agendamento",
     },
-    {
-        "id": "criar_rotas_diarias",
-        "nome": "Criar Rotas Diárias",
-        "descricao": "Cria as rotas do dia seguinte a partir dos pedidos not_assigned (job das 13h). "
-                    "Ainda cria direto na VUUPT -- é o que o agendamento automático (rodar_sequencial.ps1) "
-                    "usa; passa a rodar em modo rascunho quando a tela de planejamento (Fase 2/3) estiver pronta.",
-        "script": "roteirizacao/criar_rotas_diarias.py",
-        "cwd": "roteirizacao",
-        "suporta_teste": True,
-        "flag_teste": "--modo-teste",
-        "args_fixos": [],
-        "categoria": "Roteirização",
-    },
+    # 28/11 (Hugo): o agente "Criar Rotas Diárias" (sem --gerar-rascunho, criava a rota direto na
+    # VUUPT) saiu da tela. Rota so vai pra Vuupt pelo "Confirmar e enviar" do planejamento.
     {
         "id": "criar_rotas_diarias_rascunho",
         "nome": "Criar Rotas Diárias (Rascunho)",

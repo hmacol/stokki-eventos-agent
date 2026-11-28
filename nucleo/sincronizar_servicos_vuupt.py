@@ -303,6 +303,19 @@ def reconciliar_pool(servicos_pool: list[dict], conn: sqlite3.Connection, buscar
             continue
         sincronizar_servicos([servico], conn)
         stats["atualizados"] += 1
+        # 28/11: codigo fora do padrao ("42967", "PS-TESTE-...") e ignorado pelo
+        # sincronizar_servicos; a linha ficava ABERTA pra sempre com o servico ja
+        # cancelado/concluido na Vuupt -- pedido fantasma no pool lido do nucleo.
+        # O servico respondeu (tem code) e nao esta mais aberto: grava o status dele.
+        status = status_do_servico(servico)
+        if servico.get("code") and status != banco.PEDIDO_ABERTO:
+            cur = conn.execute("""UPDATE nucleo_pedidos SET status = ?, status_provedor = ?, atualizado_em = ?
+                                  WHERE codigo = ? AND status = ?""",
+                               (status, servico.get("status"), banco.agora(), linha["codigo"], banco.PEDIDO_ABERTO))
+            if cur.rowcount:
+                logger.info(f"pedido {linha['codigo']} (codigo fora do padrao) saiu de ABERTO: "
+                            f"servico {linha['vuupt_service_id']} esta '{servico.get('status')}' na Vuupt.")
+                stats["fechados_fora_do_padrao"] = stats.get("fechados_fora_do_padrao", 0) + 1
     conn.commit()
     return stats
 

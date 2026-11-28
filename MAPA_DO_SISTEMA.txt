@@ -133,7 +133,16 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  Telas liberadas por usuário (personalizado) painel_agentes/acesso_telas.py (tela /acessos)
  Logins nominais (cadastro, nível, nome, equipe) painel_agentes/acesso_telas.py, tabela painel_usuarios (tela /acessos;
                                             equipe = lista fixa EQUIPES, obrigatória desde 25/10, só informativa)
- Reentrega automática de insucesso (12h) ... expedir_pedidos.py (reentregar_insucessos_sem_resposta)
+ Reentrega automática de insucesso (12h) ... expedir_pedidos.py (reentregar_insucessos_sem_resposta). PAUSADA desde
+                                            28/11 (Hugo): chaves.yaml expedicao.reentrega_automatica: false; os
+                                            insucessos vencidos saem no log como "aguardando_humano" e a reentrega
+                                            só nasce por botão (Torre, /pedidos, Pedidos Parados) ou resposta do
+                                            embarcador. Religar = true + commit + deploy.
+ Rota direto na Vuupt sem rascunho ......... o agente "Criar Rotas Diárias" saiu do painel em 28/11 (agentes.py);
+                                            criar_rotas_diarias.py sem --gerar-rascunho só por linha de comando.
+ Pedido de código fora do padrão ........... nucleo/sincronizar_servicos_vuupt.reconciliar_pool grava o status do
+                                            serviço na linha ("42967", "PS-TESTE-..."; antes ficava ABERTA pra
+                                            sempre = fantasma no pool lido do núcleo), 28/11.
  Pedido preso em rota de dia anterior ...... roteirizacao/cancelar_rotas_sem_motorista.py (só avisa, 28/10)
  Rota entregue que ficou aberta na Vuupt ... roteirizacao/finalizar_rotas_entregues.py (timer 23h30, 11/11)
  Botões "agentes" do painel ................ painel_agentes/agentes.py (lista AGENTES)

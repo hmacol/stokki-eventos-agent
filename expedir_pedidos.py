@@ -671,6 +671,17 @@ def _ids_tratados_na_torre(codigos: list[str]) -> set[str]:
     return {r[0].split(":", 1)[1].lstrip("#") for r in linhas}
 
 
+def reentrega_automatica_ligada() -> bool:
+    """chaves.yaml (raiz, versionado, sem segredo): expedicao.reentrega_automatica.
+    Chave ou arquivo ausente = desligada (ligar/desligar = commit + deploy)."""
+    try:
+        with open(_RAIZ / "chaves.yaml", encoding="utf-8") as f:
+            chaves = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        return False
+    return bool((chaves.get("expedicao") or {}).get("reentrega_automatica"))
+
+
 def reentregar_insucessos_sem_resposta(vuupt_token: str, insucessos: list, modo_teste: bool,
                                        agora: datetime | None = None) -> dict:
     """Cria a reentrega dos insucessos parados há HORAS_REENTREGA_AUTO sem
@@ -704,6 +715,16 @@ def reentregar_insucessos_sem_resposta(vuupt_token: str, insucessos: list, modo_
         elif "não reenvia sozinho" in motivo or "decisão humana" in motivo:
             resultado["aguardando_humano"].append(f"{code} ({motivo})")
     if not candidatos:
+        return resultado
+
+    # 28/11 (Hugo): reentrega automatica pausada por chave -- o servico -R so nasce
+    # por decisao de alguem (Torre, /pedidos, Pedidos Parados, resposta do embarcador).
+    if not reentrega_automatica_ligada():
+        for s, motivo in candidatos:
+            code = (s.get("code") or "").lstrip("#")
+            resultado["aguardando_humano"].append(f"{code} (reentrega automática pausada; {motivo})")
+        logger.info(f"Reentrega automática PAUSADA (chaves.yaml expedicao.reentrega_automatica): "
+                    f"{len(candidatos)} insucesso(s) esperam decisão: {resultado['aguardando_humano']}")
         return resultado
 
     from aplicar_resposta_insucesso import _adquirir_trava, _liberar_trava
