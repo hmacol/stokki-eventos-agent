@@ -226,6 +226,15 @@ class TestTelaCarregar(unittest.TestCase):
     def test_fechar_avisa_quando_a_rota_vai_ser_cancelada(self):
         self.assertIn("todas_nao_carregadas", _WMS)
 
+    def test_erro_ao_redesenhar_nao_vira_sem_conexao(self):
+        """Revisao: o redesenho dentro do try de carPost fazia um erro de tela depois de um 200
+        aparecer como 'nada foi contado', com a gravacao ja feita no servidor."""
+        ini = _WMS.index("async function carPost")
+        corpo = _WMS[ini:_WMS.index("// recusa do servidor", ini)]
+        antes_do_catch = corpo[:corpo.index("} catch (e) {")]
+        self.assertNotIn("desenhar()", antes_do_catch)
+        self.assertIn("desenhar()", corpo)
+
 
 if __name__ == "__main__":
     unittest.main()

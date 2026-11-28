@@ -2019,16 +2019,21 @@
     async function carPost(caminho, corpo) {
       if (!S.operador) { toast('Identifique o operador primeiro', true); ir('operador'); throw new Error('sem operador'); }
       if (!navigator.onLine) throw new Error('Sem conexão. Repita o bipe: nada foi contado.');
+      let r;
       try {
-        const r = await api('/carregar/rotas/' + rotaId + caminho, { method: 'POST', body: corpo || {} });
-        const aviso = document.getElementById('car-aviso'); if (aviso) aviso.innerHTML = '';
-        if (r.painel) { painel = r.painel; desenhar(); }
-        return r;
+        r = await api('/carregar/rotas/' + rotaId + caminho, { method: 'POST', body: corpo || {} });
       } catch (e) {
         if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; ir('operador'); e.message = 'sem operador'; }
         if (!e.status && e.message !== 'sem operador') e.message = 'Sem conexão. Repita o bipe: nada foi contado.';
         throw e;
       }
+      // daqui pra baixo o servidor já gravou: erro de tela nunca pode virar "nada foi contado"
+      const aviso = document.getElementById('car-aviso'); if (aviso) aviso.innerHTML = '';
+      if (r.painel) {
+        painel = r.painel;
+        try { desenhar(); } catch (e) { toast('Gravado, mas a tela não atualizou. Volte às rotas e abra de novo.', true); }
+      }
+      return r;
     }
     // recusa do servidor: aviso vermelho com o motivo; sem rede: só o toast (o bipe não foi contado)
     function recusa(e, titulo) {
