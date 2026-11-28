@@ -194,7 +194,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
                                              Plano: docs/superpowers/plans/2026-11-28-etiqueta-volume-pedidos-stokki.md
  Bipagem do carregamento                     painel_agentes/expedicao_carregamento.py (28/11; sem Flask, nunca chama a
-                                             Stokki nem a Vuupt). O carregador escolhe a rota (hoje/amanhã, planejada
+                                             Stokki; so o fechar() fala com a Vuupt). O carregador escolhe a rota (hoje/amanhã, planejada
                                              ou aceita) no app do galpão e bipa a etiqueta de cada caixa
                                              (expedicao_volumes). Tabelas expedicao_carregamentos (1 por rota),
                                              expedicao_carregamento_bipes (caixa conferida), _marcas (pedido carregado
@@ -208,7 +208,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              DESLIGADA por padrão; desligada, tudo responde 400 "Carregamento por
                                              bipagem desligado." e o bootstrap do /wms diz carregar_ativo:false
                                              (traz também motivos_nao_carregado). Ao FECHAR, cada parada marcada não
-                                             carregada sai da rota (nucleo/carregamento.tirar_parada_nao_carregada,
+                                             carregada sai da rota na Vuupt (nucleo/carregamento.tirar_parada_nao_carregada,
                                              mesmos efeitos do checklist do motorista); rota reenviada herda o
                                              carregamento. Selo por rota (Sem conferência / Carregando / Conferido / Falta N
                                              pedidos / Saiu sem conferência) nos cards da Torre e do /planejamento: selos_por_vuupt_route_id,
@@ -221,7 +221,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Lê expedicao_carregamento.rotas_que_sairam_sem_conferencia (rota de hoje, EM_ROTA, iniciada_em nos últimos
                                              90 min (o sync das rotas roda a cada 30 min), não CONFERIDO, com parada de pedido, sem linha em expedicao_carregamento_avisos) e manda
                                              notificar_whatsapp.avisar_saida_sem_carregamento ao grupo_logistica_id (sem ele, ao grupo de alertas).
-                                             Só marca a rota em _avisos (marcar_avisadas) quando o envio devolve "enviado". Teste: test_aviso_saida_sem_carregamento.py.
+                                             Só marca a rota em _avisos (marcar_avisadas) quando o envio devolve "enviado" (e só as até 15 rotas listadas na mensagem). Teste: test_aviso_saida_sem_carregamento.py.
+                                             Spec: docs/superpowers/specs/2026-11-28-bipagem-carregamento-design.md
+                                             Plano: docs/superpowers/plans/2026-11-28-bipagem-carregamento.md
  Portal do cliente ......................... portal_cliente/app.py
  Embarcador novo na Stokki (pré-cadastro) .. embarcadores_stokki.py (timer stokki-embarcadores-novos, 07h-19h)
                                              + cadastro_embarcador.py; tela /cliente/completar-cadastro;
@@ -1393,8 +1395,6 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            horário (21/11; o prazo das 05h30 saiu): motorista recusou no app (RECUSA) ou a
                            equipe clicou "Ofertar para motoristas" no card da rota enviada do planejamento
                            (EQUIPE; "Retirar oferta" enquanto ninguém pegou, não reabre).
-                           Horário opcional (HH:MM de hoje) agenda: status AGENDADA, publicar_em; a rodada
-                           de 2 min abre quando chega a hora (abrir_agendadas) e "Cancelar agendamento" retira.
                            Horário opcional (HH:MM de hoje) agenda: status AGENDADA, publicar_em; a rodada
                            de 2 min abre quando chega a hora (abrir_agendadas) e "Cancelar agendamento" retira.
                            Publica em nucleo_ofertas_rota pra todo motorista com login no app
