@@ -6,7 +6,7 @@ Rodar (de dentro de painel_agentes): py -3.11 -m unittest test_expedicao_carrega
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -492,6 +492,50 @@ class TestSelos(Base):
         s = ec.selos_por_vuupt_route_id(self.conn, [501, 502])
         self.assertEqual((s[501]["texto"], s[501]["cor"]), ("Saiu sem conferência", "vermelho"))
         self.assertNotIn(502, s)
+
+
+class TestSairamSemConferencia(Base):
+    AGORA = datetime(2026, 11, 30, 6, 12)
+
+    def sair(self, rota_id, quando):
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'EM_ROTA', iniciada_em = ? WHERE id = ?", (quando, rota_id)); self.conn.commit()
+
+    def test_so_rota_de_hoje_que_saiu_ha_pouco_sem_conferencia_e_ainda_nao_avisada(self):
+        self.parada(1, "PS-1"); qr = self.etiquetar("PS-1", 2)
+        ec.bipar(self.conn, self.rota, qr[0], ANA, hoje=HOJE)
+        conferida = self.nova_rota("Conferida", 11); self.parada(2, "PS-2", rota_id=conferida)
+        ec.confirmar_sem_etiqueta(self.conn, conferida, 2, "PS-2", 1, ANA, hoje=HOJE); ec.fechar(self.conn, conferida, ANA, hoje=HOJE)
+        antiga = self.nova_rota("Antiga", 12); self.parada(3, "PS-3", rota_id=antiga)
+        coleta = self.nova_rota("Coleta", 13); self.parada(4, "COLETA QUATRO ESTRELAS", rota_id=coleta)
+        nao_saiu = self.nova_rota("Parada", 14); self.parada(5, "PS-5", rota_id=nao_saiu)
+        for rota_id, quando in ((self.rota, "2026-11-30 06:05:00"), (conferida, "2026-11-30 06:06:00"),
+                                (antiga, "2026-11-30 05:00:00"), (coleta, "2026-11-30 06:07:00")):
+            self.sair(rota_id, quando)
+        achadas = ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA)
+        self.assertEqual([(r["rota_id"], r["motorista"], r["estado"], r["caixas_bipadas"], r["caixas_esperadas"]) for r in achadas],
+                         [(self.rota, "João Silva", "CARREGANDO", 1, 2)])
+        ec.marcar_avisadas(self.conn, [self.rota], agora=self.AGORA)
+        self.assertEqual(ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA), [])
+
+    def test_formatos_de_iniciada_em_e_rota_de_outro_dia(self):
+        # app grava o ocorrido_em do aparelho (pode vir com 'T'); a Vuupt entra em hora local com espaco
+        self.parada(1, "PS-1")
+        r2 = self.nova_rota("Com T", 11); self.parada(2, "PS-2", rota_id=r2)
+        r3 = self.nova_rota("Ontem", 12, data="2026-11-29"); self.parada(3, "PS-3", rota_id=r3)
+        r4 = self.nova_rota("Futura", 13); self.parada(4, "PS-4", rota_id=r4)
+        self.sair(self.rota, "2026-11-30 06:00:00"); self.sair(r2, "2026-11-30T06:10:30"); self.sair(r3, "2026-11-30 06:10:00")
+        self.sair(r4, "2026-11-30 06:20:00")          # depois de 'agora': nao entra
+        achadas = ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA)
+        self.assertEqual([(r["rota_id"], r["estado"]) for r in achadas], [(self.rota, "SEM_CONFERENCIA"), (r2, "SEM_CONFERENCIA")])
+        self.assertEqual(achadas[0]["placa"], None)
+
+    def test_fechada_com_pendencia_avisa_como_pendente(self):
+        self.parada(1, "PS-1"); qr = self.etiquetar("PS-1", 1)
+        ec.bipar(self.conn, self.rota, qr[0], ANA, hoje=HOJE); ec.fechar(self.conn, self.rota, ANA, hoje=HOJE)
+        self.parada(2, "PS-2"); self.etiquetar("PS-2", 1)          # entrou parada nova depois de fechar
+        self.sair(self.rota, "2026-11-30 06:10:00")
+        achadas = ec.rotas_que_sairam_sem_conferencia(self.conn, agora=self.AGORA)
+        self.assertEqual([(r["rota_id"], r["estado"]) for r in achadas], [(self.rota, "PENDENTE")])
 
 
 if __name__ == "__main__":

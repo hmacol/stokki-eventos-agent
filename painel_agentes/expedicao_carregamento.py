@@ -13,12 +13,12 @@ carregado sem etiqueta / parada nao carregada) e _avisos (saida sem conferencia 
 """
 import re
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import wms
 import wms_separacao as sep
 import expedicao_volumes as ev
-from nucleo import banco
+from nucleo import banco, tempos
 from nucleo.carregamento import _veiculo, MOTIVOS_DESMARCAR, MOTIVO_OUTROS, tirar_parada_nao_carregada
 from nucleo.normalizacao import normalizar_codigo
 
@@ -663,6 +663,38 @@ def rotas_para_carregar(conn, hoje=None) -> list[dict]:
                       "caixas_esperadas": t["caixas_esperadas"], "caixas_bipadas": t["caixas_bipadas"],
                       "estado": p["estado"]})
     return rotas
+
+
+def rotas_que_sairam_sem_conferencia(conn, agora=None, janela_min: int = 30) -> list[dict]:
+    """Rotas de hoje que entraram em EM_ROTA nos ultimos janela_min minutos sem o carregamento conferido,
+    com ao menos uma parada de pedido e ainda nao avisadas. Por iniciada_em. NAO chamar com transacao
+    aberta: a leitura de cada rota pode gravar (heranca de rota reenviada) e comita. iniciada_em e hora
+    local (banco.agora(), vuupt_para_local) ou o ocorrido_em do app, que pode vir com 'T'; tempos.parse_ts
+    aceita os dois (e ignora fuso, como o resto do nucleo)."""
+    agora = agora or datetime.now()
+    inicio = agora - timedelta(minutes=janela_min)
+    achadas = []
+    for r in _linhas(conn, "SELECT id, iniciada_em FROM nucleo_rotas WHERE data_rota = ? AND status = ? "
+                           "AND iniciada_em IS NOT NULL AND id NOT IN (SELECT rota_id FROM expedicao_carregamento_avisos)",
+                     (agora.date().isoformat(), banco.ROTA_EM_ROTA)):
+        saiu = tempos.parse_ts(r["iniciada_em"])
+        if not saiu or not inicio <= saiu <= agora:
+            continue
+        p = _montar(conn, r["id"], agora.date())
+        t = p["totais"]
+        if p["estado"] == CONFERIDO or not t["paradas"]:
+            continue
+        achadas.append((saiu, r["id"], {
+            "rota_id": r["id"], "nome": p["rota"]["nome"], "motorista": p["rota"]["motorista"], "placa": p["rota"]["placa"],
+            "estado": p["estado"], "caixas_bipadas": t["caixas_bipadas"], "caixas_esperadas": t["caixas_esperadas"]}))
+    return [x[2] for x in sorted(achadas, key=lambda x: (x[0], x[1]))]
+
+
+def marcar_avisadas(conn, rota_ids, agora=None) -> None:
+    quando = (agora or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+    for rota_id in rota_ids:
+        conn.execute("INSERT OR IGNORE INTO expedicao_carregamento_avisos (rota_id, avisado_em) VALUES (?, ?)", (rota_id, quando))
+    conn.commit()
 
 
 def _plural(n, singular, plural) -> str:
