@@ -259,10 +259,7 @@
   <button class="aba on" data-aba="inicio"><span class="ic">⌂</span>Início</button>
   <button class="aba" data-aba="receber"><span class="ic">⇩</span>Receber</button>
   <button class="aba" data-aba="separar"><span class="ic">☑</span>Separar</button>
-  <button class="aba" data-aba="busca"><span class="ic">⌕</span>Consultar</button>
-  <button class="aba" data-aba="inventario"><span class="ic">▤</span>Inventário</button>
-  <button class="aba" data-aba="movimentos"><span class="ic">≡</span>Movimentos</button>
-  <button class="aba" data-aba="posicoes"><span class="ic">▦</span>Posições</button>
+  <button class="aba" data-aba="estoque"><span class="ic">▤</span>Estoque</button>
 </nav>
 
 <div class="toast" id="toast"></div>
@@ -340,7 +337,7 @@
     if (S.pilha.length > 12) S.pilha.shift();
     S.tela = tela; S.ctx = ctx || {}; S.aguardando = null;
     if (S.timerChegada) { clearInterval(S.timerChegada); S.timerChegada = null; }
-    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio' };
+    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio', busca: 'estoque', produto: 'estoque', posicao: 'estoque', mov: 'estoque', movimentos: 'estoque', posicoes: 'estoque', inventario: 'estoque', caixa: 'estoque', novoProduto: 'estoque' };
     if (S.etapasAtivo) Object.assign(abaDe, { receber: 'receber', receberHub: 'receber', receberChegada: 'receber', chegada1: 'receber', chegada2: 'receber', chegadaAguardando: 'receber', recebimento: 'receber', encerramento: 'receber', guardar: 'receber', guardarItem: 'receber' });
     document.querySelectorAll('.aba').forEach((a) => a.classList.toggle('on', a.dataset.aba === (abaDe[tela] || tela)));
     render();
@@ -898,6 +895,16 @@
   function apagarRascunho(id) { try { localStorage.removeItem(chaveRascunho(id)); } catch (e) { /* idem */ } }
   const faixaTexto = (f) => f ? 'Faixa esperada: ' + String(f[0]).replace('.', ',') + ' a ' + String(f[1]).replace('.', ',') + ' °C' : '';
 
+  // Aba Estoque: Consultar, Inventário, Movimentos e Posições numa página só
+  TELAS.estoque = () => `
+    <h1>Estoque<small>consultar e conferir o que está no galpão</small></h1>
+    <div class="acoes">
+      <button class="primario" data-ir="busca" style="grid-column:1 / -1"><b>Consultar</b><span>onde está / o que tem</span></button>
+      <button class="primario" data-ir="inventario" style="grid-column:1 / -1"><b>Inventário</b><span>contar e acertar posições</span></button>
+      <button class="primario" data-ir="movimentos" style="grid-column:1 / -1"><b>Movimentos</b><span>o que foi feito hoje</span></button>
+      <button class="primario" data-ir="posicoes" style="grid-column:1 / -1"><b>Posições</b><span>criar e imprimir etiquetas</span></button>
+    </div>`;
+  TELAS_POS.estoque = () => { app.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir))); };
   // Aba Receber (com etapas): as 3 etapas do recebimento, na ordem, com o que espera em cada uma
   TELAS.receberHub = () => `
     <h1>Recebimento<small>3 etapas, na ordem</small></h1>

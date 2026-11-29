@@ -140,7 +140,9 @@ class TestCaixasNaTela(unittest.TestCase):
     """Task 8: caixa com serial na tela do galpao (inventario, receber, consultar)."""
 
     def test_aba_inventario_existe(self):
-        self.assertIn('data-aba="inventario"', _WMS)
+        # Inventário saiu do rodapé: fica na página Estoque (aba "estoque")
+        self.assertIn('data-aba="estoque"', _WMS)
+        self.assertIn('data-ir="inventario"', _WMS)
 
     def test_ativacao_chama_a_rota_da_caixa(self):
         self.assertIn("'/caixas/' + ", _WMS)
