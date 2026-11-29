@@ -163,6 +163,37 @@ class Rotas(Base):
         finally:
             conn.close()
 
+    def test_conferencia_cega_so_lanca_na_doca_ao_finalizar(self):
+        self.recebimento_de_uma_caixa()
+        self.operador()
+        r = self.enviar("/api/wms/recebimentos/1/conferencia/itens/10", {"uuid": UUID, "quantidade": 4, "lote": "L1"})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        item = self.cliente.get("/api/wms/recebimentos/1").get_json()["itens"][0]
+        self.assertEqual(item["registrado"]["quantidade"], 4)
+        self.assertEqual(item["qtd_enderecada"], 0)
+        linha = self.cliente.get("/api/wms/recebimentos/1/encerramento").get_json()["linhas"][0]
+        self.assertEqual((linha["recebido"], linha["situacao"]), (4, "FALTA"))
+        conn = wms.conectar()
+        wms_doca.garantir_doca(conn)
+        self.assertEqual(wms._saldo_atual(conn, "DOC1-P1", 1, "L1", ""), 0)   # nada entrou ainda
+        conn.close()
+        with mock.patch.object(painel_agentes.wms_faltas_recebimento, "notificar_faltas",
+                               return_value={"enviado": False, "motivo": "teste"}):
+            r = self.enviar("/api/wms/recebimentos/1/encerrar", {})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        conn = wms.conectar()
+        self.assertEqual(wms._saldo_atual(conn, "DOC1-P1", 1, "L1", ""), 4)
+        conn.close()
+
+    def test_recontagem_apaga_o_registro_da_linha(self):
+        self.recebimento_de_uma_caixa()
+        self.operador()
+        self.enviar("/api/wms/recebimentos/1/conferencia/itens/10", {"uuid": UUID, "quantidade": 9, "lote": "L1"})
+        r = self.enviar("/api/wms/recebimentos/1/conferencia/itens/10/limpar", {})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        item = self.cliente.get("/api/wms/recebimentos/1").get_json()["itens"][0]
+        self.assertEqual(item["registrado"]["quantidade"], 0)
+
     def test_bootstrap_sem_etapas_nao_cria_doca(self):
         j = self.boot()
         self.assertFalse(j["etapas_ativo"])
@@ -359,9 +390,10 @@ class ConferirRecebimentoNaTela(Base):
 
     def test_marcadores(self):
         h = self.html()
-        for m in ("Registrar conferido", "Conferir Recebimento", "Encerrar conferência",
+        for m in ("Registrar conferido", "Conferir Recebimento", "Finalizar conferência",
                   "Pedir etiquetas de todas as linhas", "function rotuloPos",
-                  "Conferido, está na DOCA", "vão para a fila Guardar"):
+                  "Conferido sem divergências", "vão para a fila Guardar",
+                  "rec-pager", "registradoTexto", "data-recontar", "/conferencia/itens/"):
             self.assertIn(m, h)
 
     def test_movimento_da_conferencia_leva_recebimento_id(self):

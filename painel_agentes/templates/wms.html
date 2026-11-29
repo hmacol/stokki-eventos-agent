@@ -277,7 +277,7 @@
   const S = {
     operador: BOOT.operador, operadores: BOOT.operadores, areas: BOOT.areas, resumo: BOOT.resumo,
     produtosInfo: BOOT.produtos, podeAdministrar: BOOT.pode_administrar,
-    etapasAtivo: !!BOOT.etapas_ativo, doca: BOOT.doca || 'DOC1-P1', guardaPendente: BOOT.guarda_pendente || 0,
+    etapasAtivo: !!BOOT.etapas_ativo, leituraEtiqueta: !!BOOT.leitura_etiqueta, doca: BOOT.doca || 'DOC1-P1', guardaPendente: BOOT.guarda_pendente || 0,
     tela: 'inicio', pilha: [], ctx: {}, aguardando: null, fila: carregarFila(), recusados: carregarRecusados(),
   };
   const TIPOS_AREA = { CONTAINER: 'Container', SECA: 'Seca', CAM_CONGELADA: 'Câmara congelada', CAM_REFRIGERADA: 'Câmara refrigerada' };
@@ -1175,11 +1175,12 @@
         observacao: r.recebimento.nao_recebida_motivo ? 'Carga não recebida: ' + r.recebimento.nao_recebida_motivo : '' });
     } catch (e) { toast(e.status ? e.message : 'Sem rede: não consegui abrir o recebimento.', true); }
   }
-  async function abrirRecebimento(id) {
+  // idx: produto aberto na conferência cega (0-based); empilhar=false ao voltar de uma recontagem
+  async function abrirRecebimento(id, idx, empilhar) {
     try {
       const r = await api('/recebimentos/' + id);
       const chegada = S.etapasAtivo && r.recebimento.chegada_id ? (await api('/chegadas/' + r.recebimento.chegada_id)).chegada : null;
-      ir('recebimento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }), chegada });
+      ir('recebimento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }), chegada, idx: idx || 0 }, empilhar);
     } catch (e) { toast(e.message, true); }
   }
 
@@ -1189,24 +1190,30 @@
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
     <h1>${esc(r.codigo)}<small>${esc((r.embarcador || '').split(' ').slice(0, 3).join(' '))} · ${itens.length} item(ns)</small></h1>
     ${cartaoChegada(ctx.chegada)}
+    ${itens.some((it) => it.usa_etapas) ? `<div class="botoes linha" id="rec-pager">
+      <button class="botao neutro" type="button" id="rec-ant">‹ Anterior</button>
+      <div class="sub" style="text-align:center;align-self:center"><b id="rec-pos-n">1/${itens.length}</b> produtos</div>
+      <button class="botao neutro" type="button" id="rec-prox">Próximo ›</button></div>` : ''}
     ${itens.filter((it) => it.produto_id && it.usa_caixas && it.usa_etapas).length > 1 && r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao neutro" type="button" id="btn-pedir-todas">Pedir etiquetas de todas as linhas</button></div>' : ''}
     <div class="lista">${itens.map((it, i) => {
-      const feito = it.produto_id && Number(it.qtd_enderecada || 0) >= Number(it.qtd_un || 0) - 0.001;
+      const et = !!it.usa_etapas;   // embarcador com etapas: conferência cega, lança na doca só ao finalizar
+      const feito = !et && it.produto_id && Number(it.qtd_enderecada || 0) >= Number(it.qtd_un || 0) - 0.001;
+      const registrado = et && Number((it.registrado || {}).quantidade || 0) > 0;
       const restante = Math.max(0, Math.round(((it.qtd_un || 0) - (it.qtd_enderecada || 0)) * 1000) / 1000);
       // Aberto = aceita entrada mesmo com a linha completa (sobra pede confirmação).
       const aberto = r.estado === 'ESPERADO';
-      const et = !!it.usa_etapas;   // embarcador com etapas: conferência lança na doca, sem campo Posição
       return `
-      <div class="cartao ${feito ? 'ok' : (it.produto_id ? '' : 'erro')}" id="rec-card-${i}">
-        <div class="rotulo">Linha ${it.linha}${feito ? ' · <span class="badge badge-ok">' + (et ? 'conferido' : 'endereçado') + '</span>' : ''}</div>
+      <div class="cartao ${feito ? 'ok' : (it.produto_id ? '' : 'erro')}" id="rec-card-${i}" data-card="${i}">
+        <div class="rotulo">Linha ${it.linha}${feito ? ' · <span class="badge badge-ok">endereçado</span>' : ''}</div>
         <div class="valor">${esc(it.descricao)}</div>
         <div class="sub mono">SKU ${esc(it.sku || '-')}${it.produto_id ? '' : ' · sem produto no catálogo: ' + esc(it.motivo_pendencia)}</div>
-        ${it.produto_id ? `<div class="sub" id="rec-prog-${i}">${progressoLinha(it)}</div>` : ''}
+        ${it.produto_id ? `<div class="sub" id="rec-prog-${i}">${et ? registradoTexto(it) : progressoLinha(it)}</div>` : ''}
         ${it.produto_id && aberto && it.usa_caixas ? `
         <div class="duas" style="margin-top:8px">
           <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
           <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
         </div>
+        ${et && S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
         <div class="duas-3">
           <div class="campo"><label>Nº de caixas</label><input type="number" id="rec-ncx-${i}" inputmode="numeric" min="1" max="200" step="1" placeholder="0"></div>
           <div class="campo"><label>&nbsp;</label><button class="botao neutro" type="button" data-pedir="${i}">Pedir etiquetas</button></div>
@@ -1215,13 +1222,14 @@
         ${et ? '' : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>`}
         <div class="campo"><label>Bipe das caixas</label><div class="com-botao"><input type="text" id="rec-cx-${i}" class="mono" inputmode="none" placeholder="bipe cada caixa" autocomplete="off"><button type="button" data-camcx="${i}">📷</button></div></div>
         <div id="rec-log-${i}" class="lista"></div>` : ''}
-        ${it.produto_id && aberto && !it.usa_caixas ? `
+        ${it.produto_id && aberto && !it.usa_caixas && !registrado ? `
         <div class="duas" style="margin-top:8px">
           <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
           <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
         </div>
+        ${et && S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
         <div class="duas-3">
-          <div class="campo"><label>Quantidade (${esc(it.unidade || 'UN')})</label><input type="number" id="rec-qtd-${i}" inputmode="decimal" min="0" step="any" value="${restante}"></div>
+          <div class="campo"><label>Quantidade (${esc(it.unidade || 'UN')})</label><input type="number" id="rec-qtd-${i}" inputmode="decimal" min="0" step="any" value="${et ? '' : restante}"></div>
           ${et ? '' : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>`}
         </div>
         <div class="botoes linha">
@@ -1229,8 +1237,50 @@
           <button class="botao" type="button" data-confirmar="${i}">${et ? 'Registrar conferido' : 'Registrar entrada'}</button>
         </div>` : ''}
       </div>`; }).join('') || '<div class="vazio">Recebimento sem itens.</div>'}</div>
-    ${r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao" type="button" id="btn-encerrar">' + (S.etapasAtivo ? 'Encerrar conferência' : 'Encerrar recebimento') + '</button></div>' : ''}`;
+    ${r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao" type="button" id="btn-encerrar">' + (S.etapasAtivo ? 'Finalizar conferência' : 'Encerrar recebimento') + '</button></div>' : ''}`;
   };
+  // Conferência cega: só o que o operador contou, sem comparar com a NF
+  function registradoTexto(it) {
+    const q = Number((it.registrado || {}).quantidade || 0); const c = Number((it.registrado || {}).caixas || 0);
+    if (!(q > 0)) return '';
+    return '<span class="badge badge-neutro">registrado</span> <b>' + num(q) + '</b> ' + esc(it.unidade || 'UN') + (c ? ' · ' + c + ' caixa(s)' : '');
+  }
+  // Leitura de lote e validade pela câmera (28/11): a foto vai ao servidor, que devolve os dois
+  // valores só para PREENCHER os campos; o operador confere antes de "Registrar conferido".
+  const lerEtiquetaHtml = (i) => `<div class="botoes linha"><button class="botao neutro" type="button" data-lerlote="${i}" style="grid-column:1 / -1">📷 Ler lote e validade pela câmera</button></div>
+        <input type="file" accept="image/*" capture="environment" hidden id="rec-foto-${i}">
+        <div class="sub" id="rec-leitura-${i}"></div>`;
+  async function reduzirFoto(arquivo) {   // lado maior 1600 px: upload leve no 4G e menos custo no modelo
+    try {
+      const bmp = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
+      const fator = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * fator); c.height = Math.round(bmp.height * fator);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return await new Promise((res) => c.toBlob((b) => res(b || arquivo), 'image/jpeg', 0.85));
+    } catch (e) { return arquivo; }
+  }
+  async function lerEtiquetaDaFoto(i, arquivo) {
+    const por = (id) => document.getElementById(id);
+    const aviso = por('rec-leitura-' + i), btn = document.querySelector('[data-lerlote="' + i + '"]');
+    const lote = por('rec-lote-' + i), val = por('rec-val-' + i);
+    if (btn) btn.disabled = true;
+    aviso.textContent = 'Lendo a foto...';
+    try {
+      const form = new FormData();
+      form.append('foto', await reduzirFoto(arquivo), 'etiqueta.jpg');
+      const r = await api('/ler-etiqueta', { method: 'POST', form });
+      if (!r.ok) { aviso.textContent = r.motivo; toast(r.motivo, true); return; }
+      const marcar = (el) => { el.classList.add('aguardando'); el.addEventListener('input', () => el.classList.remove('aguardando'), { once: true }); };
+      if (r.lote) { lote.value = r.lote; marcar(lote); }
+      if (r.validade) { val.value = r.validade; marcar(val); }
+      const falta = !r.lote ? 'Não achei o lote; digite.' : (!r.validade ? 'Não achei a validade; digite.' : '');
+      aviso.textContent = 'Lido pela câmera: ' + (r.lote ? 'lote ' + r.lote : '') + (r.lote && r.validade ? ' · ' : '')
+        + (r.validade ? 'validade ' + r.validade.split('-').reverse().join('/') : '') + '. Confira antes de registrar. ' + falta;
+    } catch (e) {
+      aviso.textContent = 'Não consegui ler agora. Digite o lote e a validade.';
+      toast(navigator.onLine ? e.message : 'Sem rede: digite o lote e a validade.', true);
+    } finally { if (btn) btn.disabled = false; }
+  }
   function progressoLinha(it) {
     const rec = Number(it.qtd_enderecada || 0); const anu = Number(it.qtd_un || 0); const un = esc(it.unidade || 'UN');
     const dif = Math.round((rec - anu) * 1000) / 1000;
@@ -1274,7 +1324,7 @@
   const SIT_ENC = { OK: ['ok', 'ok'], FALTA: ['erro', 'falta'], SOBRA: ['atencao', 'sobra'], SEM_CADASTRO: ['neutro', 'sem cadastro'] };
   TELAS.encerramento = (ctx) => `
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
-    <h1>Encerrar ${esc(ctx.recebimento.codigo)}<small>confira as divergências antes de confirmar</small></h1>
+    <h1>${ctx.cega ? 'Finalizar' : 'Encerrar'} ${esc(ctx.recebimento.codigo)}<small>${ctx.cega ? 'o que você contou x a NF' : 'confira as divergências antes de confirmar'}</small></h1>
     <div id="enc-corpo"><div class="vazio">Carregando…</div></div>`;
   TELAS_POS.encerramento = async (ctx) => {
     document.getElementById('btn-voltar').addEventListener('click', voltar);
@@ -1287,20 +1337,30 @@
     const nConferidos = res.linhas.filter((l) => l.recebido > 0 && etapasPorLinha[l.linha]).length;   // só linhas de embarcador com etapas vão pra Guarda
     el.innerHTML = `
       ${ctx.semConferencia ? '<div class="cartao atencao"><div class="sub">Este recebimento será encerrado sem conferência. O que não foi conferido conta como falta e o cliente recebe o relatório de faltas.</div></div>' : ''}
+      ${ctx.cega && !res.divergente ? '<div class="cartao ok"><div class="rotulo">Conferido</div><div class="valor">Conferido sem divergências</div></div>' : `
       <div class="cartao ${res.divergente ? 'atencao' : 'ok'}">
-        <div class="rotulo">${res.divergente ? 'Com divergência' : 'Tudo bateu'}</div>
+        <div class="rotulo">${res.divergente ? (ctx.cega ? 'Divergência x NF' : 'Com divergência') : 'Tudo bateu'}</div>
         <table class="encerra"><tr><th>Produto</th><th style="text-align:right">Anunc.</th><th style="text-align:right">Receb.</th><th style="text-align:right">Dif.</th><th></th></tr>
         ${res.linhas.map((l) => `<tr><td>${esc(l.descricao)}<div class="sub mono">L${l.linha} · ${esc(l.sku || '-')}</div></td>
           <td class="n">${l.anunciado === null ? '—' : num(l.anunciado)}</td><td class="n">${num(l.recebido)}</td><td class="n">${dif(l)}</td>
-          <td><span class="badge badge-${SIT_ENC[l.situacao][0]}">${SIT_ENC[l.situacao][1]}</span></td></tr>`).join('')}
+          <td><span class="badge badge-${SIT_ENC[l.situacao][0]}">${SIT_ENC[l.situacao][1]}</span>${ctx.cega && (l.situacao === 'FALTA' || l.situacao === 'SOBRA') ? '<div style="margin-top:6px"><button class="botao neutro" type="button" data-recontar="' + l.item_id + '">Recontar</button></div>' : ''}</td></tr>`).join('')}
         </table>
-      </div>
+      </div>`}
+      ${ctx.cega && res.divergente ? '<div class="cartao"><div class="sub">Recontar o item volta para a contagem dele, às cegas. Se a divergência for real, confirme abaixo.</div></div>' : ''}
       ${res.faltas ? '<div class="cartao erro"><div class="sub">Há falta em ' + res.faltas + ' item(ns): ao confirmar, <b>o cliente recebe o relatório de faltas por e-mail</b>. O que já foi endereçado continua no estoque.</div></div>' : ''}
       ${nConferidos ? '<div class="cartao"><div class="sub">' + (nConferidos === 1 ? 'O item conferido vai para a fila Guardar.' : 'Os ' + nConferidos + ' itens conferidos vão para a fila Guardar.') + '</div></div>' : ''}
       ${res.sem_cadastro ? '<div class="cartao"><div class="sub">' + res.sem_cadastro + ' linha(s) sem produto no catálogo: não contam como falta, ficam registradas como pendência.</div></div>' : ''}
       <div class="campo"><label>Observação${res.faltas ? ' (vai no e-mail do cliente)' : ''}</label>
         <input type="text" id="enc-obs" maxlength="300" value="${esc(ctx.observacao || '')}" placeholder="${res.divergente ? 'ex.: 2 caixas chegaram avariadas' : 'opcional'}"></div>
-      <div class="botoes"><button class="botao" type="button" id="btn-enc-confirmar">Confirmar encerramento</button></div>`;
+      <div class="botoes"><button class="botao" type="button" id="btn-enc-confirmar">${ctx.cega ? (res.divergente ? 'Confirmar com divergência' : 'Finalizar conferência') : 'Confirmar encerramento'}</button></div>`;
+    el.querySelectorAll('[data-recontar]').forEach((b) => b.addEventListener('click', async () => {
+      const itemId = Number(b.dataset.recontar); b.disabled = true;
+      try {
+        await api('/recebimentos/' + r.id + '/conferencia/itens/' + itemId + '/limpar', { method: 'POST', body: {} });
+        S.pilha.pop();   // descarta a tela de conferência velha: abre outra, já na linha a recontar
+        abrirRecebimento(r.id, Math.max(0, (r.itens || []).findIndex((x) => x.id === itemId)), false);
+      } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
     document.getElementById('btn-enc-confirmar').addEventListener('click', async (ev) => {
       if (!S.operador) { toast('Identifique o operador primeiro', true); return ir('operador'); }
       const btn = ev.currentTarget; btn.disabled = true;
@@ -1310,7 +1370,7 @@
         // resp.ja_encerrado: resposta perdida e nova tentativa -- o trabalho
         // dele já estava gravado, então isso é sucesso, não erro.
         const feito = (resp.ja_encerrado ? 'Já estava encerrado: ' : 'Recebimento encerrado: ') + r.codigo;
-        if (resp.recebimento.estado !== 'DIVERGENCIA') toast(feito);
+        if (resp.recebimento.estado !== 'DIVERGENCIA') toast(ctx.cega ? 'Conferido sem divergências: ' + r.codigo : feito);
         else {
           const ok = envio.enviado || envio.motivo === 'ja_enviado';
           toast(ok
@@ -1329,7 +1389,21 @@
     const g = (id) => document.getElementById(id);
     const itens = (ctx.recebimento && ctx.recebimento.itens) || [];
     const btnEnc = document.getElementById('btn-encerrar');
-    if (btnEnc) btnEnc.addEventListener('click', () => ir('encerramento', { recebimento: ctx.recebimento }));
+    const cega = itens.some((x) => x.usa_etapas);
+    if (btnEnc) btnEnc.addEventListener('click', () => ir('encerramento', { recebimento: ctx.recebimento, cega }));
+    if (cega) {   // 1 produto por vez (1/N)
+      ctx.idx = Math.min(Math.max(ctx.idx || 0, 0), itens.length - 1);
+      const mostrar = () => {
+        app.querySelectorAll('[data-card]').forEach((c) => { c.style.display = Number(c.dataset.card) === ctx.idx ? '' : 'none'; });
+        g('rec-pos-n').textContent = (ctx.idx + 1) + '/' + itens.length;
+        g('rec-ant').disabled = ctx.idx === 0; g('rec-prox').disabled = ctx.idx === itens.length - 1;
+        if (btnEnc) btnEnc.parentNode.style.display = ctx.idx === itens.length - 1 ? '' : 'none';   // finalizar só no último
+        window.scrollTo(0, 0);
+      };
+      g('rec-ant').addEventListener('click', () => { ctx.idx--; mostrar(); });
+      g('rec-prox').addEventListener('click', () => { ctx.idx++; mostrar(); });
+      mostrar();
+    }
     app.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => abrirCamera((c) => {
       g('rec-pos-' + b.dataset.cam).value = c.replace(/^pos:/i, '').toUpperCase();
     })));
@@ -1341,12 +1415,22 @@
       if (validade) url += '&validade=' + validade;
       window.open(url, '_blank');
     }));
+    app.querySelectorAll('[data-lerlote]').forEach((b) => b.addEventListener('click', () => {
+      if (!navigator.onLine) { toast('Sem rede: digite o lote e a validade.', true); return; }
+      g('rec-foto-' + b.dataset.lerlote).click();
+    }));
+    app.querySelectorAll('input[id^="rec-foto-"]').forEach((inp) => inp.addEventListener('change', () => {
+      if (inp.files && inp.files[0]) lerEtiquetaDaFoto(Number(inp.id.replace('rec-foto-', '')), inp.files[0]).finally(() => { inp.value = ''; });
+    }));
     app.querySelectorAll('[data-confirmar]').forEach((b) => b.addEventListener('click', () => confirmarRecebimentoItem(Number(b.dataset.confirmar))));
     // Item com caixa serializada: pedir etiquetas + posição + bipe de cada caixa
     ctx.recCx = ctx.recCx || {};
     const estadoCx = (i) => (ctx.recCx[i] = ctx.recCx[i] || novoEstadoBipes());
     const pintar = (i) => {
-      const el = g('rec-log-' + i); if (el) el.innerHTML = htmlBipes(estadoCx(i));
+      const el = g('rec-log-' + i);
+      if (el) el.innerHTML = itens[i].usa_etapas
+        ? estadoCx(i).log.map((l) => '<div class="cartao ' + l.classe + '" style="margin:0"><div class="sub">' + esc(l.txt) + '</div></div>').join('')
+        : htmlBipes(estadoCx(i));
       const ped = g('rec-pedido-' + i); const st = estadoCx(i);
       if (ped && st.impressaoId) ped.innerHTML = '<div class="cartao ok"><div class="sub">Etiquetas na fila #' + esc(st.impressaoId) + ', retire no computador da impressão.</div></div>';
     };
@@ -1390,7 +1474,22 @@
     const bipar = async (i, codigo) => {
       const it = itens[i]; const serial = serialDe(codigo);
       if (!serial) return toast('Isso não é etiqueta de caixa.', true);
-      const posicao = it.usa_etapas ? S.doca : g('rec-pos-' + i).value.trim().toUpperCase().replace(/^POS:/, '');
+      if (it.usa_etapas) {   // conferência cega: só registra; a DOCA recebe ao finalizar
+        const st = estadoCx(i);
+        try {
+          const res = await api('/recebimentos/' + ctx.recebimento.id + '/conferencia/itens/' + it.id + '/caixa', { method: 'POST', body: { serial } });
+          it.registrado = res.item;
+          st.log.unshift({ txt: serial + (res.duplicado ? ': já bipada (não soma de novo)' : ': registrada'), classe: res.duplicado ? 'atencao' : 'ok' });
+          const prog = g('rec-prog-' + i); if (prog) prog.innerHTML = registradoTexto(it);
+          toast(res.duplicado ? 'Caixa ' + serial + ' já bipada.' : 'Caixa ' + serial + ' registrada');
+        } catch (e) {
+          if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); return ir('operador'); }
+          st.log.unshift({ txt: serial + ': ' + e.message, classe: 'erro' }); toast(e.message, true);
+        }
+        if (st.log.length > 8) st.log.pop();
+        return pintar(i);
+      }
+      const posicao = g('rec-pos-' + i).value.trim().toUpperCase().replace(/^POS:/, '');
       if (!posicao) return toast('Leia a posição primeiro.', true);
       let res = await ativarCaixa(serial, posicao, { recebimento_id: ctx.recebimento.id, item_id: it.id });
       if (res.semOperador) return;
@@ -1488,7 +1587,21 @@
     const lote = g('rec-lote-' + i).value.trim().toUpperCase();
     const validade = g('rec-val-' + i).value || null;
     const qtd = Number(String(g('rec-qtd-' + i).value).replace(',', '.'));
-    const posicao = it.usa_etapas ? S.doca : g('rec-pos-' + i).value.trim().toUpperCase();
+    if (it.usa_etapas) {   // conferência cega: registra o contado; nada entra na DOCA até finalizar
+      if (!(qtd > 0)) return toast('Informe a quantidade.', true);
+      const btnC = document.querySelector('[data-confirmar="' + i + '"]'); btnC.disabled = true;
+      try {
+        await api('/recebimentos/' + r.id + '/conferencia/itens/' + it.id, { method: 'POST', body: { uuid: uuid(), quantidade: qtd, lote, validade } });
+        toast('Registrado');
+        abrirRecebimento(r.id, i);
+      } catch (e) {
+        if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }
+        else toast(e.status ? e.message : 'Sem rede: não registrei. Tente de novo.', true);
+        btnC.disabled = false;
+      }
+      return;
+    }
+    const posicao = g('rec-pos-' + i).value.trim().toUpperCase();
     if (!(qtd > 0)) return toast('Informe a quantidade.', true);
     if (!posicao) return toast('Leia a etiqueta da posição.', true);
     const ja = Number(it.qtd_enderecada || 0); const depois = Math.round((ja + qtd) * 1000) / 1000;
@@ -1508,7 +1621,7 @@
         criado_em: new Date().toISOString().slice(0, 19).replace('T', ' '), operador: S.operador,
       } });
       await api('/recebimentos/' + r.id + '/itens/' + it.id + '/enderecar', { method: 'POST', body: { qtd, uuid: idMov } });
-      toast(it.usa_etapas ? 'Conferido, está na DOCA' : 'Entrada registrada em ' + posicao);
+      toast('Entrada registrada em ' + posicao);
       abrirRecebimento(r.id);
     } catch (e) {
       if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }

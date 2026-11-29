@@ -159,6 +159,12 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              TRANSFERENCIA com origem na doca e mover caixa que está na doca -> 400
                                              "use Guardar" (painel_agentes.py, _wms_registrar e rota .../mover).
                                              Testes: test_wms_doca.py, test_wms_doca_tela.py.
+ Conferência cega (28/11) .................. painel_agentes/wms_conferencia.py (tabela wms_conferencia_rascunho): em
+                                             Conferir Recebimento o operador vê 1 produto por vez (1/N), conta às cegas
+                                             e só REGISTRA (POST .../recebimentos/<id>/conferencia/itens/<item>[/caixa|/limpar]).
+                                             Nada entra na DOCA até Finalizar: POST .../encerrar chama aplicar() antes
+                                             de encerrar_recebimento. GET .../encerramento soma o rascunho (divergência
+                                             x NF só aparece aí; Recontar = limpar a linha). Testes: test_wms_conferencia.py.
  Receber / checklist da chegada (etapas) ... painel_agentes/wms_chegada.py (tabelas wms_chegadas, wms_chegada_recebimentos,
                                              wms_chegada_fotos, wms_chegada_temperaturas, wms_chegada_envios; faixas de
                                              temperatura: padrão no código, config wms.temperatura_faixas),
@@ -189,6 +195,14 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              chegadaAguardando (aba Receber abre receberChegada com etapas).
                                              Testes: test_wms_chegada.py, test_wms_chegada_avisos.py, test_wms_chegada_pdf.py,
                                              test_wms_chegada_tela.py, portal_cliente/test_link_liberacao.py.
+ Ler lote e validade pela câmera ......... painel_agentes/wms_leitura_etiqueta.py (Conferir Recebimento, só embarcador com
+                                             etapas): botão "Ler lote e validade pela câmera" em wms.html tira a foto, reduz a 1600 px e manda
+                                             para POST /api/wms/ler-etiqueta; um modelo de visão (padrão claude-haiku-5-5, chave anthropic.api_key)
+                                             devolve lote e validade, que só PREENCHEM os campos (o operador confere; nada é gravado). Validade fora
+                                             de -3/+10 anos e lote com lixo são descartados; falha vira {ok:false, motivo} sem 500. Desligado por padrão:
+                                             config.yaml wms.leitura_etiqueta.ativo: true (sem anthropic.api_key conta como desligado); a flag chega
+                                             ao SPA em /api/wms/bootstrap (leitura_etiqueta). Testes: test_wms_leitura_etiqueta.py,
+                                             test_wms_leitura_etiqueta_tela.py.
  Separação/conferência/volumes do galpão .. painel_agentes/wms_separacao.py (17/11: ondas por embarcador, bipe de
                                              caixa, distribuição, conferência cega, falta, volumes; tabelas
                                              wms_ondas, wms_onda_pedidos, wms_separacao_itens, wms_conferencias,

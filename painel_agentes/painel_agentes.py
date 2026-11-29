@@ -115,7 +115,9 @@ import wms
 import wms_pedidos
 import wms_etiqueta_produto
 import wms_caixas
+import wms_conferencia
 import wms_doca
+import wms_leitura_etiqueta
 import wms_pilotos
 import wms_separacao
 import wms_lotes_planilha
@@ -6602,6 +6604,7 @@ def _wms_bootstrap(conn) -> dict:
         "caixas_ativo": bool(_wms_ids_caixas()),
         "etapas_embarcadores": sorted(etapas),
         "etapas_ativo": bool(etapas),
+        "leitura_etiqueta": wms_leitura_etiqueta.config_leitura(_carregar_config())["ativo"],
         "doca": wms_doca.DOCA_POSICAO,
         "guarda_pendente": _wms_guarda_pendente(conn),
         "operador": _wms_operador_atual(),
@@ -7135,6 +7138,9 @@ def api_wms_recebimento(recebimento_id):
             produto = wms.obter_produto(conn, int(it.get("produto_id") or 0))
             it["usa_caixas"] = bool(produto and wms_caixas.produto_usa_caixas(produto, com_caixas))
             it["usa_etapas"] = bool(produto and produto.get("embarcador_id") in com_etapas)
+        rascunho = wms_conferencia.totais(conn, recebimento_id)   # conferido ainda nao lancado na DOCA
+        for it in itens:
+            it["registrado"] = rascunho.get(it["id"], {"quantidade": 0.0, "caixas": 0})
         wms_chegada.garantir_tabelas(conn)
         recebimento = dict(rec)
         _wms_marcar_chegada(conn, recebimento, com_etapas)
@@ -7235,6 +7241,18 @@ def api_wms_chegada_foto_enviar(chegada_id):
         return _wms_json_erro(e)
     finally:
         conn.close()
+
+
+@app.route("/api/wms/ler-etiqueta", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_ler_etiqueta():
+    """Conferir Recebimento: foto da etiqueta -> lote e validade para PREENCHER os campos.
+    Nao grava nada; o operador confere e corrige antes de registrar. Falha vira
+    {"ok": false, "motivo"} (200), nunca 500: a digitacao manual continua valendo."""
+    arquivo = request.files.get("foto")
+    conteudo = arquivo.read(wms_leitura_etiqueta.MAX_FOTO_BYTES + 1) if arquivo else b""
+    return jsonify(wms_leitura_etiqueta.ler_etiqueta(wms_leitura_etiqueta.config_leitura(_carregar_config()), conteudo))
 
 
 @app.route("/api/wms/chegadas/<int:chegada_id>/fotos/<int:foto_id>", methods=["DELETE"])
@@ -7568,13 +7586,57 @@ def api_wms_recebimento_enderecar_item(recebimento_id, item_id):
                     "duplicado": r["duplicado"]})
 
 
+def _wms_conferencia_chamar(recebimento_id, funcao):
+    """Conferencia cega: o rascunho nao mexe em estoque. Roda funcao(conn) e devolve JSON."""
+    _wms_exige_operador()
+    conn = wms_caixas.conectar()
+    try:
+        barrado = _wms_trava_chegada(conn, recebimento_id)
+        if barrado:
+            return barrado
+        return jsonify(dict(funcao(conn) or {}, ok=True))
+    except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_quantidade(recebimento_id, item_id):
+    body = request.get_json(force=True) or {}
+    _wms_exige_uuid_do_aparelho(body.get("uuid"))
+    return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.registrar_quantidade(
+        conn, recebimento_id, item_id, body.get("quantidade"), body.get("lote", ""),
+        body.get("validade"), body.get("uuid")))
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/caixa", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_caixa(recebimento_id, item_id):
+    body = request.get_json(force=True) or {}
+    return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.registrar_caixa(
+        conn, recebimento_id, item_id, str(body.get("serial") or "")))
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/limpar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_limpar(recebimento_id, item_id):
+    """Recontagem do item: apaga o registro da linha."""
+    return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.limpar_item(conn, recebimento_id, item_id))
+
+
 @app.route("/api/wms/recebimentos/<int:recebimento_id>/encerramento")
 @requer_auth(niveis=_NIVEIS_WMS)
 def api_wms_recebimento_encerramento(recebimento_id):
-    """Tabela da tela de encerramento: anunciado x recebido por linha."""
+    """Tabela da tela de encerramento: anunciado x recebido por linha (recebido inclui o conferido
+    ainda nao lancado na DOCA)."""
     conn = wms_pedidos.conectar()
     try:
-        return jsonify(wms_pedidos.resumo_encerramento(conn, recebimento_id))
+        return jsonify(wms_pedidos.resumo_encerramento(conn, recebimento_id, wms_conferencia.totais(conn, recebimento_id)))
     except wms.ErroWMS as e:
         return _wms_json_erro(e, 404)
     finally:
@@ -7620,6 +7682,8 @@ def api_wms_recebimento_encerrar_divergencia(recebimento_id):
             return barrado
         ja_encerrado = False
         try:
+            # conferencia cega: so agora o contado entra na DOCA (idempotente; sem rascunho nao faz nada)
+            wms_conferencia.aplicar(conn, recebimento_id, operador=op, dispositivo=(request.user_agent.string or "")[:80])
             r = wms_pedidos.encerrar_recebimento(
                 conn, recebimento_id, body.get("observacao") or "", operador=op)
         except (wms.ErroWMS, ValueError) as e:
