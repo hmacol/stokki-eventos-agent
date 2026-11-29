@@ -341,13 +341,13 @@
     S.tela = tela; S.ctx = ctx || {}; S.aguardando = null;
     if (S.timerChegada) { clearInterval(S.timerChegada); S.timerChegada = null; }
     const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio' };
-    if (S.etapasAtivo) Object.assign(abaDe, { receber: 'inicio', receberChegada: 'receber', chegada1: 'receber', chegada2: 'receber', chegadaAguardando: 'receber' });
+    if (S.etapasAtivo) Object.assign(abaDe, { receber: 'receber', receberHub: 'receber', receberChegada: 'receber', chegada1: 'receber', chegada2: 'receber', chegadaAguardando: 'receber', recebimento: 'receber', encerramento: 'receber', guardar: 'receber', guardarItem: 'receber' });
     document.querySelectorAll('.aba').forEach((a) => a.classList.toggle('on', a.dataset.aba === (abaDe[tela] || tela)));
     render();
     window.scrollTo(0, 0);
   }
   function voltar() { const p = S.pilha.pop(); if (p) ir(p.tela, p.ctx, false); else ir('inicio', {}, false); }
-  document.querySelectorAll('.aba').forEach((a) => a.addEventListener('click', () => ir(S.etapasAtivo && a.dataset.aba === 'receber' ? 'receberChegada' : a.dataset.aba)));
+  document.querySelectorAll('.aba').forEach((a) => a.addEventListener('click', () => ir(S.etapasAtivo && a.dataset.aba === 'receber' ? 'receberHub' : a.dataset.aba)));
   document.getElementById('btn-operador').addEventListener('click', () => ir('operador'));
 
   function atualizarTopo() {
@@ -898,6 +898,23 @@
   function apagarRascunho(id) { try { localStorage.removeItem(chaveRascunho(id)); } catch (e) { /* idem */ } }
   const faixaTexto = (f) => f ? 'Faixa esperada: ' + String(f[0]).replace('.', ',') + ' a ' + String(f[1]).replace('.', ',') + ' °C' : '';
 
+  // Aba Receber (com etapas): as 3 etapas do recebimento, na ordem, com o que espera em cada uma
+  TELAS.receberHub = () => `
+    <h1>Recebimento<small>3 etapas, na ordem</small></h1>
+    <div class="acoes">
+      <button class="primario" data-ir="receberChegada" style="grid-column:1 / -1"><b>1 · Receber <span class="badge badge-atencao" id="hub-n1">…</span></b><span>checklist da chegada do caminhão</span></button>
+      <button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>2 · Conferir Recebimento <span class="badge badge-atencao" id="hub-n2">…</span></b><span>contagem cega, produto por produto</span></button>
+      <button class="primario" data-ir="guardar" style="grid-column:1 / -1"><b>3 · Guardar <span class="badge badge-atencao" id="hub-n3">…</span></b><span>itens na doca sem lugar</span></button>
+    </div>`;
+  TELAS_POS.receberHub = () => {
+    app.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
+    const n = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    api('/recebimentos?estado=ESPERADO').then((r) => {
+      n('hub-n1', (r.recebimentos || []).filter(paraReceber).length);
+      n('hub-n2', (r.recebimentos || []).filter(paraConferir).length);
+    }).catch(() => { n('hub-n1', '–'); n('hub-n2', '–'); });
+    api('/guarda/fila').then((r) => n('hub-n3', (r.itens || []).length)).catch(() => n('hub-n3', '–'));
+  };
   TELAS.receberChegada = (ctx) => `
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
     <h1>Receber<small>checklist da chegada do caminhão · antes de conferir a carga</small></h1>
