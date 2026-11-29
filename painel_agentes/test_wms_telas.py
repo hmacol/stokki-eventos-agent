@@ -215,5 +215,14 @@ class TestTelaEtiquetar(unittest.TestCase):
         self.assertIn("{ codigo: codigo, total: total, confirmado: true }", _WMS)
 
 
+class TestSepararDuasVisoes(unittest.TestCase):
+    """Separar: Separar Onda (lista de embarcadores) e Separação Avulsa (pedidos), sem confirmar a avulsa."""
+
+    def test_marcadores(self):
+        for m in ("TELAS.separarOnda", "TELAS.separarAvulsa", "Separar Onda", "Separação Avulsa", "escolha o embarcador"):
+            self.assertIn(m, _WMS)
+        self.assertNotIn("Separar só este pedido agora?", _WMS)
+
+
 if __name__ == "__main__":
     unittest.main()

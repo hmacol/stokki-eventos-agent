@@ -337,7 +337,7 @@
     if (S.pilha.length > 12) S.pilha.shift();
     S.tela = tela; S.ctx = ctx || {}; S.aguardando = null;
     if (S.timerChegada) { clearInterval(S.timerChegada); S.timerChegada = null; }
-    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio', busca: 'estoque', produto: 'estoque', posicao: 'estoque', mov: 'estoque', movimentos: 'estoque', posicoes: 'estoque', inventario: 'estoque', caixa: 'estoque', novoProduto: 'estoque' };
+    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', separarOnda: 'separar', separarAvulsa: 'separar', etiquetar: 'inicio', busca: 'estoque', produto: 'estoque', posicao: 'estoque', mov: 'estoque', movimentos: 'estoque', posicoes: 'estoque', inventario: 'estoque', caixa: 'estoque', novoProduto: 'estoque' };
     if (S.etapasAtivo) Object.assign(abaDe, { receber: 'receber', receberHub: 'receber', receberChegada: 'receber', chegada1: 'receber', chegada2: 'receber', chegadaAguardando: 'receber', recebimento: 'receber', encerramento: 'receber', guardar: 'receber', guardarItem: 'receber' });
     document.querySelectorAll('.aba').forEach((a) => a.classList.toggle('on', a.dataset.aba === (abaDe[tela] || tela)));
     render();
@@ -2210,53 +2210,79 @@
   }
   const ETAPA_PEDIDO = { NA_ONDA: 'na onda', SEPARANDO: 'separando', SEPARADO: 'separado', CONFERINDO: 'conferindo', AGUARDANDO_DECISAO: 'esperando o escritório', CONFERIDO: 'conferido', EMBALADO: 'embalado' };
 
-  // Separar: ondas liberadas pelo escritório + pedidos soltos (onda de um pedido)
+  // Separar: página com as duas visões (Separar Onda por embarcador, Separação Avulsa por pedido) + Conferir e Volumes
   TELAS.separar = () => BOOT.caixas_ativo ? `
-    <h1>Separar<small>ondas liberadas e pedidos sem onda</small></h1>
+    <h1>Separar<small>escolha como separar</small></h1>
     <div class="acoes">
+      <button class="primario" data-ir="separarOnda" style="grid-column:1 / -1"><b>Separar Onda <span class="badge badge-atencao" id="sep-n-onda">…</span></b><span>por embarcador: todos os pedidos da onda juntos</span></button>
+      <button class="primario" data-ir="separarAvulsa" style="grid-column:1 / -1"><b>Separação Avulsa <span class="badge badge-atencao" id="sep-n-avulsa">…</span></b><span>um pedido só, sem onda</span></button>
       <button data-ir="conferir"><b>Conferir</b><span id="sep-n-conf">pedidos separados</span></button>
       <button data-ir="volumes"><b>Volumes</b><span id="sep-n-vol">etiquetar pedidos conferidos</span></button>
     </div>
-    <h2 class="sep-titulo">Ondas</h2>
-    <div class="lista" id="sep-ondas"><div class="vazio">Carregando…</div></div>
-    <h2 class="sep-titulo">Pedidos sem onda</h2>
-    <div class="lista" id="sep-soltos"></div>
     <button class="voltar" id="sep-antigo">Pedidos por reserva (embarcador sem caixa) ›</button>` : TELAS.separarReserva();
   TELAS_POS.separar = async () => {
     if (!BOOT.caixas_ativo) return TELAS_POS.separarReserva();
     app.querySelectorAll('.acoes [data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
     document.getElementById('sep-antigo').addEventListener('click', () => ir('separarReserva'));
-    const elO = document.getElementById('sep-ondas'), elS = document.getElementById('sep-soltos');
     try {
       const r = await api('/separacao/painel');
+      document.getElementById('sep-n-onda').textContent = r.ondas.length;
+      document.getElementById('sep-n-avulsa').textContent = r.pedidos_soltos.length;
       document.getElementById('sep-n-conf').textContent = r.conferir.length + ' pedido(s) pra conferir';
       document.getElementById('sep-n-vol').textContent = r.volumes.filter((v) => v.execucao === 'CONFERIDO').length + ' pedido(s) pra etiquetar';
-      elO.innerHTML = r.ondas.map((o) => `
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // Separar Onda: a lista é de EMBARCADORES (cada onda é de um embarcador), não de pedidos
+  TELAS.separarOnda = () => `
+    <button class="voltar" id="btn-voltar">‹ Separar</button>
+    <h1>Separar Onda<small>escolha o embarcador</small></h1>
+    <div class="lista" id="sep-ondas"><div class="vazio">Carregando…</div></div>`;
+  TELAS_POS.separarOnda = async () => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const elO = document.getElementById('sep-ondas');
+    try {
+      const r = await api('/separacao/painel');
+      const nome = (o) => (o.embarcador || '').split(' ').slice(0, 3).join(' ');
+      const porEmb = {}; r.ondas.forEach((o) => { porEmb[o.embarcador_id] = (porEmb[o.embarcador_id] || 0) + 1; });
+      elO.innerHTML = r.ondas.slice().sort((a, b) => nome(a).localeCompare(nome(b)) || a.id - b.id).map((o) => `
         <div class="item" data-onda="${o.id}" data-sit="${o.situacao}" style="grid-template-columns:1fr">
-          <div class="cod">Onda ${o.id} · ${esc((o.embarcador || '').split(' ').slice(0, 2).join(' '))}</div>
-          <div class="meta"><span class="badge ${o.situacao === 'ABERTA' ? 'badge-atencao' : 'badge-ok'}">${o.situacao === 'ABERTA' ? 'liberada' : 'em separação'}</span> ${o.pedidos.length} pedido(s): <span class="mono">${esc(o.pedidos.slice(0, 4).join(', '))}${o.pedidos.length > 4 ? '…' : ''}</span></div>
+          <div class="cod">${esc(nome(o))}${porEmb[o.embarcador_id] > 1 ? ' · onda ' + o.id : ''}</div>
+          <div class="meta"><span class="badge ${o.situacao === 'ABERTA' ? 'badge-atencao' : 'badge-ok'}">${o.situacao === 'ABERTA' ? 'liberada' : 'em separação'}</span> ${o.pedidos.length} pedido(s)</div>
         </div>`).join('') || '<div class="vazio">Nenhuma onda liberada agora.</div>';
+      elO.querySelectorAll('[data-onda]').forEach((x) => x.addEventListener('click', async () => {
+        try {
+          if (x.dataset.sit === 'ABERTA') {
+            if (!confirm('Começar a separação da onda de ' + x.querySelector('.cod').textContent + '?')) return;
+            await sepPost('/ondas/' + x.dataset.onda + '/iniciar');
+          }
+          ir('onda', { ondaId: Number(x.dataset.onda) });
+        } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
+      }));
+    } catch (e) { elO.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
+  };
+
+  // Separação Avulsa: um pedido só (vira uma onda de um pedido); tocar no pedido já é a escolha, sem perguntar
+  TELAS.separarAvulsa = () => `
+    <button class="voltar" id="btn-voltar">‹ Separar</button>
+    <h1>Separação Avulsa<small>escolha o pedido</small></h1>
+    <div class="lista" id="sep-soltos"><div class="vazio">Carregando…</div></div>`;
+  TELAS_POS.separarAvulsa = async () => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const elS = document.getElementById('sep-soltos');
+    try {
+      const r = await api('/separacao/painel');
       elS.innerHTML = r.pedidos_soltos.map((p) => `
         <div class="item" data-solto="${p.id}" style="grid-template-columns:1fr auto">
           <div class="cod mono">${esc(p.codigo_ps)}</div>
           <div class="qtd">${num(p.un)}<small>UN</small></div>
           <div class="meta">${esc(p.destinatario || '')}${p.data_entrega ? ' · entrega ' + dataBr(p.data_entrega) : ' · sem data'}${p.falta_un > 0 ? ' · <span class="badge badge-atencao">falta estoque</span>' : ''}${p.linhas_sem_cadastro ? ' · <span class="badge badge-erro">item sem cadastro</span>' : ''}</div>
         </div>`).join('') || '<div class="vazio">Nenhum pedido esperando.</div>';
-      elO.querySelectorAll('[data-onda]').forEach((x) => x.addEventListener('click', async () => {
-        try {
-          if (x.dataset.sit === 'ABERTA') {
-            if (!confirm('Começar a separação da onda ' + x.dataset.onda + '?')) return;
-            await sepPost('/ondas/' + x.dataset.onda + '/iniciar');
-          }
-          ir('onda', { ondaId: Number(x.dataset.onda) });
-        } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
-      }));
       elS.querySelectorAll('[data-solto]').forEach((x) => x.addEventListener('click', async () => {
-        if (!confirm('Separar só este pedido agora?')) return;
         try { const o = await sepPost('/ondas/pedido/' + x.dataset.solto); ir('onda', { ondaId: o.onda_id }); }
         catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
       }));
-    } catch (e) { elO.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
+    } catch (e) { elS.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
   };
 
   // Onda: separar (bipa a caixa na prateleira) e distribuir (a tela diz o pedido)
