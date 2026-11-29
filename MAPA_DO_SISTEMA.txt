@@ -154,6 +154,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              nula = faixa padrão da classe; área tipo DOCA em wms.py); bootstrap do
                                              wms traz etapas_ativo, doca, guarda_pendente. Telas no wms.html:
                                              Conferir Recebimento sem posição, TELAS.guardar e TELAS.guardarItem.
+                                             Teclado próprio (abrirTeclado/ligarTeclado em wms.html, botão ⌨): só
+                                             em Guardar e Inventário; modo pos só aceita posição cadastrada (lista
+                                             de GET /api/wms/posicoes), num e alfa pros demais campos.
                                              A doca só esvazia pelo Guardar (leva a reserva, marcada g-<uuid> em
                                              wms_reservas.movimento_uuid), pela separação/baixa ou por Saída:
                                              TRANSFERENCIA com origem na doca e mover caixa que está na doca -> 400

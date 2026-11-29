@@ -149,6 +149,23 @@
   .toast { position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; background: var(--texto); color: var(--fundo); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; max-width: 92vw; box-shadow: 0 6px 20px rgba(0,0,0,.25); opacity: 0; transition: opacity .15s; pointer-events: none; }
   .toast.erro { background: var(--erro); color: #fff; }
   .toast.on { opacity: 1; }
+  /* Teclado próprio (Guardar e Inventário): posição, número e texto sem o teclado do celular */
+  .tec { position: fixed; left: 0; right: 0; bottom: 0; z-index: 66; display: none; background: var(--superficie); border-top: 1px solid var(--borda); box-shadow: 0 -6px 20px rgba(0,0,0,.2); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+  .tec.on { display: block; }
+  body.tec-aberto main { padding-bottom: 340px; }
+  .tec-visor { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 4px; }
+  .tec-visor small { font-size: 12px; color: var(--texto-suave); white-space: nowrap; }
+  .tec-valor { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 24px; font-weight: 800; min-height: 30px; overflow-x: auto; white-space: nowrap; }
+  .tec-valor.vazio { color: var(--texto-suave); font-weight: 400; font-size: 18px; }
+  .tec-msg:empty { display: none; }
+  .tec-msg { padding: 0 6px 4px; font-size: 13px; font-weight: 600; color: var(--erro); }
+  .tec-sug { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 6px; }
+  .tec-sug button { flex: none; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--acento); background: var(--fundo); color: var(--acento); font: 700 15px ui-monospace, Menlo, Consolas, monospace; }
+  .tec-linha { display: grid; gap: 4px; margin-bottom: 4px; }
+  .tec-linha button { min-height: 40px; border-radius: 9px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); font-family: inherit; font-weight: 600; font-size: 18px; padding: 0; cursor: pointer; }
+  .tec-linha button:active { background: var(--borda); }
+  .tec-linha button.tec-ok { background: var(--acento); color: #fff; border-color: var(--acento); font-size: 17px; }
+  .tec-linha button.tec-aux { font-size: 15px; }
   .modal-cam { position: fixed; inset: 0; z-index: 70; background: #000; display: none; flex-direction: column; }
   .modal-cam.on { display: flex; }
   .modal-cam video { flex: 1; min-height: 0; width: 100%; object-fit: cover; }
@@ -364,8 +381,122 @@
   window.addEventListener('online', () => { atualizarTopo(); reenviarFila(); });
   window.addEventListener('offline', atualizarTopo);
 
+  // ── Teclado próprio (Guardar e Inventário) ─────────────────────────────
+  // Três jeitos: 'pos' (letras/números + posições que existem como atalho, só aceita posição cadastrada),
+  // 'alfa' (letras e números) e 'num' (só números). Escreve no input alvo e dispara 'input'; o OK de
+  // campo de leitura dispara Enter, que é o que o leitor de código de barras já faz.
+  const TEC = { el: null, modo: 'num', dec: false, enter: false, rotulo: '', posicoes: null, aberto: false };
+  const TEC_ALFA = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+  function tecEl() {
+    let t = document.getElementById('tec');
+    if (!t) { t = document.createElement('div'); t.id = 'tec'; t.className = 'tec'; t.addEventListener('mousedown', (e) => e.preventDefault()); document.body.appendChild(t); }
+    return t;
+  }
+  function tecMsg(txt) { const m = document.getElementById('tec-msg'); if (m) m.textContent = txt || ''; }
+  function tecSugestoes() {
+    const box = document.getElementById('tec-sug'); if (!box) return;
+    if (TEC.modo !== 'pos') { box.innerHTML = ''; return; }
+    const v = (TEC.el.value || '').toUpperCase();
+    const lista = TEC.posicoes || [];
+    const vistos = [];
+    lista.forEach((c) => {
+      if (!c.startsWith(v)) return;
+      const i = c.indexOf('-', v.length);
+      const chip = i < 0 ? c : c.slice(0, i + 1);   // área ou estante: completa até o próximo "-"; posição inteira: o código todo
+      if (vistos.indexOf(chip) < 0) vistos.push(chip);
+    });
+    box.innerHTML = vistos.slice(0, 40).map((c) => '<button type="button" data-sug="' + esc(c) + '">' + esc(c.replace(/-$/, '')) + (c.endsWith('-') ? ' ›' : '') + '</button>').join('') || (TEC.posicoes ? '<span class="sub">nenhuma posição começa assim</span>' : '<span class="sub">carregando posições…</span>');
+  }
+  function tecPintar() {
+    const el = TEC.el; if (!el) return;
+    const v = document.getElementById('tec-valor');
+    v.textContent = el.value || el.placeholder || ''; v.classList.toggle('vazio', !el.value);
+    tecSugestoes();
+  }
+  function tecDigitar(txt) {
+    const el = TEC.el; if (!el) return;
+    el.value = String(el.value || '') + txt;
+    el.dispatchEvent(new Event('input', { bubbles: true })); tecMsg(''); tecPintar();
+  }
+  function tecApagar(tudo) {
+    const el = TEC.el; if (!el) return;
+    el.value = tudo ? '' : String(el.value || '').slice(0, -1);
+    el.dispatchEvent(new Event('input', { bubbles: true })); tecMsg(''); tecPintar();
+  }
+  function tecOk() {
+    const el = TEC.el; if (!el) return;
+    if (TEC.modo === 'pos') {
+      const v = String(el.value || '').trim().toUpperCase();
+      if (!v) return tecMsg('Digite a posição.');
+      if (TEC.posicoes && TEC.posicoes.indexOf(v) < 0) return tecMsg('A posição ' + v + ' não existe. Escolha uma das sugeridas ou confira o código.');
+    }
+    const enter = TEC.enter || TEC.modo === 'pos';
+    fecharTeclado();
+    if (enter) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  }
+  function fecharTeclado() {
+    TEC.aberto = false; TEC.el = null;
+    const t = document.getElementById('tec'); if (t) { t.classList.remove('on'); t.innerHTML = ''; }
+    document.body.classList.remove('tec-aberto');
+  }
+  async function abrirTeclado(el, op) {
+    if (TEC.aberto && TEC.el === el) return;
+    const modo = typeof op.modo === 'function' ? op.modo() : op.modo;
+    Object.assign(TEC, { el, modo, dec: !!op.decimal, enter: !!op.enter, rotulo: op.rotulo || '', aberto: true });
+    const t = tecEl();
+    const linhas = [];
+    const k = (txt, acao, cls) => '<button type="button" data-k="' + esc(acao || txt) + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + txt + '</button>';
+    const linha = (cols, itens) => '<div class="tec-linha" style="grid-template-columns:repeat(' + cols + ',1fr)">' + itens.join('') + '</div>';
+    if (modo === 'num') {
+      linhas.push(linha(3, ['7', '8', '9', '4', '5', '6', '1', '2', '3'].map((n) => k(n))));
+      linhas.push(linha(3, [TEC.dec ? k(',') : '<span></span>', k('0'), k('⌫', 'apagar')]));
+      linhas.push(linha(3, [k('Limpar', 'limpar', 'tec-aux'), k('Fechar', 'fechar', 'tec-aux'), k('OK', 'ok', 'tec-ok')]));
+    } else {
+      TEC_ALFA.forEach((l) => linhas.push(linha(l.length, l.split('').map((c) => k(c)))));
+      linhas.push(linha(modo === 'alfa' ? 5 : 4, [k('-')].concat(modo === 'alfa' ? [k('espaço', ' ', 'tec-aux')] : [], [k('⌫', 'apagar'), k('Limpar', 'limpar', 'tec-aux'), k('OK', 'ok', 'tec-ok')])));
+    }
+    t.innerHTML = '<div class="tec-visor"><small>' + esc(TEC.rotulo) + '</small><div class="tec-valor" id="tec-valor"></div></div><div class="tec-msg" id="tec-msg"></div>'
+      + (modo === 'pos' ? '<div class="tec-sug" id="tec-sug"></div>' : '') + linhas.join('');
+    t.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.sug !== undefined) { TEC.el.value = b.dataset.sug; TEC.el.dispatchEvent(new Event('input', { bubbles: true })); tecMsg(''); return tecPintar(); }
+      const a = b.dataset.k;
+      if (a === 'ok') return tecOk();
+      if (a === 'fechar') return fecharTeclado();
+      if (a === 'apagar') return tecApagar(false);
+      if (a === 'limpar') return tecApagar(true);
+      tecDigitar(a);
+    };
+    t.classList.add('on'); document.body.classList.add('tec-aberto');
+    tecPintar();
+    // sobe a página só o necessário pro campo ficar acima do teclado (o visor do teclado mostra o valor de qualquer jeito)
+    requestAnimationFrame(() => {
+      const livre = window.innerHeight - t.offsetHeight - 12; const r = el.getBoundingClientRect();
+      if (r.bottom > livre) window.scrollBy(0, r.bottom - livre);
+    });
+    if (modo === 'pos') {
+      try {
+        const r = await api('/posicoes');
+        TEC.posicoes = r.posicoes.map((p) => p.codigo).filter((c) => c !== S.doca);
+      } catch (e) { TEC.posicoes = null; tecMsg('Sem rede: não consigo conferir as posições.'); }
+      if (TEC.aberto && TEC.el === el) tecPintar();
+    }
+  }
+  // Liga o teclado num campo. Com `botao` (campo de leitura: o leitor continua digitando nele) o teclado só abre
+  // no toque do botão; sem `botao` (número, lote, busca) abre ao tocar no campo, só em tela de toque.
+  function ligarTeclado(id, op) {
+    const el = document.getElementById(id); if (!el) return;
+    if (op.botao) { const b = document.getElementById(op.botao); if (b) b.addEventListener('click', () => abrirTeclado(el, op)); return; }
+    if (!('ontouchstart' in window)) return;
+    el.setAttribute('inputmode', 'none');
+    if (el.type === 'number' || el.type === 'search') el.type = 'text';
+    el.addEventListener('focus', () => abrirTeclado(el, op));
+    el.addEventListener('click', () => abrirTeclado(el, op));
+  }
+
   // ── render ────────────────────────────────────────────────────────────
   function render() {
+    fecharTeclado();
     atualizarTopo();
     const fn = TELAS[S.tela] || TELAS.inicio;
     app.innerHTML = fn(S.ctx);
@@ -1801,7 +1932,7 @@
       : `<div class="cartao"><div class="sub">${sug === null ? 'sem rede: bipe a posição' : '<span class="badge badge-neutro">sem sugestão</span> bipe a posição onde vai guardar'}</div></div>`}
     ${ctx.destino
       ? `<div class="cartao"><div class="rotulo">Posição</div><div class="valor mono">${esc(ctx.destino)}</div><button class="voltar" type="button" id="gi-trocar">Trocar posição</button></div>`
-      : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="gi-pos" class="mono" data-foco inputmode="none" placeholder="bipe a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" id="btn-gi-cam">📷</button></div></div>`}
+      : `<div class="campo"><label>Posição</label><div class="com-botao" style="grid-template-columns:1fr auto auto"><input type="text" id="gi-pos" class="mono" data-foco inputmode="none" placeholder="bipe a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" id="btn-gi-tec" title="Digitar a posição">⌨</button><button type="button" id="btn-gi-cam">📷</button></div></div>`}
     ${acao}`;
   };
   TELAS_POS.guardarItem = (ctx) => {
@@ -1809,10 +1940,13 @@
     const it = ctx.item; const nCx = ctx.caixas ? ctx.caixas.length : (it.caixas || 0);
     g('btn-voltar').addEventListener('click', voltar);
     const base = () => ({ produto_id: it.produto_id, lote: it.lote || '', validade: it.validade || '', destino: ctx.destino, uuid: ctx.uuid });
-    const lerPos = (cod) => {
+    const lerPos = async (cod) => {
       const p = String(cod || '').trim().toUpperCase().replace(/^POS:/, '');
       if (!p) return;
       if (p === S.doca || p === 'DOCA') return toast('Bipe a posição de destino, não a doca.', true);
+      // posição que não existe não passa daqui (o servidor também recusa); sem rede segue e o servidor confere
+      try { await api('/posicoes/' + encodeURIComponent(p)); }
+      catch (e) { if (e.status === 404) return toast('A posição ' + p + ' não existe. Confira o código ou peça pra criar em Posições.', true); }
       ctx.destino = p; ctx.conflito = null; ctx.corpo = null; ctx.modo = null; ctx.bipadas = [];
       render();
     };
@@ -1829,6 +1963,8 @@
     };
     const campo = (id, fn) => { const el = g(id); if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = el.value.trim(); el.value = ''; if (v) fn(v); } }); };
     campo('gi-pos', lerPos); campo('gi-cx', biparParte);
+    ligarTeclado('gi-pos', { modo: 'pos', botao: 'btn-gi-tec', rotulo: 'Posição' });
+    ligarTeclado('gi-qtd', { modo: 'num', decimal: true, rotulo: 'Quantidade' });
     const cam = g('btn-gi-cam'); if (cam) cam.addEventListener('click', () => abrirCamera(lerPos));
     const camCx = g('btn-gi-camcx'); if (camCx) camCx.addEventListener('click', () => abrirCamera(biparParte));
     const trocar = g('gi-trocar'); if (trocar) trocar.addEventListener('click', () => { ctx.destino = ''; ctx.conflito = null; ctx.corpo = null; ctx.modo = null; ctx.bipadas = []; render(); });
@@ -1888,8 +2024,9 @@
       </div>`);
     return `
     <h1>Inventário<small>caixa com serial: posição, etiquetas e bipe de cada caixa</small></h1>
-    <div class="leitura">
+    <div class="leitura" style="grid-template-columns:1fr auto auto">
       <input type="text" id="inv-bip" data-foco inputmode="none" placeholder="${INV.posicao ? 'Bipe produto ou caixa' : 'Bipe a posição'}" autocomplete="off">
+      <button type="button" class="btn-cam" id="btn-tec-inv" title="Digitar">⌨</button>
       <button type="button" class="btn-cam" id="btn-cam-inv" title="Ler com a câmera">📷</button>
       <div class="dica">1 posição · 2 produto e etiquetas · 3 bipe de cada caixa</div>
     </div>
@@ -1906,7 +2043,11 @@
     pintar();
     const bip = g('inv-bip');
     bip.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = bip.value.trim(); bip.value = ''; if (v) invLer(v); } });
-    bip.addEventListener('focus', () => bip.setAttribute('inputmode', 'text'));
+    ligarTeclado('inv-bip', { modo: () => (INV.posicao ? 'alfa' : 'pos'), botao: 'btn-tec-inv', rotulo: INV.posicao ? 'Produto ou caixa' : 'Posição' });
+    ligarTeclado('inv-busca', { modo: 'alfa', enter: true, rotulo: 'Buscar produto' });
+    ligarTeclado('inv-lote', { modo: 'alfa', rotulo: 'Lote' });
+    ligarTeclado('inv-un', { modo: 'num', decimal: true, rotulo: 'UN por caixa' });
+    ligarTeclado('inv-n', { modo: 'num', rotulo: 'Nº de caixas' });
     g('btn-cam-inv').addEventListener('click', () => abrirCamera(invLer));
     const tp = g('btn-inv-trocar-pos'); if (tp) tp.addEventListener('click', () => { INV.posicao = null; render(); });
     const tpr = g('btn-inv-trocar-prod'); if (tpr) tpr.addEventListener('click', () => { INV.produto = null; INV.impressaoId = null; INV.achados = []; render(); });
