@@ -115,6 +115,14 @@
   .total span { font-size: 12.5px; color: var(--texto-suave); }
   .botoes { display: grid; gap: 8px; margin: 12px 0; }
   .botoes.linha { grid-template-columns: 1fr 1fr; }
+  /* Conferência cega: barra de produto fixa no topo (‹ 3/12 ›) com progresso do que já foi registrado */
+  .pager-rec { display: grid; grid-template-columns: 56px 1fr 56px; gap: 8px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--fundo); padding: 8px 0; margin: 4px 0 8px; }
+  .pager-rec button.botao { height: 52px; padding: 0; font-size: 26px; line-height: 1; }
+  .pager-rec .centro { text-align: center; }
+  .pager-rec .centro b { font-size: 20px; }
+  .pager-rec .centro small { display: block; font-size: 12px; color: var(--texto-suave); }
+  .pager-rec .barra { height: 5px; border-radius: 3px; background: var(--borda); margin-top: 5px; overflow: hidden; }
+  .pager-rec .barra i { display: block; height: 100%; background: var(--acento); transition: width .2s; }
   button.botao, a.botao {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     background: var(--acento); color: #fff; border: none; min-height: 50px; padding: 10px 16px;
@@ -1181,11 +1189,11 @@
     } catch (e) { toast(e.status ? e.message : 'Sem rede: não consegui abrir o recebimento.', true); }
   }
   // idx: produto aberto na conferência cega (0-based); empilhar=false ao voltar de uma recontagem
-  async function abrirRecebimento(id, idx, empilhar) {
+  async function abrirRecebimento(id, idx, empilhar, foco) {
     try {
       const r = await api('/recebimentos/' + id);
       const chegada = S.etapasAtivo && r.recebimento.chegada_id ? (await api('/chegadas/' + r.recebimento.chegada_id)).chegada : null;
-      ir('recebimento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }), chegada, idx: idx || 0 }, empilhar);
+      ir('recebimento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }), chegada, idx: idx || 0, foco: !!foco }, empilhar);
     } catch (e) { toast(e.message, true); }
   }
 
@@ -1195,10 +1203,10 @@
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
     <h1>${esc(r.codigo)}<small>${esc((r.embarcador || '').split(' ').slice(0, 3).join(' '))} · ${itens.length} item(ns)</small></h1>
     ${cartaoChegada(ctx.chegada)}
-    ${itens.some((it) => it.usa_etapas) ? `<div class="botoes linha" id="rec-pager">
-      <button class="botao neutro" type="button" id="rec-ant">‹ Anterior</button>
-      <div class="sub" style="text-align:center;align-self:center"><b id="rec-pos-n">1/${itens.length}</b> produtos</div>
-      <button class="botao neutro" type="button" id="rec-prox">Próximo ›</button></div>` : ''}
+    ${itens.some((it) => it.usa_etapas) ? `<div class="pager-rec" id="rec-pager">
+      <button class="botao neutro" type="button" id="rec-ant" aria-label="Produto anterior">‹</button>
+      <div class="centro"><b id="rec-pos-n">1/${itens.length}</b><small id="rec-reg-n"></small><div class="barra"><i id="rec-barra"></i></div></div>
+      <button class="botao neutro" type="button" id="rec-prox" aria-label="Próximo produto">›</button></div>` : ''}
     ${itens.filter((it) => it.produto_id && it.usa_caixas && it.usa_etapas).length > 1 && r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao neutro" type="button" id="btn-pedir-todas">Pedir etiquetas de todas as linhas</button></div>' : ''}
     <div class="lista">${itens.map((it, i) => {
       const et = !!it.usa_etapas;   // embarcador com etapas: conferência cega, lança na doca só ao finalizar
@@ -1234,7 +1242,7 @@
         </div>
         ${et && S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
         <div class="duas-3">
-          <div class="campo"><label>Quantidade (${esc(it.unidade || 'UN')})</label><input type="number" id="rec-qtd-${i}" inputmode="decimal" min="0" step="any" value="${et ? '' : restante}"></div>
+          <div class="campo"><label>Quantidade (${esc(it.unidade || 'UN')})</label><input type="number" id="rec-qtd-${i}" inputmode="${et && (it.unidade || 'UN') === 'UN' ? 'numeric' : 'decimal'}" min="0" step="${et && (it.unidade || 'UN') === 'UN' ? '1' : 'any'}" value="${et ? '' : restante}"></div>
           ${et ? '' : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>`}
         </div>
         <div class="botoes linha">
@@ -1284,7 +1292,7 @@
     } catch (e) {
       aviso.textContent = 'Não consegui ler agora. Digite o lote e a validade.';
       toast(navigator.onLine ? e.message : 'Sem rede: digite o lote e a validade.', true);
-    } finally { if (btn) btn.disabled = false; }
+    } finally { if (btn) btn.disabled = false; const q = por('rec-qtd-' + i) || por('rec-ncx-' + i); if (q) q.focus(); }   // depois da foto, cai direto na quantidade
   }
   function progressoLinha(it) {
     const rec = Number(it.qtd_enderecada || 0); const anu = Number(it.qtd_un || 0); const un = esc(it.unidade || 'UN');
@@ -1397,17 +1405,24 @@
     const cega = itens.some((x) => x.usa_etapas);
     if (btnEnc) btnEnc.addEventListener('click', () => ir('encerramento', { recebimento: ctx.recebimento, cega }));
     if (cega) {   // 1 produto por vez (1/N)
+      let comecou = !ctx.foco;   // ao abrir a tela não sobe o teclado; ao avançar depois de registrar, sim
       ctx.idx = Math.min(Math.max(ctx.idx || 0, 0), itens.length - 1);
       const mostrar = () => {
         app.querySelectorAll('[data-card]').forEach((c) => { c.style.display = Number(c.dataset.card) === ctx.idx ? '' : 'none'; });
         g('rec-pos-n').textContent = (ctx.idx + 1) + '/' + itens.length;
+        const feitos = itens.filter((x) => Number((x.registrado || {}).quantidade || 0) > 0).length;
+        g('rec-reg-n').textContent = feitos + ' de ' + itens.length + ' registrados';
+        g('rec-barra').style.width = Math.round(feitos / itens.length * 100) + '%';
+        const q = g('rec-qtd-' + ctx.idx);   // sem leitura pela câmera: já cai na quantidade (com câmera, o 1º passo é a foto)
+        if (q && !S.leituraEtiqueta && !comecou) q.focus();
         g('rec-ant').disabled = ctx.idx === 0; g('rec-prox').disabled = ctx.idx === itens.length - 1;
         if (btnEnc) btnEnc.parentNode.style.display = ctx.idx === itens.length - 1 ? '' : 'none';   // finalizar só no último
         window.scrollTo(0, 0);
       };
       g('rec-ant').addEventListener('click', () => { ctx.idx--; mostrar(); });
       g('rec-prox').addEventListener('click', () => { ctx.idx++; mostrar(); });
-      mostrar();
+      app.querySelectorAll('[id^="rec-qtd-"]').forEach((q) => q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmarRecebimentoItem(Number(q.id.replace('rec-qtd-', ''))); } }));
+      mostrar(); comecou = false;
     }
     app.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => abrirCamera((c) => {
       g('rec-pos-' + b.dataset.cam).value = c.replace(/^pos:/i, '').toUpperCase();
@@ -1598,7 +1613,7 @@
       try {
         await api('/recebimentos/' + r.id + '/conferencia/itens/' + it.id, { method: 'POST', body: { uuid: uuid(), quantidade: qtd, lote, validade } });
         toast('Registrado');
-        abrirRecebimento(r.id, i);
+        abrirRecebimento(r.id, Math.min(i + 1, r.itens.length - 1), undefined, true);   // já vai para o próximo produto
       } catch (e) {
         if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }
         else toast(e.status ? e.message : 'Sem rede: não registrei. Tente de novo.', true);

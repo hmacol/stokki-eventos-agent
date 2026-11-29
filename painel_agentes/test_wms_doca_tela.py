@@ -393,7 +393,7 @@ class ConferirRecebimentoNaTela(Base):
         for m in ("Registrar conferido", "Conferir Recebimento", "Finalizar conferência",
                   "Pedir etiquetas de todas as linhas", "function rotuloPos",
                   "Conferido sem divergências", "vão para a fila Guardar",
-                  "rec-pager", "registradoTexto", "data-recontar", "/conferencia/itens/"):
+                  "rec-pager", "pager-rec", "já vai para o próximo produto", "registradoTexto", "data-recontar", "/conferencia/itens/"):
             self.assertIn(m, h)
 
     def test_movimento_da_conferencia_leva_recebimento_id(self):
