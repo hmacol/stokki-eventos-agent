@@ -27,7 +27,7 @@ for _p in (str(_RAIZ_PROJETO), str(_RAIZ_PROJETO / "portal_cliente")):
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from comprovante_entrega import fotos_vuupt, gerar_pdf  # noqa: E402
+from comprovante_entrega import fotos_nucleo, fotos_vuupt, gerar_pdf  # noqa: E402
 from notificacao_entregas import regras_entrega as regras  # noqa: E402
 from notificacao_entregas.montar_email_entrega import dados_do_servico  # noqa: E402
 
@@ -65,8 +65,14 @@ def link_publico(config: dict, servico: dict) -> str:
                             (portal.get("url_base") or PORTAL_URL_PADRAO).rstrip("/"))
 
 
+def buscar_fotos(token: str, servico: dict) -> list[tuple[str, bytes]]:
+    """Fotos do nosso servidor (app proprio); sem elas, as do checklist da
+    Vuupt (reserva: parada baixada pelo app da Vuupt so tem foto la)."""
+    return fotos_nucleo.buscar_fotos(servico) or fotos_vuupt.buscar_fotos(token, servico)
+
+
 def montar(servico: dict, *, config: dict, conn: sqlite3.Connection, embarcadores: dict, buscar_nf,
-           buscar_fotos=fotos_vuupt.buscar_fotos, exigir_foto: bool = False) -> bytes | None:
+           buscar_fotos=buscar_fotos, exigir_foto: bool = False) -> bytes | None:
     """PDF do comprovante de um servico concluido da Vuupt. Com exigir_foto,
     devolve None quando nenhuma foto baixou (quem chama decide o que fazer)."""
     token = (config.get("vuupt_api") or {}).get("token", "")

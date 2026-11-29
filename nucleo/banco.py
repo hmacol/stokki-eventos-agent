@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS nucleo_servicos (
     criado_em_provedor      TEXT,                           -- hora local
     concluido_em            TEXT,                           -- completed_at, hora local
     excluido_em             TEXT,
+    failed_reason_id        INTEGER,                        -- motivo do insucesso (28/11: baixa fora de rota nao tem parada)
     criado_em               TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     atualizado_em           TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -618,6 +619,22 @@ CREATE TABLE IF NOT EXISTS motoristas_links_atualizacao (
 );
 CREATE INDEX IF NOT EXISTS idx_links_atualizacao_mot ON motoristas_links_atualizacao(bd_motorista_id);
 
+-- Pedido de troca de PIX pelo link único /motorista/pix (CPF + chave nova). Nunca vale na hora:
+-- fica PENDENTE até a equipe decidir na /motoristas (atualizacao_motorista.decidir_pix).
+CREATE TABLE IF NOT EXISTS motoristas_pix_pedidos (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    cpf              TEXT NOT NULL,
+    bd_motorista_id  INTEGER,
+    pix_novo         TEXT NOT NULL,
+    pix_anterior     TEXT,
+    criado_em        TEXT NOT NULL,
+    ip_origem        TEXT,
+    status           TEXT NOT NULL DEFAULT 'PENDENTE',   -- PENDENTE | APROVADO | RECUSADO | SUBSTITUIDO
+    decidido_em      TEXT,
+    decidido_por     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pix_pedidos_cpf ON motoristas_pix_pedidos(cpf, status);
+
 CREATE TABLE IF NOT EXISTS motoristas_grupos_whatsapp (
     bd_motorista_id  INTEGER PRIMARY KEY,
     grupo_id         TEXT NOT NULL,
@@ -664,6 +681,7 @@ def garantir_esquema(conn: sqlite3.Connection):
     _migrar_colunas(conn, "nucleo_pedidos", _COLUNAS_PEDIDOS_NOVAS)
     _migrar_colunas(conn, "nucleo_paradas", _COLUNAS_PARADAS_NOVAS)
     _migrar_colunas(conn, "nucleo_rotas", _COLUNAS_ROTAS_NOVAS)
+    _migrar_colunas(conn, "nucleo_servicos", [("failed_reason_id", "INTEGER")])
     _migrar_colunas(conn, "nucleo_pedagios", [("tipo", "TEXT NOT NULL DEFAULT 'PEDAGIO'"), ("descricao", "TEXT"),
                                               ("parada_id", "INTEGER"),
                                               ("origem", "TEXT NOT NULL DEFAULT 'CAMERA'"), ("hash_visual", "TEXT")])

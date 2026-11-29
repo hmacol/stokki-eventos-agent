@@ -231,6 +231,26 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              temporário: py -3.11 ensaio_separacao.py <pasta> (de painel_agentes/).
                                              (caixas com serial/eventos), wms_fila_impressao.py (fila de etiquetas)
                                              Spec: docs/superpowers/specs/2026-11-01-galpao-separacao-conferencia-etiquetagem-design.md
+ Etiqueta de volume de todo pedido da Stokki  painel_agentes/expedicao_volumes.py (28/11; sem Flask, nunca chama a
+                                             Stokki). O operador bipa/digita o PS no app do galpão (tela Etiquetar do
+                                             wms.html), informa as caixas e as etiquetas 10x15 saem pela fila (tipo
+                                             VOLUME). Vale pra qualquer pedido finalizado na Stokki, cross incluído;
+                                             o piloto (wms_volumes, QR FV|PS|n|total) segue em wms_separacao.py.
+                                             Tabela expedicao_volumes: uma linha por caixa, id único no QR
+                                             FV|PS|n|total|id; mudar o total ANULA as antigas (anulado_em) e o PDF da
+                                             fila recusa etiqueta anulada. Sugestão de quantidade só com total
+                                             conferido + "Waiting for Carrier" (volumes_conferidos). Rotas
+                                             /api/wms/etiquetar/pedido (GET consulta, POST etiqueta), /reimprimir e
+                                             /prontos (prontos na Stokki sem etiqueta, de vigia_stokki_abertos).
+                                             A tela é usada no COMPUTADOR: depois do Imprimir o PDF abre direto em
+                                             outra aba (/api/wms/etiquetar/pdf/<id>, só trabalhos desta tela; o
+                                             login do galpão continua sem a fila /etiquetas/fila) e a tela marca o
+                                             trabalho como impresso (/api/wms/etiquetar/impresso), pra ele não
+                                             ficar pendente na fila da estação. Pedido grande: trabalhos de até 50.
+                                             Sem trava: nada na rota/romaneio depende da etiqueta (etapa 1 de 3;
+                                             bipagem no carregamento e app do motorista vêm depois).
+                                             Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
+                                             Plano: docs/superpowers/plans/2026-11-28-etiqueta-volume-pedidos-stokki.md
  Portal do cliente ......................... portal_cliente/app.py
  Embarcador novo na Stokki (pré-cadastro) .. embarcadores_stokki.py (timer stokki-embarcadores-novos, 07h-19h)
                                              + cadastro_embarcador.py; tela /cliente/completar-cadastro;
@@ -313,6 +333,14 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              PIN: nucleo/acoes_motorista.py. Tudo nasce DESLIGADO. Config:
                                              atualizacao_motoristas.{ativo, forcar_destino_whatsapp, teto_diario (15),
                                              validade_dias (15), renomear_grupos} (ver seção 17).
+ Link único de troca de PIX ................ app.freshhub.com.br/motorista/pix (nucleo/api_motorista.py GET /pix + POST /api/pix,
+                                             nucleo/templates/pix_motorista.html) -> atualizacao_motorista.pedir_pix: CPF de
+                                             motorista ATIVO + chave nova viram pedido PENDENTE em motoristas_pix_pedidos (10/IP/h, 3/CPF/h; resposta igual p/ CPF desconhecido: sem enumeração);
+                                             nunca troca na hora. A equipe aprova/recusa no mesmo selo "PIX novo aguardando
+                                             aprovação" da /motoristas (pix_pendente/decidir_pix). Config: pix_motoristas.ativo
+                                             (ausente = 503). 2o fator (28/11): data de nascimento tem que bater com a da ficha aprovada
+                                             (sem data na ficha ou divergente = resposta igual, nada gravado, log com o id); POST /api/pix
+                                             passa por _freio("pix") (60/IP/h).
  Pool do planejamento (Vuupt x núcleo) ..... nucleo/pool.py (config planejamento.fonte_pool: vuupt | nucleo | freshhub)
    fonte freshhub (plano 1.2 do novo) ..... GET /api/pool da API nova via nucleo/freshhub_client.py (config
                                              freshhub_api.url = http://127.0.0.1:8100 e freshhub_api.token, token
@@ -573,6 +601,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              (só LÊ a Stokki: volume conferido pelo galpão de cada
                                                              pedido das rotas do dia -> tabela volumes_conferidos;
                                                              o romaneio das 04h espera terminar, teto 15 min)
+ seg-sex 08:25..17:25 (xx:25) volumes-prontos                roteirizacao/atualizar_volumes_conferidos.py --prontos
+                                                             (28/11; só LÊ a Stokki, não chama a Vuupt: pedidos em
+                                                             "Waiting for Carrier" no vigia_stokki_abertos sem linha
+                                                             em volumes_conferidos, até 80 por rodada; é o que faz a
+                                                             tela Etiquetar do galpão sugerir o total conferido.
+                                                             UNIT NOVA: infra/stokki-volumes-prontos.*, ainda NÃO
+                                                             instalada na VPS — só no deploy, a pedido do Hugo)
  04:00                       romaneios-manha                 roteirizacao/gerar_pdf_romaneios.py --data hoje
  04:10                       notificar-transportadoras       notificacao_transportadoras/notificar_transportadoras.py
  06:43                       vigia-documentos                documentos_pedido/vigia_documentos.py (só lê; e-mail diário)
@@ -1147,6 +1182,8 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                             Ate o corte = pedido do dia; depois = agendado (dia seguinte).
                             Compara com a hora de LANCAMENTO (created_at da listagem da Stokki,
                             pipeline._lancado_em_da_linha); sem hora ou data antiga, cai no inicio da rodada.
+                            No pool do /planejamento (planejamento_rotas.html, badgesPedidoHtml) o card leva o selo HOJE (verde)
+                            ou AGENDADO p/ DD/MM (laranja), mesmas cores da legenda do filtro; dentro de rota nao muda.
  feriados.py                Calendário de feriados (nacionais, Carnaval, Corpus
                             Christi, 09/07, 25/01; móveis pela Páscoa) e as
                             funções de dia útil usadas por rota do dia, dia
@@ -1358,6 +1395,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  rotas.py                  Materializa rota/paradas ao enviar rascunho.
  pool.py                   listar_pool_not_assigned: pool vem da Vuupt ou do
                            núcleo conforme config planejamento.fonte_pool.
+ resultados.py             28/11 (saida da Vuupt): entregues e insucessos lidos do
+                           nucleo (nucleo_paradas; baixa fora de rota vem de
+                           nucleo_servicos) no formato do servico da Vuupt.
+                           expedir_pedidos.py usa com config
+                           expedicao.fonte_resultado: nucleo (ausente = vuupt) e
+                           ai anexa na Stokki o comprovante proprio. Sombra, so
+                           leitura: expedir_pedidos.py --sombra-resultado HORAS
+                           (saida 2 = nucleo deu entregue o que a Vuupt nao da).
 
  Espelhamento e conferência
  sincronizar_vuupt.py      Rotas/paradas da Vuupt -> núcleo (30 min).
@@ -1522,7 +1567,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e 'adotar' (nunca entrou). Lote do dia (--limite), lembrete 1x apos 3 dias, sai da fila
                            quando o app informa a versao nova (header X-App-Versao -> auth.registrar_versao_app).
                            Sem flag lista; --piloto NUMERO; --real. Timer infra/stokki-fila-app-motoristas.* (09h30,
-                           NAO habilitado ate o OK do Hugo). VERSAO_ALVO no topo do modulo: subir a cada APK novo.
+                           PARADO em 28/11 a pedido do Hugo (timer desabilitado na VPS; religar: systemctl enable --now
+                           stokki-fila-app-motoristas.timer). VERSAO_ALVO no topo do modulo: subir a cada APK novo.
  avisos_app_whatsapp.py    "Push" do iPhone (22/11): WhatsApp PRIVADO pro motorista com motoristas.plataforma='web'
                            (PWA em motorista.freshhub.com.br; o app informa no header X-App-Plataforma ->
                            auth.registrar_plataforma). O servidor não manda push nenhum. Avisa: nova_rota,
@@ -1900,6 +1946,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                              desfeito_em/por; filtro ?filtro=pendentes|pagos|todos (tambem no CSV);
                              POST /api/financeiro/esporadicos/pagar e /<id>/desfazer. Pedagio aprovado depois do pagamento
                              nao reabre a rota. Testes: painel_agentes/test_relatorio_esporadicos.py.
+                             REMESSA ITAU (Pix, Sispag CNAB 240; DESLIGADA por padrao: config itau_remessa.ativo, so nivel total):
+                             remessa_itau.py (puro: classificar chave Pix, montar arquivo 240 colunas, ler retorno, tabela de
+                             ocorrencias) e remessa_itau_db.py (remessas_itau; estados de pagamentos_esporadicos.situacao
+                             PAGO/ENVIADO/REJEITADO; criar/baixar/cancelar remessa, confirmar/rejeitar manual, aplicar_retorno).
+                             Arquivos em dados/remessas_itau/ (PIX_AAAAMMDD_NN.REM, SHA-256 conferido); cancelar so antes de baixar.
+                             Config (so na VPS): itau_remessa: {ativo, cnpj, agencia, conta, dac, nome_empresa, tipo_pagamento: 20}.
+                             Layout: docs/referencias/itau-sispag-cnab240-2020.txt. Spec/plano: docs/superpowers/*/2026-11-27-remessa-itau-*.
+                             Testes: painel_agentes/test_remessa_itau.py e test_remessa_itau_db.py (retorno sintetico, sem arquivo real do Itau).
    /canhotos                  canhotos.html
    /  (agentes), /execucao/<id>, /historico   index.html, execucao.html, historico.html
    APIs em /api/<tela>/...
@@ -2205,9 +2259,13 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            Usado no anexo do e-mail de entrega concluida e no
                            portal (/api/canhoto e link publico /c/<token>); se
                            a foto nao baixar ou a geracao falhar, cai no PDF da
-                           Vuupt. Painel e anexo na Stokki ainda usam a Vuupt.
+                           Vuupt. Painel ainda usa a Vuupt; o anexo na Stokki
+                           usa o proprio so com expedicao.fonte_resultado: nucleo.
    gerar_pdf.py (desenha com Pillow: entregue, nao entregue, retirado),
-   fotos_vuupt.py (fotos originais do checklist — trocar ao sair da Vuupt),
+   fotos_nucleo.py (28/11: fotos do app proprio em nucleo_comprovantes; so canhoto,
+   nota de retorno e, no insucesso, a ocorrencia; e a primeira fonte),
+   fotos_vuupt.py (fotos originais do checklist; reserva pra parada baixada pelo
+   app da Vuupt, que so tem foto la),
    gerar_comprovante.py (monta com NF/motorista/rota do banco; salvar_com_foto;
    CLI --pedido PS-x --saida arq.pdf, so le), test_comprovante.py.
 
@@ -2417,9 +2475,16 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    wms_fila_impressao        painel_agentes/wms_fila_impressao.py
    wms_produtos.codigo_interno  código interno do produto (QR da etiqueta, wms.py)
    volumes_conferidos        roteirizacao/atualizar_volumes_conferidos.py (volume conferido na Stokki, por pedido)
+   expedicao_volumes         painel_agentes/expedicao_volumes.py (uma caixa etiquetada por linha; id_caixa = id do QR)
    clientes_portal, portal_* portal_cliente/ (envios, chamados, cotações)
    confirmacoes_rota, ofertas_rota, ofertas_avisos,
    disponibilidade_motoristas, ajustes_complexidade_cliente   regras/
+      (ajustes_complexidade_cliente.dias_semana = dias que o cliente recebe, 0=seg..6=dom, NULL=todos:
+       pedido em dia fechado e REALOCADO pra data mais proxima valida (cliente + dia fixo da regiao),
+       saindo de rascunho/enviada nao iniciada; data informada pelo cliente vence; sem aviso, origem
+       AUTOMATICO. Regra: roteirizacao/realocar_dia_fechado.py; usada por criar_rotas_diarias,
+       incrementar_rotas e pelo salvar do modal (planejamento_rotas.realocar_pedidos_do_cliente).
+       Data automatica nova do pipeline ja nasce no dia certo -- regras/complexidade_entrega.py)
    alteracoes_entrega_portal  regras/alteracoes_entrega.py (alterações de entrega do cliente no portal)
    pedidos_roteirizados, pedidos_area_notificada,
    pedidos_segurados, agendamentos_origem, avisos_fora_dia_fixo

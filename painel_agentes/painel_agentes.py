@@ -78,7 +78,7 @@ from planejamento_rotas import (
     carregar_documentos_do_rascunho, roteirizar_selecionados, incrementar_rascunhos_com_selecionados,
     alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, cancelar_pedido, reagendar_pedido,
     reagendar_pedidos, checar_reagendamento_dia_fixo, editar_endereco_pedido, editar_endereco_pedidos,
-    editar_nivel_horario_pedido, editar_transportadora_pedidos, listar_transportadoras_terceiros,
+    editar_nivel_horario_pedido, dias_atendimento_pedido, editar_transportadora_pedidos, listar_transportadoras_terceiros,
     marcar_dedicados, remover_dedicados,
     salvar_disponibilidade_dia, marcar_disponibilidade_periodo, limpar_disponibilidade_dia,
     publicar_oferta_rascunho, publicar_ofertas_em_lote, despublicar_oferta_rascunho, despublicar_ofertas_em_lote,
@@ -123,6 +123,7 @@ import wms_separacao
 import wms_lotes_planilha
 import wms_etiqueta_volume
 import wms_fila_impressao
+import expedicao_volumes
 import wms_faltas_recebimento
 import wms_chegada
 import wms_chegada_avisos
@@ -133,6 +134,8 @@ from galpao3d import banco as galpao3d_banco, estado as galpao3d_estado
 import retornos
 import pagamentos_pontuais
 import relatorio_esporadicos as relatorio_esporadicos_mod
+import remessa_itau as remessa_itau_mod
+import remessa_itau_db as remessa_itau_db_mod
 import compras
 
 def _carregar_config() -> dict:
@@ -1413,7 +1416,9 @@ def api_planejamento_corte():
     """Salva o horario de corte da roteirizacao (so administrador)."""
     body = request.get_json(force=True, silent=True) or {}
     try:
-        hhmm = corte_roteirizacao.definir_corte(body.get("corte"), g.get("nome_usuario") or "admin")
+        # auditoria: nome da conta; sem nome (login legado), o login da sessao
+        quem = g.get("nome_usuario") or session.get("usuario") or "admin"
+        hhmm = corte_roteirizacao.definir_corte(body.get("corte"), quem)
     except ValueError as e:
         return jsonify({"erro": str(e)}), 400
     return jsonify({"ok": True, **corte_roteirizacao.detalhe_corte(), "hhmm": hhmm})
@@ -4976,14 +4981,73 @@ def _filtro_esporadicos() -> str:
     return f if f in relatorio_esporadicos_mod.FILTROS else "pendentes"
 
 
+NIVEIS_REMESSA = ("total",)       # remessa Itau move dinheiro: so o administrador
+PASTA_REMESSAS_ITAU = _RAIZ / "dados" / "remessas_itau"
+
+
+def _config_itau() -> dict | None:
+    """Secao itau_remessa do config.yaml quando `ativo`; None = recurso desligado (a tela nao mostra nada)."""
+    try:
+        cfg = _carregar_config().get("itau_remessa") or {}
+    except OSError:
+        return None
+    return cfg if cfg.get("ativo") else None
+
+
+def _conta_itau_ou_motivo(cfg: dict):
+    """(ContaPagadora, None) ou (None, motivo). cnpj/agencia/conta/dac TEM que ser texto entre aspas no YAML:
+    sem aspas o YAML apaga zeros a esquerda (agencia: 0156 vira 110, octal) e o arquivo sairia com conta errada."""
+    campos = {}
+    for k in ("cnpj", "agencia", "conta", "dac"):
+        v = cfg.get(k)
+        if v is None or v == "":
+            return None, f"campo {k} ausente"
+        if not isinstance(v, str):
+            return None, f'campo {k} deve ficar entre aspas no config.yaml (ex.: {k}: "0156"), senão o YAML apaga zeros à esquerda'
+        campos[k] = v.strip()
+    nome = cfg.get("nome_empresa")
+    if not isinstance(nome, str) or not nome.strip():
+        return None, "campo nome_empresa ausente"
+    tipo = str(cfg.get("tipo_pagamento") or "20").strip()
+    return remessa_itau_mod.ContaPagadora(**campos, nome_empresa=nome.strip(), tipo_pagamento=tipo), None
+
+
+def _conta_itau(cfg: dict):
+    return _conta_itau_ou_motivo(cfg)[0]
+
+
+def _exige_total_de_verdade() -> None:
+    """Remessa move dinheiro: so quem tem nivel total FIXO. Conta com lista personalizada de telas recebe
+    nivel total dentro das telas liberadas (acesso_telas), mas nao entra aqui."""
+    if g.telas_liberadas is not None or g.nivel_acesso not in NIVEIS_REMESSA:
+        abort(403, "A remessa Itaú é só para o nível total.")
+
+
+def _contexto_itau(rel) -> dict | None:
+    """Dados da remessa para a tela: so nivel total e so com itau_remessa.ativo."""
+    if g.telas_liberadas is not None or g.nivel_acesso not in NIVEIS_REMESSA:
+        return None
+    cfg = _config_itau()
+    if cfg is None:
+        return None
+    from regras import feriados
+    conta, motivo_conta = _conta_itau_ou_motivo(cfg)
+    return {
+        "conta_ok": conta is not None,
+        "conta_motivo": motivo_conta,
+        "data_padrao": feriados.proximo_dia_util(date.today()).isoformat(),
+        "elegibilidade": {m["chave"]: remessa_itau_db_mod.elegibilidade(m)[1] for m in rel["motoristas"] if m["pode_pagar"]},
+        "remessas": remessa_itau_db_mod.listar_remessas(),
+    }
+
+
 @app.route("/financeiro/esporadicos")
 @requer_auth(niveis=NIVEIS_ESPORADICOS)
 def relatorio_esporadicos():
     de, ate = _periodo_esporadicos()
-    return render_template("relatorio_esporadicos.html",
-                           rel=relatorio_esporadicos_mod.gerar(de, ate, _filtro_esporadicos(), quem=_quem_esporadicos()),
-                           fonte_km=relatorio_esporadicos_mod.fonte_km,
-                           ciclos=relatorio_esporadicos_mod.ciclos_recentes(date.today()))
+    rel = relatorio_esporadicos_mod.gerar(de, ate, _filtro_esporadicos(), quem=_quem_esporadicos())
+    return render_template("relatorio_esporadicos.html", rel=rel, fonte_km=relatorio_esporadicos_mod.fonte_km,
+                           ciclos=relatorio_esporadicos_mod.ciclos_recentes(date.today()), itau=_contexto_itau(rel))
 
 
 @app.route("/financeiro/esporadicos.csv")
@@ -5028,6 +5092,126 @@ def api_esporadicos_desfazer(pagamento_id: int):
     except relatorio_esporadicos_mod.ErroPagamento as e:
         return jsonify({"erro": str(e)}), 400
     logging.getLogger(__name__).info("esporadicos.desfeito id=%s por=%s", pagamento_id, _usuario_pagamento())
+    return jsonify({"ok": True})
+
+
+def _itau_conta_ou_resposta():
+    """(conta, None) ou (None, resposta). Recurso desligado = 404; config sem todos os dados = 400."""
+    _exige_total_de_verdade()
+    cfg = _config_itau()
+    if cfg is None:
+        abort(404)
+    conta, motivo = _conta_itau_ou_motivo(cfg)
+    if conta is None:
+        return None, (jsonify({"erro": f"Configuração itau_remessa incompleta ou inválida no servidor: {motivo}."}), 400)
+    return conta, None
+
+
+def _itau_ligado_ou_404() -> None:
+    _exige_total_de_verdade()
+    if _config_itau() is None:
+        abort(404)
+
+
+@app.route("/api/financeiro/esporadicos/remessa", methods=["POST"])
+@requer_auth(niveis=NIVEIS_REMESSA)
+@exige_mesma_origem
+def api_remessa_criar():
+    conta, erro = _itau_conta_ou_resposta()
+    if erro:
+        return erro
+    dados = request.get_json(silent=True) or {}
+    try:
+        de = date.fromisoformat(str(dados.get("de") or "")).isoformat()
+        ate = date.fromisoformat(str(dados.get("ate") or "")).isoformat()
+        data_pagamento = date.fromisoformat(str(dados.get("data_pagamento") or ""))
+    except ValueError:
+        return jsonify({"erro": "Datas inválidas."}), 400
+    chaves = [str(c) for c in (dados.get("chaves") or [])]
+    esperados = dados.get("esperados")
+    try:
+        esperados = {str(k): int(v) for k, v in esperados.items()} if isinstance(esperados, dict) else None
+    except (TypeError, ValueError):
+        return jsonify({"erro": "Valores esperados inválidos."}), 400
+    try:
+        res = remessa_itau_db_mod.criar_remessa(chaves, de, ate, data_pagamento, _usuario_pagamento(), conta,
+                                                PASTA_REMESSAS_ITAU, esperados=esperados)
+    except remessa_itau_db_mod.ErroRemessa as e:
+        return jsonify({"erro": str(e)}), 400
+    logging.getLogger(__name__).info("remessa_itau.criada id=%s qtd=%s por=%s", res["remessa_id"], res["qtd"], _usuario_pagamento())
+    return jsonify({"ok": True, **res, "url": url_for("api_remessa_arquivo", remessa_id=res["remessa_id"])})
+
+
+@app.route("/financeiro/esporadicos/remessa/<int:remessa_id>/arquivo")
+@requer_auth(niveis=NIVEIS_REMESSA)
+def api_remessa_arquivo(remessa_id: int):
+    _itau_ligado_ou_404()
+    try:
+        dados = remessa_itau_db_mod.ler_arquivo(remessa_id, PASTA_REMESSAS_ITAU, _usuario_pagamento())
+        nome = remessa_itau_db_mod.nome_arquivo(remessa_id)
+    except remessa_itau_db_mod.ErroRemessa as e:
+        return jsonify({"erro": str(e)}), 404
+    logging.getLogger(__name__).info("remessa_itau.baixada id=%s por=%s", remessa_id, _usuario_pagamento())
+    return Response(dados, mimetype="text/plain", headers={"Content-Disposition": f'attachment; filename="{nome}"',
+                                                           "Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@app.route("/api/financeiro/esporadicos/remessa/<int:remessa_id>/cancelar", methods=["POST"])
+@requer_auth(niveis=NIVEIS_REMESSA)
+@exige_mesma_origem
+def api_remessa_cancelar(remessa_id: int):
+    _itau_ligado_ou_404()
+    try:
+        remessa_itau_db_mod.cancelar_remessa(remessa_id, _usuario_pagamento())
+    except remessa_itau_db_mod.ErroRemessa as e:
+        return jsonify({"erro": str(e)}), 400
+    return jsonify({"ok": True})
+
+
+@app.route("/api/financeiro/esporadicos/remessa/<int:remessa_id>/retorno", methods=["POST"])
+@requer_auth(niveis=NIVEIS_REMESSA)
+@exige_mesma_origem
+def api_remessa_retorno(remessa_id: int):
+    conta, erro = _itau_conta_ou_resposta()
+    if erro:
+        return erro
+    arquivo = request.files.get("arquivo")
+    if arquivo is None or not arquivo.filename:
+        return jsonify({"erro": "Envie o arquivo de retorno do Itaú."}), 400
+    conteudo = arquivo.read(2 * 1024 * 1024 + 1)
+    if len(conteudo) > 2 * 1024 * 1024:
+        return jsonify({"erro": "Arquivo grande demais para um retorno (limite 2 MB)."}), 400
+    try:
+        res = remessa_itau_db_mod.aplicar_retorno(conteudo.decode("latin-1"), remessa_id, _usuario_pagamento(), conta=conta)
+    except remessa_itau_db_mod.ErroRemessa as e:
+        return jsonify({"erro": str(e)}), 400
+    logging.getLogger(__name__).info("remessa_itau.retorno id=%s pagos=%s rejeitados=%s por=%s", remessa_id,
+                                     res["pagos"], res["rejeitados"], _usuario_pagamento())
+    return jsonify({"ok": True, **res})
+
+
+@app.route("/api/financeiro/esporadicos/<int:pagamento_id>/confirmar-pago", methods=["POST"])
+@requer_auth(niveis=NIVEIS_REMESSA)
+@exige_mesma_origem
+def api_esporadicos_confirmar_pago(pagamento_id: int):
+    _itau_ligado_ou_404()
+    try:
+        remessa_itau_db_mod.confirmar_pago_manual(pagamento_id, _usuario_pagamento())
+    except remessa_itau_db_mod.ErroRemessa as e:
+        return jsonify({"erro": str(e)}), 400
+    return jsonify({"ok": True})
+
+
+@app.route("/api/financeiro/esporadicos/<int:pagamento_id>/rejeitar", methods=["POST"])
+@requer_auth(niveis=NIVEIS_REMESSA)
+@exige_mesma_origem
+def api_esporadicos_rejeitar(pagamento_id: int):
+    _itau_ligado_ou_404()
+    dados = request.get_json(silent=True) or {}
+    try:
+        remessa_itau_db_mod.rejeitar_manual(pagamento_id, str(dados.get("motivo") or ""), _usuario_pagamento())
+    except remessa_itau_db_mod.ErroRemessa as e:
+        return jsonify({"erro": str(e)}), 400
     return jsonify({"ok": True})
 
 
@@ -6336,11 +6520,33 @@ def api_editar_nivel_horario():
         return jsonify({"erro": str(e)}), 400
     rascunho_id = body.get("rascunho_id")
     rascunho_id = int(rascunho_id) if rascunho_id is not None else None
+    # dias da semana em que o cliente recebe (0=segunda..6=domingo); ausente = não mexe
+    dias_semana = body.get("dias_semana")
+    try:
+        dias_semana = [int(d) for d in dias_semana] if dias_semana is not None else None
+    except (TypeError, ValueError) as e:
+        return jsonify({"erro": f"dias_semana inválido: {e}"}), 400
 
-    resultado = editar_nivel_horario_pedido(service_id, nivel, horario_inicio, horario_fim, rascunho_id)
+    resultado = editar_nivel_horario_pedido(service_id, nivel, horario_inicio, horario_fim, rascunho_id, dias_semana,
+                                            usuario=_usuario_da_sessao())
     if not resultado["ok"]:
         return jsonify({"erro": resultado["erro"]}), 400
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "realocacao": resultado.get("realocacao")})
+
+
+@app.route("/api/planejamento/dias-atendimento", methods=["GET"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+def api_dias_atendimento():
+    """Dias da semana em que o cliente do pedido recebe -- pré-preenche o
+    modal "Nível / horário de atendimento"."""
+    try:
+        service_id = int(request.args["service_id"])
+    except (KeyError, ValueError) as e:
+        return jsonify({"erro": str(e)}), 400
+    resultado = dias_atendimento_pedido(service_id)
+    if not resultado["ok"]:
+        return jsonify({"erro": resultado["erro"]}), 400
+    return jsonify({"dias": resultado["dias"]})
 
 
 @app.route("/api/planejamento/editar-endereco-lote", methods=["POST"])
@@ -7924,6 +8130,67 @@ def api_wms_separacao_volumes(pedido_id):
 def api_wms_separacao_volume_reimprimir(pedido_id, numero):
     op = _wms_exige_operador()
     return _sep_chamar(lambda conn: wms_separacao.reimprimir_volume(conn, pedido_id, numero, op.get("nome", "")))
+
+
+# ── Galpão: etiqueta de volume de TODO pedido finalizado na Stokki (28/11) ───
+# O operador bipa/digita o PS, informa as caixas e as etiquetas 10x15 saem pela fila.
+# Regras em expedicao_volumes.py (sem Flask); nunca chama a Stokki.
+
+@app.route("/api/wms/etiquetar/pedido")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_consultar():
+    codigo = request.args.get("codigo", "")
+    return _sep_chamar(lambda conn: expedicao_volumes.situacao(conn, codigo))
+
+
+@app.route("/api/wms/etiquetar/pedido", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_etiquetar_pedido():
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _sep_chamar(lambda conn: expedicao_volumes.etiquetar(
+        conn, corpo.get("codigo"), corpo.get("total"), op, confirmado=corpo.get("confirmado") is True))
+
+
+@app.route("/api/wms/etiquetar/reimprimir", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_etiquetar_reimprimir():
+    op = _wms_exige_operador()
+    corpo = _sep_corpo()
+    return _sep_chamar(lambda conn: expedicao_volumes.reimprimir(conn, corpo.get("codigo"), op, corpo.get("numero")))
+
+
+@app.route("/api/wms/etiquetar/pdf/<int:impressao_id>")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_pdf(impressao_id):
+    """PDF das etiquetas pra tela abrir direto no computador (Hugo, 28/11). So trabalhos da
+    propria tela Etiquetar: a fila da estacao (/etiquetas/fila) continua fechada pro galpao."""
+    conn = wms_separacao.conectar()
+    try:
+        pdf = expedicao_volumes.pdf_do_trabalho(conn, impressao_id)
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f"inline; filename=etiquetas-{impressao_id}.pdf"})
+
+
+@app.route("/api/wms/etiquetar/impresso", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_etiquetar_impresso():
+    op = _wms_exige_operador()
+    impressao_id = _sep_corpo().get("impressao_id")
+    return _sep_chamar(lambda conn: expedicao_volumes.marcar_impresso(conn, impressao_id, op))
+
+
+@app.route("/api/wms/etiquetar/prontos")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_prontos():
+    return _sep_chamar(lambda conn: expedicao_volumes.prontos_sem_etiqueta(conn))
 
 
 # Escritório: montar onda, decidir falta e acompanhar (níveis total e operador).
