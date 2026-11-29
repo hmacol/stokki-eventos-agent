@@ -304,6 +304,19 @@ def reconciliar_pool(servicos_pool: list[dict], conn: sqlite3.Connection, buscar
             continue
         sincronizar_servicos([servico], conn)
         stats["atualizados"] += 1
+        # 28/11: codigo fora do padrao ("42967", "PS-TESTE-...") e ignorado pelo
+        # sincronizar_servicos; a linha ficava ABERTA pra sempre com o servico ja
+        # cancelado/concluido na Vuupt -- pedido fantasma no pool lido do nucleo.
+        # O servico respondeu (tem code) e nao esta mais aberto: grava o status dele.
+        status = status_do_servico(servico)
+        if servico.get("code") and status != banco.PEDIDO_ABERTO:
+            cur = conn.execute("""UPDATE nucleo_pedidos SET status = ?, status_provedor = ?, atualizado_em = ?
+                                  WHERE codigo = ? AND status = ?""",
+                               (status, servico.get("status"), banco.agora(), linha["codigo"], banco.PEDIDO_ABERTO))
+            if cur.rowcount:
+                logger.info(f"pedido {linha['codigo']} (codigo fora do padrao) saiu de ABERTO: "
+                            f"servico {linha['vuupt_service_id']} esta '{servico.get('status')}' na Vuupt.")
+                stats["fechados_fora_do_padrao"] = stats.get("fechados_fora_do_padrao", 0) + 1
     conn.commit()
     return stats
 
@@ -317,7 +330,8 @@ def ressincronizar_ids(vuupt, service_ids, conn: sqlite3.Connection | None = Non
     Best-effort por contrato: a escrita na Vuupt já aconteceu, então falha
     aqui só pode virar aviso no log -- o timer alcança depois. 404 é a única
     resposta que autoriza CANCELADO (mesma regra de reconciliar_pool)."""
-    ids = [int(i) for i in (service_ids or []) if i]
+    # id negativo = pedido sem servico na Vuupt (fonte stokki): nao existe la, nada a ressincronizar
+    ids = [int(i) for i in (service_ids or []) if i and int(i) > 0]
     if not ids:
         return 0
     fechar = conn is None
@@ -435,8 +449,10 @@ def main(argv=None) -> int:
             pool = vuupt.listar_servicos([{"field": "status", "operator": "eq", "value": "not_assigned"}])
             logger.info(f"[TESTE] pool na VUUPT: {len(pool)} serviço(s); nada foi gravado.")
             return 0
+        from nucleo import pool as nucleo_pool
         resultado = executar(vuupt, conn, config["vuupt_api"]["token"], inicio=inicio, sem_pool=args.sem_pool,
-                             limite_sumidos=args.limite_sumidos, limite_rotas=args.limite_rotas)
+                             limite_sumidos=args.limite_sumidos, limite_rotas=args.limite_rotas,
+                             sem_servico_local=nucleo_pool.fonte_pool(config) == nucleo_pool.FONTE_STOKKI)
         logger.info(f"Resultado: {resultado}")
     finally:
         conn.close()
@@ -444,10 +460,15 @@ def main(argv=None) -> int:
 
 
 def executar(vuupt, conn: sqlite3.Connection, token: str, inicio: str | None = None, sem_pool: bool = False,
-             limite_sumidos: int = LIMITE_SUMIDOS, limite_rotas: int = 20) -> dict:
+             limite_sumidos: int = LIMITE_SUMIDOS, limite_rotas: int = 20, sem_servico_local: bool = False) -> dict:
     """Uma rodada completa (o que o timer roda a cada 15 min), reutilizável
     pelo botão "Atualizar" do planejamento com fonte_pool=nucleo. `inicio`
-    é 'YYYY-MM-DD HH:MM:SS' em UTC; None lê o cursor (ou 2 dias atrás)."""
+    é 'YYYY-MM-DD HH:MM:SS' em UTC; None lê o cursor (ou 2 dias atrás).
+    `sem_servico_local` (fonte_pool=stokki): pedido ABERTO sem serviço é o
+    pool direto da Stokki, que nunca esteve na Vuupt -- não é procurado lá
+    pelo código (vincular_sem_service_id: até 2 GET por pedido a cada 15 min)
+    e fica fora da comparação com o pool da Vuupt. A reconciliação por
+    ausência (reconciliar_pool) já só confere quem tem serviço."""
     agora_utc = datetime.now(timezone.utc)
     if not inicio:
         cursor = ler_cursor(conn)
@@ -474,9 +495,14 @@ def executar(vuupt, conn: sqlite3.Connection, token: str, inicio: str | None = N
         # O pool inteiro também entra no espelho (pedido que nunca passou
         # pelo pipeline com dual-write, ex.: criado na tela da VUUPT).
         stats_pool_upsert = sincronizar_servicos(pool, conn)
-        stats_vinculo = vincular_sem_service_id(conn, vuupt.buscar_servico_por_code)
+        if sem_servico_local:
+            # o servico que nasce no envio ja vem pelo incremental (updated_at) e o upsert liga pelo codigo
+            stats_vinculo = {"pulado": "fonte_pool=stokki: pedido sem servico nao existe na Vuupt"}
+        else:
+            stats_vinculo = vincular_sem_service_id(conn, vuupt.buscar_servico_por_code)
         logger.info(f"Pool: {stats_pool} | upsert: {stats_pool_upsert} | vínculo: {stats_vinculo}")
-        abertos = conn.execute("SELECT COUNT(*) FROM nucleo_pedidos WHERE status = ?",
+        abertos = conn.execute("SELECT COUNT(*) FROM nucleo_pedidos WHERE status = ?"
+                               + (" AND vuupt_service_id IS NOT NULL" if sem_servico_local else ""),
                                (banco.PEDIDO_ABERTO,)).fetchone()[0]
         if abertos != len(pool):
             logger.warning(f"Pool do núcleo ({abertos}) != pool da VUUPT ({len(pool)}) -- "

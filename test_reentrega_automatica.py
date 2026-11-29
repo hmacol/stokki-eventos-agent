@@ -109,7 +109,48 @@ class TestDuplicarCopiaCaixas(unittest.TestCase):
         self.assertIsNone(ep.servico_ja_no_pool(vuupt, original))
 
 
+class TestChaveReentregaAutomatica(unittest.TestCase):
+    def test_arquivo_ausente_e_desligada(self):
+        with mock.patch.object(ep, "_RAIZ", ep.Path(__file__).parent / "pasta_que_nao_existe"):
+            self.assertFalse(ep.reentrega_automatica_ligada())
+
+    def test_le_a_chave_do_arquivo(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = ep.Path(pasta) / "chaves.yaml"
+            with mock.patch.object(ep, "_RAIZ", ep.Path(pasta)):
+                arquivo.write_text("expedicao:\n  reentrega_automatica: true\n", encoding="utf-8")
+                self.assertTrue(ep.reentrega_automatica_ligada())
+                arquivo.write_text("outra:\n  coisa: true\n", encoding="utf-8")
+                self.assertFalse(ep.reentrega_automatica_ligada())
+
+    def test_chaves_do_repo_estao_pausadas(self):
+        self.assertFalse(ep.reentrega_automatica_ligada())  # Hugo, 28/11
+
+
 class TestReentregarOrquestracao(unittest.TestCase):
+    def setUp(self):
+        # a chave real (chaves.yaml) esta desligada desde 28/11; aqui testa a regra ligada
+        p = mock.patch.object(ep, "reentrega_automatica_ligada", return_value=True)
+        self.ligada = p.start()
+        self.addCleanup(p.stop)
+
+    def test_chave_desligada_nao_cria_e_lista_quem_espera(self):
+        self.ligada.return_value = False
+        with mock.patch.object(ep.fingerprint_duplicacao_insucesso, "ja_duplicado", return_value=False), \
+             mock.patch.object(ep.fingerprint_duplicacao_agendada, "ja_agendado", return_value=False), \
+             mock.patch("fingerprint_aguardando_resposta.ja_respondido", return_value=False), \
+             mock.patch.object(ep, "_ids_tratados_na_torre", return_value=set()), \
+             mock.patch.object(ep, "_fatos_do_banco", return_value=({"PS-100"}, set())), \
+             mock.patch.object(ep, "VuuptClient") as cliente, \
+             mock.patch.object(ep, "duplicar_servico_por_insucesso") as dup:
+            r = ep.reentregar_insucessos_sem_resposta("t", [_servico(20)], modo_teste=False, agora=AGORA)
+        dup.assert_not_called()
+        cliente.assert_not_called()
+        self.assertEqual(r["criadas"], [])
+        self.assertEqual(len(r["aguardando_humano"]), 1)
+        self.assertIn("pausada", r["aguardando_humano"][0])
+
     def test_cria_so_quem_venceu_e_registra(self):
         vencido, novo = _servico(20, id=1, code="#PS-1"), _servico(2, id=2, code="#PS-2")
         marcados = {}

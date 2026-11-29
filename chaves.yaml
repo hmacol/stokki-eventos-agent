@@ -4,3 +4,9 @@
 finalizar_rotas_entregues:
   # 22/11 (Hugo): timer 23h30 fecha pela troca de agente a rota do app que ficou "nao iniciada" na Vuupt.
   fechar_app_nao_iniciada: true
+
+expedicao:
+  # 28/11 (Hugo): reentrega automatica PAUSADA. A expedicao (30 min) nao cria mais sozinha o servico -R
+  # do insucesso sem resposta em 12h; so por decisao de alguem (Torre, /pedidos, Pedidos Parados, resposta
+  # do embarcador). Ligar de novo = true + commit + deploy (expedir_pedidos.reentrega_automatica_ligada).
+  reentrega_automatica: false
