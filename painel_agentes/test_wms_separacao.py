@@ -176,6 +176,41 @@ class TestOnda(Base):
         self.assertEqual([(c["posicao"], c["lote"], c["qtd_un"]) for c in d["caminhada"]], [(P1, "L1", 36)])
 
 
+class TestOndaAutomatica(Base):
+    """Separar Onda: o separador escolhe o embarcador e o sistema monta a onda com tudo o que esta lancado."""
+
+    def test_reune_todos_os_pedidos_do_embarcador_e_comeca(self):
+        a = self.pedido([("CAFE", 12)])
+        b = self.pedido([("LEITE", 6)])
+        self.pedido([("OUTRO", 6)], embarcador_id=99)   # outro embarcador: fica de fora
+        r = sep.onda_do_embarcador(self.conn, EMB, ANA)
+        self.assertEqual((r["pedidos"], r["nova"]), (2, True))
+        self.assertEqual({self.execucao(a), self.execucao(b)}, {"SEPARANDO"})
+        self.assertEqual(sep._onda(self.conn, r["onda_id"])["situacao"], "EM_SEPARACAO")
+
+    def test_embarcador_com_onda_viva_abre_a_mesma_e_novo_pedido_fica_fora(self):
+        a = self.pedido([("CAFE", 12)])
+        r1 = sep.onda_do_embarcador(self.conn, EMB, ANA)
+        novo = self.pedido([("LEITE", 6)])
+        r2 = sep.onda_do_embarcador(self.conn, EMB, BIA)
+        self.assertEqual((r2["onda_id"], r2["nova"], r2["pedidos"]), (r1["onda_id"], False, 1))
+        self.assertEqual(self.execucao(novo), "")
+        self.assertEqual(sep.pedidos_prontos_para_onda(self.conn, EMB), [novo])
+        self.assertEqual(self.execucao(a), "SEPARANDO")
+
+    def test_sem_pedido_pronto_recusa(self):
+        with self.assertRaises(sep.ErroWMS):
+            sep.onda_do_embarcador(self.conn, EMB, ANA)
+
+    def test_pedido_sem_item_cadastrado_nao_entra(self):
+        bom = self.pedido([("CAFE", 12)])
+        ruim = self.pedido([("NAOEXISTE", 5)])
+        r = sep.onda_do_embarcador(self.conn, EMB, ANA)
+        self.assertEqual(r["pedidos"], 1)
+        self.assertEqual(self.execucao(bom), "SEPARANDO")
+        self.assertEqual(self.execucao(ruim), "")
+
+
 class TestSeparar(Base):
     def test_onda_de_um_pedido_separa_e_ja_distribui(self):
         s = self.caixas(1, 2)

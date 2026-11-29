@@ -2226,37 +2226,51 @@
     document.getElementById('sep-antigo').addEventListener('click', () => ir('separarReserva'));
     try {
       const r = await api('/separacao/painel');
-      document.getElementById('sep-n-onda').textContent = r.ondas.length;
+      document.getElementById('sep-n-onda').textContent = r.embarcadores.length;
       document.getElementById('sep-n-avulsa').textContent = r.pedidos_soltos.length;
       document.getElementById('sep-n-conf').textContent = r.conferir.length + ' pedido(s) pra conferir';
       document.getElementById('sep-n-vol').textContent = r.volumes.filter((v) => v.execucao === 'CONFERIDO').length + ' pedido(s) pra etiquetar';
     } catch (e) { toast(e.message, true); }
   };
 
-  // Separar Onda: a lista é de EMBARCADORES (cada onda é de um embarcador), não de pedidos
+  // Separar Onda: lista de EMBARCADORES. Tocar monta a onda sozinha com tudo o que está lançado agora e começa
+  // (se o embarcador já tem onda viva, abre ela)
   TELAS.separarOnda = () => `
     <button class="voltar" id="btn-voltar">‹ Separar</button>
-    <h1>Separar Onda<small>escolha o embarcador</small></h1>
+    <h1>Separar Onda<small>escolha o embarcador: a onda junta todos os pedidos dele</small></h1>
     <div class="lista" id="sep-ondas"><div class="vazio">Carregando…</div></div>`;
   TELAS_POS.separarOnda = async () => {
     document.getElementById('btn-voltar').addEventListener('click', voltar);
     const elO = document.getElementById('sep-ondas');
     try {
       const r = await api('/separacao/painel');
-      const nome = (o) => (o.embarcador || '').split(' ').slice(0, 3).join(' ');
-      const porEmb = {}; r.ondas.forEach((o) => { porEmb[o.embarcador_id] = (porEmb[o.embarcador_id] || 0) + 1; });
-      elO.innerHTML = r.ondas.slice().sort((a, b) => nome(a).localeCompare(nome(b)) || a.id - b.id).map((o) => `
-        <div class="item" data-onda="${o.id}" data-sit="${o.situacao}" style="grid-template-columns:1fr">
-          <div class="cod">${esc(nome(o))}${porEmb[o.embarcador_id] > 1 ? ' · onda ' + o.id : ''}</div>
-          <div class="meta"><span class="badge ${o.situacao === 'ABERTA' ? 'badge-atencao' : 'badge-ok'}">${o.situacao === 'ABERTA' ? 'liberada' : 'em separação'}</span> ${o.pedidos.length} pedido(s)</div>
-        </div>`).join('') || '<div class="vazio">Nenhuma onda liberada agora.</div>';
+      const nome = (e) => (e.nome || '').split(' ').slice(0, 3).join(' ');
+      const linhas = [];
+      r.embarcadores.slice().sort((a, b) => nome(a).localeCompare(nome(b))).forEach((e) => {
+        e.ondas.forEach((o) => linhas.push(`
+          <div class="item" data-onda="${o.id}" data-sit="${o.situacao}" style="grid-template-columns:1fr">
+            <div class="cod">${esc(nome(e))}${e.ondas.length > 1 ? ' · onda ' + o.id : ''}</div>
+            <div class="meta"><span class="badge ${o.situacao === 'ABERTA' ? 'badge-atencao' : 'badge-ok'}">${o.situacao === 'ABERTA' ? 'liberada' : 'em separação'}</span> ${o.pedidos} pedido(s) na onda${e.prontos ? ' · <span class="badge badge-atencao">+' + e.prontos + ' novo(s) fora da onda</span>' : ''}</div>
+          </div>`));
+        if (!e.ondas.length) linhas.push(`
+          <div class="item" data-emb="${e.id}" data-prontos="${e.prontos}" data-nome="${esc(nome(e))}" style="grid-template-columns:1fr">
+            <div class="cod">${esc(nome(e))}</div>
+            <div class="meta"><span class="badge badge-atencao">${e.prontos} pedido(s) prontos</span> toque para montar a onda e começar</div>
+          </div>`);
+      });
+      elO.innerHTML = linhas.join('') || '<div class="vazio">Nenhum pedido esperando separação agora.</div>';
       elO.querySelectorAll('[data-onda]').forEach((x) => x.addEventListener('click', async () => {
         try {
-          if (x.dataset.sit === 'ABERTA') {
-            if (!confirm('Começar a separação da onda de ' + x.querySelector('.cod').textContent + '?')) return;
-            await sepPost('/ondas/' + x.dataset.onda + '/iniciar');
-          }
+          if (x.dataset.sit === 'ABERTA') await sepPost('/ondas/' + x.dataset.onda + '/iniciar');
           ir('onda', { ondaId: Number(x.dataset.onda) });
+        } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
+      }));
+      elO.querySelectorAll('[data-emb]').forEach((x) => x.addEventListener('click', async () => {
+        if (!confirm('Montar a onda de ' + x.dataset.nome + ' com os ' + x.dataset.prontos + ' pedido(s) lançados agora e começar?')) return;
+        try {
+          const o = await sepPost('/ondas/embarcador/' + x.dataset.emb);
+          toast('Onda montada com ' + o.pedidos + ' pedido(s)');
+          ir('onda', { ondaId: o.onda_id });
         } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
       }));
     } catch (e) { elO.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }

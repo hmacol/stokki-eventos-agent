@@ -7999,7 +7999,15 @@ def api_wms_separacao_painel():
         soltos = []
         for emb in sorted(com_caixas):
             soltos += wms_separacao.pedidos_para_onda(conn, emb)
-        return {"ondas": wms_separacao.ondas_vivas(conn, com_caixas), "pedidos_soltos": soltos,
+        ondas = wms_separacao.ondas_vivas(conn, com_caixas)
+        embarcadores = []   # onda automatica: um item por embarcador que opera por caixa
+        for e in _ondas_embarcadores():
+            prontos = len(wms_separacao.pedidos_prontos_para_onda(conn, e["id"]))
+            vivas = [{"id": o["id"], "situacao": o["situacao"], "pedidos": len(o["pedidos"])}
+                     for o in ondas if o["embarcador_id"] == e["id"]]
+            if prontos or vivas:
+                embarcadores.append({"id": e["id"], "nome": e["nome"], "prontos": prontos, "ondas": vivas})
+        return {"ondas": ondas, "embarcadores": embarcadores, "pedidos_soltos": soltos,
                 "conferir": wms_separacao.pedidos_para_conferir(conn, com_caixas),
                 "volumes": wms_separacao.pedidos_para_volumes(conn, com_caixas)}
     return _sep_chamar(_f)
@@ -8011,6 +8019,17 @@ def api_wms_separacao_painel():
 def api_wms_separacao_onda_de_um_pedido(pedido_id):
     op = _wms_exige_operador()
     return _sep_chamar(lambda conn: {"onda_id": wms_separacao.onda_de_um_pedido(conn, pedido_id, op)})
+
+
+@app.route("/api/wms/separacao/ondas/embarcador/<int:embarcador_id>", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_separacao_onda_do_embarcador(embarcador_id):
+    """Onda automatica: reune os pedidos lancados do embarcador e comeca (ou abre a onda viva dele)."""
+    op = _wms_exige_operador()
+    if embarcador_id not in {e["id"] for e in _ondas_embarcadores()}:
+        return _wms_json_erro("Esse embarcador nao opera por caixa.")
+    return _sep_chamar(lambda conn: wms_separacao.onda_do_embarcador(conn, embarcador_id, op))
 
 
 @app.route("/api/wms/separacao/ondas/<int:onda_id>")

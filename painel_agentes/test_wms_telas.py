@@ -219,7 +219,7 @@ class TestSepararDuasVisoes(unittest.TestCase):
     """Separar: Separar Onda (lista de embarcadores) e Separação Avulsa (pedidos), sem confirmar a avulsa."""
 
     def test_marcadores(self):
-        for m in ("TELAS.separarOnda", "TELAS.separarAvulsa", "Separar Onda", "Separação Avulsa", "escolha o embarcador"):
+        for m in ("TELAS.separarOnda", "TELAS.separarAvulsa", "Separar Onda", "Separação Avulsa", "/ondas/embarcador/", "toque para montar a onda"):
             self.assertIn(m, _WMS)
         self.assertNotIn("Separar só este pedido agora?", _WMS)
 
