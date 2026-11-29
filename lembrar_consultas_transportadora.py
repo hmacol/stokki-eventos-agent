@@ -26,6 +26,7 @@ if hasattr(sys.stdout, "reconfigure"):
 import yaml  # noqa: E402
 
 import consulta_transportadora as ct  # noqa: E402
+import transportadoras_cadastro as tc  # noqa: E402
 import notificar_whatsapp  # noqa: E402
 from regras.feriados import eh_dia_util, somar_dias_uteis  # noqa: E402
 
@@ -52,7 +53,9 @@ def _dias_uteis(de: date, ate: date) -> int:
 def _processar(conn, consulta: dict, config: dict, hoje: date, modo_teste: bool, res: dict):
     cid = consulta["id"]
     sem_contato = False
-    if ct.deve_avisar_hoje(consulta, hoje):
+    # o embarcador ja respondeu (endereco em analise pela equipe): nao cobrar de novo
+    sugerida = tc.tem_sugestao(conn, consulta["transportadora_id"])
+    if not sugerida and ct.deve_avisar_hoje(consulta, hoje):
         r = ct.enviar_aviso(conn, consulta, config, lembrete=bool(consulta.get("enviado_em")),
                             modo_teste=modo_teste)
         if r.get("email") or r.get("whatsapp") == "enviado":
@@ -61,7 +64,7 @@ def _processar(conn, consulta: dict, config: dict, hoje: date, modo_teste: bool,
     if consulta.get("alerta_equipe_em"):
         return
     criado = datetime.fromisoformat(consulta["criado_em"]).date()
-    if not (sem_contato or somar_dias_uteis(criado, DIAS_UTEIS_ATE_ALERTA) <= hoje):
+    if not (sugerida or sem_contato or somar_dias_uteis(criado, DIAS_UTEIS_ATE_ALERTA) <= hoje):
         return
     situacao = notificar_whatsapp.avisar_alerta_transportadora(
         consulta["transportadora_nome"], ct.nome_embarcador(conn, consulta["embarcador_cnpj"]),

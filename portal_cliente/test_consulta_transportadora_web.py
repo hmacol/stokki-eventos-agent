@@ -53,6 +53,10 @@ class Base(unittest.TestCase):
         p = mock.patch.object(bloqueio_area, "liberar_por_transportadora", return_value=[])
         self.liberar = p.start()
         self.addCleanup(p.stop)
+        # CEP: sem rede nos testes (None = nao resolve, nao segura)
+        p2 = mock.patch.object(web.ct, "consultar_cep", return_value=None)
+        self.cep = p2.start()
+        self.addCleanup(p2.stop)
 
     def url(self, cid):
         return f"/transportadora/{ctr.gerar_token(SEGREDO, cid)}"
@@ -149,6 +153,34 @@ class TestPagina(Base):
         conn.close()
         self.assertEqual(len(hist), 1)
         self.assertIn("Rua Y", hist[0]["depois"])
+
+    def test_cep_de_outra_cidade_que_a_digitada_fica_pendente(self):
+        # cidade com dia fixo declarada pra passar pela checagem de area
+        self.cep.return_value = {"cidade": "Rio de Janeiro", "uf": "RJ"}
+        with mock.patch("envio_pedidos._identificar_area", return_value=[]):
+            r = self.client.post(self.url(self.cid_a), data={
+                "opcao": "redespacho", "nome": "Maria", "cep": "22010000", "logradouro": "Av Atlantica", "numero": "1000",
+                "municipio": "Campinas", "uf": "SP"})
+        self.assertEqual(self.transp()["situacao"], "PENDENTE")
+        self.assertIn("equipe Fresh Log", r.get_data(as_text=True))
+
+    def test_cep_coerente_com_cidade_sem_acento_passa(self):
+        self.cep.return_value = {"cidade": "São Paulo", "uf": "SP"}
+        with mock.patch("envio_pedidos._identificar_area", return_value=[]):
+            self.client.post(self.url(self.cid_a), data={
+                "opcao": "redespacho", "nome": "Maria", "cep": "01000000", "logradouro": "Rua X", "numero": "1",
+                "municipio": "sao paulo", "uf": "sp"})
+        self.assertEqual(self.transp()["situacao"], "ATIVA")
+
+    def test_reenvio_nao_duplica_sugestao_e_reabre_alerta_da_equipe(self):
+        self._sql("UPDATE transportadora_consultas SET alerta_equipe_em='2026-10-25T08:00:00' WHERE id=?", (self.cid_a,))
+        self._redespacho_fora_da_area()
+        self._redespacho_fora_da_area()
+        conn = ctr.conectar_consultas(self.db)
+        n = conn.execute("SELECT COUNT(*) FROM transportadoras_historico WHERE campo='sugestao_link'").fetchone()[0]
+        conn.close()
+        self.assertEqual(n, 1)
+        self.assertIsNone(self.consulta(self.cid_a)["alerta_equipe_em"])
 
     def test_redespacho_dentro_da_area_ativa(self):
         with mock.patch("envio_pedidos._identificar_area", return_value=[]):

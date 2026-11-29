@@ -14,6 +14,7 @@ endereco) ou se o pedido segue pro endereco dele mesmo (ENTREGA).
 Registrado em app.py por `registrar(app, ...)`, mesmo padrao de cotacao_web.py.
 """
 import logging
+import unicodedata
 
 from flask import jsonify, render_template, request
 
@@ -39,6 +40,23 @@ def _endereco_texto(t: dict) -> str:
         rua += f" ({t['complemento']})"
     cidade = "/".join(x for x in (t.get("municipio"), t.get("uf")) if x)
     return " - ".join(x for x in (rua, t.get("bairro"), cidade, t.get("cep")) if x)
+
+
+def _sem_acento(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", s or "") if unicodedata.category(c) != "Mn").upper().strip()
+
+
+def _cep_diverge(endereco: dict) -> bool:
+    """CEP aponta pra outra cidade/UF que a digitada (a regra de area confia na cidade
+    declarada; cidade de dia fixo passa sem geocodificar). CEP que nao resolve: nao segura."""
+    try:
+        achado = ct.consultar_cep(endereco["cep"])
+    except Exception:
+        return False
+    if not achado:
+        return False
+    return (_sem_acento(achado.get("uf")) != _sem_acento(endereco["uf"])
+            or _sem_acento(achado.get("cidade")) != _sem_acento(endereco["municipio"]))
 
 
 def _fora_da_area(endereco: dict, config: dict) -> bool:
@@ -121,9 +139,12 @@ def registrar(app, *, config: dict, secret: str, db_path=None):
                 endereco["uf"] = endereco["uf"].upper()
                 endereco["cep"] = ct.formatar_cep(endereco["cep"])
             por = f"{f['nome']} ({ctr.nome_embarcador(conn, emb)}) pelo link"
-            if tipo == "TERCEIROS" and _fora_da_area(endereco, config):
+            if tipo == "TERCEIROS" and (_cep_diverge(endereco) or _fora_da_area(endereco, config)):
                 # revisao 24/10 (M2): endereco livre nao fura o bloqueio de area; a equipe decide na ficha
                 tc.registrar_sugestao(conn, transp["id"], _endereco_texto(endereco), por)
+                # a equipe e alertada na proxima rodada do job 08h, mesmo que o alerta antigo ja tenha saido
+                conn.execute("UPDATE transportadora_consultas SET alerta_equipe_em=NULL WHERE id=?", (cid,))
+                conn.commit()
                 logger.warning("consulta %s: redespacho fora da area (%s) segurado pra equipe", cid, _endereco_texto(endereco))
                 return _pagina("ok", erro="Esse endereço fica fora da nossa área de atendimento. Anotamos sua resposta e a "
                                           "equipe Fresh Log vai analisar e falar com você.", **ctx)

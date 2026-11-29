@@ -208,7 +208,8 @@ def sincronizar_servicos(servicos: list[dict], conn: sqlite3.Connection) -> dict
         # 18/11: a linha acima é do serviço mais recente do código; a tentativa
         # anterior (recriada com o MESMO código) fica em nucleo_servicos.
         nucleo_pedidos.registrar_servico(conn, s.get("id"), codigo,
-                                         {**campos, "concluido_em": vuupt_para_local(s.get("completed_at"))},
+                                         {**campos, "concluido_em": vuupt_para_local(s.get("completed_at")),
+                                          "failed_reason_id": s.get("failed_reason_id")},
                                          status=status, completo=True)
         if anterior is None:
             stats["novos"] += 1
