@@ -213,7 +213,8 @@ def eh_sem_servico_legitimo(conn: sqlite3.Connection, codigo_ou_linha, agrupados
 
 
 _COLUNAS_SERVICO = ["status_provedor", "status_done_provedor", "vuupt_route_id", "driver_id",
-                    "reentrega_de_service_id", "criado_em_provedor", "concluido_em", "excluido_em"]
+                    "reentrega_de_service_id", "criado_em_provedor", "concluido_em", "excluido_em",
+                    "failed_reason_id"]
 # Só o espelho de SERVIÇOS (GET /services, serviço inteiro) sabe que a VUUPT
 # esvaziou estes campos (tirou da rota, desatribuiu, reativou).
 _ESVAZIAVEIS_SERVICO = {"vuupt_route_id", "driver_id", "status_done_provedor", "excluido_em"}

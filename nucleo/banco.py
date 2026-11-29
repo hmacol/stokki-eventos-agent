@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS nucleo_servicos (
     criado_em_provedor      TEXT,                           -- hora local
     concluido_em            TEXT,                           -- completed_at, hora local
     excluido_em             TEXT,
+    failed_reason_id        INTEGER,                        -- motivo do insucesso (28/11: baixa fora de rota nao tem parada)
     criado_em               TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     atualizado_em           TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -753,6 +754,7 @@ def garantir_esquema(conn: sqlite3.Connection):
     _garantir_id_pool(conn)
     _migrar_colunas(conn, "nucleo_paradas", _COLUNAS_PARADAS_NOVAS)
     _migrar_colunas(conn, "nucleo_rotas", _COLUNAS_ROTAS_NOVAS)
+    _migrar_colunas(conn, "nucleo_servicos", [("failed_reason_id", "INTEGER")])
     _migrar_colunas(conn, "nucleo_pedagios", [("tipo", "TEXT NOT NULL DEFAULT 'PEDAGIO'"), ("descricao", "TEXT"),
                                               ("parada_id", "INTEGER"),
                                               ("origem", "TEXT NOT NULL DEFAULT 'CAMERA'"), ("hash_visual", "TEXT")])
