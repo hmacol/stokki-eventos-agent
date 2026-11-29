@@ -1637,7 +1637,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e 'adotar' (nunca entrou). Lote do dia (--limite), lembrete 1x apos 3 dias, sai da fila
                            quando o app informa a versao nova (header X-App-Versao -> auth.registrar_versao_app).
                            Sem flag lista; --piloto NUMERO; --real. Timer infra/stokki-fila-app-motoristas.* (09h30,
-                           NAO habilitado ate o OK do Hugo). VERSAO_ALVO no topo do modulo: subir a cada APK novo.
+                           PARADO em 28/11 a pedido do Hugo (timer desabilitado na VPS; religar: systemctl enable --now
+                           stokki-fila-app-motoristas.timer). VERSAO_ALVO no topo do modulo: subir a cada APK novo.
  avisos_app_whatsapp.py    "Push" do iPhone (22/11): WhatsApp PRIVADO pro motorista com motoristas.plataforma='web'
                            (PWA em motorista.freshhub.com.br; o app informa no header X-App-Plataforma ->
                            auth.registrar_plataforma). O servidor não manda push nenhum. Avisa: nova_rota,
