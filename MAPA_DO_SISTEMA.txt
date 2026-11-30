@@ -154,6 +154,67 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                               lista vazia; pra voltar, True + restart do painel-agentes)
  Login / níveis de acesso do painel ........ painel_agentes/painel_agentes.py (requer_auth)
  WMS do galpão ............................. painel_agentes/wms.py, wms_pedidos.py, wms_caixas.py
+ Recebimento por etapas (doca + Guardar) ... painel_agentes/wms_doca.py (posição DOC1-P1: a conferência lança na doca,
+                                             a fila Guardar leva à posição final). Rotas GET /api/wms/guarda/fila,
+                                             GET /api/wms/guarda/item, POST /api/wms/guarda/guardar; ativar caixa
+                                             com recebimento vai pra doca se o embarcador tem etapas.
+                                             Também POST /api/wms/produtos/<id>/temperatura (coluna
+                                             wms_produtos.temperatura e faixa própria wms_produtos.temp_min/temp_max,
+                                             nula = faixa padrão da classe; área tipo DOCA em wms.py); bootstrap do
+                                             wms traz etapas_ativo, doca, guarda_pendente. Telas no wms.html:
+                                             Conferir Recebimento sem posição, TELAS.guardar e TELAS.guardarItem.
+                                             Teclado próprio (abrirTeclado/ligarTeclado em wms.html, botão ⌨): só
+                                             em Guardar e Inventário; modo pos só aceita posição cadastrada (lista
+                                             de GET /api/wms/posicoes), num e alfa pros demais campos.
+                                             A doca só esvazia pelo Guardar (leva a reserva, marcada g-<uuid> em
+                                             wms_reservas.movimento_uuid), pela separação/baixa ou por Saída:
+                                             TRANSFERENCIA com origem na doca e mover caixa que está na doca -> 400
+                                             "use Guardar" (painel_agentes.py, _wms_registrar e rota .../mover).
+                                             Testes: test_wms_doca.py, test_wms_doca_tela.py.
+ Conferência cega (28/11) .................. painel_agentes/wms_conferencia.py (tabela wms_conferencia_rascunho): em
+                                             Conferir Recebimento o operador vê 1 produto por vez (1/N), conta às cegas
+                                             e só REGISTRA (POST .../recebimentos/<id>/conferencia/itens/<item>[/caixa|/limpar]).
+                                             Nada entra na DOCA até Finalizar: POST .../encerrar chama aplicar() antes
+                                             de encerrar_recebimento. GET .../encerramento soma o rascunho (divergência
+                                             x NF só aparece aí; Recontar = limpar a linha). Testes: test_wms_conferencia.py.
+ Receber / checklist da chegada (etapas) ... painel_agentes/wms_chegada.py (tabelas wms_chegadas, wms_chegada_recebimentos,
+                                             wms_chegada_fotos, wms_chegada_temperaturas, wms_chegada_envios; faixas de
+                                             temperatura: padrão no código, config wms.temperatura_faixas),
+                                             wms_chegada_avisos.py (e-mails do escritório e do cliente; seção de config
+                                             notificacao_chegada_recebimento; tipo chegada_recebimento na tela Notificações),
+                                             wms_chegada_pdf.py (Relatório de Recebimento). Fotos em dados/chegadas/
+                                             (CHG-<id>-<8 hex>.jpg). Só embarcador com etapas; sem checklist LIBERADO a
+                                             conferência é barrada no servidor (ativar caixa, enderecar item e encerrar
+                                             -> 400; o escritório encerra recebimento sem chegada viva, e recebimento
+                                             que já tinha conferido antes das etapas segue sem checklist,
+                                             chegada_estado JA_EM_CONFERENCIA). Rotas (galpão): POST /api/wms/chegadas,
+                                             GET /api/wms/chegadas/<id>, DELETE /api/wms/chegadas/<id> (descarta o
+                                             rascunho: fotos, dados e vínculo), POST .../fotos, DELETE
+                                             .../fotos/<foto_id>, POST .../concluir,
+                                             GET /wms/chegadas/<id>/foto/<foto_id>, GET /wms/chegadas/<id>/relatorio.pdf.
+                                             Escritório (total/operador): POST .../pedir-liberacao (devolve o link),
+                                             .../liberar-por-fora, .../nao-receber. GET /api/wms/recebimentos traz
+                                             usa_etapas, chegada_estado, chegada_id. Página pública /liberacao/<token>
+                                             do portal: portal_cliente/link_liberacao.py + templates liberacao.html e
+                                             liberacao_erro.html. E-mails pendentes saem no timer wms-recebimentos
+                                             (sincronizar_recebimentos_wms.py -> wms_chegada_avisos.enviar_pendentes),
+                                             fora da trava da Stokki e com conexão própria: rodam também com a Stokki
+                                             ocupada ou a sessão falhando (nunca no --modo-teste).
+                                             Regras: movimento ENTRADA na doca só pela conferência de um recebimento
+                                             ESPERADO com o produto e chegada liberada (painel_agentes.py,
+                                             _wms_exige_recebimento_liberado); uma chegada só aceita recebimentos de
+                                             um embarcador. Telas do SPA (wms.html): receberChegada, chegada1, chegada2,
+                                             chegadaAguardando (aba Receber abre receberChegada com etapas).
+                                             Testes: test_wms_chegada.py, test_wms_chegada_avisos.py, test_wms_chegada_pdf.py,
+                                             test_wms_chegada_tela.py, portal_cliente/test_link_liberacao.py.
+ Ler lote e validade pela câmera ......... painel_agentes/wms_leitura_etiqueta.py (Conferir Recebimento, só embarcador com
+                                             etapas): botão "Ler lote e validade pela câmera" em wms.html tira a foto, reduz a 1600 px e manda
+                                             para POST /api/wms/ler-etiqueta; um modelo de visão (padrão claude-haiku-5-5, chave anthropic.api_key)
+                                             devolve lote e validade, que só PREENCHEM os campos (o operador confere; nada é gravado). Validade fora
+                                             de -3/+10 anos e lote com lixo são descartados; falha vira {ok:false, motivo} sem 500. Desligado por padrão:
+                                             config.yaml wms.leitura_etiqueta.ativo: true (sem anthropic.api_key conta como desligado); a flag chega
+                                             ao SPA em /api/wms/bootstrap (leitura_etiqueta). Testes: test_wms_leitura_etiqueta.py,
+                                             test_wms_leitura_etiqueta_tela.py.
  Separação/conferência/volumes do galpão .. painel_agentes/wms_separacao.py (17/11: ondas por embarcador, bipe de
                                              caixa, distribuição, conferência cega, falta, volumes; tabelas
                                              wms_ondas, wms_onda_pedidos, wms_separacao_itens, wms_conferencias,
@@ -215,6 +276,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                             Sem login: /login?proximo=aula e volta pros vídeos. Vídeos gerados por
                                             aula_equipe/gravar.py, servidos de dados/aula_equipe/ (aula.json)
  Envio de pedido (XML) pelo cliente ........ portal_cliente/envio_pedidos.py + enviar_stokki.py
+   Cliente bloqueado não lança pedido ....... envio_pedidos.exigir_cliente_liberado (analisar, confirmar_envios, reenviar-erros)
+                                            = flag manual portal_clientes_envio.envio_ativo OU bloqueio na Stokki lido AO VIVO a
+                                            cada envio (stokki/clientes_situacao.bloqueados_ao_vivo: tela /client, link
+                                            client/ban/index/<id> com texto "Desbloquear" = bloqueado). Sem timer nem tabela.
+                                            Stokki fora/sem resposta = envio segue (aviso no log). A listagem da aba NÃO consulta.
  Pedidos de Entrada (aba do portal, v2) .... portal_cliente/entradas.py + _entradas.html + enviar_entradas_stokki.py.
                                              Cliente (ou equipe pelo /equipe) anuncia a NF de remessa (XML/planilha) com data
                                              prevista; conferencia produto a produto TRAVA SKU fora do cadastro; o worker cria
@@ -236,6 +302,12 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              NF-e'; em pedido de planilha e o XML do pedido. Fica em
                                              portal_envios_anexos: nao vai pro romaneio; pra Stokki vai pela
                                              etapa stokki/informar_nf_portal.py da Estacao de Impressao (22/11)
+                                             Etiqueta da Fabenne (30/11): PDF anexado que nao e boleto/NF/XML sobe pra aba
+                                             Documentos do pedido na Stokki (rotulo "Etiqueta", "Etiqueta 2"...) por
+                                             stokki/anexar_etiqueta_portal.py, etapa da Estacao de Impressao (antes de
+                                             imprimir). Chave estacao_impressao.anexar_etiqueta_portal.ativo (padrao
+                                             desligado; .so_codigos pro piloto; .cnpjs, padrao Fabenne). Estado em
+                                             portal_etiqueta_stokki (ANEXADA|PENDENTE|ERRO)
  Endereço de entrega conferido no envio .... portal_cliente/endereco_entrega.py (prévia: casos nota/
                                              terceiros/sugestao/livre; <entrega> no XML do lote);
                                              chave portal_cliente.envios.endereco_entrega_ativo
@@ -981,6 +1053,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
 Pilotos (17/11): lista wms.pilotos no config ({id, nome, caixas}); lida por painel_agentes/wms_pilotos.py.
 Os três scripts abaixo rodam um piloto por vez; `caixas: true` liga o controle por caixa só daquele
 embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um piloto só).
+`etapas: true` liga o recebimento por etapas (conferência na doca + fila Guardar) só daquele embarcador.
  sincronizar_pedidos_wms.py      Reserva estoque (FEFO) para os pedidos.
                                  Desde 17/11 le tambem os pedidos ABERTOS (itens pela tabela
                                  #example1, stokki.pedidos.extrair_itens_tabela_pedido) e grava
@@ -1874,7 +1947,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            nível, resumo do dia via snapshot da Torre,
                            rotinas do painel). Nunca chama fonte cara.
  wms.py, wms_pedidos.py, wms_etiqueta_produto.py, wms_faltas_recebimento.py,
- wms_caixas.py, wms_fila_impressao.py
+ wms_caixas.py, wms_fila_impressao.py, wms_doca.py
                            WMS do galpão (posições, movimentos, reservas,
                            recebimentos, etiquetas, caixas com serial, fila de impressão).
  test_*.py                 Testes.

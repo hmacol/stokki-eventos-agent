@@ -115,6 +115,14 @@
   .total span { font-size: 12.5px; color: var(--texto-suave); }
   .botoes { display: grid; gap: 8px; margin: 12px 0; }
   .botoes.linha { grid-template-columns: 1fr 1fr; }
+  /* Conferência cega: barra de produto fixa no topo (‹ 3/12 ›) com progresso do que já foi registrado */
+  .pager-rec { display: grid; grid-template-columns: 56px 1fr 56px; gap: 8px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--fundo); padding: 8px 0; margin: 4px 0 8px; }
+  .pager-rec button.botao { height: 52px; padding: 0; font-size: 26px; line-height: 1; }
+  .pager-rec .centro { text-align: center; }
+  .pager-rec .centro b { font-size: 20px; }
+  .pager-rec .centro small { display: block; font-size: 12px; color: var(--texto-suave); }
+  .pager-rec .barra { height: 5px; border-radius: 3px; background: var(--borda); margin-top: 5px; overflow: hidden; }
+  .pager-rec .barra i { display: block; height: 100%; background: var(--acento); transition: width .2s; }
   button.botao, a.botao {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     background: var(--acento); color: #fff; border: none; min-height: 50px; padding: 10px 16px;
@@ -132,10 +140,32 @@
   .aba { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 8px 7px; color: var(--texto-suave); background: none; border: none; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; cursor: pointer; font-family: inherit; }
   .aba .ic { font-size: 19px; line-height: 1; }
   .aba.on { color: var(--acento); }
+  .fotos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .fotos .mini { position: relative; }
+  .fotos .mini img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--borda); display: block; }
+  .fotos .mini button { position: absolute; top: -7px; right: -7px; width: 24px; height: 24px; border-radius: 50%; border: none; background: var(--erro); color: #fff; font-weight: 700; cursor: pointer; line-height: 1; }
+  .fotos .tirar { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px dashed var(--acento); color: var(--acento); font-weight: 700; font-size: 13px; cursor: pointer; }
   .vazio { color: var(--texto-suave); font-size: 13.5px; padding: 14px 4px; text-align: center; }
   .toast { position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; background: var(--texto); color: var(--fundo); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; max-width: 92vw; box-shadow: 0 6px 20px rgba(0,0,0,.25); opacity: 0; transition: opacity .15s; pointer-events: none; }
   .toast.erro { background: var(--erro); color: #fff; }
   .toast.on { opacity: 1; }
+  /* Teclado próprio (Guardar e Inventário): posição, número e texto sem o teclado do celular */
+  .tec { position: fixed; left: 0; right: 0; bottom: 0; z-index: 66; display: none; background: var(--superficie); border-top: 1px solid var(--borda); box-shadow: 0 -6px 20px rgba(0,0,0,.2); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+  .tec.on { display: block; }
+  body.tec-aberto main { padding-bottom: 340px; }
+  .tec-visor { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 4px; }
+  .tec-visor small { font-size: 12px; color: var(--texto-suave); white-space: nowrap; }
+  .tec-valor { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 24px; font-weight: 800; min-height: 30px; overflow-x: auto; white-space: nowrap; }
+  .tec-valor.vazio { color: var(--texto-suave); font-weight: 400; font-size: 18px; }
+  .tec-msg:empty { display: none; }
+  .tec-msg { padding: 0 6px 4px; font-size: 13px; font-weight: 600; color: var(--erro); }
+  .tec-sug { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 6px; }
+  .tec-sug button { flex: none; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--acento); background: var(--fundo); color: var(--acento); font: 700 15px ui-monospace, Menlo, Consolas, monospace; }
+  .tec-linha { display: grid; gap: 4px; margin-bottom: 4px; }
+  .tec-linha button { min-height: 40px; border-radius: 9px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); font-family: inherit; font-weight: 600; font-size: 18px; padding: 0; cursor: pointer; }
+  .tec-linha button:active { background: var(--borda); }
+  .tec-linha button.tec-ok { background: var(--acento); color: #fff; border-color: var(--acento); font-size: 17px; }
+  .tec-linha button.tec-aux { font-size: 15px; }
   .modal-cam { position: fixed; inset: 0; z-index: 70; background: #000; display: none; flex-direction: column; }
   .modal-cam.on { display: flex; }
   .modal-cam video { flex: 1; min-height: 0; width: 100%; object-fit: cover; }
@@ -246,10 +276,7 @@
   <button class="aba on" data-aba="inicio"><span class="ic">⌂</span>Início</button>
   <button class="aba" data-aba="receber"><span class="ic">⇩</span>Receber</button>
   <button class="aba" data-aba="separar"><span class="ic">☑</span>Separar</button>
-  <button class="aba" data-aba="busca"><span class="ic">⌕</span>Consultar</button>
-  <button class="aba" data-aba="inventario"><span class="ic">▤</span>Inventário</button>
-  <button class="aba" data-aba="movimentos"><span class="ic">≡</span>Movimentos</button>
-  <button class="aba" data-aba="posicoes"><span class="ic">▦</span>Posições</button>
+  <button class="aba" data-aba="estoque"><span class="ic">▤</span>Estoque</button>
 </nav>
 
 <div class="toast" id="toast"></div>
@@ -272,6 +299,7 @@
   const S = {
     operador: BOOT.operador, operadores: BOOT.operadores, areas: BOOT.areas, resumo: BOOT.resumo,
     produtosInfo: BOOT.produtos, podeAdministrar: BOOT.pode_administrar,
+    etapasAtivo: !!BOOT.etapas_ativo, leituraEtiqueta: !!BOOT.leitura_etiqueta, doca: BOOT.doca || 'DOC1-P1', guardaPendente: BOOT.guarda_pendente || 0,
     tela: 'inicio', pilha: [], ctx: {}, aguardando: null, fila: carregarFila(), recusados: carregarRecusados(),
   };
   const TIPOS_AREA = { CONTAINER: 'Container', SECA: 'Seca', CAM_CONGELADA: 'Câmara congelada', CAM_REFRIGERADA: 'Câmara refrigerada' };
@@ -279,6 +307,10 @@
 
   // ── util ──────────────────────────────────────────────────────────────
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Posição como o operador lê: a doca de espera aparece como DOCA, o resto é o próprio código.
+  function rotuloPos(codigo) { return codigo === S.doca ? 'DOCA' : codigo; }
+  // Mover nunca sai da doca: ela só esvazia pelo Guardar (que leva a reserva), pela separação ou por Saída
+  const semDoca = (lotes, tipo) => tipo === 'TRANSFERENCIA' ? lotes.filter((l) => l.posicao !== S.doca) : lotes;
   const num = (v) => { const n = Number(v); return Number.isInteger(n) ? String(n) : n.toLocaleString('pt-BR', { maximumFractionDigits: 3 }); };
   const dataBr = (iso) => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '';
   const horaBr = (ts) => ts ? ts.slice(11, 16) : '';
@@ -293,7 +325,8 @@
   async function api(caminho, opts) {
     opts = opts || {};
     const init = { method: opts.method || 'GET', headers: { 'Accept': 'application/json' }, credentials: 'same-origin' };
-    if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+    if (opts.form) init.body = opts.form;   // multipart: o navegador define o Content-Type
+    else if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
     const r = await fetch(API + caminho, init);
     let j = null;
     try { j = await r.json(); } catch (e) { /* html de erro */ }
@@ -320,13 +353,15 @@
     if (empilhar !== false && S.tela !== tela) S.pilha.push({ tela: S.tela, ctx: S.ctx });
     if (S.pilha.length > 12) S.pilha.shift();
     S.tela = tela; S.ctx = ctx || {}; S.aguardando = null;
-    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', etiquetar: 'inicio' };
+    if (S.timerChegada) { clearInterval(S.timerChegada); S.timerChegada = null; }
+    const abaDe = { onda: 'separar', conferir: 'separar', conferencia: 'separar', conferenciaFim: 'separar', volumes: 'separar', separarReserva: 'separar', separacao: 'separar', separarOnda: 'separar', separarAvulsa: 'separar', etiquetar: 'inicio', busca: 'estoque', produto: 'estoque', posicao: 'estoque', mov: 'estoque', movimentos: 'estoque', posicoes: 'estoque', inventario: 'estoque', caixa: 'estoque', novoProduto: 'estoque' };
+    if (S.etapasAtivo) Object.assign(abaDe, { receber: 'receber', receberHub: 'receber', receberChegada: 'receber', chegada1: 'receber', chegada2: 'receber', chegadaAguardando: 'receber', recebimento: 'receber', encerramento: 'receber', guardar: 'receber', guardarItem: 'receber' });
     document.querySelectorAll('.aba').forEach((a) => a.classList.toggle('on', a.dataset.aba === (abaDe[tela] || tela)));
     render();
     window.scrollTo(0, 0);
   }
   function voltar() { const p = S.pilha.pop(); if (p) ir(p.tela, p.ctx, false); else ir('inicio', {}, false); }
-  document.querySelectorAll('.aba').forEach((a) => a.addEventListener('click', () => ir(a.dataset.aba)));
+  document.querySelectorAll('.aba').forEach((a) => a.addEventListener('click', () => ir(S.etapasAtivo && a.dataset.aba === 'receber' ? 'receberHub' : a.dataset.aba)));
   document.getElementById('btn-operador').addEventListener('click', () => ir('operador'));
 
   function atualizarTopo() {
@@ -346,8 +381,122 @@
   window.addEventListener('online', () => { atualizarTopo(); reenviarFila(); });
   window.addEventListener('offline', atualizarTopo);
 
+  // ── Teclado próprio (Guardar e Inventário) ─────────────────────────────
+  // Três jeitos: 'pos' (letras/números + posições que existem como atalho, só aceita posição cadastrada),
+  // 'alfa' (letras e números) e 'num' (só números). Escreve no input alvo e dispara 'input'; o OK de
+  // campo de leitura dispara Enter, que é o que o leitor de código de barras já faz.
+  const TEC = { el: null, modo: 'num', dec: false, enter: false, rotulo: '', posicoes: null, aberto: false };
+  const TEC_ALFA = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+  function tecEl() {
+    let t = document.getElementById('tec');
+    if (!t) { t = document.createElement('div'); t.id = 'tec'; t.className = 'tec'; t.addEventListener('mousedown', (e) => e.preventDefault()); document.body.appendChild(t); }
+    return t;
+  }
+  function tecMsg(txt) { const m = document.getElementById('tec-msg'); if (m) m.textContent = txt || ''; }
+  function tecSugestoes() {
+    const box = document.getElementById('tec-sug'); if (!box) return;
+    if (TEC.modo !== 'pos') { box.innerHTML = ''; return; }
+    const v = (TEC.el.value || '').toUpperCase();
+    const lista = TEC.posicoes || [];
+    const vistos = [];
+    lista.forEach((c) => {
+      if (!c.startsWith(v)) return;
+      const i = c.indexOf('-', v.length);
+      const chip = i < 0 ? c : c.slice(0, i + 1);   // área ou estante: completa até o próximo "-"; posição inteira: o código todo
+      if (vistos.indexOf(chip) < 0) vistos.push(chip);
+    });
+    box.innerHTML = vistos.slice(0, 40).map((c) => '<button type="button" data-sug="' + esc(c) + '">' + esc(c.replace(/-$/, '')) + (c.endsWith('-') ? ' ›' : '') + '</button>').join('') || (TEC.posicoes ? '<span class="sub">nenhuma posição começa assim</span>' : '<span class="sub">carregando posições…</span>');
+  }
+  function tecPintar() {
+    const el = TEC.el; if (!el) return;
+    const v = document.getElementById('tec-valor');
+    v.textContent = el.value || el.placeholder || ''; v.classList.toggle('vazio', !el.value);
+    tecSugestoes();
+  }
+  function tecDigitar(txt) {
+    const el = TEC.el; if (!el) return;
+    el.value = String(el.value || '') + txt;
+    el.dispatchEvent(new Event('input', { bubbles: true })); tecMsg(''); tecPintar();
+  }
+  function tecApagar(tudo) {
+    const el = TEC.el; if (!el) return;
+    el.value = tudo ? '' : String(el.value || '').slice(0, -1);
+    el.dispatchEvent(new Event('input', { bubbles: true })); tecMsg(''); tecPintar();
+  }
+  function tecOk() {
+    const el = TEC.el; if (!el) return;
+    if (TEC.modo === 'pos') {
+      const v = String(el.value || '').trim().toUpperCase();
+      if (!v) return tecMsg('Digite a posição.');
+      if (TEC.posicoes && TEC.posicoes.indexOf(v) < 0) return tecMsg('A posição ' + v + ' não existe. Escolha uma das sugeridas ou confira o código.');
+    }
+    const enter = TEC.enter || TEC.modo === 'pos';
+    fecharTeclado();
+    if (enter) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  }
+  function fecharTeclado() {
+    TEC.aberto = false; TEC.el = null;
+    const t = document.getElementById('tec'); if (t) { t.classList.remove('on'); t.innerHTML = ''; }
+    document.body.classList.remove('tec-aberto');
+  }
+  async function abrirTeclado(el, op) {
+    if (TEC.aberto && TEC.el === el) return;
+    const modo = typeof op.modo === 'function' ? op.modo() : op.modo;
+    Object.assign(TEC, { el, modo, dec: !!op.decimal, enter: !!op.enter, rotulo: op.rotulo || '', aberto: true });
+    const t = tecEl();
+    const linhas = [];
+    const k = (txt, acao, cls) => '<button type="button" data-k="' + esc(acao || txt) + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + txt + '</button>';
+    const linha = (cols, itens) => '<div class="tec-linha" style="grid-template-columns:repeat(' + cols + ',1fr)">' + itens.join('') + '</div>';
+    if (modo === 'num') {
+      linhas.push(linha(3, ['7', '8', '9', '4', '5', '6', '1', '2', '3'].map((n) => k(n))));
+      linhas.push(linha(3, [TEC.dec ? k(',') : '<span></span>', k('0'), k('⌫', 'apagar')]));
+      linhas.push(linha(3, [k('Limpar', 'limpar', 'tec-aux'), k('Fechar', 'fechar', 'tec-aux'), k('OK', 'ok', 'tec-ok')]));
+    } else {
+      TEC_ALFA.forEach((l) => linhas.push(linha(l.length, l.split('').map((c) => k(c)))));
+      linhas.push(linha(modo === 'alfa' ? 5 : 4, [k('-')].concat(modo === 'alfa' ? [k('espaço', ' ', 'tec-aux')] : [], [k('⌫', 'apagar'), k('Limpar', 'limpar', 'tec-aux'), k('OK', 'ok', 'tec-ok')])));
+    }
+    t.innerHTML = '<div class="tec-visor"><small>' + esc(TEC.rotulo) + '</small><div class="tec-valor" id="tec-valor"></div></div><div class="tec-msg" id="tec-msg"></div>'
+      + (modo === 'pos' ? '<div class="tec-sug" id="tec-sug"></div>' : '') + linhas.join('');
+    t.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.sug !== undefined) { TEC.el.value = b.dataset.sug; TEC.el.dispatchEvent(new Event('input', { bubbles: true })); tecMsg(''); return tecPintar(); }
+      const a = b.dataset.k;
+      if (a === 'ok') return tecOk();
+      if (a === 'fechar') return fecharTeclado();
+      if (a === 'apagar') return tecApagar(false);
+      if (a === 'limpar') return tecApagar(true);
+      tecDigitar(a);
+    };
+    t.classList.add('on'); document.body.classList.add('tec-aberto');
+    tecPintar();
+    // sobe a página só o necessário pro campo ficar acima do teclado (o visor do teclado mostra o valor de qualquer jeito)
+    requestAnimationFrame(() => {
+      const livre = window.innerHeight - t.offsetHeight - 12; const r = el.getBoundingClientRect();
+      if (r.bottom > livre) window.scrollBy(0, r.bottom - livre);
+    });
+    if (modo === 'pos') {
+      try {
+        const r = await api('/posicoes');
+        TEC.posicoes = r.posicoes.map((p) => p.codigo).filter((c) => c !== S.doca);
+      } catch (e) { TEC.posicoes = null; tecMsg('Sem rede: não consigo conferir as posições.'); }
+      if (TEC.aberto && TEC.el === el) tecPintar();
+    }
+  }
+  // Liga o teclado num campo. Com `botao` (campo de leitura: o leitor continua digitando nele) o teclado só abre
+  // no toque do botão; sem `botao` (número, lote, busca) abre ao tocar no campo, só em tela de toque.
+  function ligarTeclado(id, op) {
+    const el = document.getElementById(id); if (!el) return;
+    if (op.botao) { const b = document.getElementById(op.botao); if (b) b.addEventListener('click', () => abrirTeclado(el, op)); return; }
+    if (!('ontouchstart' in window)) return;
+    el.setAttribute('inputmode', 'none');
+    if (el.type === 'number' || el.type === 'search') el.type = 'text';
+    el.addEventListener('focus', () => abrirTeclado(el, op));
+    el.addEventListener('click', () => abrirTeclado(el, op));
+  }
+
   // ── render ────────────────────────────────────────────────────────────
   function render() {
+    fecharTeclado();
     atualizarTopo();
     const fn = TELAS[S.tela] || TELAS.inicio;
     app.innerHTML = fn(S.ctx);
@@ -364,8 +513,11 @@
       <button type="button" class="btn-cam" id="btn-cam" title="Ler com a câmera">📷</button>
       <div class="dica">produto (EAN da embalagem ou DUN da caixa) · posição (QR da etiqueta)</div>
     </div>
+    <div id="ini-frio"></div>
     <div class="acoes">
-      <button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>Receber</b><span id="ini-receber">entradas esperadas da Stokki</span></button>
+      ${S.etapasAtivo ? `<button class="primario" data-ir="receberChegada" style="grid-column:1 / -1"><b>Receber <span class="badge badge-atencao" id="ini-chegada-n">0</span></b><span>cargas esperadas · checklist da chegada do caminhão</span></button>` : ''}
+      <button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>${S.etapasAtivo ? 'Conferir Recebimento' : 'Receber'}</b><span id="ini-receber">entradas esperadas da Stokki</span></button>
+      ${S.etapasAtivo || S.guardaPendente > 0 ? `<button class="primario" data-ir="guardar" style="grid-column:1 / -1"><b>Guardar <span class="badge badge-atencao" id="ini-guardar-n">${S.guardaPendente}</span></b><span>itens na doca sem lugar</span></button>` : ''}
       <button data-ir="etiquetar" style="grid-column:1 / -1"><b>Etiquetar</b><span id="ini-etiquetar">pedido finalizado na Stokki: etiquetas das caixas</span></button>
       <button class="primario" data-ir="mov" data-tipo="ENTRADA"><b>Entrada</b><span>produto chega na posição</span></button>
       <button data-ir="busca"><b>Consultar</b><span>onde está / o que tem</span></button>
@@ -389,9 +541,18 @@
     const lr = document.getElementById('btn-limpar-recusados');
     if (lr) lr.addEventListener('click', () => { S.recusados = []; salvarRecusados(); render(); });
     api('/recebimentos?estado=ESPERADO').then((r) => {
-      const el = document.getElementById('ini-receber'); const n = (r.recebimentos || []).length;
+      const el = document.getElementById('ini-receber'); const n = (r.recebimentos || []).filter(paraConferir).length;
+      const nc = document.getElementById('ini-chegada-n'); if (nc) nc.textContent = (r.recebimentos || []).filter(paraReceber).length;
       if (el) el.textContent = n ? n + (n === 1 ? ' entrada esperada' : ' entradas esperadas') + ' · encerre ao terminar' : 'nenhuma entrada esperada agora';
     }).catch(() => { /* sem rede: fica o texto padrão */ });
+    if (S.etapasAtivo || S.guardaPendente > 0) {
+      api('/guarda/fila').then((r) => {
+        const fila = r.itens || []; S.guardaPendente = fila.length;
+        const n = document.getElementById('ini-guardar-n'); if (n) n.textContent = fila.length;
+        const frio = fila.filter(ehFrio); const el = document.getElementById('ini-frio');
+        if (el && frio.length) el.innerHTML = '<div class="cartao atencao"><div class="sub">Na doca: <b>' + frio.length + ' refrigerado(s)/congelado(s)</b> há ' + Math.max.apply(null, frio.map((i) => minNaDoca(i.desde))) + ' min. Guarde primeiro.</div></div>';
+      }).catch(() => { /* sem rede: fica o número do bootstrap */ });
+    }
     api('/etiquetar/prontos').then((r) => {
       const el = document.getElementById('ini-etiquetar');
       if (el && r.total) el.textContent = r.total + (r.total === 1 ? ' pedido pronto' : ' pedidos prontos') + ' na Stokki sem etiqueta';
@@ -481,7 +642,7 @@
     <div class="total"><b>${unidadeTexto(p, p.total || 0)}</b><span>em ${saldos.length} ${saldos.length === 1 ? 'posição' : 'posições'} · ordenado por validade</span></div>
     <div class="lista">${saldos.map((s) => `
       <div class="item ${classeValidade(s.dias_para_vencer, s.validade)}" data-pos="${s.posicao}">
-        <div class="cod mono">${s.posicao}</div>
+        <div class="cod mono">${esc(rotuloPos(s.posicao))}</div>
         <div class="qtd">${num(s.quantidade)}<small>${esc(p.unidade)}</small></div>
         <div class="meta">${s.lote ? 'lote ' + esc(s.lote) + ' · ' : ''}${badgeValidade(s.dias_para_vencer, s.validade)} · ${esc(s.area_nome)}</div>
       </div>`).join('') || '<div class="vazio">Sem saldo endereçado.</div>'}</div>
@@ -491,8 +652,8 @@
       <button class="botao secundario" data-mov="SAIDA" ${saldos.length ? '' : 'disabled'}>Saída</button>
       <button class="botao neutro" id="btn-movs">Movimentações</button>
     </div>
-    ${S.podeAdministrar ? `<div class="cartao"><div class="rotulo">Regra do produto</div><label style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" id="chk-validade" ${p.controla_validade ? 'checked' : ''} style="width:22px;height:22px"> Validade obrigatória na entrada</label></div>` : ''}
-    ${(p.movimentos || []).length ? `<div class="cartao"><div class="rotulo">Últimos movimentos</div><table class="mov">${p.movimentos.slice(0, 8).map((m) => `<tr><td>${dataHoraBr(m.criado_em)}</td><td>${TIPOS_MOV[m.tipo] || m.tipo}</td><td class="mono">${m.posicao_origem ? esc(m.posicao_origem) + ' → ' : ''}${esc(m.posicao_destino || '—')}</td><td style="text-align:right">${num(m.quantidade)}</td><td>${esc((m.operador_nome || '').split(' ')[0])}</td></tr>`).join('')}</table></div>` : ''}`;
+    ${S.podeAdministrar ? `<div class="cartao"><div class="rotulo">Regra do produto</div><label style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" id="chk-validade" ${p.controla_validade ? 'checked' : ''} style="width:22px;height:22px"> Validade obrigatória na entrada</label><label style="display:block;font-size:14px;margin-top:10px">Temperatura do produto <select id="sel-temperatura" style="font-size:14px;padding:6px">${[['', 'Não informada'], ['AMBIENTE', 'Ambiente'], ['REFRIGERADO', 'Refrigerado'], ['CONGELADO', 'Congelado']].map(([v, t]) => `<option value="${v}" ${(p.temperatura || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div id="faixa-temp" style="margin-top:8px;font-size:14px;${['REFRIGERADO', 'CONGELADO'].includes(p.temperatura || '') ? '' : 'display:none'}">Faixa própria (opcional) <input id="inp-tmin" type="number" step="0.1" placeholder="Mín °C" value="${p.temp_min ?? ''}" style="width:80px;font-size:14px;padding:6px"> <input id="inp-tmax" type="number" step="0.1" placeholder="Máx °C" value="${p.temp_max ?? ''}" style="width:80px;font-size:14px;padding:6px"></div></div>` : ''}
+    ${(p.movimentos || []).length ? `<div class="cartao"><div class="rotulo">Últimos movimentos</div><table class="mov">${p.movimentos.slice(0, 8).map((m) => `<tr><td>${dataHoraBr(m.criado_em)}</td><td>${TIPOS_MOV[m.tipo] || m.tipo}</td><td class="mono">${m.posicao_origem ? esc(rotuloPos(m.posicao_origem)) + ' → ' : ''}${esc(m.posicao_destino ? rotuloPos(m.posicao_destino) : '—')}</td><td style="text-align:right">${num(m.quantidade)}</td><td>${esc((m.operador_nome || '').split(' ')[0])}</td></tr>`).join('')}</table></div>` : ''}`;
   };
   TELAS_POS.produto = (ctx) => {
     const p = ctx.produto;
@@ -500,11 +661,21 @@
     app.querySelectorAll('[data-pos]').forEach((el) => el.addEventListener('click', () => abrirPosicao(el.dataset.pos)));
     app.querySelectorAll('[data-mov]').forEach((b) => b.addEventListener('click', () => ir('mov', {
       tipo: b.dataset.mov, produto: p, unidadeLida: p.lido_como === 'DUN' ? 'CX' : 'UN',
-      lotes: b.dataset.mov === 'ENTRADA' ? [] : (p.saldos || []), loteSel: null,
+      lotes: b.dataset.mov === 'ENTRADA' ? [] : semDoca(p.saldos || [], b.dataset.mov), loteSel: null,
     })));
     document.getElementById('btn-movs').addEventListener('click', () => ir('movimentos', { produto_id: p.id, titulo: p.descricao }));
     const chk = document.getElementById('chk-validade');
     if (chk) chk.addEventListener('change', async () => { try { const r = await api('/produtos/' + p.id + '/controla-validade', { method: 'POST', body: { controla: chk.checked } }); p.controla_validade = r.produto.controla_validade; toast('Regra salva'); } catch (e) { toast(e.message, true); chk.checked = !chk.checked; } });
+    const selTemp = document.getElementById('sel-temperatura');
+    if (selTemp) {
+      const inpMin = document.getElementById('inp-tmin'), inpMax = document.getElementById('inp-tmax'), boxFaixa = document.getElementById('faixa-temp');
+      const salvarTemp = async () => {
+        const frio = selTemp.value === 'REFRIGERADO' || selTemp.value === 'CONGELADO';
+        boxFaixa.style.display = frio ? '' : 'none';
+        try { const r = await api('/produtos/' + p.id + '/temperatura', { method: 'POST', body: { temperatura: selTemp.value, temp_min: frio ? inpMin.value : '', temp_max: frio ? inpMax.value : '' } }); p.temperatura = r.produto.temperatura; p.temp_min = r.produto.temp_min; p.temp_max = r.produto.temp_max; toast('Temperatura salva'); } catch (e) { toast(e.message, true); selTemp.value = p.temperatura || ''; inpMin.value = p.temp_min ?? ''; inpMax.value = p.temp_max ?? ''; boxFaixa.style.display = (p.temperatura === 'REFRIGERADO' || p.temperatura === 'CONGELADO') ? '' : 'none'; }
+      };
+      [selTemp, inpMin, inpMax].forEach((el) => el.addEventListener('change', salvarTemp));
+    }
   };
 
   // Posição
@@ -522,7 +693,7 @@
       </div>`).join('')}</div>
     <div class="botoes linha">
       <button class="botao" data-mov="ENTRADA">Entrada aqui</button>
-      <button class="botao secundario" data-mov="TRANSFERENCIA" ${itens.length ? '' : 'disabled'}>Mover daqui</button>
+      <button class="botao secundario" data-mov="TRANSFERENCIA" ${itens.length && p.codigo !== S.doca ? '' : 'disabled'}>Mover daqui</button>
       <button class="botao secundario" data-mov="SAIDA" ${itens.length ? '' : 'disabled'}>Saída daqui</button>
       <a class="botao neutro" href="${BASE_PATH}/wms/etiquetas.pdf?codigos=${encodeURIComponent(p.codigo)}" target="_blank">Etiqueta</a>
     </div>
@@ -603,7 +774,7 @@
     </div>
     ${tipo !== 'ENTRADA' ? `
     <div class="campo"><label>De (origem)</label>
-      ${lotes.length ? `<div class="lista" style="margin:0">${lotes.map((l, i) => `<div class="item ${classeValidade(l.dias_para_vencer, l.validade)}" data-lote="${i}" style="${ctx.loteSel === i ? 'border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)' : ''}"><div class="cod mono">${esc(l.posicao)}</div><div class="qtd">${num(l.quantidade)}<small>${esc(p ? p.unidade : '')}</small></div><div class="meta">${l.lote ? 'lote ' + esc(l.lote) + ' · ' : ''}${badgeValidade(l.dias_para_vencer, l.validade)}</div></div>`).join('')}</div>`
+      ${lotes.length ? `<div class="lista" style="margin:0">${lotes.map((l, i) => `<div class="item ${classeValidade(l.dias_para_vencer, l.validade)}" data-lote="${i}" style="${ctx.loteSel === i ? 'border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)' : ''}"><div class="cod mono">${esc(rotuloPos(l.posicao))}</div><div class="qtd">${num(l.quantidade)}<small>${esc(p ? p.unidade : '')}</small></div><div class="meta">${l.lote ? 'lote ' + esc(l.lote) + ' · ' : ''}${badgeValidade(l.dias_para_vencer, l.validade)}</div></div>`).join('')}</div>`
                      : `<div class="com-botao"><input type="text" id="f-origem" class="mono ${ctx.origem ? '' : 'aguardando'}" value="${esc(ctx.origem || '')}" placeholder="Leia a etiqueta da posição" autocomplete="off"><button type="button" id="btn-cam-origem">📷</button></div>`}
     </div>` : ''}
     <div class="duas">
@@ -771,7 +942,7 @@
         <div class="item" data-pid="${m.produto_id}">
           <div class="cod">${TIPOS_MOV[m.tipo] || m.tipo} · ${esc(m.produto_descricao)}</div>
           <div class="qtd">${num(m.quantidade)}<small>${esc(m.produto_unidade || 'UN')}</small></div>
-          <div class="meta"><span class="mono">${m.posicao_origem ? esc(m.posicao_origem) + ' → ' : ''}${esc(m.posicao_destino || '—')}</span>${m.lote ? ' · lote ' + esc(m.lote) : ''}${m.validade ? ' · val. ' + dataBr(m.validade) : ''} · ${dataHoraBr(m.criado_em)} · ${esc(m.operador_nome || '?')}${m.observacao ? ' · ' + esc(m.observacao) : ''}</div>
+          <div class="meta"><span class="mono">${m.posicao_origem ? esc(rotuloPos(m.posicao_origem)) + ' → ' : ''}${esc(m.posicao_destino ? rotuloPos(m.posicao_destino) : '—')}</span>${m.lote ? ' · lote ' + esc(m.lote) : ''}${m.validade ? ' · val. ' + dataBr(m.validade) : ''} · ${dataHoraBr(m.criado_em)} · ${esc(m.operador_nome || '?')}${m.observacao ? ' · ' + esc(m.observacao) : ''}</div>
         </div>`).join('') || '<div class="vazio">Nenhum movimento ainda.</div>';
       el.querySelectorAll('[data-pid]').forEach((x) => x.addEventListener('click', () => abrirProduto(Number(x.dataset.pid))));
     } catch (e) { toast(e.message, true); }
@@ -843,15 +1014,320 @@
     } catch (e) { el.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
   }
 
+  // Receber -- checklist da chegada do caminhão (só com etapas)
+  const paraReceber = (x) => x.usa_etapas && ['SEM_CHEGADA', 'RASCUNHO', 'AGUARDANDO_ESCRITORIO'].includes(x.chegada_estado);
+  const paraConferir = (x) => !S.etapasAtivo || !x.usa_etapas || ['LIBERADA', 'JA_EM_CONFERENCIA'].includes(x.chegada_estado);
+  const donoDe = (x) => String(x.stkkc_id || '').trim() || String(x.embarcador || '').trim().toUpperCase();
+  const ROTULO_FOTO = { CAMINHAO_ABERTO: 'Caminhão aberto', PLACA: 'Placa', NOTA_FISCAL: 'Nota fiscal', TERMOMETRO: 'Termômetro', CARGA: 'Carga', AVARIA: 'Avaria' };
+  const ROTULO_CLASSE = { REFRIGERADO: 'Refrigerado', CONGELADO: 'Congelado' };
+  const chaveRascunho = (id) => 'wms_chegada_' + id;
+  function lerRascunho(id) { try { return JSON.parse(localStorage.getItem(chaveRascunho(id)) || '{}') || {}; } catch (e) { return {}; } }
+  function guardarRascunho(id, campos) { try { localStorage.setItem(chaveRascunho(id), JSON.stringify(Object.assign(lerRascunho(id), campos))); } catch (e) { /* sem armazenamento: segue sem rascunho */ } }
+  function apagarRascunho(id) { try { localStorage.removeItem(chaveRascunho(id)); } catch (e) { /* idem */ } }
+  const faixaTexto = (f) => f ? 'Faixa esperada: ' + String(f[0]).replace('.', ',') + ' a ' + String(f[1]).replace('.', ',') + ' °C' : '';
+
+  // Aba Estoque: Consultar, Inventário, Movimentos e Posições numa página só
+  TELAS.estoque = () => `
+    <h1>Estoque<small>consultar e conferir o que está no galpão</small></h1>
+    <div class="acoes">
+      <button class="primario" data-ir="busca" style="grid-column:1 / -1"><b>Consultar</b><span>onde está / o que tem</span></button>
+      <button class="primario" data-ir="inventario" style="grid-column:1 / -1"><b>Inventário</b><span>contar e acertar posições</span></button>
+      <button class="primario" data-ir="movimentos" style="grid-column:1 / -1"><b>Movimentos</b><span>o que foi feito hoje</span></button>
+      <button class="primario" data-ir="posicoes" style="grid-column:1 / -1"><b>Posições</b><span>criar e imprimir etiquetas</span></button>
+    </div>`;
+  TELAS_POS.estoque = () => { app.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir))); };
+  // Aba Receber (com etapas): as 3 etapas do recebimento, na ordem, com o que espera em cada uma
+  TELAS.receberHub = () => `
+    <h1>Recebimento<small>3 etapas, na ordem</small></h1>
+    <div class="acoes">
+      <button class="primario" data-ir="receberChegada" style="grid-column:1 / -1"><b>1 · Receber <span class="badge badge-atencao" id="hub-n1">…</span></b><span>checklist da chegada do caminhão</span></button>
+      <button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>2 · Conferir Recebimento <span class="badge badge-atencao" id="hub-n2">…</span></b><span>contagem cega, produto por produto</span></button>
+      <button class="primario" data-ir="guardar" style="grid-column:1 / -1"><b>3 · Guardar <span class="badge badge-atencao" id="hub-n3">…</span></b><span>itens na doca sem lugar</span></button>
+    </div>`;
+  TELAS_POS.receberHub = () => {
+    app.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
+    const n = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    api('/recebimentos?estado=ESPERADO').then((r) => {
+      n('hub-n1', (r.recebimentos || []).filter(paraReceber).length);
+      n('hub-n2', (r.recebimentos || []).filter(paraConferir).length);
+    }).catch(() => { n('hub-n1', '–'); n('hub-n2', '–'); });
+    api('/guarda/fila').then((r) => n('hub-n3', (r.itens || []).length)).catch(() => n('hub-n3', '–'));
+  };
+  TELAS.receberChegada = (ctx) => `
+    <button class="voltar" id="btn-voltar">‹ Voltar</button>
+    <h1>Receber<small>checklist da chegada do caminhão · antes de conferir a carga</small></h1>
+    <div class="lista" id="lista-chegada"><div class="vazio">Carregando…</div></div>
+    <div class="botoes"><button class="botao" type="button" id="btn-comecar" disabled>Começar o Receber</button></div>`;
+  TELAS_POS.receberChegada = async (ctx) => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const el = document.getElementById('lista-chegada'); const btn = document.getElementById('btn-comecar');
+    let lista;
+    try { lista = (await api('/recebimentos?estado=ESPERADO')).recebimentos.filter(paraReceber); }
+    catch (e) { el.innerHTML = '<div class="vazio">' + esc(e.status ? e.message : 'Sem rede: não consegui carregar as cargas.') + '</div>'; return; }
+    if (S.tela !== 'receberChegada') return;
+    const marcados = new Set();
+    const selo = { SEM_CHEGADA: '', RASCUNHO: '<span class="badge badge-neutro">checklist em andamento</span>', AGUARDANDO_ESCRITORIO: '<span class="badge badge-erro">aguardando o escritório</span>' };
+    const pintar = () => {
+      const dono = marcados.size ? donoDe(lista.find((x) => marcados.has(x.id))) : null;
+      el.innerHTML = lista.map((x) => {
+        const livre = x.chegada_estado === 'SEM_CHEGADA';
+        const outro = livre && dono && !marcados.has(x.id) && donoDe(x) !== dono;
+        const nota = livre ? (outro ? 'outro embarcador: faça um Receber separado' : (marcados.has(x.id) ? 'marcado' : (dono ? '+ outro recebimento no mesmo caminhão' : 'toque para marcar'))) : (x.chegada_estado === 'RASCUNHO' ? 'toque para continuar' : 'toque para ver');
+        return `<div class="item ${marcados.has(x.id) ? 'escolhido' : ''}" data-rec="${x.id}" style="grid-template-columns:1fr;${outro ? 'opacity:.5;cursor:not-allowed' : ''}">
+          <div class="cod">${esc(x.codigo)}</div>
+          <div class="meta">${curto(x.embarcador)} · ${x.itens} item(ns) ${selo[x.chegada_estado] || ''}<span>${nota}</span></div>
+          ${S.podeAdministrar && x.chegada_estado === 'SEM_CHEGADA' ? `<div><button class="voltar" type="button" data-enc-sem="${x.id}" style="margin:6px 0 0;font-size:13px;color:var(--texto-suave);text-decoration:underline">Encerrar sem receber</button></div>` : ''}</div>`;
+      }).join('') || '<div class="vazio">Nenhuma carga esperando o Receber.</div>';
+      el.querySelectorAll('[data-enc-sem]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); encerrarSemReceber(Number(b.dataset.encSem)); }));
+      btn.disabled = !marcados.size;
+      btn.textContent = marcados.size > 1 ? 'Começar o Receber (' + marcados.size + ' cargas)' : 'Começar o Receber';
+      el.querySelectorAll('[data-rec]').forEach((d) => d.addEventListener('click', () => {
+        const x = lista.find((y) => y.id === Number(d.dataset.rec));
+        if (x.chegada_estado !== 'SEM_CHEGADA') return abrirChegada(x.chegada_id);
+        if (marcados.has(x.id)) marcados.delete(x.id);
+        else if (!marcados.size || donoDe(x) === dono) marcados.add(x.id);
+        pintar();
+      }));
+    };
+    pintar();
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const r = await api('/chegadas', { method: 'POST', body: { uuid: uuid(), recebimento_ids: Array.from(marcados) } });
+        ir('chegada1', r);
+      } catch (e) { toast(e.status ? e.message : 'Sem rede: não consegui abrir o Receber. Tente de novo.', true); btn.disabled = false; }
+    });
+  };
+  async function abrirChegada(id) {
+    try {
+      const r = await api('/chegadas/' + id);
+      ir(r.chegada.estado === 'RASCUNHO' ? 'chegada1' : 'chegadaAguardando', r);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // Fotos do checklist: sobem na hora; a miniatura vem da rota de foto
+  function blocoFoto(tipo, nota) {
+    return `<div class="campo"><label>${ROTULO_FOTO[tipo]}${nota ? ' ' + nota : ''}</label><div class="fotos" id="fotos-${tipo}"></div></div>`;
+  }
+  function pintarFotos(ctx, tipo) {
+    const el = document.getElementById('fotos-' + tipo); if (!el) return;
+    const id = ctx.chegada.id;
+    el.innerHTML = ctx.chegada.fotos.filter((f) => f.tipo === tipo).map((f) => `<div class="mini"><img src="${BASE_PATH}/wms/chegadas/${id}/foto/${f.id}" alt="${ROTULO_FOTO[tipo]}"><button type="button" data-fx="${f.id}" aria-label="Remover foto">×</button></div>`).join('')
+      + `<label class="tirar">+ Foto<input type="file" accept="image/*" capture="environment" hidden data-up="${tipo}"></label>`;
+    el.querySelectorAll('[data-fx]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        await api('/chegadas/' + id + '/fotos/' + b.dataset.fx, { method: 'DELETE' });
+        ctx.chegada.fotos = ctx.chegada.fotos.filter((f) => f.id !== Number(b.dataset.fx)); pintarFotos(ctx, tipo);
+      } catch (e) { toast(e.status ? e.message : 'Sem rede: a foto não foi removida. Tente de novo.', true); }
+    }));
+    el.querySelector('[data-up]').addEventListener('change', async (ev) => {
+      const arq = ev.target.files && ev.target.files[0]; if (!arq) return;
+      const fd = new FormData(); fd.append('tipo', tipo); fd.append('foto', arq, arq.name || 'foto.jpg');
+      el.querySelector('.tirar').textContent = 'Enviando…';
+      try { const r = await api('/chegadas/' + id + '/fotos', { method: 'POST', form: fd }); ctx.chegada.fotos.push(r.foto); }
+      catch (e) { toast(e.status ? e.message : 'Sem rede: a foto não foi enviada. Tente de novo.', true); }
+      pintarFotos(ctx, tipo);
+    });
+  }
+  const temFoto = (ctx, tipo) => ctx.chegada.fotos.some((f) => f.tipo === tipo);
+  function ligarRascunho(ctx, ids) {
+    ctx.dados = ctx.dados || {};   // em memória: o localStorage só restaura ao reabrir
+    ids.forEach((campo) => { const e = document.getElementById('ch-' + campo); if (e) { ctx.dados[campo] = e.value; e.addEventListener('input', () => { ctx.dados[campo] = e.value; guardarRascunho(ctx.chegada.id, { [campo]: e.value }); }); } });
+  }
+
+  // Descartar o checklist em rascunho (aberto por engano): confirma na própria tela
+  const BOTAO_DESCARTAR = '<div class="botoes"><button class="botao neutro" type="button" id="btn-descartar">Descartar este checklist</button></div><div id="area-descartar"></div>';
+  function ligarDescartar(ctx) {
+    const id = ctx.chegada.id; const area = document.getElementById('area-descartar');
+    document.getElementById('btn-descartar').addEventListener('click', () => {
+      area.innerHTML = `<div class="cartao erro"><div class="sub">Descartar este checklist? As fotos e os dados somem e a carga volta para a lista do Receber.</div>
+        <div class="botoes linha"><button class="botao neutro" type="button" id="desc-cancelar">Cancelar</button><button class="botao perigo" type="button" id="desc-ok">Descartar</button></div></div>`;
+      document.getElementById('desc-cancelar').addEventListener('click', () => { area.innerHTML = ''; });
+      document.getElementById('desc-ok').addEventListener('click', async (ev) => {
+        ev.target.disabled = true;
+        try {
+          await api('/chegadas/' + id, { method: 'DELETE' });
+          apagarRascunho(id); toast('Checklist descartado.');
+          S.pilha = [{ tela: 'inicio', ctx: {} }]; ir('receberChegada', {}, false);
+        } catch (e) { toast(e.status ? e.message : 'Sem rede: não consegui descartar. Tente de novo.', true); ev.target.disabled = false; }
+      });
+    });
+  }
+
+  TELAS.chegada1 = (ctx) => {
+    const c = ctx.chegada; const rasc = Object.assign({ motorista: '', placa: '', transportadora: '' }, lerRascunho(c.id), ctx.dados || {});
+    return `
+    <button class="voltar" id="btn-voltar">‹ Voltar</button>
+    <h1>Quem chegou<small>passo 1 de 2 · ${c.recebimentos.map((r) => esc(r.codigo)).join(', ')}</small></h1>
+    <div class="campo"><label>Motorista</label><input type="text" id="ch-motorista" value="${esc(rasc.motorista)}" autocomplete="off"></div>
+    <div class="duas">
+      <div class="campo"><label>Placa</label><input type="text" id="ch-placa" value="${esc(rasc.placa)}" autocomplete="off" style="text-transform:uppercase"></div>
+      <div class="campo"><label>Transportadora (opcional)</label><input type="text" id="ch-transportadora" value="${esc(rasc.transportadora)}" autocomplete="off"></div>
+    </div>
+    ${blocoFoto('CAMINHAO_ABERTO')}${blocoFoto('PLACA', '(opcional)')}${blocoFoto('NOTA_FISCAL', '(opcional)')}
+    <div class="botoes"><button class="botao" type="button" id="btn-continuar">Continuar</button></div>${BOTAO_DESCARTAR}`;
+  };
+  TELAS_POS.chegada1 = (ctx) => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    ['CAMINHAO_ABERTO', 'PLACA', 'NOTA_FISCAL'].forEach((t) => pintarFotos(ctx, t));
+    ligarRascunho(ctx, ['motorista', 'placa', 'transportadora']);
+    ligarDescartar(ctx);
+    document.getElementById('btn-continuar').addEventListener('click', () => {
+      if (document.getElementById('ch-motorista').value.trim().length < 3) return toast('Informe o nome do motorista.', true);
+      if (!document.getElementById('ch-placa').value.trim()) return toast('Informe a placa.', true);
+      if (!temFoto(ctx, 'CAMINHAO_ABERTO')) return toast('Falta a foto do caminhão aberto.', true);
+      ir('chegada2', ctx);
+    });
+  };
+
+  TELAS.chegada2 = (ctx) => {
+    const c = ctx.chegada; const rasc = Object.assign({ volumes: '', lacre: '', integra: null, observacao: '', temps: {} }, lerRascunho(c.id));
+    return `
+    <button class="voltar" id="btn-voltar">‹ Voltar</button>
+    <h1>Como chegou<small>passo 2 de 2 · ${c.recebimentos.map((r) => esc(r.codigo)).join(', ')}</small></h1>
+    ${ctx.classes.map((k) => `<div class="campo"><label>Temperatura (°C) · ${ROTULO_CLASSE[k] || esc(k)}</label><input type="text" id="ch-temp-${k}" inputmode="decimal" value="${esc((rasc.temps || {})[k] || '')}" autocomplete="off"><div class="ajuda">${faixaTexto((ctx.faixas || {})[k])}</div></div>`).join('')}
+    ${ctx.classes.length ? blocoFoto('TERMOMETRO') : ''}
+    <div class="duas">
+      <div class="campo"><label>Volumes / pallets</label><input type="text" id="ch-volumes" value="${esc(rasc.volumes)}" placeholder="ex.: 4 pallets" autocomplete="off"></div>
+      <div class="campo"><label>Lacre</label><input type="text" id="ch-lacre" value="${esc(rasc.lacre)}" autocomplete="off"></div>
+    </div>
+    <div class="campo"><label>A carga chegou inteira?</label>
+      <div class="botoes linha"><button type="button" class="botao neutro" data-integra="1">Sim</button><button type="button" class="botao neutro" data-integra="0">Tem avaria</button></div></div>
+    ${blocoFoto('CARGA')}
+    <div id="bloco-avaria" hidden>${blocoFoto('AVARIA')}</div>
+    <div class="campo"><label>Observação</label><textarea id="ch-observacao" rows="3">${esc(rasc.observacao)}</textarea><div class="ajuda" id="ajuda-obs"></div></div>
+    <div class="botoes"><button class="botao" type="button" id="btn-concluir">Concluir recebimento</button></div>${BOTAO_DESCARTAR}`;
+  };
+  TELAS_POS.chegada2 = (ctx) => {
+    const id = ctx.chegada.id;
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const rasc = lerRascunho(id); let integra = rasc.integra === undefined ? null : rasc.integra;
+    const temps = Object.assign({}, rasc.temps || {});
+    const pintarIntegra = () => {
+      app.querySelectorAll('[data-integra]').forEach((b) => { const on = integra !== null && (b.dataset.integra === '1') === integra; b.style.outline = on ? '3px solid var(--acento)' : ''; });
+      document.getElementById('bloco-avaria').hidden = integra !== false;
+      document.getElementById('ajuda-obs').textContent = integra === false ? 'Obrigatória com avaria: descreva o que aconteceu.' : '';
+    };
+    app.querySelectorAll('[data-integra]').forEach((b) => b.addEventListener('click', () => { integra = b.dataset.integra === '1'; guardarRascunho(id, { integra }); pintarIntegra(); }));
+    ['CARGA', 'AVARIA'].concat(ctx.classes.length ? ['TERMOMETRO'] : []).forEach((t) => pintarFotos(ctx, t));
+    ligarRascunho(ctx, ['volumes', 'lacre', 'observacao']);
+    ligarDescartar(ctx);
+    ctx.classes.forEach((k) => document.getElementById('ch-temp-' + k).addEventListener('input', (e) => { temps[k] = e.target.value; guardarRascunho(id, { temps }); }));
+    pintarIntegra();
+    const btn = document.getElementById('btn-concluir');
+    btn.addEventListener('click', async () => {
+      for (const k of ctx.classes) if (!String(temps[k] || '').trim()) return toast('Informe a temperatura do ' + (ROTULO_CLASSE[k] || k).toLowerCase() + '.', true);
+      if (ctx.classes.length && !temFoto(ctx, 'TERMOMETRO')) return toast('Falta a foto do termômetro.', true);
+      if (integra === null) return toast('Diga se a carga chegou inteira.', true);
+      if (!temFoto(ctx, 'CARGA')) return toast('Falta pelo menos uma foto da carga.', true);
+      if (integra === false && !temFoto(ctx, 'AVARIA')) return toast('Falta a foto da avaria.', true);
+      const r1 = ctx.dados || {};
+      btn.disabled = true;
+      try {
+        const r = await api('/chegadas/' + id + '/concluir', { method: 'POST', body: {
+          motorista: r1.motorista || '', placa: r1.placa || '', transportadora: r1.transportadora || '',
+          volumes: document.getElementById('ch-volumes').value, lacre: document.getElementById('ch-lacre').value,
+          integra, observacao: document.getElementById('ch-observacao').value, temperaturas: temps } });
+        apagarRascunho(id);
+        S.pilha = [{ tela: 'inicio', ctx: {} }];
+        if (r.chegada.estado === 'LIBERADA') { toast('Recebido. A carga está em Conferir Recebimento.'); ir('receberChegada', {}, false); }
+        else ir('chegadaAguardando', { chegada: r.chegada, classes: ctx.classes, faixas: ctx.faixas }, false);
+      } catch (e) { toast(e.status ? e.message : 'Sem rede: não consegui concluir. Tente de novo.', true); btn.disabled = false; }
+    });
+  };
+
+  function blocoDecisao(id, rotulo, ajuda, botao) {
+    return `<div class="cartao"><div class="campo"><label>${rotulo}</label><textarea id="dec-texto" rows="3"></textarea><div class="ajuda">${ajuda}</div></div>
+      <div class="botoes linha"><button class="botao neutro" type="button" id="dec-cancelar">Cancelar</button><button class="botao ${id === 'nao' ? 'perigo' : ''}" type="button" id="dec-ok">${botao}</button></div></div>`;
+  }
+  TELAS.chegadaAguardando = (ctx) => {
+    const c = ctx.chegada; const env = ctx.envio;
+    const fora = (c.temperaturas || []).filter((t) => t.fora);
+    const cabeca = `<button class="voltar" id="btn-voltar">‹ Voltar</button><h1>${c.recebimentos.map((r) => esc(r.codigo)).join(', ')}<small>${esc(c.motorista)} · ${esc(c.placa)}</small></h1>`;
+    if (c.estado === 'LIBERADA') return cabeca + `<div class="cartao ok"><div class="rotulo">Carga liberada</div><div class="valor">${c.liberacao_via === 'CLIENTE' ? 'O cliente autorizou' : 'Liberada pelo escritório'}</div><div class="sub">${esc(c.liberacao_nome)}${c.liberacao_texto ? ' · ' + esc(c.liberacao_texto) : ''}</div></div><div class="sub">A carga está em Conferir Recebimento.</div>`;
+    if (c.estado === 'NAO_RECEBIDA') return cabeca + `<div class="cartao erro"><div class="rotulo">Carga não recebida</div><div class="valor">${esc(c.nao_recebida_motivo)}</div><div class="sub">${esc(c.nao_recebida_por)}</div></div>`;
+    return cabeca + `
+    ${fora.map((t) => `<div class="cartao erro"><div class="rotulo">Temperatura fora da faixa</div><div class="valor">${ROTULO_CLASSE[t.classe] || esc(t.classe)}: ${String(t.medida_c).replace('.', ',')} °C</div><div class="sub">Faixa: ${String(t.faixa_min).replace('.', ',')} a ${String(t.faixa_max).replace('.', ',')} °C</div></div>`).join('')}
+    <div class="cartao atencao"><div class="rotulo">Aguardando o escritório</div><div class="valor">Não descarregue para o estoque até a decisão.</div><div class="sub">Esta tela se atualiza sozinha a cada 30 segundos.</div></div>
+    ${c.resposta_cliente ? `<div class="cartao ${c.resposta_cliente === 'AUTORIZADO' ? 'ok' : 'erro'}"><div class="rotulo">Resposta do cliente</div><div class="valor">${c.resposta_cliente === 'AUTORIZADO' ? 'Autorizou' : 'Não autorizou'}</div><div class="sub">${esc(c.resposta_cliente_nome)} · ${dataHoraBr(c.resposta_cliente_em)}</div></div>` : ''}
+    ${S.podeAdministrar ? `
+    ${ctx.link ? `<div class="cartao"><div class="rotulo">Link de liberação</div>
+      <div class="campo"><div class="com-botao"><input type="text" id="inp-link" readonly value="${esc(ctx.link)}"><button type="button" id="btn-copiar">Copiar</button></div></div>
+      <div class="sub">${env && env.enviado ? 'E-mail enviado ao cliente.' : 'O e-mail não saiu' + (env && env.motivo ? ' (' + esc(env.motivo) + ')' : '') + '. Copie o link e mande por outro meio, como WhatsApp.'}</div></div>` : ''}
+    <div class="botoes">
+      <button class="botao" type="button" id="btn-pedir" ${c.resposta_cliente ? 'disabled' : ''}>Pedir liberação ao cliente</button>${c.resposta_cliente ? '<div class="ajuda">O cliente já respondeu pelo link.</div>' : ''}
+      <button class="botao secundario" type="button" id="btn-fora">Registrar liberação recebida por fora</button>
+      <button class="botao perigo" type="button" id="btn-nao">Não receber</button>
+    </div><div id="area-decisao"></div>` : '<div class="sub">A decisão é do escritório.</div>'}`;
+  };
+  TELAS_POS.chegadaAguardando = (ctx) => {
+    const c = ctx.chegada; const id = c.id;
+    document.getElementById('btn-voltar').addEventListener('click', () => { S.pilha = []; ir('receberChegada', {}, false); });
+    if (c.estado === 'AGUARDANDO_ESCRITORIO') {
+      S.timerChegada = setInterval(async () => {
+        if (S.tela !== 'chegadaAguardando') { clearInterval(S.timerChegada); S.timerChegada = null; return; }
+        try {
+          const n = (await api('/chegadas/' + id)).chegada;
+          if (S.tela !== 'chegadaAguardando' || S.ctx.chegada.id !== id) return;
+          if (n.estado !== c.estado || n.resposta_cliente !== c.resposta_cliente) {
+            if (n.estado === 'LIBERADA') toast('Liberada. A carga está em Conferir Recebimento.');
+            ir('chegadaAguardando', Object.assign({}, ctx, { chegada: n }), false);
+          }
+        } catch (e) { /* sem rede: tenta de novo em 30 s */ }
+      }, 30000);
+    }
+    if (!S.podeAdministrar || c.estado !== 'AGUARDANDO_ESCRITORIO') return;
+    const copiar = document.getElementById('btn-copiar');
+    if (copiar) copiar.addEventListener('click', async () => {
+      const campo = document.getElementById('inp-link');
+      try { await navigator.clipboard.writeText(campo.value); toast('Link copiado.'); }
+      catch (e) { campo.focus(); campo.select(); toast('Link selecionado: use Copiar do aparelho.'); }
+    });
+    document.getElementById('btn-pedir').addEventListener('click', async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await api('/chegadas/' + id + '/pedir-liberacao', { method: 'POST', body: {} });
+        ir('chegadaAguardando', Object.assign({}, ctx, { link: r.link, envio: r.envio }), false);
+      } catch (e) { toast(e.status ? e.message : 'Sem rede. Tente de novo.', true); ev.target.disabled = false; }
+    });
+    const abrirDecisao = (tipo) => {
+      const area = document.getElementById('area-decisao');
+      area.innerHTML = tipo === 'fora'
+        ? blocoDecisao('fora', 'Quem autorizou e por onde', 'Ex.: Maria, do cliente, autorizou por telefone às 10h. Mínimo de 10 letras.', 'Registrar liberação')
+        : blocoDecisao('nao', 'Motivo de não receber', 'Mínimo de 5 letras.', 'Não receber');
+      document.getElementById('dec-cancelar').addEventListener('click', () => { area.innerHTML = ''; });
+      document.getElementById('dec-ok').addEventListener('click', async (ev) => {
+        const texto = document.getElementById('dec-texto').value.trim();
+        if (!texto) return toast(tipo === 'fora' ? 'Descreva quem autorizou e por onde.' : 'Informe o motivo.', true);
+        ev.target.disabled = true;
+        try {
+          const r = await api('/chegadas/' + id + (tipo === 'fora' ? '/liberar-por-fora' : '/nao-receber'), { method: 'POST', body: tipo === 'fora' ? { texto } : { motivo: texto } });
+          toast(tipo === 'fora' ? 'Liberada. A carga está em Conferir Recebimento.' : 'Carga marcada como não recebida.');
+          ir('chegadaAguardando', Object.assign({}, ctx, { chegada: r.chegada }), false);
+        } catch (e) { toast(e.status ? e.message : 'Sem rede. Tente de novo.', true); ev.target.disabled = false; }
+      });
+    };
+    document.getElementById('btn-fora').addEventListener('click', () => abrirDecisao('fora'));
+    document.getElementById('btn-nao').addEventListener('click', () => abrirDecisao('nao'));
+  };
+
+  function cartaoChegada(c) {
+    if (!c) return '';
+    const temp = (c.temperaturas || []).map((t) => (ROTULO_CLASSE[t.classe] || t.classe) + ' ' + String(t.medida_c).replace('.', ',') + ' °C').join(' · ');
+    return `<div class="cartao"><div class="rotulo">Chegada</div><div class="valor">${esc(c.motorista)} · ${esc(c.placa)}</div>
+      <div class="sub">${horaBr(c.concluida_em)}${temp ? ' · ' + esc(temp) : ''}</div>
+      <div class="sub"><a href="${BASE_PATH}/wms/chegadas/${c.id}/relatorio.pdf" target="_blank">Relatório de Recebimento (PDF)</a></div></div>`;
+  }
+
   // Receber -- recebimentos esperados da Stokki (WMS fase 2, Task 8+10)
   TELAS.receber = () => `
-    <h1>Receber<small>entradas esperadas -- lote e validade você lê na caixa</small></h1>
+    <h1>${S.etapasAtivo ? 'Conferir Recebimento' : 'Receber'}<small>entradas esperadas -- lote e validade você lê na caixa</small></h1>
     <div class="lista" id="lista-receber"><div class="vazio">Carregando…</div></div>`;
   TELAS_POS.receber = async () => {
     const el = document.getElementById('lista-receber');
     try {
       const r = await api('/recebimentos?estado=ESPERADO');
-      el.innerHTML = r.recebimentos.map((x) => `
+      el.innerHTML = r.recebimentos.filter(paraConferir).map((x) => `
         <div class="item" data-rec="${x.id}" style="grid-template-columns:1fr">
           <div class="cod">${esc(x.codigo)}</div>
           <div class="meta">${esc((x.embarcador || '').split(' ').slice(0, 3).join(' '))}${x.situacao ? ' · ' + esc(x.situacao) : ''} · ${x.itens} item(ns)${x.chegada ? ' · chegada ' + esc(x.chegada) : ''}${x.data_prevista ? ' · prevista ' + esc(x.data_prevista.split('-').reverse().join('/')) : ''}${x.portal_entrada_id ? ' · <b>portal</b>' : ''}</div>
@@ -859,10 +1335,20 @@
       el.querySelectorAll('[data-rec]').forEach((x) => x.addEventListener('click', () => abrirRecebimento(Number(x.dataset.rec))));
     } catch (e) { el.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
   };
-  async function abrirRecebimento(id) {
+  // Escritório: recebimento que não veio ou foi recusado (sem chegada viva) encerra sem conferência
+  async function encerrarSemReceber(id) {
     try {
       const r = await api('/recebimentos/' + id);
-      ir('recebimento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }) });
+      ir('encerramento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }), semConferencia: true,
+        observacao: r.recebimento.nao_recebida_motivo ? 'Carga não recebida: ' + r.recebimento.nao_recebida_motivo : '' });
+    } catch (e) { toast(e.status ? e.message : 'Sem rede: não consegui abrir o recebimento.', true); }
+  }
+  // idx: produto aberto na conferência cega (0-based); empilhar=false ao voltar de uma recontagem
+  async function abrirRecebimento(id, idx, empilhar, foco) {
+    try {
+      const r = await api('/recebimentos/' + id);
+      const chegada = S.etapasAtivo && r.recebimento.chegada_id ? (await api('/chegadas/' + r.recebimento.chegada_id)).chegada : null;
+      ir('recebimento', { recebimento: Object.assign({}, r.recebimento, { itens: r.itens }), chegada, idx: idx || 0, foco: !!foco }, empilhar);
     } catch (e) { toast(e.message, true); }
   }
 
@@ -871,52 +1357,104 @@
     return `
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
     <h1>${esc(r.codigo)}<small>${esc((r.embarcador || '').split(' ').slice(0, 3).join(' '))} · ${itens.length} item(ns)</small></h1>
+    ${cartaoChegada(ctx.chegada)}
+    ${itens.some((it) => it.usa_etapas) ? `<div class="pager-rec" id="rec-pager">
+      <button class="botao neutro" type="button" id="rec-ant" aria-label="Produto anterior">‹</button>
+      <div class="centro"><b id="rec-pos-n">1/${itens.length}</b><small id="rec-reg-n"></small><div class="barra"><i id="rec-barra"></i></div></div>
+      <button class="botao neutro" type="button" id="rec-prox" aria-label="Próximo produto">›</button></div>` : ''}
+    ${itens.filter((it) => it.produto_id && it.usa_caixas && it.usa_etapas).length > 1 && r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao neutro" type="button" id="btn-pedir-todas">Pedir etiquetas de todas as linhas</button></div>' : ''}
     <div class="lista">${itens.map((it, i) => {
-      const feito = it.produto_id && Number(it.qtd_enderecada || 0) >= Number(it.qtd_un || 0) - 0.001;
+      const et = !!it.usa_etapas;   // embarcador com etapas: conferência cega, lança na doca só ao finalizar
+      const feito = !et && it.produto_id && Number(it.qtd_enderecada || 0) >= Number(it.qtd_un || 0) - 0.001;
+      const registrado = et && Number((it.registrado || {}).quantidade || 0) > 0;
       const restante = Math.max(0, Math.round(((it.qtd_un || 0) - (it.qtd_enderecada || 0)) * 1000) / 1000);
       // Aberto = aceita entrada mesmo com a linha completa (sobra pede confirmação).
       const aberto = r.estado === 'ESPERADO';
       return `
-      <div class="cartao ${feito ? 'ok' : (it.produto_id ? '' : 'erro')}" id="rec-card-${i}">
+      <div class="cartao ${feito ? 'ok' : (it.produto_id ? '' : 'erro')}" id="rec-card-${i}" data-card="${i}">
         <div class="rotulo">Linha ${it.linha}${feito ? ' · <span class="badge badge-ok">endereçado</span>' : ''}</div>
         <div class="valor">${esc(it.descricao)}</div>
         <div class="sub mono">SKU ${esc(it.sku || '-')}${it.produto_id ? '' : ' · sem produto no catálogo: ' + esc(it.motivo_pendencia)}</div>
-        ${it.produto_id ? `<div class="sub" id="rec-prog-${i}">${progressoLinha(it)}</div>` : ''}
+        ${it.produto_id ? `<div class="sub" id="rec-prog-${i}">${et ? registradoTexto(it) : progressoLinha(it)}</div>` : ''}
         ${it.produto_id && aberto && it.usa_caixas ? `
         <div class="duas" style="margin-top:8px">
           <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
           <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
         </div>
+        ${et && S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
         <div class="duas-3">
           <div class="campo"><label>Nº de caixas</label><input type="number" id="rec-ncx-${i}" inputmode="numeric" min="1" max="200" step="1" placeholder="0"></div>
           <div class="campo"><label>&nbsp;</label><button class="botao neutro" type="button" data-pedir="${i}">Pedir etiquetas</button></div>
         </div>
         <div id="rec-pedido-${i}"></div>
-        <div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>
+        ${et ? '' : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>`}
         <div class="campo"><label>Bipe das caixas</label><div class="com-botao"><input type="text" id="rec-cx-${i}" class="mono" inputmode="none" placeholder="bipe cada caixa" autocomplete="off"><button type="button" data-camcx="${i}">📷</button></div></div>
         <div id="rec-log-${i}" class="lista"></div>` : ''}
-        ${it.produto_id && aberto && !it.usa_caixas ? `
+        ${it.produto_id && aberto && !it.usa_caixas && !registrado ? `
         <div class="duas" style="margin-top:8px">
           <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
           <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
         </div>
+        ${et && S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
         <div class="duas-3">
-          <div class="campo"><label>Quantidade (${esc(it.unidade || 'UN')})</label><input type="number" id="rec-qtd-${i}" inputmode="decimal" min="0" step="any" value="${restante}"></div>
-          <div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>
+          <div class="campo"><label>Quantidade (${esc(it.unidade || 'UN')})</label><input type="number" id="rec-qtd-${i}" inputmode="${et && (it.unidade || 'UN') === 'UN' ? 'numeric' : 'decimal'}" min="0" step="${et && (it.unidade || 'UN') === 'UN' ? '1' : 'any'}" value="${et ? '' : restante}"></div>
+          ${et ? '' : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>`}
         </div>
         <div class="botoes linha">
           <button class="botao neutro" type="button" data-etiqueta="${i}">Imprimir etiqueta</button>
-          <button class="botao" type="button" data-confirmar="${i}">Registrar entrada</button>
+          <button class="botao" type="button" data-confirmar="${i}">${et ? 'Registrar conferido' : 'Registrar entrada'}</button>
         </div>` : ''}
       </div>`; }).join('') || '<div class="vazio">Recebimento sem itens.</div>'}</div>
-    ${r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao" type="button" id="btn-encerrar">Encerrar recebimento</button></div>' : ''}`;
+    ${r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao" type="button" id="btn-encerrar">' + (S.etapasAtivo ? 'Finalizar conferência' : 'Encerrar recebimento') + '</button></div>' : ''}`;
   };
+  // Conferência cega: só o que o operador contou, sem comparar com a NF
+  function registradoTexto(it) {
+    const q = Number((it.registrado || {}).quantidade || 0); const c = Number((it.registrado || {}).caixas || 0);
+    if (!(q > 0)) return '';
+    return '<span class="badge badge-neutro">registrado</span> <b>' + num(q) + '</b> ' + esc(it.unidade || 'UN') + (c ? ' · ' + c + ' caixa(s)' : '');
+  }
+  // Leitura de lote e validade pela câmera (28/11): a foto vai ao servidor, que devolve os dois
+  // valores só para PREENCHER os campos; o operador confere antes de "Registrar conferido".
+  const lerEtiquetaHtml = (i) => `<div class="botoes linha"><button class="botao neutro" type="button" data-lerlote="${i}" style="grid-column:1 / -1">📷 Ler lote e validade pela câmera</button></div>
+        <input type="file" accept="image/*" capture="environment" hidden id="rec-foto-${i}">
+        <div class="sub" id="rec-leitura-${i}"></div>`;
+  async function reduzirFoto(arquivo) {   // lado maior 1600 px: upload leve no 4G e menos custo no modelo
+    try {
+      const bmp = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
+      const fator = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * fator); c.height = Math.round(bmp.height * fator);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return await new Promise((res) => c.toBlob((b) => res(b || arquivo), 'image/jpeg', 0.85));
+    } catch (e) { return arquivo; }
+  }
+  async function lerEtiquetaDaFoto(i, arquivo) {
+    const por = (id) => document.getElementById(id);
+    const aviso = por('rec-leitura-' + i), btn = document.querySelector('[data-lerlote="' + i + '"]');
+    const lote = por('rec-lote-' + i), val = por('rec-val-' + i);
+    if (btn) btn.disabled = true;
+    aviso.textContent = 'Lendo a foto...';
+    try {
+      const form = new FormData();
+      form.append('foto', await reduzirFoto(arquivo), 'etiqueta.jpg');
+      const r = await api('/ler-etiqueta', { method: 'POST', form });
+      if (!r.ok) { aviso.textContent = r.motivo; toast(r.motivo, true); return; }
+      const marcar = (el) => { el.classList.add('aguardando'); el.addEventListener('input', () => el.classList.remove('aguardando'), { once: true }); };
+      if (r.lote) { lote.value = r.lote; marcar(lote); }
+      if (r.validade) { val.value = r.validade; marcar(val); }
+      const falta = !r.lote ? 'Não achei o lote; digite.' : (!r.validade ? 'Não achei a validade; digite.' : '');
+      aviso.textContent = 'Lido pela câmera: ' + (r.lote ? 'lote ' + r.lote : '') + (r.lote && r.validade ? ' · ' : '')
+        + (r.validade ? 'validade ' + r.validade.split('-').reverse().join('/') : '') + '. Confira antes de registrar. ' + falta;
+    } catch (e) {
+      aviso.textContent = 'Não consegui ler agora. Digite o lote e a validade.';
+      toast(navigator.onLine ? e.message : 'Sem rede: digite o lote e a validade.', true);
+    } finally { if (btn) btn.disabled = false; const q = por('rec-qtd-' + i) || por('rec-ncx-' + i); if (q) q.focus(); }   // depois da foto, cai direto na quantidade
+  }
   function progressoLinha(it) {
     const rec = Number(it.qtd_enderecada || 0); const anu = Number(it.qtd_un || 0); const un = esc(it.unidade || 'UN');
     const dif = Math.round((rec - anu) * 1000) / 1000;
     const marca = dif > 0 ? ' · <span class="badge badge-atencao">sobra ' + num(dif) + '</span>'
       : (dif < 0 ? ' · faltam ' + num(-dif) : ' · <span class="badge badge-ok">completo</span>');
-    return 'Recebido <b>' + num(rec) + '</b> de ' + num(anu) + ' ' + un + marca;
+    return (it.usa_etapas ? 'Conferido <b>' : 'Recebido <b>') + num(rec) + '</b> de ' + num(anu) + ' ' + un + marca;
   }
   // Depois de cada entrada: relê o recebimento e atualiza o "Recebido X de Y" sem perder o log dos bipes.
   async function atualizarProgresso(ctx) {
@@ -954,7 +1492,7 @@
   const SIT_ENC = { OK: ['ok', 'ok'], FALTA: ['erro', 'falta'], SOBRA: ['atencao', 'sobra'], SEM_CADASTRO: ['neutro', 'sem cadastro'] };
   TELAS.encerramento = (ctx) => `
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
-    <h1>Encerrar ${esc(ctx.recebimento.codigo)}<small>confira as divergências antes de confirmar</small></h1>
+    <h1>${ctx.cega ? 'Finalizar' : 'Encerrar'} ${esc(ctx.recebimento.codigo)}<small>${ctx.cega ? 'o que você contou x a NF' : 'confira as divergências antes de confirmar'}</small></h1>
     <div id="enc-corpo"><div class="vazio">Carregando…</div></div>`;
   TELAS_POS.encerramento = async (ctx) => {
     document.getElementById('btn-voltar').addEventListener('click', voltar);
@@ -963,20 +1501,34 @@
     try { res = await api('/recebimentos/' + r.id + '/encerramento'); }
     catch (e) { el.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; return; }
     const dif = (l) => l.diferenca === null ? '—' : (l.diferenca > 0 ? '+' : '') + num(l.diferenca);
+    const etapasPorLinha = {}; (r.itens || []).forEach((x) => { if (x.usa_etapas) etapasPorLinha[x.linha] = true; });
+    const nConferidos = res.linhas.filter((l) => l.recebido > 0 && etapasPorLinha[l.linha]).length;   // só linhas de embarcador com etapas vão pra Guarda
     el.innerHTML = `
+      ${ctx.semConferencia ? '<div class="cartao atencao"><div class="sub">Este recebimento será encerrado sem conferência. O que não foi conferido conta como falta e o cliente recebe o relatório de faltas.</div></div>' : ''}
+      ${ctx.cega && !res.divergente ? '<div class="cartao ok"><div class="rotulo">Conferido</div><div class="valor">Conferido sem divergências</div></div>' : `
       <div class="cartao ${res.divergente ? 'atencao' : 'ok'}">
-        <div class="rotulo">${res.divergente ? 'Com divergência' : 'Tudo bateu'}</div>
+        <div class="rotulo">${res.divergente ? (ctx.cega ? 'Divergência x NF' : 'Com divergência') : 'Tudo bateu'}</div>
         <table class="encerra"><tr><th>Produto</th><th style="text-align:right">Anunc.</th><th style="text-align:right">Receb.</th><th style="text-align:right">Dif.</th><th></th></tr>
         ${res.linhas.map((l) => `<tr><td>${esc(l.descricao)}<div class="sub mono">L${l.linha} · ${esc(l.sku || '-')}</div></td>
           <td class="n">${l.anunciado === null ? '—' : num(l.anunciado)}</td><td class="n">${num(l.recebido)}</td><td class="n">${dif(l)}</td>
-          <td><span class="badge badge-${SIT_ENC[l.situacao][0]}">${SIT_ENC[l.situacao][1]}</span></td></tr>`).join('')}
+          <td><span class="badge badge-${SIT_ENC[l.situacao][0]}">${SIT_ENC[l.situacao][1]}</span>${ctx.cega && (l.situacao === 'FALTA' || l.situacao === 'SOBRA') ? '<div style="margin-top:6px"><button class="botao neutro" type="button" data-recontar="' + l.item_id + '">Recontar</button></div>' : ''}</td></tr>`).join('')}
         </table>
-      </div>
+      </div>`}
+      ${ctx.cega && res.divergente ? '<div class="cartao"><div class="sub">Recontar o item volta para a contagem dele, às cegas. Se a divergência for real, confirme abaixo.</div></div>' : ''}
       ${res.faltas ? '<div class="cartao erro"><div class="sub">Há falta em ' + res.faltas + ' item(ns): ao confirmar, <b>o cliente recebe o relatório de faltas por e-mail</b>. O que já foi endereçado continua no estoque.</div></div>' : ''}
+      ${nConferidos ? '<div class="cartao"><div class="sub">' + (nConferidos === 1 ? 'O item conferido vai para a fila Guardar.' : 'Os ' + nConferidos + ' itens conferidos vão para a fila Guardar.') + '</div></div>' : ''}
       ${res.sem_cadastro ? '<div class="cartao"><div class="sub">' + res.sem_cadastro + ' linha(s) sem produto no catálogo: não contam como falta, ficam registradas como pendência.</div></div>' : ''}
       <div class="campo"><label>Observação${res.faltas ? ' (vai no e-mail do cliente)' : ''}</label>
-        <input type="text" id="enc-obs" maxlength="300" placeholder="${res.divergente ? 'ex.: 2 caixas chegaram avariadas' : 'opcional'}"></div>
-      <div class="botoes"><button class="botao" type="button" id="btn-enc-confirmar">Confirmar encerramento</button></div>`;
+        <input type="text" id="enc-obs" maxlength="300" value="${esc(ctx.observacao || '')}" placeholder="${res.divergente ? 'ex.: 2 caixas chegaram avariadas' : 'opcional'}"></div>
+      <div class="botoes"><button class="botao" type="button" id="btn-enc-confirmar">${ctx.cega ? (res.divergente ? 'Confirmar com divergência' : 'Finalizar conferência') : 'Confirmar encerramento'}</button></div>`;
+    el.querySelectorAll('[data-recontar]').forEach((b) => b.addEventListener('click', async () => {
+      const itemId = Number(b.dataset.recontar); b.disabled = true;
+      try {
+        await api('/recebimentos/' + r.id + '/conferencia/itens/' + itemId + '/limpar', { method: 'POST', body: {} });
+        S.pilha.pop();   // descarta a tela de conferência velha: abre outra, já na linha a recontar
+        abrirRecebimento(r.id, Math.max(0, (r.itens || []).findIndex((x) => x.id === itemId)), false);
+      } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
     document.getElementById('btn-enc-confirmar').addEventListener('click', async (ev) => {
       if (!S.operador) { toast('Identifique o operador primeiro', true); return ir('operador'); }
       const btn = ev.currentTarget; btn.disabled = true;
@@ -986,14 +1538,14 @@
         // resp.ja_encerrado: resposta perdida e nova tentativa -- o trabalho
         // dele já estava gravado, então isso é sucesso, não erro.
         const feito = (resp.ja_encerrado ? 'Já estava encerrado: ' : 'Recebimento encerrado: ') + r.codigo;
-        if (resp.recebimento.estado !== 'DIVERGENCIA') toast(feito);
+        if (resp.recebimento.estado !== 'DIVERGENCIA') toast(ctx.cega ? 'Conferido sem divergências: ' + r.codigo : feito);
         else {
           const ok = envio.enviado || envio.motivo === 'ja_enviado';
           toast(ok
             ? feito + '. Relatório de faltas ' + (envio.enviado ? 'enviado para ' + (envio.destinos || []).join(', ') : 'já havia sido enviado')
             : feito + ', mas o relatório NÃO foi enviado (' + (envio.motivo || 'motivo desconhecido') + '). Avise a equipe.', !ok);
         }
-        S.pilha = []; ir('receber', {}, false);
+        S.pilha = []; ir(ctx.semConferencia ? 'receberChegada' : 'receber', {}, false);
       } catch (e) {
         if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }
         else { toast(e.message, true); btn.disabled = false; }
@@ -1005,7 +1557,28 @@
     const g = (id) => document.getElementById(id);
     const itens = (ctx.recebimento && ctx.recebimento.itens) || [];
     const btnEnc = document.getElementById('btn-encerrar');
-    if (btnEnc) btnEnc.addEventListener('click', () => ir('encerramento', { recebimento: ctx.recebimento }));
+    const cega = itens.some((x) => x.usa_etapas);
+    if (btnEnc) btnEnc.addEventListener('click', () => ir('encerramento', { recebimento: ctx.recebimento, cega }));
+    if (cega) {   // 1 produto por vez (1/N)
+      let comecou = !ctx.foco;   // ao abrir a tela não sobe o teclado; ao avançar depois de registrar, sim
+      ctx.idx = Math.min(Math.max(ctx.idx || 0, 0), itens.length - 1);
+      const mostrar = () => {
+        app.querySelectorAll('[data-card]').forEach((c) => { c.style.display = Number(c.dataset.card) === ctx.idx ? '' : 'none'; });
+        g('rec-pos-n').textContent = (ctx.idx + 1) + '/' + itens.length;
+        const feitos = itens.filter((x) => Number((x.registrado || {}).quantidade || 0) > 0).length;
+        g('rec-reg-n').textContent = feitos + ' de ' + itens.length + ' registrados';
+        g('rec-barra').style.width = Math.round(feitos / itens.length * 100) + '%';
+        const q = g('rec-qtd-' + ctx.idx);   // sem leitura pela câmera: já cai na quantidade (com câmera, o 1º passo é a foto)
+        if (q && !S.leituraEtiqueta && !comecou) q.focus();
+        g('rec-ant').disabled = ctx.idx === 0; g('rec-prox').disabled = ctx.idx === itens.length - 1;
+        if (btnEnc) btnEnc.parentNode.style.display = ctx.idx === itens.length - 1 ? '' : 'none';   // finalizar só no último
+        window.scrollTo(0, 0);
+      };
+      g('rec-ant').addEventListener('click', () => { ctx.idx--; mostrar(); });
+      g('rec-prox').addEventListener('click', () => { ctx.idx++; mostrar(); });
+      app.querySelectorAll('[id^="rec-qtd-"]').forEach((q) => q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmarRecebimentoItem(Number(q.id.replace('rec-qtd-', ''))); } }));
+      mostrar(); comecou = false;
+    }
     app.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => abrirCamera((c) => {
       g('rec-pos-' + b.dataset.cam).value = c.replace(/^pos:/i, '').toUpperCase();
     })));
@@ -1017,31 +1590,80 @@
       if (validade) url += '&validade=' + validade;
       window.open(url, '_blank');
     }));
+    app.querySelectorAll('[data-lerlote]').forEach((b) => b.addEventListener('click', () => {
+      if (!navigator.onLine) { toast('Sem rede: digite o lote e a validade.', true); return; }
+      g('rec-foto-' + b.dataset.lerlote).click();
+    }));
+    app.querySelectorAll('input[id^="rec-foto-"]').forEach((inp) => inp.addEventListener('change', () => {
+      if (inp.files && inp.files[0]) lerEtiquetaDaFoto(Number(inp.id.replace('rec-foto-', '')), inp.files[0]).finally(() => { inp.value = ''; });
+    }));
     app.querySelectorAll('[data-confirmar]').forEach((b) => b.addEventListener('click', () => confirmarRecebimentoItem(Number(b.dataset.confirmar))));
     // Item com caixa serializada: pedir etiquetas + posição + bipe de cada caixa
     ctx.recCx = ctx.recCx || {};
     const estadoCx = (i) => (ctx.recCx[i] = ctx.recCx[i] || novoEstadoBipes());
     const pintar = (i) => {
-      const el = g('rec-log-' + i); if (el) el.innerHTML = htmlBipes(estadoCx(i));
+      const el = g('rec-log-' + i);
+      if (el) el.innerHTML = itens[i].usa_etapas
+        ? estadoCx(i).log.map((l) => '<div class="cartao ' + l.classe + '" style="margin:0"><div class="sub">' + esc(l.txt) + '</div></div>').join('')
+        : htmlBipes(estadoCx(i));
       const ped = g('rec-pedido-' + i); const st = estadoCx(i);
       if (ped && st.impressaoId) ped.innerHTML = '<div class="cartao ok"><div class="sub">Etiquetas na fila #' + esc(st.impressaoId) + ', retire no computador da impressão.</div></div>';
     };
+    // Um POST /caixas pra linha i; devolve false se o servidor recusou.
+    const pedirLinha = async (i, n) => {
+      const it = itens[i];
+      const r = await pedirEtiquetas({ produto_id: it.produto_id, lote: g('rec-lote-' + i).value.trim().toUpperCase(), validade: g('rec-val-' + i).value || null, quantidade: n });
+      if (!r) return false;
+      const st = estadoCx(i); st.seriais = r.seriais || []; st.impressaoId = r.impressao_id; st.ativadas = []; st.extras = []; st.log = [];
+      pintar(i);
+      return true;
+    };
     app.querySelectorAll('[data-pedir]').forEach((b) => b.addEventListener('click', async () => {
-      const i = Number(b.dataset.pedir); const it = itens[i];
+      const i = Number(b.dataset.pedir);
       const n = Number(g('rec-ncx-' + i).value);
       if (!(n >= 1 && n <= 200)) return toast('Informe de 1 a 200 caixas.', true);
       if (estadoCx(i).impressaoId && !confirm('Pedir mais ' + n + ' etiquetas?')) return;
       b.disabled = true;
-      const r = await pedirEtiquetas({ produto_id: it.produto_id, lote: g('rec-lote-' + i).value.trim().toUpperCase(), validade: g('rec-val-' + i).value || null, quantidade: n });
+      const ok = await pedirLinha(i, n);
       b.disabled = false;
-      if (!r) return;
-      const st = estadoCx(i); st.seriais = r.seriais || []; st.impressaoId = r.impressao_id; st.ativadas = []; st.extras = []; st.log = [];
-      pintar(i);
-      g('rec-cx-' + i).focus();
+      if (ok) g('rec-cx-' + i).focus();
     }));
+    const btnTodas = g('btn-pedir-todas');
+    if (btnTodas) btnTodas.addEventListener('click', async () => {
+      const feitas = []; const puladas = []; const jaPedidas = []; const falhas = [];
+      btnTodas.disabled = true;
+      for (let i = 0; i < itens.length; i++) {
+        if (!g('rec-ncx-' + i)) continue;   // sem caixa serializada ou recebimento fechado
+        const n = Number(g('rec-ncx-' + i).value);
+        if (estadoCx(i).impressaoId) { jaPedidas.push(itens[i].linha); continue; }   // pedir mais: botão da própria linha (confirma)
+        if (!(n >= 1 && n <= 200)) { puladas.push(itens[i].linha); continue; }
+        pedirErro = '';
+        if (await pedirLinha(i, n)) feitas.push(i); else falhas.push(itens[i].linha + ' (' + (pedirErro || 'erro') + ')');
+      }
+      btnTodas.disabled = false;
+      toast('Etiquetas pedidas para ' + feitas.length + ' linha(s)'
+        + (jaPedidas.length ? '. Já pedidas: linha ' + jaPedidas.join(', ') : '')
+        + (puladas.length ? '. Puladas (nº de caixas de 1 a 200): linha ' + puladas.join(', ') : '')
+        + (falhas.length ? '. Falhou: linha ' + falhas.join(', linha ') : ''), !feitas.length || falhas.length > 0);
+    });
     const bipar = async (i, codigo) => {
       const it = itens[i]; const serial = serialDe(codigo);
       if (!serial) return toast('Isso não é etiqueta de caixa.', true);
+      if (it.usa_etapas) {   // conferência cega: só registra; a DOCA recebe ao finalizar
+        const st = estadoCx(i);
+        try {
+          const res = await api('/recebimentos/' + ctx.recebimento.id + '/conferencia/itens/' + it.id + '/caixa', { method: 'POST', body: { serial } });
+          it.registrado = res.item;
+          st.log.unshift({ txt: serial + (res.duplicado ? ': já bipada (não soma de novo)' : ': registrada'), classe: res.duplicado ? 'atencao' : 'ok' });
+          const prog = g('rec-prog-' + i); if (prog) prog.innerHTML = registradoTexto(it);
+          toast(res.duplicado ? 'Caixa ' + serial + ' já bipada.' : 'Caixa ' + serial + ' registrada');
+        } catch (e) {
+          if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); return ir('operador'); }
+          st.log.unshift({ txt: serial + ': ' + e.message, classe: 'erro' }); toast(e.message, true);
+        }
+        if (st.log.length > 8) st.log.pop();
+        return pintar(i);
+      }
       const posicao = g('rec-pos-' + i).value.trim().toUpperCase().replace(/^POS:/, '');
       if (!posicao) return toast('Leia a posição primeiro.', true);
       let res = await ativarCaixa(serial, posicao, { recebimento_id: ctx.recebimento.id, item_id: it.id });
@@ -1064,7 +1686,7 @@
       const cx = g('rec-cx-' + i); if (!cx) return;
       pintar(i);
       cx.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = cx.value.trim(); cx.value = ''; if (v) bipar(i, v); } });
-      const pos = g('rec-pos-' + i);
+      const pos = g('rec-pos-' + i); if (!pos) return;
       pos.addEventListener('change', () => { pos.value = pos.value.replace(/^pos:/i, '').toUpperCase(); });
     });
     app.querySelectorAll('[data-camcx]').forEach((b) => b.addEventListener('click', () => abrirCamera((c) => bipar(Number(b.dataset.camcx), c))));
@@ -1100,12 +1722,14 @@
       return { ok: false, erro: e.message };
     }
   }
+  let pedirErro = '';   // motivo da última recusa, pro resumo do "pedir de todas as linhas"
   async function pedirEtiquetas(corpo) {
     if (!S.operador) { toast('Identifique o operador primeiro', true); ir('operador'); return null; }
     try { return await api('/caixas', { method: 'POST', body: corpo }); }
     catch (e) {
       if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }
       else toast(e.message, true);
+      pedirErro = e.message;
       return null;
     }
   }
@@ -1138,6 +1762,20 @@
     const lote = g('rec-lote-' + i).value.trim().toUpperCase();
     const validade = g('rec-val-' + i).value || null;
     const qtd = Number(String(g('rec-qtd-' + i).value).replace(',', '.'));
+    if (it.usa_etapas) {   // conferência cega: registra o contado; nada entra na DOCA até finalizar
+      if (!(qtd > 0)) return toast('Informe a quantidade.', true);
+      const btnC = document.querySelector('[data-confirmar="' + i + '"]'); btnC.disabled = true;
+      try {
+        await api('/recebimentos/' + r.id + '/conferencia/itens/' + it.id, { method: 'POST', body: { uuid: uuid(), quantidade: qtd, lote, validade } });
+        toast('Registrado');
+        abrirRecebimento(r.id, Math.min(i + 1, r.itens.length - 1), undefined, true);   // já vai para o próximo produto
+      } catch (e) {
+        if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }
+        else toast(e.status ? e.message : 'Sem rede: não registrei. Tente de novo.', true);
+        btnC.disabled = false;
+      }
+      return;
+    }
     const posicao = g('rec-pos-' + i).value.trim().toUpperCase();
     if (!(qtd > 0)) return toast('Informe a quantidade.', true);
     if (!posicao) return toast('Leia a etiqueta da posição.', true);
@@ -1153,7 +1791,7 @@
     const idMov = uuid();
     try {
       await api('/movimentos', { method: 'POST', body: {
-        uuid: idMov, tipo: 'ENTRADA', produto_id: it.produto_id, lote, validade, quantidade: qtd, destino: posicao,
+        uuid: idMov, tipo: 'ENTRADA', produto_id: it.produto_id, lote, validade, quantidade: qtd, destino: posicao, recebimento_id: r.id,
         observacao: 'Recebimento ' + r.codigo + ' linha ' + it.linha,
         criado_em: new Date().toISOString().slice(0, 19).replace('T', ' '), operador: S.operador,
       } });
@@ -1166,6 +1804,187 @@
       btn.disabled = false;
     }
   }
+
+  // ── Guardar: leva da doca para a posição final (recebimento por etapas) ──
+  function ehFrio(it) { return it.temperatura === 'REFRIGERADO' || it.temperatura === 'CONGELADO'; }
+  function minNaDoca(desde) { const t = Date.parse(String(desde || '').replace(' ', 'T')); return isNaN(t) ? 0 : Math.max(0, Math.round((Date.now() - t) / 60000)); }
+  function seloTemperatura(t) {
+    if (t === 'CONGELADO') return '<span class="badge badge-erro">congelado</span>';
+    if (t === 'REFRIGERADO') return '<span class="badge badge-atencao">refrigerado</span>';
+    if (t === 'AMBIENTE') return '<span class="badge badge-neutro">ambiente</span>';
+    return '<span class="badge badge-neutro">sem temperatura</span>';
+  }
+  const curto = (s) => esc(String(s || '').split(' ').slice(0, 3).join(' '));
+
+  TELAS.guardar = () => `
+    <button class="voltar" id="btn-voltar">‹ Voltar</button>
+    <h1>Guardar<small>o que está na doca esperando lugar · bipe uma caixa para abrir o item</small></h1>
+    <div class="campo"><div class="com-botao"><input type="text" id="gd-cx" class="mono" data-foco inputmode="none" placeholder="bipe uma caixa" autocomplete="off"><button type="button" id="btn-gd-cam">📷</button></div></div>
+    <div id="gd-aviso"></div>
+    <div class="lista" id="gd-lista"><div class="vazio">Carregando…</div></div>`;
+  TELAS_POS.guardar = async (ctx) => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const lista = document.getElementById('gd-lista');
+    const ler = async (codigo) => {
+      const serial = serialDe(codigo);
+      if (!serial) return toast('Isso não é etiqueta de caixa.', true);
+      try {
+        const c = (await api('/caixas/' + encodeURIComponent(serial))).caixa;
+        if (c.posicao !== S.doca) return toast('Caixa ' + serial + ' não está na doca' + (c.posicao ? ' (está em ' + c.posicao + ')' : '') + '.', true);
+        const it = (ctx.fila || []).find((x) => x.produto_id === c.produto_id && x.lote === (c.lote || '') && x.validade === (c.validade || ''));
+        if (!it) return toast('Caixa ' + serial + ' não está na fila Guardar.', true);
+        abrirGuardaItem(it);
+      } catch (e) { toast(e.status === 404 ? 'Caixa ' + serial + ' não existe.' : e.message, true); }
+    };
+    ctx.ler = ler;
+    const cx = document.getElementById('gd-cx');
+    cx.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = cx.value.trim(); cx.value = ''; if (v) ler(v); } });
+    document.getElementById('btn-gd-cam').addEventListener('click', () => abrirCamera(ler));
+    try {
+      ctx.fila = (await api('/guarda/fila')).itens || [];
+    } catch (e) { lista.innerHTML = '<div class="vazio">' + esc(e.status ? e.message : 'Sem rede: não consegui carregar a fila Guardar.') + '</div>'; return; }
+    if (S.tela !== 'guardar') return;
+    S.guardaPendente = ctx.fila.length;
+    const frio = ctx.fila.filter(ehFrio);
+    if (frio.length) document.getElementById('gd-aviso').innerHTML = '<div class="cartao atencao"><div class="sub">Na doca: <b>' + frio.length + ' refrigerado(s)/congelado(s)</b> há ' + Math.max.apply(null, frio.map((i) => minNaDoca(i.desde))) + ' min. Guarde primeiro.</div></div>';
+    lista.innerHTML = ctx.fila.map((it, i) => `
+      <div class="item" data-gi="${i}">
+        <div class="cod">${esc(it.descricao)}</div>
+        <div class="qtd">${num(it.quantidade)}<small>${esc(it.unidade || 'UN')}</small></div>
+        <div class="meta">${seloTemperatura(it.temperatura)}<span>${minNaDoca(it.desde)} min na doca</span>${it.lote ? '<span>lote ' + esc(it.lote) + '</span>' : ''}${it.validade ? '<span>val. ' + dataBr(it.validade) + '</span>' : ''}</div>
+        <div class="meta">${(it.recebimentos || []).length ? '<span class="mono">' + esc(it.recebimentos.join(', ')) + '</span>' : ''}<span>${curto(it.embarcador)}</span>${it.caixas ? '<span>' + it.caixas + ' caixa(s)</span>' : ''}</div>
+        <div class="meta">${it.sugestao ? '<span class="mono">' + esc(it.sugestao.posicao) + '</span>' : '<span class="badge badge-neutro">sem sugestão</span>'}${it.pedidos_reservados ? '<span class="badge badge-atencao">reservado para ' + it.pedidos_reservados + ' pedido(s)</span>' : ''}</div>
+      </div>`).join('') || '<div class="vazio">Nada na doca esperando lugar.</div>';
+    lista.querySelectorAll('[data-gi]').forEach((el) => el.addEventListener('click', () => abrirGuardaItem(ctx.fila[Number(el.dataset.gi)])));
+  };
+  // uuid da guarda por item (produto + lote + validade) até o servidor responder sucesso (ou a guarda entrar na fila offline): reabrir o item
+  // repete a MESMA guarda, nunca move de novo. Guarda diferente com o uuid preso (a anterior chegou e a
+  // resposta se perdeu): o servidor recusa com 409 guarda_ja_feita, o uuid é solto e o item recarrega
+  const GUARDA_UUID = {};
+  const chaveGuarda = (x) => 'wms_guarda_uuid_' + x.produto_id + '|' + (x.lote || '') + '|' + (x.validade || '');
+  function uuidGuarda(x) {
+    const k = chaveGuarda(x);
+    if (!GUARDA_UUID[k]) { try { GUARDA_UUID[k] = localStorage.getItem(k) || ''; } catch (e) { /* sem armazenamento: só memória */ } }
+    if (!GUARDA_UUID[k]) { GUARDA_UUID[k] = uuid(); try { localStorage.setItem(k, GUARDA_UUID[k]); } catch (e) { /* idem */ } }
+    return GUARDA_UUID[k];
+  }
+  // solta só se o uuid preso for o desta guarda: a resposta da fila não apaga o uuid mais novo do item
+  function soltarUuidGuarda(x) {
+    const k = chaveGuarda(x); let atual = GUARDA_UUID[k];
+    if (!atual) { try { atual = localStorage.getItem(k) || ''; } catch (e) { /* idem */ } }
+    if (atual && atual !== x.uuid) return;
+    delete GUARDA_UUID[k]; try { localStorage.removeItem(k); } catch (e) { /* idem */ }
+  }
+  // aviso: mensagem da guarda já registrada; se o item saiu da doca, volta para a fila com ela
+  async function abrirGuardaItem(it, aviso) {
+    const q = '?produto_id=' + it.produto_id + '&lote=' + encodeURIComponent(it.lote || '') + '&validade=' + encodeURIComponent(it.validade || '');
+    let d = null;
+    try { d = await api('/guarda/item' + q); }
+    catch (e) { if (e.status) { if (aviso) voltar(); return toast(aviso || e.message, true); } /* sem rede: segue com os dados da fila, sem sugestão */ }
+    ir('guardarItem', { item: d ? d.item : it, sugestoes: d ? d.sugestoes : null, caixas: d ? d.caixas : null, destino: '', modo: null, bipadas: [], conflito: null, corpo: null, aviso: aviso || '', uuid: uuidGuarda(it) });
+  }
+  async function enviarGuarda(ctx, corpo) {
+    if (!S.operador) { toast('Identifique o operador primeiro', true); return ir('operador'); }
+    try {
+      const r = await api('/guarda/guardar', { method: 'POST', body: corpo });
+      soltarUuidGuarda(corpo);
+      if ((r.nao_movidas || []).length) toast('Não saíram da doca: ' + r.nao_movidas.map((n) => n.serial + ' (' + n.motivo + ')').join('; '), true);
+      else toast('Guardado em ' + rotuloPos(r.destino));
+      voltar();
+    } catch (e) {
+      if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); return ir('operador'); }
+      if (e.status === 409 && e.dados && e.dados.temperatura) { ctx.conflito = e.dados.temperatura; ctx.corpo = corpo; return render(); }
+      if (e.status === 409 && e.dados && e.dados.guarda_ja_feita) { soltarUuidGuarda(corpo); return abrirGuardaItem(ctx.item, e.message); }
+      // a fila leva o corpo com este uuid (reenvio seguro); a próxima guarda do item é outra ação, com uuid novo
+      if (!e.status) { enfileirar(Object.assign({ tipo: 'guardar' }, corpo)); soltarUuidGuarda(corpo); toast('Sem rede: guarda guardada na fila e será enviada quando a internet voltar.'); return voltar(); }
+      toast(e.message, true);
+      render();
+    }
+  }
+  TELAS.guardarItem = (ctx) => {
+    const it = ctx.item; const sug = ctx.sugestoes; const nCx = ctx.caixas ? ctx.caixas.length : (it.caixas || 0);
+    const un = esc(it.unidade || 'UN'); const c = ctx.conflito;
+    let acao = '';
+    if (c) {
+      acao = `<div class="cartao erro"><div class="rotulo">Posição não combina</div>
+        <div class="sub">${esc(ctx.destino)} é <b>${esc(String(c.area || '').toLowerCase())}</b> e o produto é <b>${esc(String(c.produto || '').toLowerCase())}</b>.${c.sugerida ? ' Sugerida: <b class="mono">' + esc(c.sugerida) + '</b>.' : ''}</div>
+        <div class="botoes linha"><button class="botao neutro" type="button" id="gi-outra">Bipar outra</button><button class="botao" type="button" id="gi-mesmo">Guardar aqui mesmo</button></div></div>`;
+    } else if (ctx.destino && !nCx) {
+      acao = `<div class="campo"><label>Quantidade (${un})</label><input type="number" id="gi-qtd" inputmode="decimal" min="0" step="any" value="${it.quantidade}"></div>
+        <div class="botoes"><button class="botao" type="button" id="gi-ok">Confirmar guarda</button></div>`;
+    } else if (ctx.destino && ctx.modo !== 'parcial') {
+      acao = `<div class="botoes"><button class="botao" type="button" id="gi-todas">Guardar as ${nCx} caixas aqui</button><button class="botao neutro" type="button" id="gi-parte">Guardar só uma parte aqui</button></div>`;
+    } else if (ctx.destino) {
+      const k = ctx.bipadas.length;
+      acao = `<div class="campo"><label>Bipe das caixas</label><div class="com-botao"><input type="text" id="gi-cx" class="mono" data-foco inputmode="none" placeholder="bipe cada caixa" autocomplete="off"><button type="button" id="btn-gi-camcx">📷</button></div></div>
+        <div class="total"><b>${k} / ${nCx}</b><span>caixas bipadas</span></div>
+        ${ctx.bipadas.map((s) => '<div class="cartao ok" style="margin:0"><div class="sub mono">' + esc(s) + '</div></div>').join('')}
+        <div class="botoes"><button class="botao" type="button" id="gi-ok" ${k ? '' : 'disabled'}>Guardar as ${k} bipadas aqui</button></div>
+        <div class="ajuda">As outras ${nCx - k} caixas continuam na doca e na fila Guardar.</div>`;
+    }
+    return `
+    <button class="voltar" id="btn-voltar">‹ Voltar</button>
+    <h1>${esc(it.descricao)}<small>${num(it.quantidade)} ${un} · ${seloTemperatura(it.temperatura)}${it.lote ? ' · lote ' + esc(it.lote) : ''}${it.validade ? ' · val. ' + dataBr(it.validade) : ''}</small></h1>
+    ${ctx.aviso ? '<div class="cartao atencao"><div class="rotulo">Guarda já registrada</div><div class="sub">' + esc(ctx.aviso) + '</div></div>' : ''}
+    ${it.pedidos_reservados ? '<div class="cartao atencao"><div class="sub">reservado para ' + it.pedidos_reservados + ' pedido(s): a reserva acompanha o que for guardado.</div></div>' : ''}
+    ${sug && sug.length ? `<div class="cartao ok"><div class="rotulo">Sugestão</div><div class="mono" style="font-size:34px;font-weight:800">${esc(sug[0].posicao)}</div><div class="sub">${esc(sug[0].motivo)}</div>
+        ${sug.slice(1, 3).map((s) => '<div class="sub" style="margin-top:6px">Ou <b class="mono">' + esc(s.posicao) + '</b> · ' + esc(s.motivo) + '</div>').join('')}</div>`
+      : `<div class="cartao"><div class="sub">${sug === null ? 'sem rede: bipe a posição' : '<span class="badge badge-neutro">sem sugestão</span> bipe a posição onde vai guardar'}</div></div>`}
+    ${ctx.destino
+      ? `<div class="cartao"><div class="rotulo">Posição</div><div class="valor mono">${esc(ctx.destino)}</div><button class="voltar" type="button" id="gi-trocar">Trocar posição</button></div>`
+      : `<div class="campo"><label>Posição</label><div class="com-botao" style="grid-template-columns:1fr auto auto"><input type="text" id="gi-pos" class="mono" data-foco inputmode="none" placeholder="bipe a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" id="btn-gi-tec" title="Digitar a posição">⌨</button><button type="button" id="btn-gi-cam">📷</button></div></div>`}
+    ${acao}`;
+  };
+  TELAS_POS.guardarItem = (ctx) => {
+    const g = (id) => document.getElementById(id);
+    const it = ctx.item; const nCx = ctx.caixas ? ctx.caixas.length : (it.caixas || 0);
+    g('btn-voltar').addEventListener('click', voltar);
+    const base = () => ({ produto_id: it.produto_id, lote: it.lote || '', validade: it.validade || '', destino: ctx.destino, uuid: ctx.uuid });
+    const lerPos = async (cod) => {
+      const p = String(cod || '').trim().toUpperCase().replace(/^POS:/, '');
+      if (!p) return;
+      if (p === S.doca || p === 'DOCA') return toast('Bipe a posição de destino, não a doca.', true);
+      // posição que não existe não passa daqui (o servidor também recusa); sem rede segue e o servidor confere
+      try { await api('/posicoes/' + encodeURIComponent(p)); }
+      catch (e) { if (e.status === 404) return toast('A posição ' + p + ' não existe. Confira o código ou peça pra criar em Posições.', true); }
+      ctx.destino = p; ctx.conflito = null; ctx.corpo = null; ctx.modo = null; ctx.bipadas = [];
+      render();
+    };
+    const biparParte = (cod) => {
+      const s = serialDe(cod);
+      if (!s) return toast('Isso não é etiqueta de caixa.', true);
+      if (ctx.caixas && !ctx.caixas.some((x) => x.serial === s)) return toast('Caixa ' + s + ' não está na doca para este item.', true);
+      if (ctx.bipadas.indexOf(s) >= 0) return toast('Caixa ' + s + ' já bipada.');
+      ctx.bipadas.push(s); render();
+    };
+    ctx.ler = (cod) => {
+      if (serialDe(cod)) return ctx.destino && ctx.modo === 'parcial' ? biparParte(cod) : toast('Leia a posição primeiro.', true);
+      lerPos(cod);
+    };
+    const campo = (id, fn) => { const el = g(id); if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = el.value.trim(); el.value = ''; if (v) fn(v); } }); };
+    campo('gi-pos', lerPos); campo('gi-cx', biparParte);
+    ligarTeclado('gi-pos', { modo: 'pos', botao: 'btn-gi-tec', rotulo: 'Posição' });
+    ligarTeclado('gi-qtd', { modo: 'num', decimal: true, rotulo: 'Quantidade' });
+    const cam = g('btn-gi-cam'); if (cam) cam.addEventListener('click', () => abrirCamera(lerPos));
+    const camCx = g('btn-gi-camcx'); if (camCx) camCx.addEventListener('click', () => abrirCamera(biparParte));
+    const trocar = g('gi-trocar'); if (trocar) trocar.addEventListener('click', () => { ctx.destino = ''; ctx.conflito = null; ctx.corpo = null; ctx.modo = null; ctx.bipadas = []; render(); });
+    const outra = g('gi-outra'); if (outra) outra.addEventListener('click', () => { ctx.destino = ''; ctx.conflito = null; ctx.corpo = null; render(); });
+    const mesmo = g('gi-mesmo'); if (mesmo) mesmo.addEventListener('click', () => { mesmo.disabled = true; const corpo = Object.assign({}, ctx.corpo, { confirmar_temperatura: true }); ctx.conflito = null; enviarGuarda(ctx, corpo); });
+    const parte = g('gi-parte'); if (parte) parte.addEventListener('click', () => { ctx.modo = 'parcial'; render(); });
+    const todas = g('gi-todas'); if (todas) todas.addEventListener('click', () => { todas.disabled = true; enviarGuarda(ctx, ctx.caixas ? Object.assign(base(), { seriais: ctx.caixas.map((c) => c.serial) }) : base()); });   // as que a tela mostrou: reenvio tardio não leva caixa que chegou depois
+    const ok = g('gi-ok');
+    if (ok) ok.addEventListener('click', () => {
+      if (!nCx) {
+        const qtd = Number(String(g('gi-qtd').value).replace(',', '.'));
+        if (!(qtd > 0)) return toast('Informe a quantidade.', true);
+        if (qtd > Number(it.quantidade) + 0.0005) return toast('Só há ' + num(it.quantidade) + ' na doca.', true);
+        ok.disabled = true;
+        return enviarGuarda(ctx, qtd < Number(it.quantidade) - 0.0005 ? Object.assign(base(), { quantidade: qtd }) : base());
+      }
+      ok.disabled = true;
+      enviarGuarda(ctx, Object.assign(base(), { seriais: ctx.bipadas.slice() }));
+    });
+  };
 
   // Inventário por caixa (produto do piloto): posição → etiquetas → bipe de cada caixa.
   // O estado fica fora de S.ctx pra sobreviver à troca de aba no meio da contagem.
@@ -1205,8 +2024,9 @@
       </div>`);
     return `
     <h1>Inventário<small>caixa com serial: posição, etiquetas e bipe de cada caixa</small></h1>
-    <div class="leitura">
+    <div class="leitura" style="grid-template-columns:1fr auto auto">
       <input type="text" id="inv-bip" data-foco inputmode="none" placeholder="${INV.posicao ? 'Bipe produto ou caixa' : 'Bipe a posição'}" autocomplete="off">
+      <button type="button" class="btn-cam" id="btn-tec-inv" title="Digitar">⌨</button>
       <button type="button" class="btn-cam" id="btn-cam-inv" title="Ler com a câmera">📷</button>
       <div class="dica">1 posição · 2 produto e etiquetas · 3 bipe de cada caixa</div>
     </div>
@@ -1223,7 +2043,11 @@
     pintar();
     const bip = g('inv-bip');
     bip.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = bip.value.trim(); bip.value = ''; if (v) invLer(v); } });
-    bip.addEventListener('focus', () => bip.setAttribute('inputmode', 'text'));
+    ligarTeclado('inv-bip', { modo: () => (INV.posicao ? 'alfa' : 'pos'), botao: 'btn-tec-inv', rotulo: INV.posicao ? 'Produto ou caixa' : 'Posição' });
+    ligarTeclado('inv-busca', { modo: 'alfa', enter: true, rotulo: 'Buscar produto' });
+    ligarTeclado('inv-lote', { modo: 'alfa', rotulo: 'Lote' });
+    ligarTeclado('inv-un', { modo: 'num', decimal: true, rotulo: 'UN por caixa' });
+    ligarTeclado('inv-n', { modo: 'num', rotulo: 'Nº de caixas' });
     g('btn-cam-inv').addEventListener('click', () => abrirCamera(invLer));
     const tp = g('btn-inv-trocar-pos'); if (tp) tp.addEventListener('click', () => { INV.posicao = null; render(); });
     const tpr = g('btn-inv-trocar-prod'); if (tpr) tpr.addEventListener('click', () => { INV.produto = null; INV.impressaoId = null; INV.achados = []; render(); });
@@ -1306,7 +2130,7 @@
     <h1 class="mono">${esc(c.serial)}<small><span class="badge ${BADGE_CAIXA[c.situacao] || 'badge-neutro'}">${esc(SIT_CAIXA[c.situacao] || c.situacao)}</span></small></h1>
     <div class="cartao">
       <div class="info-linha"><span>Produto</span><b>${esc(p.descricao || '')}</b></div>
-      <div class="info-linha"><span>Posição</span><b class="mono">${esc(c.posicao || '—')}</b></div>
+      <div class="info-linha"><span>Posição</span><b class="mono">${esc(c.posicao ? rotuloPos(c.posicao) : '—')}</b></div>
       <div class="info-linha"><span>Lote</span><b>${esc(c.lote || '—')}</b></div>
       <div class="info-linha"><span>Validade</span><b>${c.validade ? esc(dataBr(c.validade)) : '—'}</b></div>
       <div class="info-linha"><span>Unidades na caixa</span><b>${esc(num(c.qtd_un || 0))}</b></div>
@@ -1422,7 +2246,7 @@
       <div class="item ${r.origem === 'MANUAL' ? 'perto' : ''} ${ctx.reservaSel === r.id ? 'escolhido' : ''}" data-res="${r.id}">
         <div class="cod">${esc(r.descricao)}</div>
         <div class="qtd">${num(r.quantidade_un)}<small>${esc(r.unidade)}</small></div>
-        <div class="meta">linha ${r.linha} · <span class="mono">${esc(r.posicao)}</span> · lote ${esc(r.lote || '-')}${r.validade ? ' · val. ' + dataBr(r.validade) : ''}${r.origem === 'MANUAL' ? ' · <span class="badge badge-atencao">trocado</span>' : ''}</div>
+        <div class="meta">linha ${r.linha} · <span class="mono">${esc(rotuloPos(r.posicao))}</span> · lote ${esc(r.lote || '-')}${r.validade ? ' · val. ' + dataBr(r.validade) : ''}${r.origem === 'MANUAL' ? ' · <span class="badge badge-atencao">trocado</span>' : ''}</div>
       </div>`).join('') || '<div class="vazio">Sem reserva ativa pra este pedido.</div>'}</div>`;
   };
   TELAS_POS.separacao = (ctx) => {
@@ -1527,53 +2351,93 @@
   }
   const ETAPA_PEDIDO = { NA_ONDA: 'na onda', SEPARANDO: 'separando', SEPARADO: 'separado', CONFERINDO: 'conferindo', AGUARDANDO_DECISAO: 'esperando o escritório', CONFERIDO: 'conferido', EMBALADO: 'embalado' };
 
-  // Separar: ondas liberadas pelo escritório + pedidos soltos (onda de um pedido)
+  // Separar: página com as duas visões (Separar Onda por embarcador, Separação Avulsa por pedido) + Conferir e Volumes
   TELAS.separar = () => BOOT.caixas_ativo ? `
-    <h1>Separar<small>ondas liberadas e pedidos sem onda</small></h1>
+    <h1>Separar<small>escolha como separar</small></h1>
     <div class="acoes">
+      <button class="primario" data-ir="separarOnda" style="grid-column:1 / -1"><b>Separar Onda <span class="badge badge-atencao" id="sep-n-onda">…</span></b><span>por embarcador: todos os pedidos da onda juntos</span></button>
+      <button class="primario" data-ir="separarAvulsa" style="grid-column:1 / -1"><b>Separação Avulsa <span class="badge badge-atencao" id="sep-n-avulsa">…</span></b><span>um pedido só, sem onda</span></button>
       <button data-ir="conferir"><b>Conferir</b><span id="sep-n-conf">pedidos separados</span></button>
       <button data-ir="volumes"><b>Volumes</b><span id="sep-n-vol">etiquetar pedidos conferidos</span></button>
     </div>
-    <h2 class="sep-titulo">Ondas</h2>
-    <div class="lista" id="sep-ondas"><div class="vazio">Carregando…</div></div>
-    <h2 class="sep-titulo">Pedidos sem onda</h2>
-    <div class="lista" id="sep-soltos"></div>
     <button class="voltar" id="sep-antigo">Pedidos por reserva (embarcador sem caixa) ›</button>` : TELAS.separarReserva();
   TELAS_POS.separar = async () => {
     if (!BOOT.caixas_ativo) return TELAS_POS.separarReserva();
     app.querySelectorAll('.acoes [data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
     document.getElementById('sep-antigo').addEventListener('click', () => ir('separarReserva'));
-    const elO = document.getElementById('sep-ondas'), elS = document.getElementById('sep-soltos');
     try {
       const r = await api('/separacao/painel');
+      document.getElementById('sep-n-onda').textContent = r.embarcadores.length;
+      document.getElementById('sep-n-avulsa').textContent = r.pedidos_soltos.length;
       document.getElementById('sep-n-conf').textContent = r.conferir.length + ' pedido(s) pra conferir';
       document.getElementById('sep-n-vol').textContent = r.volumes.filter((v) => v.execucao === 'CONFERIDO').length + ' pedido(s) pra etiquetar';
-      elO.innerHTML = r.ondas.map((o) => `
-        <div class="item" data-onda="${o.id}" data-sit="${o.situacao}" style="grid-template-columns:1fr">
-          <div class="cod">Onda ${o.id} · ${esc((o.embarcador || '').split(' ').slice(0, 2).join(' '))}</div>
-          <div class="meta"><span class="badge ${o.situacao === 'ABERTA' ? 'badge-atencao' : 'badge-ok'}">${o.situacao === 'ABERTA' ? 'liberada' : 'em separação'}</span> ${o.pedidos.length} pedido(s): <span class="mono">${esc(o.pedidos.slice(0, 4).join(', '))}${o.pedidos.length > 4 ? '…' : ''}</span></div>
-        </div>`).join('') || '<div class="vazio">Nenhuma onda liberada agora.</div>';
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // Separar Onda: lista de EMBARCADORES. Tocar monta a onda sozinha com tudo o que está lançado agora e começa
+  // (se o embarcador já tem onda viva, abre ela)
+  TELAS.separarOnda = () => `
+    <button class="voltar" id="btn-voltar">‹ Separar</button>
+    <h1>Separar Onda<small>escolha o embarcador: a onda junta todos os pedidos dele</small></h1>
+    <div class="lista" id="sep-ondas"><div class="vazio">Carregando…</div></div>`;
+  TELAS_POS.separarOnda = async () => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const elO = document.getElementById('sep-ondas');
+    try {
+      const r = await api('/separacao/painel');
+      const nome = (e) => (e.nome || '').split(' ').slice(0, 3).join(' ');
+      const linhas = [];
+      r.embarcadores.slice().sort((a, b) => nome(a).localeCompare(nome(b))).forEach((e) => {
+        e.ondas.forEach((o) => linhas.push(`
+          <div class="item" data-onda="${o.id}" data-sit="${o.situacao}" style="grid-template-columns:1fr">
+            <div class="cod">${esc(nome(e))}${e.ondas.length > 1 ? ' · onda ' + o.id : ''}</div>
+            <div class="meta"><span class="badge ${o.situacao === 'ABERTA' ? 'badge-atencao' : 'badge-ok'}">${o.situacao === 'ABERTA' ? 'liberada' : 'em separação'}</span> ${o.pedidos} pedido(s) na onda${e.prontos ? ' · <span class="badge badge-atencao">+' + e.prontos + ' novo(s) fora da onda</span>' : ''}</div>
+          </div>`));
+        if (!e.ondas.length) linhas.push(`
+          <div class="item" data-emb="${e.id}" data-prontos="${e.prontos}" data-nome="${esc(nome(e))}" style="grid-template-columns:1fr">
+            <div class="cod">${esc(nome(e))}</div>
+            <div class="meta"><span class="badge badge-atencao">${e.prontos} pedido(s) prontos</span> toque para montar a onda e começar</div>
+          </div>`);
+      });
+      elO.innerHTML = linhas.join('') || '<div class="vazio">Nenhum pedido esperando separação agora.</div>';
+      elO.querySelectorAll('[data-onda]').forEach((x) => x.addEventListener('click', async () => {
+        try {
+          if (x.dataset.sit === 'ABERTA') await sepPost('/ondas/' + x.dataset.onda + '/iniciar');
+          ir('onda', { ondaId: Number(x.dataset.onda) });
+        } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
+      }));
+      elO.querySelectorAll('[data-emb]').forEach((x) => x.addEventListener('click', async () => {
+        if (!confirm('Montar a onda de ' + x.dataset.nome + ' com os ' + x.dataset.prontos + ' pedido(s) lançados agora e começar?')) return;
+        try {
+          const o = await sepPost('/ondas/embarcador/' + x.dataset.emb);
+          toast('Onda montada com ' + o.pedidos + ' pedido(s)');
+          ir('onda', { ondaId: o.onda_id });
+        } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
+      }));
+    } catch (e) { elO.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
+  };
+
+  // Separação Avulsa: um pedido só (vira uma onda de um pedido); tocar no pedido já é a escolha, sem perguntar
+  TELAS.separarAvulsa = () => `
+    <button class="voltar" id="btn-voltar">‹ Separar</button>
+    <h1>Separação Avulsa<small>escolha o pedido</small></h1>
+    <div class="lista" id="sep-soltos"><div class="vazio">Carregando…</div></div>`;
+  TELAS_POS.separarAvulsa = async () => {
+    document.getElementById('btn-voltar').addEventListener('click', voltar);
+    const elS = document.getElementById('sep-soltos');
+    try {
+      const r = await api('/separacao/painel');
       elS.innerHTML = r.pedidos_soltos.map((p) => `
         <div class="item" data-solto="${p.id}" style="grid-template-columns:1fr auto">
           <div class="cod mono">${esc(p.codigo_ps)}</div>
           <div class="qtd">${num(p.un)}<small>UN</small></div>
           <div class="meta">${esc(p.destinatario || '')}${p.data_entrega ? ' · entrega ' + dataBr(p.data_entrega) : ' · sem data'}${p.falta_un > 0 ? ' · <span class="badge badge-atencao">falta estoque</span>' : ''}${p.linhas_sem_cadastro ? ' · <span class="badge badge-erro">item sem cadastro</span>' : ''}</div>
         </div>`).join('') || '<div class="vazio">Nenhum pedido esperando.</div>';
-      elO.querySelectorAll('[data-onda]').forEach((x) => x.addEventListener('click', async () => {
-        try {
-          if (x.dataset.sit === 'ABERTA') {
-            if (!confirm('Começar a separação da onda ' + x.dataset.onda + '?')) return;
-            await sepPost('/ondas/' + x.dataset.onda + '/iniciar');
-          }
-          ir('onda', { ondaId: Number(x.dataset.onda) });
-        } catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
-      }));
       elS.querySelectorAll('[data-solto]').forEach((x) => x.addEventListener('click', async () => {
-        if (!confirm('Separar só este pedido agora?')) return;
         try { const o = await sepPost('/ondas/pedido/' + x.dataset.solto); ir('onda', { ondaId: o.onda_id }); }
         catch (e) { if (e.message !== 'sem operador') toast(e.message, true); }
       }));
-    } catch (e) { elO.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
+    } catch (e) { elS.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; }
   };
 
   // Onda: separar (bipa a caixa na prateleira) e distribuir (a tela diz o pedido)
@@ -1619,7 +2483,7 @@
         ${d.caminhada.length ? `<h2 class="sep-titulo">Onde buscar (sugestão)</h2>
         <div class="lista">${d.caminhada.map((c) => `
           <div class="item" style="cursor:default">
-            <div class="cod mono">${esc(c.posicao)}</div>
+            <div class="cod mono">${esc(rotuloPos(c.posicao))}</div>
             <div class="qtd">${num(c.qtd_un)}<small>UN</small></div>
             <div class="meta">${esc(c.descricao)} · lote ${esc(c.lote || '-')}${c.validade ? ' · val. ' + dataBr(c.validade) : ''}</div>
           </div>`).join('')}</div>` : ''}
@@ -1977,6 +2841,7 @@
     codigo = String(codigo || '').trim(); if (!codigo) return;
     if (S.tela === 'inventario' && BOOT.caixas_ativo) return invLer(codigo);
     if ((S.tela === 'onda' || S.tela === 'conferencia' || S.tela === 'etiquetar') && S.ctx.bipar) return S.ctx.bipar(codigo);
+    if ((S.tela === 'guardar' || S.tela === 'guardarItem') && S.ctx.ler) return S.ctx.ler(codigo);
     const serialDigitado = serialDe(codigo);
     if (serialDigitado) {
       if (S.tela === 'recebimento') {
@@ -2033,7 +2898,7 @@
     const aplicar = (p) => {
       const ctx = S.tela === 'mov' ? S.ctx : (S.pilha.length ? S.pilha.pop().ctx : { tipo: 'ENTRADA' });
       ctx.produto = p; ctx.unidadeLida = p.lido_como === 'DUN' ? 'CX' : 'UN';
-      ctx.lotes = (ctx.tipo !== 'ENTRADA') ? (p.saldos || []) : []; ctx.loteSel = null;
+      ctx.lotes = (ctx.tipo !== 'ENTRADA') ? semDoca(p.saldos || [], ctx.tipo) : []; ctx.loteSel = null;
       if (ctx.origem && ctx.lotes.length) { ctx.lotes = ctx.lotes.filter((l) => l.posicao === ctx.origem); }
       ir('mov', ctx, false); toast(p.descricao);
     };
@@ -2118,13 +2983,29 @@
         }
         S.fila = S.fila.filter((x) => x !== a); salvarFila();
       }
-      const movs = S.fila.filter((x) => x.tipo !== 'ativar_caixa');
+      // guardas da doca: uma por vez; o mesmo uuid do aparelho torna o reenvio seguro
+      for (const gd of S.fila.filter((x) => x.tipo === 'guardar')) {
+        const corpo = Object.assign({}, gd); delete corpo.tipo;
+        try {
+          await api('/guarda/guardar', { method: 'POST', body: corpo });
+          soltarUuidGuarda(corpo);
+          enviados++;
+        } catch (e) {
+          if (e.status === 409 && e.dados && e.dados.sem_operador) { toast('Identifique o operador pra enviar a fila', true); ir('operador'); return; }
+          if (!e.status || e.status >= 500) { toast('Fila: ' + (e.status ? e.message : 'sem rede'), true); return; }
+          if (e.dados && e.dados.guarda_ja_feita) soltarUuidGuarda(corpo);   // a tentativa anterior já foi aplicada
+          recusados++; ultimoErro = e.message;
+          filaRecusados('Guardar ' + gd.destino, e.message);
+        }
+        S.fila = S.fila.filter((x) => x !== gd); salvarFila();
+      }
+      const movs = S.fila.filter((x) => x.tipo !== 'ativar_caixa' && x.tipo !== 'guardar');
       if (movs.length) {
         const r = await api('/movimentos/lote', { method: 'POST', body: { movimentos: movs } });
         const falhas = r.resultados.filter((x) => !x.ok);
         enviados += movs.length - falhas.length;
         // recusa do servidor sai da fila; só rede fora mantém o item
-        S.fila = S.fila.filter((m) => m.tipo === 'ativar_caixa' ? true : !r.resultados.some((x) => x.uuid === m.uuid));
+        S.fila = S.fila.filter((m) => m.tipo === 'ativar_caixa' || m.tipo === 'guardar' ? true : !r.resultados.some((x) => x.uuid === m.uuid));
         falhas.forEach((f) => { const m = movs.find((x) => x.uuid === f.uuid) || {}; recusados++; ultimoErro = f.erro; filaRecusados((m.tipo || 'Movimento') + ' ' + (m.destino || m.origem || ''), f.erro); });
         salvarFila();
       }

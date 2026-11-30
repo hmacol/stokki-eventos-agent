@@ -575,8 +575,17 @@ def imprimir_pedidos_pendentes(config: dict, dry_run: bool = False,
         except Exception as e:  # noqa: BLE001
             logger.error(f"Informar NF do portal falhou (a impressão segue): {e}")
             nfs_portal = {"erro": str(e)}
+    etiquetas_portal = None
+    if not apenas_ids:
+        try:
+            from stokki.anexar_etiqueta_portal import anexar_etiquetas_do_portal
+            etiquetas_portal = anexar_etiquetas_do_portal(config, dry_run=dry_run)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Etiqueta do portal falhou (a impressão segue): {e}")
+            etiquetas_portal = {"erro": str(e)}
     resultado = _imprimir_fila(config, dry_run=dry_run, visivel=visivel, apenas_ids=apenas_ids)
     resultado["nfs_portal"] = nfs_portal
+    resultado["etiquetas_portal"] = etiquetas_portal
     return resultado
 
 

@@ -182,7 +182,8 @@ def _carregar_cliente():
 
 
 _LIVRES_ANTES_DA_TROCA = {"trocar_pin", "sair", "static", "saude", "regioes", "regioes_logo", "aula", "aula_arquivo",
-                          "ciencia_pagina", "ciencia_ciente", "ciencia_reagendar"}  # link publico da ciencia do dedicado
+                          "ciencia_pagina", "ciencia_ciente", "ciencia_reagendar",  # link publico da ciencia do dedicado
+                          "liberacao_pagina", "liberacao_responder", "liberacao_foto"}  # link publico da liberacao de recebimento
 _LIVRES_ANTES_DO_CADASTRO = _LIVRES_ANTES_DA_TROCA | {"completar_cadastro"}
 
 
@@ -1173,6 +1174,11 @@ def api_envios_analisar():
             return ctxs[cnpj]
 
         cfg = ctx(padrao)["cfg"]
+        if not grupo:   # cliente bloqueado (flag manual ou Stokki, consultada agora): nem chega à prévia
+            try:
+                envios.exigir_cliente_liberado(conn, [padrao], _CONFIG)
+            except envios.ErroEnvio as e:
+                return jsonify({"erro": str(e), "bloqueado": True}), 403
         lotes_planilhas = []   # planilhas de lotes do cliente lidas e gravadas neste envio
         for f in arquivos:
             try:
@@ -1642,6 +1648,7 @@ def api_envios_reenviar_erros():
     conn = envios.conectar()
     try:
         r = {"na_fila": 0, "liberacao": 0}
+        envios.exigir_cliente_liberado(conn, list(_grupo_sem_seletor() or {_empresa_envio()['cnpj']: None}), _CONFIG)
         for cnpj in (_grupo_sem_seletor() or {_empresa_envio()['cnpj']: None}):
             for k, v in envios.reenviar_erros(conn, cnpj, _quem_envia()).items():
                 r[k] += v
@@ -2025,6 +2032,10 @@ link_canhoto.registrar(app, config=_CONFIG, secret=_SECRET)
 # ── Link público da ciência do dedicado fora do dia fixo, 17/11 -- link_ciencia.py ──
 import link_ciencia
 link_ciencia.registrar(app, config=_CONFIG, secret=_SECRET)
+
+# ── Link público da liberação de recebimento fora da faixa -- link_liberacao.py ──
+import link_liberacao
+link_liberacao.registrar(app, config=_CONFIG, secret=_SECRET)
 
 
 @app.errorhandler(404)
