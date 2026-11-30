@@ -60,6 +60,7 @@ for _p in (_RAIZ, Path(__file__).parent):  # painel importa como portal_cliente.
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import chaves_sistema  # noqa: E402
 import endereco_entrega  # noqa: E402
 import transportadora_envio  # noqa: E402
 from nucleo.fluxo_embarcador import FLUXOS, ROTULOS as FLUXO_ROTULOS  # noqa: E402
@@ -1502,8 +1503,7 @@ def classificar_area_envio(nfe: dict, config: dict | None) -> str | None:
     Monta um serviço sintético no formato de endereço da Vuupt. Qualquer
     falha (sem chave, geocodificação) deixa passar: nunca segura pedido
     por falta de dado. Desliga com portal_cliente.envios.bloqueio_area_ativo."""
-    cfg = ((config or {}).get("portal_cliente", {}) or {}).get("envios", {}) or {}
-    if not cfg.get("bloqueio_area_ativo", True):
+    if not chaves_sistema.ligado(config, "portal_cliente.envios.bloqueio_area_ativo"):
         return None
     # Hugo 24/09 (caso PS-40084): transportadora do XML cadastrada como
     # redespacho ou retirada -> a importação troca o endereço pelo galpão

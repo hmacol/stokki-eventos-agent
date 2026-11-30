@@ -20,6 +20,7 @@ from datetime import date, datetime
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+import chaves_sistema
 import email_utils
 import limite_piloto
 import notificar_whatsapp
@@ -233,7 +234,7 @@ def consultas_abertas(conn) -> list[dict]:
 
 def config_consulta(config: dict) -> dict:
     cfg = (config or {}).get("consulta_transportadora") or {}
-    return {"ativo": bool(cfg.get("ativo", False)),
+    return {"ativo": chaves_sistema.ligado(config, "consulta_transportadora.ativo"),
             "validade_dias": int(cfg.get("validade_dias") or 30),
             "forcar_destino_email": cfg.get("forcar_destino_email"),
             "forcar_destino_whatsapp": cfg.get("forcar_destino_whatsapp")}

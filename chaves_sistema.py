@@ -43,7 +43,7 @@ _CONFIRMA_DESLIGAR = {
     "whatsapp_notificacoes.ativo",
 }
 # Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
-# "texto_estrito": como ciencia_dedicado._ligado (True ou "true"/"sim"/"1").
+# "texto_estrito": so True ou "true"/"sim"/"1" (a string "false" do config nao liga), como ciencia_dedicado fazia.
 _LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "pix_motoristas.ativo"}
 _LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo"}
 _LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
@@ -67,11 +67,14 @@ _LINHAS = (
      "proteção: desligar deixa passar pedido fora da região"),
     (_G_POR, "Cotação: considerar retorno", "portal_cliente.cotacao.considerar_retorno", True,
      "muda o preço mostrado"),
-    (_G_POR, "Cotação: abrir chamado no aceite", "portal_cliente.cotacao.abrir_chamado_no_aceite", True, ""),
+    (_G_POR, "Cotação: abrir chamado no aceite", "portal_cliente.cotacao.abrir_chamado_no_aceite", True,
+     "abre chamado e avisa a equipe por WhatsApp"),
     (_G_POR, "Calculadora de frete visível ao cliente", "portal_cliente.cotacao.visivel_cliente", False,
      "cliente passa a ver a cotação"),
-    (_G_POR, "Ciência do dedicado fora do dia fixo", "ciencia_dedicado.ativo", False, "e-mail a clientes"),
-    (_G_POR, "Consulta de transportadora", "consulta_transportadora.ativo", False, "e-mail a embarcadores"),
+    (_G_POR, "Ciência do dedicado fora do dia fixo", "ciencia_dedicado.ativo", False,
+     "e-mail e WhatsApp a embarcadores (conforme a tela Notificações)"),
+    (_G_POR, "Consulta de transportadora", "consulta_transportadora.ativo", False,
+     "segura o pedido e avisa o embarcador por e-mail e WhatsApp"),
     (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False, ""),
     (_G_GAL, "Devolução de estoque no cancelamento", "stokki.devolucao_cancelamento.ativo", False,
      "escreve na Stokki"),
@@ -112,6 +115,22 @@ _DESCRICOES = {
         "Página pública de atualização de cadastro, pelo link enviado ao motorista.",
     "pix_motoristas.ativo":
         "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar).",
+    "portal_cliente.alteracao_entrega.ativo":
+        "Libera o cliente a alterar data e endereço do pedido pelo portal; clientes em piloto_cnpjs têm acesso mesmo desligada.",
+    "portal_cliente.envios.endereco_entrega_ativo":
+        "Na prévia do envio por XML o cliente pode trocar o endereço de entrega; o escolhido entra como grupo <entrega> no XML que vai à Stokki.",
+    "portal_cliente.envios.bloqueio_area_ativo":
+        "Segura no envio o pedido de destino fora de SP ou longe do centro (área não atendida). Desligada, passa tudo.",
+    "portal_cliente.cotacao.considerar_retorno":
+        "Cotação e roteirização do dedicado: o km cobrado inclui a volta ao galpão (galpão, entregas, galpão).",
+    "portal_cliente.cotacao.abrir_chamado_no_aceite":
+        "Quando o cliente aceita a proposta, abre um chamado no atendimento e avisa a equipe por WhatsApp para programar a coleta.",
+    "portal_cliente.cotacao.visivel_cliente":
+        "Mostra a calculadora de frete a todos os clientes; desligada, só a equipe e os CNPJs liberados (cliente teste) veem.",
+    "ciencia_dedicado.ativo":
+        "Pede ciência ao embarcador dos pedidos dedicados fora do dia fixo (abre, lembra e encerra); o envio de cada aviso segue a tela Notificações.",
+    "consulta_transportadora.ativo":
+        "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
 }
 
 
