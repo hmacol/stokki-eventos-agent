@@ -302,6 +302,12 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              NF-e'; em pedido de planilha e o XML do pedido. Fica em
                                              portal_envios_anexos: nao vai pro romaneio; pra Stokki vai pela
                                              etapa stokki/informar_nf_portal.py da Estacao de Impressao (22/11)
+                                             Etiqueta da Fabenne (30/11): PDF anexado que nao e boleto/NF/XML sobe pra aba
+                                             Documentos do pedido na Stokki (rotulo "Etiqueta", "Etiqueta 2"...) por
+                                             stokki/anexar_etiqueta_portal.py, etapa da Estacao de Impressao (antes de
+                                             imprimir). Chave estacao_impressao.anexar_etiqueta_portal.ativo (padrao
+                                             desligado; .so_codigos pro piloto; .cnpjs, padrao Fabenne). Estado em
+                                             portal_etiqueta_stokki (ANEXADA|PENDENTE|ERRO)
  Endereço de entrega conferido no envio .... portal_cliente/endereco_entrega.py (prévia: casos nota/
                                              terceiros/sugestao/livre; <entrega> no XML do lote);
                                              chave portal_cliente.envios.endereco_entrega_ativo
