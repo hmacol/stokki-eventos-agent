@@ -1433,6 +1433,16 @@ def config_stokki_cliente(conn: sqlite3.Connection, cnpj_embarcador: str, config
     }
 
 
+def envio_bloqueado(conn: sqlite3.Connection, cnpj_embarcador: str) -> bool:
+    """Cliente bloqueado: envio desativado em portal_clientes_envio (sem linha =
+    liberado) OU bloqueado na Stokki (stokki.clientes_situacao, lido por timer)."""
+    r = conn.execute("SELECT envio_ativo FROM portal_clientes_envio WHERE cnpj = ?", (_so_digitos(cnpj_embarcador),)).fetchone()
+    if r and not r["envio_ativo"]:
+        return True
+    from stokki import clientes_situacao
+    return clientes_situacao.bloqueado_na_stokki(conn, cnpj_embarcador)
+
+
 def definir_parametros_cliente(conn: sqlite3.Connection, cnpj: str, **campos) -> None:
     permitidos = {"regra_xml", "warehouse_id", "tipo_transporte", "embalagem", "envio_ativo", "carrier_id", "prioridade"}
     campos = {k: v for k, v in campos.items() if k in permitidos and v is not None}
@@ -1562,6 +1572,8 @@ def avisos_fora_dia_fixo(itens: list[dict], config: dict | None = None) -> list[
 
 
 MSG_XD_AUSENTE = "Produto XD não encontrado no cadastro do embarcador na Stokki. A Fresh Log foi avisada."
+MSG_CLIENTE_BLOQUEADO = ("O envio de pedidos está bloqueado para a sua empresa e por isso não foi possível lançar o pedido. "
+                         "Entre em contato com o Atendimento da Fresh Log para saber os detalhes do bloqueio.")
 
 
 def fluxos_para_envio(conn: sqlite3.Connection, cnpj_embarcador: str) -> tuple[list[str], dict]:
@@ -1684,6 +1696,8 @@ def confirmar_envios(conn: sqlite3.Connection, cnpj_embarcador: str, itens: list
             nfe["origem"] = ORIGEM_XML
         emb = emb_padrao if por_empresa is None else _so_digitos(nfe.get("emitente_cnpj"))
         ctx = _contexto(emb)
+        if envio_bloqueado(conn, emb):
+            raise ErroEnvio(f"{rotulo_envio(nfe)}: {MSG_CLIENTE_BLOQUEADO}" if por_empresa else MSG_CLIENTE_BLOQUEADO)
         if ctx["fluxos"] is not None and not ctx["fluxos"]:
             raise ErroEnvio(f"{rotulo_envio(nfe)}: {MSG_XD_AUSENTE}")
         v = validar_item(conn, nfe, emb)
