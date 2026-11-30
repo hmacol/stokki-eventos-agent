@@ -10,6 +10,13 @@ Gomes Oliveira (agent_id 47424).
 
 Só a VUUPT é usada aqui (não a Stokki -- confirmado com o Hugo, 20/08).
 
+Núcleo primeiro (Hugo, 29/11): a coleta NASCE em nucleo_pedidos sem serviço
+e o serviço da VUUPT é criado pela materialização (nucleo/materializar.py),
+o mesmo caminho dos pedidos; a rota com o motorista da vez continua saindo
+na hora, sem clique. Por isso o `code` passou a levar a data ("COLETA QUATRO
+ESTRELAS 30-11-2026"): o núcleo é chaveado por código e a materialização
+recusa código que já teve serviço. O `title` segue o literal de sempre.
+
 Payload confirmado batendo EXATAMENTE contra pedidos de coleta reais já
 lançados manualmente na conta (mesmo customer_id, mesmo code/title
 literal, mesma base/horário de rota -- inclusive um lançado manualmente
@@ -18,9 +25,9 @@ minutos antes desta rotina ser escrita, service 52363342/route 5111257,
 "COMERCIO DE CEREAIS QUATRO ESTRELAS LTDA", Rua Caraíbas 351/355,
 Pompeia) é DIFERENTE do sender_id usado nas entregas DE SAÍDA do mesmo
 cliente (21785428, endereço da Lapa) -- são pontos físicos distintos,
-não confundir. `code`/`title` também seguem o padrão real: sempre o
-literal "COLETA QUATRO ESTRELAS" (sem sufixo de data -- confirmado que
-a API do VUUPT não exige `code` único), sem `sender_id`.
+não confundir. O `title` segue o padrão real: sempre o literal
+"COLETA QUATRO ESTRELAS", sem `sender_id` (até 29/11 o `code` era esse
+mesmo literal, sem data).
 
 Regra de rodízio (pedido explícito do Hugo, 20/08 -- FIXA por dia da
 semana, não depende da placa/módulo roteirizacao/rodizio_sp.py):
@@ -41,6 +48,8 @@ Idempotente por DATA: antes de criar, busca se já existe algum serviço
 de coleta pra esse cliente criado HOJE (ver _buscar_coleta_de_hoje) --
 se sim (feito manualmente por alguém ou por uma execução anterior desta
 rotina), não duplica; só cria um novo se não houver nenhum de hoje.
+Se a VUUPT falhar na criação do serviço, a coleta fica ABERTA no núcleo
+(sem serviço) e rodar a rotina de novo cria um serviço só.
 
 COMO USAR:
     py -3.11 lancar_coleta.py                # execução normal
@@ -79,6 +88,8 @@ import json
 import yaml
 
 from vuupt_client import VuuptClient
+from nucleo import banco as nucleo_banco, materializar, pedidos as nucleo_pedidos
+from nucleo.normalizacao import normalizar_codigo
 from regras import feriados
 from rotas_client import criar_rota
 from notificar_execucao_agente import notificar_execucao
@@ -88,8 +99,8 @@ CUSTOMER_ID_COLETA = 11249509  # "COMERCIO DE CEREAIS QUATRO ESTRELAS LTDA", Rua
 # ponto de COLETA de verdade (confirmado 20/08 contra pedidos reais já lançados manualmente na
 # conta). NÃO confundir com o sender_id 21785428 (Rua Herbart, Lapa), usado nas entregas DE SAÍDA
 # desse mesmo cliente -- são pontos físicos diferentes.
-CODIGO_TITULO_COLETA = "COLETA QUATRO ESTRELAS"  # literal, sem sufixo de data -- mesma convenção usada
-# em todo lançamento manual histórico da conta; a API do VUUPT não exige `code` único.
+CODIGO_TITULO_COLETA = "COLETA QUATRO ESTRELAS"  # título literal de todo lançamento histórico da conta;
+# o `code` leva a data (codigo_da_coleta) desde 29/11.
 BASE_LOCATION_ID = 6950  # mesma base operacional usada em roteirizacao/criar_rotas_diarias.py e nas rotas reais de coleta
 
 AGENT_ID_VINICIUS = 47084
@@ -139,6 +150,38 @@ def _buscar_coleta_de_hoje(vuupt: VuuptClient, hoje: date) -> dict | None:
     resp.raise_for_status()
     dados = resp.json().get("data", [])
     return dados[0] if dados else None
+
+
+def codigo_da_coleta(hoje: date) -> str:
+    """Código único por dia (o núcleo é chaveado por código). De propósito FORA do padrão de código de
+    pedido (PS-123): as rotinas de pedido (expedição, e-mails, espelho de serviços) seguem ignorando a
+    coleta, como já faziam com o literal."""
+    return f"{CODIGO_TITULO_COLETA} {hoje:%d-%m-%Y}"
+
+
+def criar_servico_pelo_nucleo(vuupt: VuuptClient, hoje: date, config: dict, conn=None) -> int:
+    """Grava a coleta do dia em nucleo_pedidos (sem serviço, como o pipeline grava os pedidos) e cria o
+    serviço na VUUPT pela materialização. Devolve o service_id. RuntimeError com o motivo se o serviço
+    não saiu -- a coleta fica ABERTA no núcleo e rodar de novo retoma daqui, sem duplicar."""
+    payload = {
+        "title": CODIGO_TITULO_COLETA,
+        "code": codigo_da_coleta(hoje),
+        "type": "pickup",
+        "customer_id": CUSTOMER_ID_COLETA,
+    }
+    fechar = conn is None
+    conn = conn or nucleo_banco.conectar()
+    try:
+        nucleo_pedidos.registrar_importacao(payload, None, nucleo_pedidos.ACAO_SEM_SERVICO, conn=conn)
+        resultado = materializar.materializar_servicos([{"code": payload["code"]}], vuupt, config, conn)
+    finally:
+        if fechar:
+            conn.close()
+    codigo = normalizar_codigo(payload["code"])
+    if codigo not in resultado.ok:
+        raise RuntimeError(f"Coleta '{codigo}' gravada no núcleo, mas o serviço não foi criado na VUUPT: "
+                           f"{resultado.falhas.get(codigo) or 'sem motivo informado'}")
+    return resultado.ok[codigo]
 
 
 def _carregar_config() -> dict:
@@ -216,17 +259,11 @@ def main(modo_teste: bool = False):
             else:
                 if modo_teste:
                     service_id = None
-                    logger.info(f"{prefixo}Criaria o serviço de coleta '{CODIGO_TITULO_COLETA}' (type=pickup) para o Empório Quatro Estrelas.")
+                    logger.info(f"{prefixo}Criaria o serviço de coleta '{codigo_da_coleta(hoje)}' (type=pickup) para o "
+                                f"Empório Quatro Estrelas (núcleo primeiro, serviço pela materialização).")
                 else:
-                    payload = {
-                        "title": CODIGO_TITULO_COLETA,
-                        "code": CODIGO_TITULO_COLETA,
-                        "type": "pickup",
-                        "customer_id": CUSTOMER_ID_COLETA,
-                    }
-                    resultado = vuupt.criar_servico(payload)
-                    service_id = resultado.get("service", resultado)["id"]
-                    logger.info(f"Serviço de coleta criado: service {service_id} ('{CODIGO_TITULO_COLETA}').")
+                    service_id = criar_servico_pelo_nucleo(vuupt, hoje, config)
+                    logger.info(f"Serviço de coleta criado pelo núcleo: service {service_id} ('{codigo_da_coleta(hoje)}').")
 
                 nome_rota = f"Coleta Empório Quatro Estrelas - {hoje:%d/%m/%Y}"
                 start_at = f"{hoje:%Y-%m-%d}T13:00:00Z"
@@ -246,6 +283,12 @@ def main(modo_teste: bool = False):
                         end_location_base_id=BASE_LOCATION_ID, agent_id=agent_id,
                     )
                     logger.info(f"Rota criada: '{nome_rota}' (route {rota['id']}) -- motorista: {nome_motorista}.")
+                    try:
+                        # EM_ROTA na hora (como o envio do rascunho): sem isso a coleta ficaria ABERTA no
+                        # núcleo até a sincronização e a rodada das 08:05 a veria no pool.
+                        nucleo_pedidos.marcar_em_rota_por_service_ids([service_id], rota["id"])
+                    except Exception as e:
+                        logger.warning(f"Coleta não marcada EM_ROTA no núcleo ({e}); a sincronização acerta.")
 
                     estado.setdefault("contagem", {})
                     estado["contagem"][str(agent_id)] = estado["contagem"].get(str(agent_id), 0) + 1

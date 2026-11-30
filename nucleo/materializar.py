@@ -537,6 +537,8 @@ def montar_payload(linha, vuupt, base: dict | None = None) -> dict:
         payload["note"] = linha["nota"]
     if linha["complemento"]:
         payload["address_complement"] = linha["complemento"]
+    if not customer:
+        payload.pop("customer")   # payload por customer_id (coleta do Emporio): nunca manda objeto vazio
     return payload
 
 
