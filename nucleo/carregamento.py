@@ -33,6 +33,7 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 
+import chaves_sistema
 from nucleo import banco, operacao, pedidos as nucleo_pedidos, ponte_vuupt
 
 logger = logging.getLogger(__name__)
@@ -55,10 +56,10 @@ _relogio = time.monotonic     # segundos; trocado em teste
 
 
 def config_carregamento(config: dict | None = None) -> dict:
-    bruto = ((config if config is not None else ponte_vuupt._config_projeto()).get("api_motorista") or {}) \
-        .get("checklist_carregamento") or {}
+    projeto = config if config is not None else ponte_vuupt._config_projeto()
+    bruto = (projeto.get("api_motorista") or {}).get("checklist_carregamento") or {}
     return {
-        "ativo": bool(bruto.get("ativo")),
+        "ativo": chaves_sistema.ligado(projeto, "api_motorista.checklist_carregamento.ativo"),
         "pilotos": {int(a) for a in (bruto.get("pilotos") or [])},
     }
 

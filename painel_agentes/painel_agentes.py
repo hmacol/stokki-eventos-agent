@@ -71,6 +71,7 @@ from executor import (
 )
 from mapa_rotas import buscar_rotas_para_mapa
 import acompanhamento_rotas
+import chaves_sistema
 import cancelar_finalizacao
 from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
@@ -5894,8 +5895,7 @@ def _cfg_atualizacao(config):
 
 
 def _pagina_atualizacao_ligada(config) -> bool:
-    from regras.preferencias_motoristas import _parse_bool
-    return _parse_bool(_cfg_atualizacao(config).get("ativo"))
+    return chaves_sistema.ligado(config, "atualizacao_motoristas.ativo")
 
 
 def _validade_link_dias(config) -> int:

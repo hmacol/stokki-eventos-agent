@@ -90,13 +90,36 @@ _LINHAS = (
 )
 
 
+# O que o ponto de leitura realmente faz (a tela mostra no lugar do rotulo)
+_DESCRICOES = {
+    "api_motorista.rota_sem_aceite.ativo":
+        "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
+    "api_motorista.rota_sem_aceite.todos":
+        "Desligada, só motoristas da ponte (agentes) recebem a oferta de rota; ligada, todos com login ativo.",
+    "api_motorista.ponte_vuupt.ativo":
+        "O app próprio opera a rota da Vuupt e a ponte repete na Vuupt aceite, deslocamento, chegada e conclusão.",
+    "api_motorista.ponte_vuupt.todos":
+        "Desligada, só os motoristas listados em agentes operam a rota pelo app; ligada, todos.",
+    "api_motorista.validacao_fotos.ativo":
+        "Confere nitidez e NF das fotos de canhoto e pedágio no ato; foto reprovada faz o motorista refazer no app.",
+    "api_motorista.checklist_carregamento.ativo":
+        "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia.",
+    "cadastro_motorista_link.ativo":
+        "Página pública de cadastro de motorista por link (e o processamento do cadastro pelo timer).",
+    "atualizacao_motoristas.ativo":
+        "Página pública de atualização de cadastro, pelo link enviado ao motorista.",
+    "pix_motoristas.ativo":
+        "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar).",
+}
+
+
 def _montar_catalogo() -> dict:
     catalogo = {}
     for grupo, rotulo, caminho, padrao, efeito in _LINHAS:
         leitura = ("texto" if caminho in _LEITURA_TEXTO
                    else "estrito" if caminho in _LEITURA_ESTRITO else "bool")
         catalogo[caminho] = {
-            "grupo": grupo, "rotulo": rotulo, "descricao": rotulo, "padrao": padrao,
+            "grupo": grupo, "rotulo": rotulo, "descricao": _DESCRICOES.get(caminho, rotulo), "padrao": padrao,
             "efeito_externo": efeito, "confirma_ligar": bool(efeito),
             "confirma_desligar": caminho in _CONFIRMA_DESLIGAR, "leitura": leitura,
         }
