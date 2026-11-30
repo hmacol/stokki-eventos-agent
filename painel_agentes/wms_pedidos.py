@@ -1117,18 +1117,21 @@ def encerrar_com_divergencia(conn, recebimento_id: int, observacao: str = "",
         "faltas": faltas}
 
 
-def resumo_encerramento(conn, recebimento_id: int) -> dict:
+def resumo_encerramento(conn, recebimento_id: int, rascunho: dict | None = None) -> dict:
     """
     Tabela da tela de encerramento: cada linha com anunciado x recebido e a
     situacao (OK, FALTA, SOBRA ou SEM_CADASTRO). FALTA usa o mesmo criterio
     de faltas_do_recebimento (e o que vai no e-mail do cliente); linha sem
     produto no catalogo aparece como SEM_CADASTRO e nunca conta como falta.
+    `rascunho` ({item_id: {quantidade}}, de wms_conferencia.totais) soma o que
+    foi contado na conferencia cega e ainda nao entrou na DOCA.
     """
     if not conn.execute("SELECT 1 FROM wms_recebimentos WHERE id = ?", (int(recebimento_id),)).fetchone():
         raise wms.ErroWMS("Recebimento nao encontrado.")
     linhas = []
     for it in itens_do_recebimento(conn, recebimento_id):
-        recebido = round(float(it.get("qtd_enderecada") or 0), 3)
+        recebido = round(float(it.get("qtd_enderecada") or 0)
+                         + float((rascunho or {}).get(it["id"], {}).get("quantidade", 0)), 3)
         if not it.get("produto_id") or it.get("qtd_un") is None:
             anunciado, diferenca, situacao = it.get("qtd_embalagem"), None, "SEM_CADASTRO"
         else:
