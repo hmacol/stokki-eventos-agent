@@ -56,7 +56,7 @@ class _Sessao:
     def __init__(self, html=None, erro=None):
         self.html, self.erro = html, erro
 
-    def get(self, url, **kw):
+    def get(self, url, headers=None):   # mesma assinatura util da StokkiSession.get: 'timeout' ja vai la dentro
         if self.erro:
             raise self.erro
         return _Resp(self.html)
