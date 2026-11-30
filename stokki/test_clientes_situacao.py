@@ -61,6 +61,11 @@ class ConsultaTest(unittest.TestCase):
         self.assertTrue(cs.bloqueado_na_stokki(self.conn, "22.135.070/0001-90", self.agora + timedelta(hours=1)))
         self.assertFalse(cs.bloqueado_na_stokki(self.conn, "26389431000185", self.agora))
 
+    def test_cnpj_com_dois_cadastros_barra_se_qualquer_um_esta_bloqueado(self):
+        dois = HTML + _linha(77, "NUU FILIAL", "22.135.070/0001-90", "Bloquear")   # mesmo CNPJ, liberado
+        cs.gravar(self.conn, cs.interpretar(dois), self.agora)
+        self.assertTrue(cs.bloqueado_na_stokki(self.conn, "22135070000190", self.agora))
+
     def test_leitura_velha_nao_barra(self):
         cs.gravar(self.conn, cs.interpretar(HTML), self.agora)
         self.assertFalse(cs.bloqueado_na_stokki(self.conn, "22135070000190", self.agora + timedelta(hours=7)))

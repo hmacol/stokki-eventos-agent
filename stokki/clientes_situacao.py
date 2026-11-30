@@ -94,23 +94,25 @@ def gravar(conn: sqlite3.Connection, clientes: list[dict], agora: datetime) -> N
 
 
 def bloqueado_na_stokki(conn: sqlite3.Connection, cnpj: str, agora: datetime | None = None) -> bool:
-    """True so se a ultima leitura (recente) diz que o embarcador esta bloqueado.
+    """True se QUALQUER cadastro recente (#stkkc) desse CNPJ esta bloqueado na
+    Stokki: um CNPJ pode ter mais de um cadastro e basta um bloqueado pra barrar.
     Sem tabela, sem linha ou leitura velha demais = False (nao barra)."""
     agora = agora or datetime.now()
     try:
-        r = conn.execute("SELECT bloqueado, atualizado_em FROM stokki_clientes_situacao WHERE cnpj = ?",
-                         (re.sub(r"\D", "", cnpj or ""),)).fetchone()
+        linhas = conn.execute("SELECT bloqueado, atualizado_em FROM stokki_clientes_situacao WHERE cnpj = ?",
+                              (re.sub(r"\D", "", cnpj or ""),)).fetchall()
     except sqlite3.OperationalError:
         return False
-    if not r:
-        return False
-    try:
-        if agora - datetime.strptime(r[1], "%Y-%m-%d %H:%M:%S") > IDADE_MAXIMA:
-            logger.warning("[stokki] situacao dos clientes desatualizada (timer parado?): nao barra pelo bloqueio da Stokki.")
-            return False
-    except ValueError:
-        return False
-    return bool(r[0])
+    for bloqueado, quando in linhas:
+        try:
+            if agora - datetime.strptime(quando, "%Y-%m-%d %H:%M:%S") > IDADE_MAXIMA:
+                logger.warning("[stokki] situacao dos clientes desatualizada (timer parado?): nao barra pelo bloqueio da Stokki.")
+                continue
+        except ValueError:
+            continue
+        if bloqueado:
+            return True
+    return False
 
 
 def main(argv=None) -> int:
