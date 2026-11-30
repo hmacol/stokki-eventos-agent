@@ -300,8 +300,8 @@
   function render() {
     const d = dados, k = d.resumo;
     $('env-regra').textContent = d.regra_xml && d.regra_xml !== 'nenhuma' ? `Regra aplicada ao XML: ${d.regra_xml_rotulo}` : '';
-    if (!d.envio_ativo) mensagem('O envio de pedidos está temporariamente desativado pra sua empresa. Fale com a Fresh Log.', 'info');
-    if (!PODE_ENVIAR) { $('card-enviar').classList.add('oculto'); }
+    if (!d.envio_ativo) mensagem('O envio de pedidos está bloqueado para a sua empresa. Entre em contato com o Atendimento da Fresh Log para saber os detalhes do bloqueio.', 'info');
+    if (!PODE_ENVIAR || !d.envio_ativo) { $('card-enviar').classList.add('oculto'); }
     const badge = k.erros + k.agendamento_pendente + k.em_espera;
     $('vistas-badge').textContent = badge; $('vistas-badge').classList.toggle('on', badge > 0);
 
