@@ -72,7 +72,7 @@ def bloqueados_ao_vivo(config: dict | None, sessao=None) -> set[str] | None:
             from stokki.auth import StokkiSession
             sessao = StokkiSession(config)
         from stokki.pedidos import BASE_URL
-        resp = sessao.get(f"{BASE_URL}/pt-br/administrator/client", headers={"Accept": "text/html"}, timeout=30)
+        resp = sessao.get(f"{BASE_URL}/pt-br/administrator/client", headers={"Accept": "text/html"})   # StokkiSession ja poe timeout=30
         resp.raise_for_status()
         clientes = interpretar(resp.text)
     except Exception as e:  # noqa: BLE001 -- Stokki fora nao para o portal
