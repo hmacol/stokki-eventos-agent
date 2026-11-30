@@ -91,7 +91,8 @@ _LINHAS = (
     (_G_FIN, "Dedicados para o financeiro", "financeiro.ativo", True, "e-mail interno"),
     (_G_AVI, "WhatsApp: chave geral", "whatsapp_notificacoes.ativo", False,
      "TODO envio por WhatsApp: equipe, motoristas e clientes"),
-    (_G_AVI, "WhatsApp: avisar chamados", "whatsapp_notificacoes.avisar_chamados", True, "grupos internos"),
+    (_G_AVI, "WhatsApp: avisar chamados", "whatsapp_notificacoes.avisar_chamados", True,
+     "aviso em grupo interno de WhatsApp"),
     (_G_AVI, "Alerta de falha de rotina", "alertas_jobs.ativo", True, "e-mail interno"),
     (_G_AVI, "Aviso de execução", "notificacao_execucao.ativo", True, "e-mail interno"),
 )
@@ -153,6 +154,14 @@ _DESCRICOES = {
         "Libera a tela de remessa Itaú (só nível total): gera o arquivo de pagamento e lê o retorno. Exige os dados da conta pagadora no config.",
     "financeiro.ativo":
         "E-mail da quinzena (dias 1 e 16) ao financeiro com os pedidos dedicados; desligada, a rotina só roda em modo teste.",
+    "whatsapp_notificacoes.ativo":
+        "Chave geral de TODO envio por WhatsApp: grupos da equipe, motoristas e clientes. Desligada, nada sai (os canais de motoristas e clientes têm chaves próprias por cima).",
+    "whatsapp_notificacoes.avisar_chamados":
+        "Chamado do portal que passa a depender da equipe avisa o grupo de atendimento por WhatsApp (precisa da chave geral ligada e do grupo no config).",
+    "alertas_jobs.ativo":
+        "Rotina do systemd que falha manda e-mail de alerta (e aviso no grupo ALERTAS FRESH, se o WhatsApp estiver ligado).",
+    "notificacao_execucao.ativo":
+        "E-mail de resumo ao fim de cada rotina do agente (etapas, duração e erros).",
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
 }
