@@ -2,10 +2,8 @@
 """
     py -3.11 -m unittest stokki.test_clientes_situacao
 """
-import sqlite3
 import sys
 import unittest
-from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -46,35 +44,50 @@ class InterpretarTest(unittest.TestCase):
         self.assertEqual(cs.interpretar("<tr> <td >#stkkc-9</td> <td>a</td><td>b</td><td>c</td><td>1</td></tr>"), [])
 
 
-class ConsultaTest(unittest.TestCase):
-    def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
-        self.agora = datetime(2026, 11, 30, 12, 0)
+class _Resp:
+    def __init__(self, texto):
+        self.text = texto
 
-    def test_sem_tabela_ou_sem_linha_nao_barra(self):
-        self.assertFalse(cs.bloqueado_na_stokki(self.conn, "22135070000190", self.agora))
-        cs.gravar(self.conn, cs.interpretar(HTML), self.agora)
-        self.assertFalse(cs.bloqueado_na_stokki(self.conn, "99999999000199", self.agora))
+    def raise_for_status(self):
+        pass
 
-    def test_bloqueado_recente_barra_e_cnpj_formatado_vale(self):
-        cs.gravar(self.conn, cs.interpretar(HTML), self.agora)
-        self.assertTrue(cs.bloqueado_na_stokki(self.conn, "22.135.070/0001-90", self.agora + timedelta(hours=1)))
-        self.assertFalse(cs.bloqueado_na_stokki(self.conn, "26389431000185", self.agora))
 
-    def test_cnpj_com_dois_cadastros_barra_se_qualquer_um_esta_bloqueado(self):
-        dois = HTML + _linha(77, "NUU FILIAL", "22.135.070/0001-90", "Bloquear")   # mesmo CNPJ, liberado
-        cs.gravar(self.conn, cs.interpretar(dois), self.agora)
-        self.assertTrue(cs.bloqueado_na_stokki(self.conn, "22135070000190", self.agora))
+class _Sessao:
+    def __init__(self, html=None, erro=None):
+        self.html, self.erro = html, erro
 
-    def test_leitura_velha_nao_barra(self):
-        cs.gravar(self.conn, cs.interpretar(HTML), self.agora)
-        self.assertFalse(cs.bloqueado_na_stokki(self.conn, "22135070000190", self.agora + timedelta(hours=7)))
+    def get(self, url, **kw):
+        if self.erro:
+            raise self.erro
+        return _Resp(self.html)
 
-    def test_desbloqueio_na_stokki_libera_na_proxima_leitura(self):
-        cs.gravar(self.conn, cs.interpretar(HTML), self.agora)
-        liberado = HTML.replace("Desbloquear", "Bloquear")
-        cs.gravar(self.conn, cs.interpretar(liberado), self.agora + timedelta(minutes=15))
-        self.assertFalse(cs.bloqueado_na_stokki(self.conn, "22135070000190", self.agora + timedelta(minutes=16)))
+
+def _tela(n_extra=25, bloqueados=("22.135.070/0001-90",)):
+    """Tela com n_extra clientes liberados (acima do minimo) + os CNPJs bloqueados."""
+    linhas = "".join(_linha(100 + i, f"EMP {i}", f"{i:02d}.000.000/0001-00", "Bloquear") for i in range(n_extra))
+    linhas += "".join(_linha(500 + i, f"BLOQ {i}", c, "Desbloquear") for i, c in enumerate(bloqueados))
+    return "<table>" + linhas + "</table>"
+
+
+class AoVivoTest(unittest.TestCase):
+    def test_devolve_so_os_bloqueados_em_digitos(self):
+        r = cs.bloqueados_ao_vivo({}, sessao=_Sessao(_tela()))
+        self.assertEqual(r, {"22135070000190"})
+
+    def test_cnpj_com_dois_cadastros_um_bloqueado_barra(self):
+        html = _tela().replace("</table>", _linha(77, "NUU FILIAL", "22.135.070/0001-90", "Bloquear") + "</table>")
+        self.assertIn("22135070000190", cs.bloqueados_ao_vivo({}, sessao=_Sessao(html)))
+
+    def test_stokki_fora_devolve_none(self):
+        self.assertIsNone(cs.bloqueados_ao_vivo({}, sessao=_Sessao(erro=TimeoutError("lenta"))))
+
+    def test_pagina_estranha_devolve_none(self):
+        self.assertIsNone(cs.bloqueados_ao_vivo({}, sessao=_Sessao("<html>login</html>")))
+        self.assertIsNone(cs.bloqueados_ao_vivo({}, sessao=_Sessao(HTML)))   # so 3 clientes
+
+    def test_sem_credencial_nao_consulta(self):
+        self.assertIsNone(cs.bloqueados_ao_vivo({}))
+        self.assertIsNone(cs.bloqueados_ao_vivo(None))
 
 
 if __name__ == "__main__":

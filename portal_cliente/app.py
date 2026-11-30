@@ -1114,7 +1114,6 @@ def api_envios_listar():
             lista = envios.listar_envios(conn, _empresa_envio()['cnpj'])
         anexos_pedido.anotar(conn, lista)
         cfg = envios.config_stokki_cliente(conn, _empresa_envio()['cnpj'], _CONFIG)
-        cfg["envio_ativo"] = not envios.envio_bloqueado(conn, _empresa_envio()['cnpj'])   # flag manual OU bloqueio na Stokki
     except envios.ErroEnvio as e:
         return _json_erro_envio(e)
     finally:
@@ -1174,9 +1173,11 @@ def api_envios_analisar():
             return ctxs[cnpj]
 
         cfg = ctx(padrao)["cfg"]
-        cfg["envio_ativo"] = not envios.envio_bloqueado(conn, padrao)   # flag manual OU bloqueio na Stokki
-        if not grupo and not cfg["envio_ativo"]:   # cliente bloqueado: nem chega à prévia
-            return jsonify({"erro": envios.MSG_CLIENTE_BLOQUEADO, "bloqueado": True}), 403
+        if not grupo:   # cliente bloqueado (flag manual ou Stokki, consultada agora): nem chega à prévia
+            try:
+                envios.exigir_cliente_liberado(conn, [padrao], _CONFIG)
+            except envios.ErroEnvio as e:
+                return jsonify({"erro": str(e), "bloqueado": True}), 403
         lotes_planilhas = []   # planilhas de lotes do cliente lidas e gravadas neste envio
         for f in arquivos:
             try:
@@ -1646,6 +1647,7 @@ def api_envios_reenviar_erros():
     conn = envios.conectar()
     try:
         r = {"na_fila": 0, "liberacao": 0}
+        envios.exigir_cliente_liberado(conn, list(_grupo_sem_seletor() or {_empresa_envio()['cnpj']: None}), _CONFIG)
         for cnpj in (_grupo_sem_seletor() or {_empresa_envio()['cnpj']: None}):
             for k, v in envios.reenviar_erros(conn, cnpj, _quem_envia()).items():
                 r[k] += v

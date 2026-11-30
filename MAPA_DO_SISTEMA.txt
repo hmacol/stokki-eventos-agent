@@ -215,12 +215,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                             Sem login: /login?proximo=aula e volta pros vídeos. Vídeos gerados por
                                             aula_equipe/gravar.py, servidos de dados/aula_equipe/ (aula.json)
  Envio de pedido (XML) pelo cliente ........ portal_cliente/envio_pedidos.py + enviar_stokki.py
-   Cliente bloqueado não lança pedido ....... envio_pedidos.envio_bloqueado (analisar + confirmar_envios) = flag manual
-                                            portal_clientes_envio.envio_ativo OU bloqueio na Stokki (opção "Bloquear"
-                                            do menu Opções da tela /client = link client/ban/index/<id> com texto
-                                            "Desbloquear"). stokki/clientes_situacao.py lê a tela e grava
-                                            stokki_clientes_situacao (timer stokki-clientes-situacao, 15 min, 06-22h);
-                                            leitura > 6 h ou sem linha NÃO barra. outbound/select não reflete bloqueio.
+   Cliente bloqueado não lança pedido ....... envio_pedidos.exigir_cliente_liberado (analisar, confirmar_envios, reenviar-erros)
+                                            = flag manual portal_clientes_envio.envio_ativo OU bloqueio na Stokki lido AO VIVO a
+                                            cada envio (stokki/clientes_situacao.bloqueados_ao_vivo: tela /client, link
+                                            client/ban/index/<id> com texto "Desbloquear" = bloqueado). Sem timer nem tabela.
+                                            Stokki fora/sem resposta = envio segue (aviso no log). A listagem da aba NÃO consulta.
  Pedidos de Entrada (aba do portal, v2) .... portal_cliente/entradas.py + _entradas.html + enviar_entradas_stokki.py.
                                              Cliente (ou equipe pelo /equipe) anuncia a NF de remessa (XML/planilha) com data
                                              prevista; conferencia produto a produto TRAVA SKU fora do cadastro; o worker cria
