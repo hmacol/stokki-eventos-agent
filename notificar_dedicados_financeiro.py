@@ -27,6 +27,7 @@ import yaml
 _RAIZ = Path(__file__).parent
 sys.path.insert(0, str(_RAIZ))
 
+import chaves_sistema  # noqa: E402
 from email_utils import COR_BORDA, COR_TEXTO_SUAVE, enviar_email, envelope_html  # noqa: E402
 from notificar_execucao_agente import notificar_execucao  # noqa: E402
 import pedidos_dedicados  # noqa: E402
@@ -110,7 +111,7 @@ def montar_email(ini: date, fim: date, linhas: list[dict], destino_original: str
 def executar(config: dict, data_ref: date, modo_teste: bool, conn=None) -> dict:
     r = {"inicio": "", "fim": "", "pedidos": 0, "enviado": False}
     secao = _secao(config)
-    if not modo_teste and not secao.get("ativo", True):
+    if not modo_teste and not chaves_sistema.ligado(config, "financeiro.ativo"):
         r["desativado"] = "financeiro.ativo=false"
         return r
     propria = conn is None

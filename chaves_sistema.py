@@ -143,6 +143,16 @@ _DESCRICOES = {
         "Ao encerrar um recebimento com divergência, manda o relatório de faltas ao embarcador (e-mail; a tela Notificações e o destino de teste valem por cima).",
     "documentacao_rota.ativo":
         "Prepara em segundo plano o romaneio da rota (e baixa na Stokki os documentos que faltam) assim que a rota é criada ou muda.",
+    "pagamentos_pontuais.ativo":
+        "Pagamento pontual lançado no painel avisa o grupo FINANCEIRO + LOGÍSTICA por WhatsApp; desligada, o aviso fica só simulado.",
+    "compras.ativo":
+        "Compra pedida no painel avisa o grupo de compras por WhatsApp; desligada, o aviso fica só simulado.",
+    "compras.aprovacao_ativa":
+        "Compra nova entra aguardando aprovação de quem pode aprovar; desligada, entra direto como pendente.",
+    "itau_remessa.ativo":
+        "Libera a tela de remessa Itaú (só nível total): gera o arquivo de pagamento e lê o retorno. Exige os dados da conta pagadora no config.",
+    "financeiro.ativo":
+        "E-mail da quinzena (dias 1 e 16) ao financeiro com os pedidos dedicados; desligada, a rotina só roda em modo teste.",
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
 }

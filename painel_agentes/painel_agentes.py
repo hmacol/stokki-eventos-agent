@@ -4983,10 +4983,11 @@ PASTA_REMESSAS_ITAU = _RAIZ / "dados" / "remessas_itau"
 def _config_itau() -> dict | None:
     """Secao itau_remessa do config.yaml quando `ativo`; None = recurso desligado (a tela nao mostra nada)."""
     try:
-        cfg = _carregar_config().get("itau_remessa") or {}
+        config = _carregar_config()
     except OSError:
         return None
-    return cfg if cfg.get("ativo") else None
+    cfg = config.get("itau_remessa") or {}
+    return cfg if chaves_sistema.ligado(config, "itau_remessa.ativo") else None
 
 
 def _conta_itau_ou_motivo(cfg: dict):

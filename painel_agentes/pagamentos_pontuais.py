@@ -46,6 +46,8 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
+import chaves_sistema
+
 logger = logging.getLogger("painel.pagamentos_pontuais")
 
 _RAIZ = Path(__file__).parent.parent
@@ -147,7 +149,7 @@ def _agora() -> str:
 
 def config_pagamentos(config: dict | None) -> dict:
     cfg = (config or {}).get("pagamentos_pontuais") or {}
-    return {"ativo": bool(cfg.get("ativo")), "grupo_id": str(cfg.get("grupo_id") or "").strip()}
+    return {"ativo": chaves_sistema.ligado(config, "pagamentos_pontuais.ativo"), "grupo_id": str(cfg.get("grupo_id") or "").strip()}
 
 
 # ── Motoristas (drop down) ────────────────────────────────────────────────────
