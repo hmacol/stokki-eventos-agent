@@ -53,6 +53,26 @@ class TesteSemBanco(Base):
         self.assertTrue(cs.ligado({"stokki": {"devolucao_cancelamento": {"ativo": True}}}, E))
         self.assertTrue(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": "false"}}}, C))  # bool(): como hoje
 
+    def test_folha_com_none_e_desligado_mas_secao_ausente_e_padrao(self):
+        # YAML "ativo:" sem valor = None = desligado em todo ponto de leitura (bool(None), _parse_bool(None))
+        for caminho in (B, T, E):
+            partes = caminho.split(".")
+            cfg = {}
+            alvo = cfg
+            for p in partes[:-1]:
+                alvo = alvo.setdefault(p, {})
+            alvo[partes[-1]] = None
+            self.assertFalse(cs.ligado(cfg, caminho), caminho)
+        self.assertTrue(cs.ligado({"portal_cliente": {"envios": None}}, B))     # secao None = padrao
+        self.assertTrue(cs.ligado({"portal_cliente": {}}, B))                   # secao sem a chave = padrao
+
+    def test_estado_com_folha_none_reporta_config_desligado(self):
+        cfg = {"portal_cliente": {"envios": {"bloqueio_area_ativo": None}}}
+        with cs.conectar() as conn:
+            item = {i["caminho"]: i for i in cs.estado(conn, cfg)}[B]
+        self.assertIs(item["valor_config"], False)
+        self.assertEqual((item["origem"], item["ligado"]), ("config", False))
+
     def test_secao_que_nao_e_dict_nao_quebra(self):
         self.assertFalse(cs.ligado({"api_motorista": None}, C))
         self.assertFalse(cs.ligado({"api_motorista": "x"}, C))

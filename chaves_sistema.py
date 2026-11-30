@@ -134,7 +134,7 @@ def _valor_no_config(config, caminho: str):
         if not isinstance(atual, dict) or parte not in atual:
             return _FALTA
         atual = atual[parte]
-    return _FALTA if atual is None else atual
+    return atual   # folha None (YAML "ativo:" vazio) = desligado, como em todo ponto de leitura
 
 
 def limpar_cache() -> None:
