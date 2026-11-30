@@ -56,6 +56,8 @@ for _p in (_RAIZ_PROJETO, _RAIZ_LOCAL):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import chaves_sistema  # noqa: E402
+
 logger = logging.getLogger("documentacao_rota")
 logger.setLevel(logging.INFO)
 
@@ -116,7 +118,8 @@ def _cfg() -> dict:
 
 
 def _ativo() -> bool:
-    return bool(_cfg().get("ativo", True))
+    # _cfg() ja devolve so a secao (e {} se o config nao abre); a chave mora so nela
+    return chaves_sistema.ligado({"documentacao_rota": _cfg()}, "documentacao_rota.ativo")
 
 
 # ---------------------------------------------------------------------------

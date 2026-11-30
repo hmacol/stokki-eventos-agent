@@ -75,13 +75,15 @@ _LINHAS = (
      "e-mail e WhatsApp a embarcadores (conforme a tela Notificações)"),
     (_G_POR, "Consulta de transportadora", "consulta_transportadora.ativo", False,
      "segura o pedido e avisa o embarcador por e-mail e WhatsApp"),
-    (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False, ""),
+    (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False,
+     "informa a NF na Stokki"),
     (_G_GAL, "Devolução de estoque no cancelamento", "stokki.devolucao_cancelamento.ativo", False,
-     "escreve na Stokki"),
-    (_G_GAL, "Retiradas", "retiradas.ativo", True, ""),
-    (_G_GAL, "Vigia da fila de impressão", "vigia_impressao.ativo", True, ""),
-    (_G_GAL, "Faltas no recebimento", "notificacao_faltas_recebimento.ativo", True, "conferir destinatário"),
-    (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, ""),
+     "escreve na Stokki e avisa o galpão por WhatsApp"),
+    (_G_GAL, "Retiradas", "retiradas.ativo", True, "mostra e fecha retiradas na Vuupt"),
+    (_G_GAL, "Vigia da fila de impressão", "vigia_impressao.ativo", True, "e-mail interno e grupo de WhatsApp"),
+    (_G_GAL, "Faltas no recebimento", "notificacao_faltas_recebimento.ativo", True,
+     "e-mail ao embarcador (conferir destinatário e Notificações)"),
+    (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, "baixa documentos na Stokki"),
     (_G_FIN, "Pagamentos pontuais", "pagamentos_pontuais.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: aviso no WhatsApp", "compras.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: exigir aprovação", "compras.aprovacao_ativa", False, ""),
@@ -129,6 +131,18 @@ _DESCRICOES = {
         "Mostra a calculadora de frete a todos os clientes; desligada, só a equipe e os CNPJs liberados (cliente teste) veem.",
     "ciencia_dedicado.ativo":
         "Pede ciência ao embarcador dos pedidos dedicados fora do dia fixo (abre, lembra e encerra); o envio de cada aviso segue a tela Notificações.",
+    "estacao_impressao.informar_nf_portal.ativo":
+        "A Estação de Impressão informa na Stokki a NF (XML anexado no portal) dos pedidos em Aguardando faturamento; falha vira e-mail para a equipe.",
+    "stokki.devolucao_cancelamento.ativo":
+        "Pedido cancelado depois da separação tem o saldo do endereço Virtual devolvido na Stokki, e o galpão é avisado por WhatsApp.",
+    "retiradas.ativo":
+        "Retiradas no galpão: o serviço [RETIRADA] é acompanhado e aparece no planejamento e na expedição. Só age com agent_id e customer_id no config.",
+    "vigia_impressao.ativo":
+        "Vigia a Estação de Impressão: avisa por e-mail e no grupo ALERTAS FRESH quando pedido faturado ou em espera fica parado além do limite.",
+    "notificacao_faltas_recebimento.ativo":
+        "Ao encerrar um recebimento com divergência, manda o relatório de faltas ao embarcador (e-mail; a tela Notificações e o destino de teste valem por cima).",
+    "documentacao_rota.ativo":
+        "Prepara em segundo plano o romaneio da rota (e baixa na Stokki os documentos que faltam) assim que a rota é criada ou muda.",
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
 }

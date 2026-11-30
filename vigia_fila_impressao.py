@@ -48,6 +48,8 @@ from pathlib import Path
 
 import yaml
 
+import chaves_sistema
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -211,7 +213,7 @@ def corpo_email(faturados: list, em_espera: list, horas_faturado: float, horas_e
 def main(modo_teste: bool = False, agora: datetime | None = None) -> int:
     config = _config()
     cfg = config.get("vigia_impressao") or {}
-    if not cfg.get("ativo", True):
+    if not chaves_sistema.ligado(config, "vigia_impressao.ativo"):
         logger.info("vigia_impressao.ativo=false -- nada feito.")
         return 0
     horas_faturado = float(cfg.get("horas_faturado", HORAS_FATURADO_PADRAO))
