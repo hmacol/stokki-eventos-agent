@@ -7,6 +7,7 @@ Grupo "Motoristas" da tela de Liberacoes: cada ponto de leitura decide pela tela
     py -3.11 -m unittest nucleo.test_chaves_motoristas -v
 (painel_agentes: ver painel_agentes/test_chave_atualizacao.py)
 """
+import os
 import shutil
 import sys
 import tempfile
@@ -39,6 +40,11 @@ class BaseChave(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.db_original = cs.DB_PATH
+        # a tela precisa valer: a suite inteira roda com CHAVES_SISTEMA_IGNORAR_TELA=1
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("CHAVES_SISTEMA_IGNORAR_TELA", None)
         cs.DB_PATH = self.tmp / "chaves.db"
         self.addCleanup(setattr, cs, "DB_PATH", self.db_original)
         cs.limpar_cache()
