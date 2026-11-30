@@ -18,6 +18,11 @@ E = "stokki.devolucao_cancelamento.ativo"           # leitura estrito
 
 class Base(unittest.TestCase):
     def setUp(self):
+        # a tela precisa valer: a suite pode rodar com CHAVES_SISTEMA_IGNORAR_TELA=1
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("CHAVES_SISTEMA_IGNORAR_TELA", None)
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.db_original = cs.DB_PATH
