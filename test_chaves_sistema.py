@@ -1,0 +1,143 @@
+# -*- coding: utf-8 -*-
+import os
+import shutil
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import chaves_sistema as cs
+
+C = "api_motorista.checklist_carregamento.ativo"   # padrao desligado, leitura bool
+B = "portal_cliente.envios.bloqueio_area_ativo"    # padrao ligado
+T = "pix_motoristas.ativo"                          # leitura texto
+E = "stokki.devolucao_cancelamento.ativo"           # leitura estrito
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.db_original = cs.DB_PATH
+        cs.DB_PATH = self.tmp / "dados.db"
+        self.addCleanup(setattr, cs, "DB_PATH", self.db_original)
+        cs.limpar_cache()
+        self.addCleanup(cs.limpar_cache)
+
+
+class TesteSemBanco(Base):
+    def test_catalogo_tem_32_chaves_e_campos(self):
+        self.assertEqual(len(cs.CATALOGO), 32)
+        for caminho, item in cs.CATALOGO.items():
+            self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
+                                         "confirma_ligar", "confirma_desligar", "leitura"})
+            self.assertIn(item["grupo"], cs.GRUPOS)
+            self.assertIn(item["leitura"], ("bool", "estrito", "texto"))
+
+    def test_sem_banco_e_sem_config_vale_o_padrao(self):
+        for caminho, item in cs.CATALOGO.items():
+            self.assertIs(cs.ligado({}, caminho), item["padrao"])
+            self.assertIs(cs.ligado(None, caminho), item["padrao"])
+        self.assertFalse(cs.DB_PATH.exists())           # leitura nao cria arquivo
+
+    def test_config_vence_o_padrao(self):
+        self.assertTrue(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": True}}}, C))
+        self.assertFalse(cs.ligado({"portal_cliente": {"envios": {"bloqueio_area_ativo": False}}}, B))
+
+    def test_leituras(self):
+        self.assertFalse(cs.ligado({"pix_motoristas": {"ativo": "false"}}, T))
+        self.assertTrue(cs.ligado({"pix_motoristas": {"ativo": "sim"}}, T))
+        self.assertFalse(cs.ligado({"stokki": {"devolucao_cancelamento": {"ativo": "true"}}}, E))
+        self.assertTrue(cs.ligado({"stokki": {"devolucao_cancelamento": {"ativo": True}}}, E))
+        self.assertTrue(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": "false"}}}, C))  # bool(): como hoje
+
+    def test_secao_que_nao_e_dict_nao_quebra(self):
+        self.assertFalse(cs.ligado({"api_motorista": None}, C))
+        self.assertFalse(cs.ligado({"api_motorista": "x"}, C))
+
+    def test_caminho_fora_do_catalogo_levanta(self):
+        with self.assertRaises(KeyError):
+            cs.ligado({}, "nao.existe")
+
+    def test_banco_corrompido_cai_no_config_e_loga(self):
+        cs.DB_PATH.write_bytes(b"isto nao e sqlite")
+        with self.assertLogs("chaves_sistema", level="WARNING"):
+            self.assertTrue(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": True}}}, C))
+
+    def test_tabela_ausente_nao_loga_aviso(self):
+        sqlite3.connect(cs.DB_PATH).close()             # banco valido, sem a tabela
+        with self.assertNoLogs("chaves_sistema", level="WARNING"):
+            self.assertFalse(cs.ligado({}, C))
+
+    def test_consulta_mostra_fontes_e_chaves_yaml(self):
+        (self.tmp / "chaves.yaml").write_text("expedicao:\n  reentrega_automatica: false\n", encoding="utf-8")
+        linhas = {l["rotulo"]: l["valor"]
+                  for l in cs.consulta({"planejamento": {"fonte_pool": "stokki"}}, raiz=self.tmp)}
+        self.assertEqual(linhas["Pool do planejamento"], "stokki")
+        self.assertEqual(linhas["Resultado da expedição"], "vuupt")
+        self.assertEqual(linhas["Reentrega automática"], "desligado")
+        self.assertEqual(linhas["Fechar rota do app não iniciada"], "desligado")
+
+
+class TesteComBanco(Base):
+    def setUp(self):
+        super().setUp()
+        self.conn = cs.conectar()
+        self.addCleanup(self.conn.close)
+
+    def test_tela_vence_o_config(self):
+        cs.definir(self.conn, C, True, "hugo")
+        self.assertTrue(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": False}}}, C))
+        cs.definir(self.conn, C, False, "hugo")
+        self.assertFalse(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": True}}}, C))
+
+    def test_seguir_config_apaga_o_registro(self):
+        cs.definir(self.conn, C, True, "hugo")
+        cs.seguir_config(self.conn, C, "hugo")
+        self.assertFalse(cs.ligado({}, C))
+        self.assertEqual([h["para"] for h in cs.historico(self.conn)], ["config", "ligado"])
+
+    def test_caminho_fora_do_catalogo_levanta_ao_definir(self):
+        with self.assertRaises(KeyError):
+            cs.definir(self.conn, "nao.existe", True, "hugo")
+
+    def test_cache_expira_e_definir_invalida_no_processo(self):
+        self.assertFalse(cs.ligado({}, C))
+        outro = sqlite3.connect(cs.DB_PATH)             # "outro processo": grava direto
+        outro.execute("INSERT INTO chaves_sistema(caminho, ligado, por, em) VALUES (?,1,'x','2026-11-30 10:00:00')", (C,))
+        outro.commit()
+        outro.close()
+        self.assertFalse(cs.ligado({}, C))              # ainda no cache
+        with mock.patch("chaves_sistema.time.monotonic", return_value=time.monotonic() + cs.CACHE_SEGUNDOS + 1):
+            self.assertTrue(cs.ligado({}, C))
+        cs.definir(self.conn, C, False, "hugo")
+        self.assertFalse(cs.ligado({}, C))              # definir() invalida na hora
+
+    def test_ignorar_tela_por_variavel_de_ambiente(self):
+        cs.definir(self.conn, C, True, "hugo")
+        with mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "1"}):
+            self.assertFalse(cs.ligado({}, C))
+
+    def test_definir_o_mesmo_valor_nao_duplica_historico(self):
+        cs.definir(self.conn, C, True, "hugo")
+        cs.definir(self.conn, C, True, "hugo")
+        self.assertEqual(len(cs.historico(self.conn)), 1)
+
+    def test_estado_origem_divergencia_e_avisos(self):
+        config = {"portal_cliente": {"alteracao_entrega": {"ativo": True, "piloto_cnpjs": ["1"]},
+                                     "cotacao": {"forcar_destino": "x@y"}}}
+        cs.definir(self.conn, "portal_cliente.alteracao_entrega.ativo", False, "hugo")
+        por = {i["caminho"]: i for i in cs.estado(self.conn, config)}
+        a = por["portal_cliente.alteracao_entrega.ativo"]
+        self.assertEqual((a["ligado"], a["origem"], a["por"], a["valor_config"], a["diverge"], a["piloto"]),
+                         (False, "tela", "hugo", True, True, True))
+        self.assertTrue(por["portal_cliente.cotacao.considerar_retorno"]["destino_teste"])
+        self.assertEqual(por[C]["origem"], "padrao")
+        self.assertIsNone(por[C]["valor_config"])
+        self.assertEqual(list(por), list(cs.CATALOGO))  # ordem do catalogo
+
+
+if __name__ == "__main__":
+    unittest.main()

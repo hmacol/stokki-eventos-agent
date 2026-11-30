@@ -1,0 +1,313 @@
+# -*- coding: utf-8 -*-
+"""
+chaves_sistema.py
+
+Chaves de liga/desliga do sistema, decididas num ponto so: tela > config > padrao.
+Spec: docs/superpowers/specs/2026-11-30-tela-liberacoes-design.md.
+
+  1. Registro na tela (tabela chaves_sistema)  -> vale ele
+  2. Valor no config (interpretado como o ponto de leitura sempre fez)
+  3. Padrao que o codigo ja usava quando a chave nao existe
+
+Leitura nunca cria arquivo nem tabela (abre o banco em modo somente leitura) e
+nunca levanta por erro de banco: vale o config, com aviso no log. So a tela
+(conectar/definir/seguir_config) escreve. Cache de poucos segundos por
+processo; definir/seguir_config invalidam na hora no processo que gravou.
+CHAVES_SISTEMA_IGNORAR_TELA=1 ignora a tela (testes dos modulos antigos).
+"""
+import logging
+import os
+import sqlite3
+import time
+import unicodedata
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+_RAIZ = Path(__file__).parent
+DB_PATH = _RAIZ / "dados" / "dados.db"
+CACHE_SEGUNDOS = 5
+
+GRUPOS = ("Motoristas", "Portal do cliente", "Galpão, Stokki e impressão",
+          "Financeiro e escritório", "Avisos internos")
+
+_G_MOT, _G_POR, _G_GAL, _G_FIN, _G_AVI = GRUPOS
+
+# Desligar essas chaves para a operacao (confirmacao ao desligar).
+_CONFIRMA_DESLIGAR = {
+    "portal_cliente.envios.bloqueio_area_ativo",
+    "api_motorista.ponte_vuupt.ativo",
+    "api_motorista.ponte_vuupt.todos",
+    "whatsapp_notificacoes.ativo",
+}
+# Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
+_LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "pix_motoristas.ativo", "ciencia_dedicado.ativo"}
+_LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
+
+# (grupo, rotulo, caminho, padrao, efeito_externo)  -- ordem = ordem da tela
+_LINHAS = (
+    (_G_MOT, "Rota ofertada aos motoristas", "api_motorista.rota_sem_aceite.ativo", False, "mensagem a motoristas"),
+    (_G_MOT, "Rota ofertada: vale para todos", "api_motorista.rota_sem_aceite.todos", False, "mensagem a motoristas"),
+    (_G_MOT, "Ponte app → Vuupt", "api_motorista.ponte_vuupt.ativo", False, "escreve na Vuupt"),
+    (_G_MOT, "Ponte: vale para todos", "api_motorista.ponte_vuupt.todos", False, "escreve na Vuupt"),
+    (_G_MOT, "Validação de fotos", "api_motorista.validacao_fotos.ativo", False, "motorista refaz a foto no app"),
+    (_G_MOT, "Checklist de carregamento", "api_motorista.checklist_carregamento.ativo", False,
+     "motorista não sai sem conferir"),
+    (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False, "mensagem a motoristas"),
+    (_G_MOT, "Atualização de cadastro", "atualizacao_motoristas.ativo", False, "mensagem a motoristas"),
+    (_G_MOT, "PIX por link", "pix_motoristas.ativo", False, "mensagem a motoristas"),
+    (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
+    (_G_POR, "Endereço de entrega do XML", "portal_cliente.envios.endereco_entrega_ativo", False,
+     "muda o endereço que vai à Stokki"),
+    (_G_POR, "Bloqueio de área no envio", "portal_cliente.envios.bloqueio_area_ativo", True,
+     "proteção: desligar deixa passar pedido fora da região"),
+    (_G_POR, "Cotação: considerar retorno", "portal_cliente.cotacao.considerar_retorno", True,
+     "muda o preço mostrado"),
+    (_G_POR, "Cotação: abrir chamado no aceite", "portal_cliente.cotacao.abrir_chamado_no_aceite", True, ""),
+    (_G_POR, "Calculadora de frete visível ao cliente", "portal_cliente.cotacao.visivel_cliente", False,
+     "cliente passa a ver a cotação"),
+    (_G_POR, "Ciência do dedicado fora do dia fixo", "ciencia_dedicado.ativo", False, "e-mail a clientes"),
+    (_G_POR, "Consulta de transportadora", "consulta_transportadora.ativo", False, "e-mail a embarcadores"),
+    (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False, ""),
+    (_G_GAL, "Devolução de estoque no cancelamento", "stokki.devolucao_cancelamento.ativo", False,
+     "escreve na Stokki"),
+    (_G_GAL, "Retiradas", "retiradas.ativo", True, ""),
+    (_G_GAL, "Vigia da fila de impressão", "vigia_impressao.ativo", True, ""),
+    (_G_GAL, "Faltas no recebimento", "notificacao_faltas_recebimento.ativo", True, "conferir destinatário"),
+    (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, ""),
+    (_G_FIN, "Pagamentos pontuais", "pagamentos_pontuais.ativo", False, "aviso em grupo de WhatsApp"),
+    (_G_FIN, "Compras: aviso no WhatsApp", "compras.ativo", False, "aviso em grupo de WhatsApp"),
+    (_G_FIN, "Compras: exigir aprovação", "compras.aprovacao_ativa", False, ""),
+    (_G_FIN, "Remessa Itaú", "itau_remessa.ativo", False, "gera arquivo de pagamento"),
+    (_G_FIN, "Dedicados para o financeiro", "financeiro.ativo", True, "e-mail interno"),
+    (_G_AVI, "WhatsApp: chave geral", "whatsapp_notificacoes.ativo", False,
+     "TODO envio por WhatsApp: equipe, motoristas e clientes"),
+    (_G_AVI, "WhatsApp: avisar chamados", "whatsapp_notificacoes.avisar_chamados", True, "grupos internos"),
+    (_G_AVI, "Alerta de falha de rotina", "alertas_jobs.ativo", True, "e-mail interno"),
+    (_G_AVI, "Aviso de execução", "notificacao_execucao.ativo", True, "e-mail interno"),
+)
+
+
+def _montar_catalogo() -> dict:
+    catalogo = {}
+    for grupo, rotulo, caminho, padrao, efeito in _LINHAS:
+        leitura = ("texto" if caminho in _LEITURA_TEXTO
+                   else "estrito" if caminho in _LEITURA_ESTRITO else "bool")
+        catalogo[caminho] = {
+            "grupo": grupo, "rotulo": rotulo, "descricao": rotulo, "padrao": padrao,
+            "efeito_externo": efeito, "confirma_ligar": bool(efeito),
+            "confirma_desligar": caminho in _CONFIRMA_DESLIGAR, "leitura": leitura,
+        }
+    return catalogo
+
+
+CATALOGO = _montar_catalogo()
+
+_VALORES_VERDADEIROS = {"SIM", "S", "TRUE", "VERDADEIRO", "1", "YES"}
+_FALTA = object()
+_cache = {"chave": None, "ate": 0.0, "dados": {}}
+
+
+def _agora() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _texto_verdadeiro(valor) -> bool:
+    s = unicodedata.normalize("NFKD", str(valor or ""))
+    s = "".join(c for c in s if not unicodedata.combining(c)).upper().strip()
+    return s in _VALORES_VERDADEIROS
+
+
+def _interpretar(valor, leitura: str) -> bool:
+    if leitura == "texto":
+        return _texto_verdadeiro(valor)
+    if leitura == "estrito":
+        return valor is True
+    return bool(valor)
+
+
+def _valor_no_config(config, caminho: str):
+    atual = config
+    for parte in caminho.split("."):
+        if not isinstance(atual, dict) or parte not in atual:
+            return _FALTA
+        atual = atual[parte]
+    return _FALTA if atual is None else atual
+
+
+def limpar_cache() -> None:
+    _cache.update(chave=None, ate=0.0, dados={})
+
+
+def _registros_da_tela() -> dict:
+    """{caminho: ligado(bool)} do banco, em modo somente leitura e com cache."""
+    if os.environ.get("CHAVES_SISTEMA_IGNORAR_TELA"):
+        return {}
+    chave = str(DB_PATH)
+    agora = time.monotonic()
+    if _cache["chave"] == chave and agora < _cache["ate"]:
+        return _cache["dados"]
+    dados = {}
+    if DB_PATH.exists():
+        try:
+            uri = DB_PATH.absolute().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
+                dados = {c: bool(l) for c, l in conn.execute("SELECT caminho, ligado FROM chaves_sistema")}
+        except sqlite3.Error as exc:
+            if "no such table" not in str(exc):
+                logger.warning("chaves_sistema: erro lendo o banco, vale o config (%s)", exc)
+    _cache.update(chave=chave, ate=agora + CACHE_SEGUNDOS, dados=dados)
+    return dados
+
+
+def ligado(config, caminho: str) -> bool:
+    item = CATALOGO[caminho]   # KeyError = caminho fora do catalogo
+    registro = _registros_da_tela().get(caminho)
+    if registro is not None:
+        return registro
+    valor = _valor_no_config(config, caminho)
+    if valor is _FALTA:
+        return item["padrao"]
+    return _interpretar(valor, item["leitura"])
+
+
+def _garantir_tabelas(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS chaves_sistema ("
+        "caminho TEXT PRIMARY KEY, ligado INTEGER NOT NULL, por TEXT, em TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS chaves_sistema_historico ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, caminho TEXT, de TEXT, para TEXT, por TEXT, em TEXT)")
+
+
+def conectar(db_path=None) -> sqlite3.Connection:
+    conn = sqlite3.connect(Path(db_path) if db_path else DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    _garantir_tabelas(conn)
+    conn.commit()
+    return conn
+
+
+def _nome_estado(valor) -> str:
+    return "config" if valor is None else ("ligado" if valor else "desligado")
+
+
+def _atual(conn, caminho: str):
+    linha = conn.execute("SELECT ligado FROM chaves_sistema WHERE caminho=?", (caminho,)).fetchone()
+    return None if linha is None else bool(linha[0])
+
+
+def _registrar(conn, caminho: str, de, para, por: str, em: str) -> None:
+    conn.execute("INSERT INTO chaves_sistema_historico(caminho, de, para, por, em) VALUES (?,?,?,?,?)",
+                 (caminho, _nome_estado(de), _nome_estado(para), por, em))
+
+
+def definir(conn, caminho: str, ligado: bool, por: str) -> None:
+    if caminho not in CATALOGO:
+        raise KeyError(caminho)
+    anterior = _atual(conn, caminho)
+    if anterior is not None and anterior == bool(ligado):
+        return
+    em = _agora()
+    conn.execute(
+        "INSERT INTO chaves_sistema(caminho, ligado, por, em) VALUES (?,?,?,?) "
+        "ON CONFLICT(caminho) DO UPDATE SET ligado=excluded.ligado, por=excluded.por, em=excluded.em",
+        (caminho, 1 if ligado else 0, por, em))
+    _registrar(conn, caminho, anterior, bool(ligado), por, em)
+    conn.commit()
+    limpar_cache()
+
+
+def seguir_config(conn, caminho: str, por: str) -> None:
+    if caminho not in CATALOGO:
+        raise KeyError(caminho)
+    anterior = _atual(conn, caminho)
+    if anterior is None:
+        return
+    conn.execute("DELETE FROM chaves_sistema WHERE caminho=?", (caminho,))
+    _registrar(conn, caminho, anterior, None, por, _agora())
+    conn.commit()
+    limpar_cache()
+
+
+def _tem_lista_piloto(secao) -> bool:
+    return isinstance(secao, dict) and any(
+        (str(k).startswith("pilot") or k == "agentes") and isinstance(v, (list, tuple)) and len(v) > 0
+        for k, v in secao.items())
+
+
+def _tem_destino_teste(secao) -> bool:
+    return isinstance(secao, dict) and any(
+        str(k).startswith("forcar_destino") and isinstance(v, str) and v.strip()
+        for k, v in secao.items())
+
+
+def estado(conn, config) -> list:
+    registros = {r[0]: (bool(r[1]), r[2], r[3])
+                 for r in conn.execute("SELECT caminho, ligado, por, em FROM chaves_sistema")}
+    itens = []
+    for caminho, item in CATALOGO.items():
+        valor = _valor_no_config(config, caminho)
+        valor_config = None if valor is _FALTA else _interpretar(valor, item["leitura"])
+        if caminho in registros:
+            efetivo, por, em = registros[caminho]
+            origem = "tela"
+        else:
+            por = em = None
+            efetivo = item["padrao"] if valor_config is None else valor_config
+            origem = "padrao" if valor_config is None else "config"
+        mae = _valor_no_config(config, caminho.rsplit(".", 1)[0]) if "." in caminho else _FALTA
+        mae = None if mae is _FALTA else mae
+        itens.append({
+            "caminho": caminho, "grupo": item["grupo"], "rotulo": item["rotulo"],
+            "descricao": item["descricao"], "efeito_externo": item["efeito_externo"],
+            "confirma_ligar": item["confirma_ligar"], "confirma_desligar": item["confirma_desligar"],
+            "ligado": efetivo, "origem": origem, "por": por, "em": em,
+            "valor_config": valor_config,
+            "diverge": origem == "tela" and valor_config is not None and valor_config != efetivo,
+            "piloto": _tem_lista_piloto(mae), "destino_teste": _tem_destino_teste(mae),
+        })
+    return itens
+
+
+def historico(conn, limite: int = 50) -> list:
+    linhas = conn.execute(
+        "SELECT caminho, de, para, por, em FROM chaves_sistema_historico ORDER BY id DESC LIMIT ?",
+        (limite,)).fetchall()
+    return [{"caminho": c, "rotulo": CATALOGO[c]["rotulo"] if c in CATALOGO else c,
+             "de": d, "para": p, "por": por, "em": em} for c, d, p, por, em in linhas]
+
+
+def _chave_yaml(raiz: Path, secao: str, campo: str) -> bool:
+    """chaves.yaml (raiz, versionado, sem segredo). Ausente ou ilegivel = desligado."""
+    try:
+        import yaml
+        with open(Path(raiz) / "chaves.yaml", encoding="utf-8") as f:
+            dados = yaml.safe_load(f) or {}
+        return (dados.get(secao) or {}).get(campo) is True
+    except Exception:
+        return False
+
+
+def consulta(config, raiz=None) -> list:
+    """Grupo so de consulta: de onde o sistema le (nao se troca pela tela)."""
+    raiz = Path(raiz) if raiz else _RAIZ
+    config = config if isinstance(config, dict) else {}
+
+    def fonte(secao, campo):
+        v = (config.get(secao) or {}).get(campo) if isinstance(config.get(secao), dict) else None
+        return str(v).strip() if v else "vuupt"
+
+    def onoff(valor):
+        return "ligado" if valor else "desligado"
+
+    return [
+        {"rotulo": "Pool do planejamento", "valor": fonte("planejamento", "fonte_pool")},
+        {"rotulo": "Resultado da expedição", "valor": fonte("expedicao", "fonte_resultado")},
+        {"rotulo": "Reentrega automática",
+         "valor": onoff(_chave_yaml(raiz, "expedicao", "reentrega_automatica"))},
+        {"rotulo": "Fechar rota do app não iniciada",
+         "valor": onoff(_chave_yaml(raiz, "finalizar_rotas_entregues", "fechar_app_nao_iniciada"))},
+    ]
