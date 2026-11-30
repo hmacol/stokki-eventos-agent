@@ -2797,6 +2797,70 @@ def api_notificacoes_disparo():
     return jsonify({"id": disparo_id})
 
 
+# --- Liberacoes (30/11): liga/desliga as chaves do catalogo de chaves_sistema.
+# So nivel total (sem niveis=) e fora do catalogo de acesso_telas, como /notificacoes.
+# As regras (tela > config > padrao) moram em chaves_sistema; aqui so autenticacao,
+# validacao do corpo, confirmacao e resposta.
+
+@app.route("/liberacoes")
+@requer_auth
+def liberacoes():
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        itens = chaves_sistema.estado(conn, config)
+        historico = chaves_sistema.historico(conn)
+    finally:
+        conn.close()
+    grupos = [{"nome": nome, "itens": [i for i in itens if i["grupo"] == nome]} for nome in chaves_sistema.GRUPOS]
+    return render_template("liberacoes.html", grupos=grupos, consulta=chaves_sistema.consulta(config),
+                           historico=historico, total_ligadas=sum(1 for i in itens if i["ligado"]),
+                           total_desligadas=sum(1 for i in itens if not i["ligado"]))
+
+
+@app.route("/api/liberacoes/definir", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_liberacoes_definir():
+    """Liga ou desliga uma chave. Mudar o que a chave marca como sensivel responde
+    409 com o efeito ate vir `confirmado: true`; repetir o estado atual nao pede nada."""
+    corpo = _corpo_dict()
+    caminho, ligado = corpo.get("caminho"), corpo.get("ligado")
+    if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO or not isinstance(ligado, bool):
+        return jsonify({"erro": "Chave ou valor inválido."}), 400
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        item = next(i for i in chaves_sistema.estado(conn, config) if i["caminho"] == caminho)
+        pede = item["confirma_ligar"] if ligado else item["confirma_desligar"]
+        if item["ligado"] != ligado and pede and corpo.get("confirmado") is not True:
+            return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
+                            "efeito": item["efeito_externo"]}), 409
+        chaves_sistema.definir(conn, caminho, ligado, _autor_notificacoes())
+    finally:
+        conn.close()
+    logging.getLogger(__name__).info("liberacoes.definir caminho=%s ligado=%s por=%s",
+                                     caminho, ligado, _autor_notificacoes())
+    return jsonify({"ok": True})
+
+
+@app.route("/api/liberacoes/seguir-config", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_liberacoes_seguir_config():
+    """Apaga o registro da tela: a chave volta a valer o que o config diz."""
+    caminho = _corpo_dict().get("caminho")
+    if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO:
+        return jsonify({"erro": "Chave inválida."}), 400
+    conn = chaves_sistema.conectar()
+    try:
+        chaves_sistema.seguir_config(conn, caminho, _autor_notificacoes())
+    finally:
+        conn.close()
+    logging.getLogger(__name__).info("liberacoes.seguir_config caminho=%s por=%s", caminho, _autor_notificacoes())
+    return jsonify({"ok": True})
+
+
 # Pedidos parados (24/10): galpao e expedicao entram pra REGISTRAR (aba
 # Registrar, no lugar do Fresh Hub do Lovable) e veem a triagem so leitura.
 NIVEIS_PP_VER = ("total", "operador", "logistica", "leitura", "atendimento", "galpao", "expedicao")

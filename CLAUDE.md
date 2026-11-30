@@ -67,6 +67,7 @@ O Hugo e outras sessões do Claude editam e commitam neste mesmo working tree e 
 
 - Commits: `Área: o que mudou e por quê`, em português (ex.: `Painel: menu lateral agrupado por momento do dia`).
 - Telas novas seguem `app.freshhub.com.br/<serviço>`: Caddy `handle_path` + `ProxyFix(x_prefix=1)` + `url_for()` (nunca caminho absoluto no template).
+- As chaves liga/desliga do catálogo (`chaves_sistema.py`) se ligam e desligam em `/liberacoes` (nível total). Depois de mexida na tela, o config deixa de valer para aquela chave até "Voltar a seguir o config".
 - Envio real pra clientes/motoristas fica desligado por padrão (`notificacoes_automaticas.ativo`, `forcar_destino=hugo@`). Ligar é decisão do Hugo.
 - Especificações por feature ficam em `DOC_EXECUCAO_CLAUDE_*.md` na raiz. Leia o do módulo antes de mexer em algo grande.
 - Decisões de negócio ambíguas (termos, cortes de horário, quem recebe e-mail): perguntar a fonte ao Hugo antes de implementar.
