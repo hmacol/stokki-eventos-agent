@@ -2556,6 +2556,8 @@
         ? "abrirPainelExpedicao()"
         : e.agente_id === "atualizar_status_stokki"
         ? "rodarStatusStokki()"
+        : e.agente_id === "importar_novos"
+        ? "buscarNovosEAtualizarPool(document.getElementById('botao-atualizar-pool'))"
         : e.agente_id === "gerar_romaneios"
         ? "abrirPainelRomaneios()"
         : `rodarAgentePlanejamento('${e.agente_id}', '${escaparHtmlAgentes(e.titulo)}')`;
@@ -4759,9 +4761,9 @@
   // expedir_pedidos fecha o serviço na VUUPT na hora, então o refresh
   // já volta sem os expedidos). Polling barato no /agentes/etapas
   // (SQLite), 5s; para sozinho em 30 min se algo ficar pendurado.
-  async function aguardarExpedicaoEAtualizarPool(agenteId = "somente_expedicao") {
+  async function esperarAgenteTerminar(agenteId, limiteMs) {
     const inicio = Date.now();
-    while (Date.now() - inicio < 30 * 60 * 1000) {
+    while (Date.now() - inicio < limiteMs) {
       await new Promise(r => setTimeout(r, 5000));
       try {
         const resp = await fetch(`${BASE_PATH}/api/planejamento/agentes/etapas`);
@@ -4769,11 +4771,38 @@
         const etapa = ((await resp.json()).etapas || []).find(e => e.agente_id === agenteId);
         // o POST de disparo já deixou a execução RODANDO/NA_FILA antes
         // deste polling começar -- "não ativa" aqui significa "terminou"
-        if (!etapa || (!etapa.rodando && !etapa.na_fila)) break;
+        if (!etapa || (!etapa.rodando && !etapa.na_fila)) return;
       } catch (e) { /* rede oscilou -- tenta no próximo ciclo */ }
     }
+  }
+
+  async function aguardarExpedicaoEAtualizarPool(agenteId = "somente_expedicao") {
+    await esperarAgenteTerminar(agenteId, 30 * 60 * 1000);
     const botaoAtualizar = document.getElementById("botao-atualizar-pool");
     if (botaoAtualizar && !botaoAtualizar.disabled) atualizarPool(botaoAtualizar);
+  }
+
+  // Botão "Atualizar (buscar novos pedidos)" (Hugo, 30/11): busca na Stokki os pedidos que ainda não
+  // entraram (agente importar_novos = pipeline.py --so-novos) e só então relê o pool. Quem não pode
+  // rodar agente só relê o pool, como antes. Se a busca não inicia porque já há uma rodando ou na
+  // fila, espera essa mesma. Com a Stokki ocupada a busca demora: em 6 min o pool é relido de
+  // qualquer jeito (o timer de 5 min traz o que faltar).
+  async function buscarNovosEAtualizarPool(botao) {
+    if (botao.disabled) return;   // já buscando ou relendo o pool
+    if (!PODE_EDITAR_AGENTES) return atualizarPool(botao);
+    const original = botao.textContent;
+    botao.disabled = true;
+    botao.textContent = "Buscando na Stokki...";
+    try {
+      try {
+        await iniciarExecucaoAgentePlanejamento("importar_novos");
+      } catch (e) { /* já rodando ou na fila: espera a que está em andamento */ }
+      await esperarAgenteTerminar("importar_novos", 6 * 60 * 1000);
+    } finally {
+      botao.disabled = false;
+      botao.textContent = original;
+    }
+    return atualizarPool(botao);
   }
 
   function atualizarContagensSecoesPool() {
@@ -8621,7 +8650,7 @@
     document.getElementById("botao-salvar-todas").addEventListener("click", (e) => salvarTodasRotas(e.target));
     document.getElementById("botao-imprimir-todas").addEventListener("click", (e) => imprimirTodasRotas(e.target));
 
-    document.getElementById("botao-atualizar-pool").addEventListener("click", (e) => atualizarPool(e.target));
+    document.getElementById("botao-atualizar-pool").addEventListener("click", (e) => buscarNovosEAtualizarPool(e.target));
 
     document.getElementById("busca-pool").addEventListener("input", (e) => {
       const texto = e.target.value.trim().toLowerCase();

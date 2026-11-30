@@ -457,6 +457,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Pílula "Status Stokki" da barra de agentes (09/11, agente
                                              atualizar_status_stokki = pipeline.py --so-status): relê o
                                              retrato na hora e o Atualizar do pool refaz pool + rotas.
+                                             Botão "Atualizar (buscar novos pedidos)" do pool (30/11): dispara o
+                                             agente importar_novos (pipeline.py --so-novos), espera terminar (até
+                                             6 min) e relê o pool; quem não roda agente só relê o pool.
  Recebimento de retornos no galpão ......... painel_agentes/retornos.py + tela /retornos (retornos.html,
                                              mobile; link no app do galpão /wms): insucesso/parcial (menos
                                              Não coletado) de nucleo_paradas; foto da carga, avaria com foto,
@@ -731,6 +734,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  seg-sex 08:05-16:05 (1h)    pipeline-horario                pipeline.py --horario --fila-freshhub (desiste se a Stokki
                                                              estiver em uso -- ver stokki/sessao_uso.py);
                                                              desde 22/10 roda a Estação de Impressão antes
+ seg-sex 07:02-19:57 (5min) pipeline-novos                  pipeline.py --so-novos (30/11: pedido lançado na Stokki
+                                                             entra no planejamento sem esperar a rodada cheia; só
+                                                             o que ainda não passou pela importação; desiste se a
+                                                             Stokki ficar ocupada mais de 4 min)
  seg-sex 08:35-16:35 (1h)    vigia-fila-impressao            vigia_fila_impressao.py (só lê a Estação:
    + 18:35 e 22:35 todo dia                                  faturado +2h / em espera +24h -> grupo
                                                              ALERTAS FRESH + e-mail, 1x por pedido/dia)
@@ -829,6 +836,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                          --so-status (09/11): só coletar_abertos (as 4 fontes) + retrato
                          vigia_stokki_abertos, mantendo a ultima_acao; nada na Vuupt;
                          trava pipeline-status, espera a Stokki até 30 min.
+                         --so-novos (30/11, timer pipeline-novos e botão Atualizar do pool):
+                         coletar_abertos + filtrar_novos (fora do retrato vigia_stokki_abertos
+                         E fora do núcleo) -> main(linhas_prontas=...) só com os novos; regrava
+                         a situação de todos sem tirar ninguém do retrato (listagem parcial).
+                         Quem já passou por uma rodada (ignorado, erro) fica pra rodada cheia.
+                         Trava pipeline-novos:<pid>, espera a Stokki até 4 min.
+                         Testes: test_pipeline_so_novos.py.
  historico.py            Auditoria das execuções do pipeline; regenera
                          STATUS_IMPORTACAO.md (gerado, não editar à mão).
  somente_impressao.py    Só a Estação de Impressão.

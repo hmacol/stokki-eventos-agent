@@ -1,0 +1,12 @@
+[Unit]
+Description=Stokki Eventos - Pedidos novos da Stokki pro planejamento a cada 5 min (pipeline.py --so-novos; desiste se a sessao da Stokki ficar ocupada mais de 4 min)
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos
+# Importa so o pedido que ainda nao passou pela importacao (fora do retrato vigia_stokki_abertos e do nucleo)
+# e regrava a situacao dos abertos. A rodada cheia (stokki-pipeline-horario) continua atualizando os demais.
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/pipeline.py --so-novos
+TimeoutStartSec=20min

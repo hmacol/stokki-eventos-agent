@@ -119,6 +119,11 @@ ETAPAS_AGENTES_PLANEJAMENTO = [
     {"agente_id": "atualizar_status_stokki",       "titulo": "Status Stokki",
      "detalhe": "relê na Stokki quem está em aberto/separação/conferência/espera (não importa nada)",
      "incluir_executar_tudo": False},
+    # Hugo, 30/11: pedido lançado na Stokki entra no pool sem esperar a rodada cheia; é o que o botão
+    # "Atualizar (buscar novos pedidos)" dispara antes de reler o pool (timer próprio a cada 5 min).
+    {"agente_id": "importar_novos",                "titulo": "Pedidos novos",
+     "detalhe": "importa da Stokki só o que ainda não entrou no planejamento (sozinho a cada 5 min)",
+     "incluir_executar_tudo": False},
     {"agente_id": "criar_rotas_diarias_rascunho",  "titulo": "Criar Rotas Diárias (Rascunho)",
      "detalhe": "gera rascunhos locais pra revisão nessa tela"},
     {"agente_id": "incrementar_rotas",             "titulo": "Incrementar Rotas",

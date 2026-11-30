@@ -79,6 +79,19 @@ AGENTES = [
         "categoria": "Pipeline principal",
     },
     {
+        "id": "importar_novos",
+        "nome": "Buscar Pedidos Novos",
+        "descricao": "Lista os pedidos abertos na Stokki, importa só os que ainda não entraram no planejamento "
+                     "e atualiza a situação dos demais. É o botão Atualizar do pool; roda sozinho a cada 5 min.",
+        "script": "pipeline.py",
+        "cwd": ".",
+        "suporta_teste": True,
+        "flag_teste": "--modo-teste",
+        "args_fixos": ["--so-novos"],
+        "timeout_minutos": 15,
+        "categoria": "Pipeline principal",
+    },
+    {
         "id": "somente_expedicao",
         "nome": "Somente Expedição",
         "descricao": "Só a etapa de expedição: entregues com canhoto validado expedem na Stokki, insucessos são tratados à parte.",
