@@ -34,7 +34,7 @@ class TesteSemBanco(Base):
             self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
                                          "confirma_ligar", "confirma_desligar", "leitura"})
             self.assertIn(item["grupo"], cs.GRUPOS)
-            self.assertIn(item["leitura"], ("bool", "estrito", "texto"))
+            self.assertIn(item["leitura"], ("bool", "estrito", "texto", "texto_estrito"))
 
     def test_sem_banco_e_sem_config_vale_o_padrao(self):
         for caminho, item in cs.CATALOGO.items():
@@ -52,6 +52,14 @@ class TesteSemBanco(Base):
         self.assertFalse(cs.ligado({"stokki": {"devolucao_cancelamento": {"ativo": "true"}}}, E))
         self.assertTrue(cs.ligado({"stokki": {"devolucao_cancelamento": {"ativo": True}}}, E))
         self.assertTrue(cs.ligado({"api_motorista": {"checklist_carregamento": {"ativo": "false"}}}, C))  # bool(): como hoje
+
+    def test_leitura_texto_estrito(self):
+        # como ciencia_dedicado._ligado: True ou "true"/"sim"/"1" (strip + minusculas); o resto desliga
+        D = "ciencia_dedicado.ativo"
+        self.assertEqual(cs.CATALOGO[D]["leitura"], "texto_estrito")
+        for valor, esperado in ((True, True), ("Sim ", True), (" TRUE", True), ("1", True),
+                                ("yes", False), (1, False), ("false", False), (False, False), (None, False)):
+            self.assertIs(cs.ligado({"ciencia_dedicado": {"ativo": valor}}, D), esperado, repr(valor))
 
     def test_folha_com_none_e_desligado_mas_secao_ausente_e_padrao(self):
         # YAML "ativo:" sem valor = None = desligado em todo ponto de leitura (bool(None), _parse_bool(None))

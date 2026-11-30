@@ -43,7 +43,9 @@ _CONFIRMA_DESLIGAR = {
     "whatsapp_notificacoes.ativo",
 }
 # Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
-_LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "pix_motoristas.ativo", "ciencia_dedicado.ativo"}
+# "texto_estrito": como ciencia_dedicado._ligado (True ou "true"/"sim"/"1").
+_LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "pix_motoristas.ativo"}
+_LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo"}
 _LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
 
 # (grupo, rotulo, caminho, padrao, efeito_externo)  -- ordem = ordem da tela
@@ -117,6 +119,7 @@ def _montar_catalogo() -> dict:
     catalogo = {}
     for grupo, rotulo, caminho, padrao, efeito in _LINHAS:
         leitura = ("texto" if caminho in _LEITURA_TEXTO
+                   else "texto_estrito" if caminho in _LEITURA_TEXTO_ESTRITO
                    else "estrito" if caminho in _LEITURA_ESTRITO else "bool")
         catalogo[caminho] = {
             "grupo": grupo, "rotulo": rotulo, "descricao": _DESCRICOES.get(caminho, rotulo), "padrao": padrao,
@@ -147,6 +150,10 @@ def _interpretar(valor, leitura: str) -> bool:
     if leitura == "texto":
         return _texto_verdadeiro(valor)
     if leitura == "estrito":
+        return valor is True
+    if leitura == "texto_estrito":
+        if isinstance(valor, str):
+            return valor.strip().lower() in ("true", "sim", "1")
         return valor is True
     return bool(valor)
 
