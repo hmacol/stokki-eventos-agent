@@ -24,6 +24,7 @@ Modo de execução:
 import argparse
 import atexit
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -1552,7 +1553,7 @@ def _registrar_retrato_vigia(linhas: list, resultados: list[dict], completa: boo
             })
         registrar_listagem_stokki(itens, completa, preservar_acao=preservar_acao)
         logger.info(f"Vigia: retrato de {len(itens)} pedido(s) aberto(s) gravado "
-                    f"({'completo' if completa else 'INCOMPLETO -- alguma fonte falhou'}).")
+                    f"({'completo' if completa else 'parcial -- ninguém sai do retrato'}).")
         return True
     except Exception as e:
         logger.warning(f"Vigia: retrato dos pedidos abertos não gravado: {e}")
@@ -1652,9 +1653,63 @@ def main_status(modo_teste: bool = False) -> None:
         sessao_uso.liberar(DONO_TRAVA_STATUS)
 
 
+DONO_TRAVA_NOVOS = "pipeline-novos"
+ESPERA_TRAVA_NOVOS_S = 4 * 60   # menos que os 5 min do timer: a rodada seguinte tenta de novo
+
+
+def filtrar_novos(linhas: list) -> list:
+    """Pedidos que a importação ainda não viu: fora do retrato da Stokki (vigia_stokki_abertos) e fora
+    do núcleo. Quem já passou por uma rodada (importado, ignorado ou com erro) fica pra rodada completa,
+    que é quem atualiza e tenta de novo."""
+    from nucleo.pedidos import buscar_pedido
+    from vigia import banco as vigia_banco
+    conn = vigia_banco.conectar()
+    try:
+        no_retrato = {r["codigo"] for r in conn.execute("SELECT codigo FROM vigia_stokki_abertos")}
+    finally:
+        conn.close()
+    novos = []
+    for linha in linhas:
+        codigo = stokki_pedidos.extrair_codigo_ps_da_linha(linha)
+        if codigo and vigia_banco.normalizar(codigo) not in no_retrato and buscar_pedido(codigo) is None:
+            novos.append(linha)
+    return novos
+
+
+def main_novos(modo_teste: bool = False) -> None:
+    """--so-novos (timer de 5 min e botão Atualizar do planejamento, Hugo 30/11: "os pedidos entram no
+    planejamento assim que forem lançados na Stokki"): lista os abertos (as 4 fontes da importação),
+    importa SÓ os que ainda não foram vistos e regrava a situação de todos no retrato, sem tirar
+    ninguém dele. Stokki ocupada por mais de 4 min: desiste, a próxima rodada tenta."""
+    from stokki import sessao_uso
+    dono = f"{DONO_TRAVA_NOVOS}:{os.getpid()}"   # por processo: timer e botão não dividem a mesma vez
+    if not sessao_uso.adquirir(dono, ttl_segundos=TTL_TRAVA_HORARIO_S, esperar_segundos=ESPERA_TRAVA_NOVOS_S):
+        logger.info(f"Busca de pedidos novos adiada: Stokki em uso ({sessao_uso.em_uso()}).")
+        return
+    try:
+        config = _carregar_config()
+        linhas, _ = coletar_abertos(StokkiSession(config), config)
+        novos = filtrar_novos(linhas)
+        logger.info(f"Pedidos novos: {len(novos)} de {len(linhas)} aberto(s) na Stokki"
+                    + (": " + ", ".join(str(stokki_pedidos.extrair_codigo_ps_da_linha(l)) for l in novos)
+                       if novos else "."))
+        resultados = main(modo_teste=modo_teste, dono_trava=dono, linhas_prontas=novos) if novos else []
+        if modo_teste:
+            logger.info("[MODO TESTE] retrato não gravado.")
+        else:
+            # completa=False de propósito: de 5 em 5 min, duas listagens seguidas com uma fonte vazia
+            # fechariam pedido que continua aberto (ver registrar_listagem_stokki)
+            _registrar_retrato_vigia(linhas, resultados or [], False, preservar_acao=True)
+    finally:
+        sessao_uso.liberar(dono)
+
+
 def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: str = "",
          filtro_statuses: list[str] | None = None, dono_trava: str | None = None,
-         fila_freshhub: bool = False, inicio_rodada: datetime | None = None):
+         fila_freshhub: bool = False, inicio_rodada: datetime | None = None,
+         linhas_prontas: list | None = None):
+    """linhas_prontas (--so-novos): linhas da listagem já coletadas e filtradas por quem chama; a
+    coleta e o retrato do vigia ficam com ele. Devolve os resultados por pedido."""
     # Início da rodada (corte das 14h da data automática). A rodada horária
     # passa o horário que o main_horario pegou logo depois da trava (antes da
     # Estação de Impressão); os outros chamadores usam o do 1º main(). A espera
@@ -1802,7 +1857,9 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
 
     # Lista pedidos
     # ── Coleta pedidos das fontes relevantes ──────────────────────────────────
-    if filtro_pedido:
+    if linhas_prontas is not None:
+        linhas = linhas_prontas
+    elif filtro_pedido:
         # Modo pedido único: extrai o ID numérico do código e vai direto
         # pro show/{id} — a busca por texto no endpoint de listagem não
         # funciona por código de pedido (confirmado via debug_busca.py).
@@ -1971,7 +2028,7 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
     # Auditoria da execução: JSONL + CSV por pedido + STATUS_IMPORTACAO.md
     registrar_execucao(
         modo_teste=modo_teste,
-        filtro=filtro_pedido or filtro_embarcador or "",
+        filtro=filtro_pedido or filtro_embarcador or ("pedidos novos" if linhas_prontas is not None else ""),
         resultados=resultados,
         duracao_seg=time.monotonic() - inicio_execucao,
     )
@@ -1979,10 +2036,11 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
     # Retrato pro vigia (Hugo, 28/09): quem está aberto na Stokki e o que o
     # pipeline fez com cada um. Só em rodada sem filtro e de verdade (o
     # modo teste gravaria acao 'simulado' como motivo).
-    if not (filtro_pedido or filtro_embarcador or modo_teste):
+    if not (filtro_pedido or filtro_embarcador or modo_teste or linhas_prontas is not None):
         _registrar_retrato_vigia(linhas, resultados, listagem_completa)
 
     _atender_fila()
+    return resultados
 
 
 if __name__ == "__main__":
@@ -2004,6 +2062,9 @@ if __name__ == "__main__":
     parser.add_argument("--so-status", action="store_true",
                         help="Só relê a situação dos pedidos abertos na Stokki e regrava o retrato "
                              "(vigia_stokki_abertos); não importa nada pra Vuupt.")
+    parser.add_argument("--so-novos", action="store_true",
+                        help="Importa só os pedidos que ainda não passaram pela importação e regrava a "
+                             "situação dos abertos (timer de 5 min e botão Atualizar do planejamento).")
     parser.add_argument("--fila-freshhub", action="store_true",
                         help="Depois dos pedidos da Stokki, atende a fila de replica do sistema novo "
                              "(destino vuupt): cria o serviço na Vuupt pelo id da Stokki e devolve o id. "
@@ -2012,6 +2073,8 @@ if __name__ == "__main__":
 
     if args.so_status:
         main_status(modo_teste=args.modo_teste)
+    elif args.so_novos:
+        main_novos(modo_teste=args.modo_teste)
     elif args.horario:
         main_horario(modo_teste=args.modo_teste, fila_freshhub=args.fila_freshhub)
     else:

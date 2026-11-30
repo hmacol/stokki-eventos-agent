@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-pipeline-novos.service seg-sex 07:02-19:57 a cada 5 min (fora dos minutos :00 e :05 das sequencias e da rodada cheia)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 07..19:02/5:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
