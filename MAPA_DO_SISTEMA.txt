@@ -713,6 +713,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              e-mail · DD/MM" que a rotina na nuvem manda ~07:07
                                                              e encaminha pro grupo grupo_resumo_email_id; 1x/dia)
  seg-sex 08:00               coleta-emporio-quatro-estrelas  coleta_emporio_quatro_estrelas/lancar_coleta.py
+                                                             (29/11: a coleta nasce em nucleo_pedidos sem servico,
+                                                             codigo "COLETA QUATRO ESTRELAS DD-MM-AAAA", e o servico
+                                                             sai pela materializacao; a rota com o motorista da vez
+                                                             segue automatica)
  dias 1 e 16 08:00           dedicados-financeiro            notificar_dedicados_financeiro.py
  seg-sex 08:00               consulta-transportadora         lembrar_consultas_transportadora.py (lembrete diário ao
                                                              embarcador; alerta à equipe após 2 dias úteis)
@@ -2512,7 +2516,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    "Em Conferência" (a show não é relida a cada minuto para não segurar a
    Stokki); até lá o pedido conta como esperando a conferência.
 
- coleta_emporio_quatro_estrelas/  Lança a coleta diária na Vuupt.
+ coleta_emporio_quatro_estrelas/  Lança a coleta diária: grava no núcleo (sem serviço), cria o
+                           serviço na Vuupt pela materialização (nucleo/materializar.py) e a
+                           rota com o motorista da vez. Testes: test_lancar_coleta.py
+                           (py -3.11 -m unittest discover -s coleta_emporio_quatro_estrelas).
 
  confirmacao_motoristas/   Página pública de confirmação de rota e
                            marketplace. Banco próprio (confirmacoes.db), não
