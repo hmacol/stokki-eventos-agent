@@ -23,6 +23,7 @@ for _p in (_RAIZ, Path(__file__).resolve().parent, _RAIZ / "roteirizacao"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import chaves_sistema  # noqa: E402
 import endereco_entrega  # noqa: E402
 from cancelamento import _PROVEDOR_ROTA_COMECOU, _ROTA_COMECOU  # noqa: E402
 from nucleo.normalizacao import vuupt_para_local  # noqa: E402
@@ -59,7 +60,7 @@ def _digitos(valor) -> str:
 
 def ativa_para(config: dict | None, cnpj: str) -> bool:
     cfg = (((config or {}).get("portal_cliente") or {}).get("alteracao_entrega") or {})
-    if cfg.get("ativo"):
+    if chaves_sistema.ligado(config, "portal_cliente.alteracao_entrega.ativo"):
         return True
     alvo = _digitos(cnpj)
     return bool(alvo) and alvo in {_digitos(c) for c in (cfg.get("piloto_cnpjs") or [])}

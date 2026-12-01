@@ -66,6 +66,8 @@ import re
 import sqlite3
 from datetime import datetime
 
+import chaves_sistema
+
 logger = logging.getLogger("nucleo.validacao_fotos")
 
 MODELO_PADRAO = "claude-haiku-5-5"   # 20/11: no teste com 66 canhotos reais o 4.5 reprovou 23 bons (leu NF errada)
@@ -121,7 +123,7 @@ def config_validacao(config: dict | None) -> dict:
     config = config or {}
     cfg = ((config.get("api_motorista") or {}).get("validacao_fotos") or {})
     return {
-        "ativo": bool(cfg.get("ativo", False)),
+        "ativo": chaves_sistema.ligado(config, "api_motorista.validacao_fotos.ativo"),
         "modelo": str(cfg.get("modelo") or MODELO_PADRAO),
         "esforco": str(cfg.get("esforco", ESFORCO_PADRAO) or ""),
         "nitidez_minima": float(cfg.get("nitidez_minima", NITIDEZ_MINIMA_PADRAO)),

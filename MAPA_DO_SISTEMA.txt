@@ -941,6 +941,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  resumo_diario_embarcador.py   20h: status das notas do dia (opt-in no portal).
  preferencias_notificacao.py   Preferências de e-mail por embarcador + número de
                                WhatsApp (coluna whatsapp) e chave chamado_sem_resposta.
+ chaves_sistema.py             Catálogo das 33 chaves liga/desliga (rótulo, grupo, padrão,
+                               efeito externo) e a decisão única de cada uma:
+                               TELA > CONFIG > PADRÃO (ligado(config, caminho)).
+                               A leitura não cria o banco nem tabela (em banco WAL pode
+                               criar dados.db-shm/-wal) e erro de banco vale o último valor
+                               lido (ou o config); tela em /liberacoes.
+                               CHAVES_SISTEMA_IGNORAR_TELA=1 ignora a tela nos testes.
  controle_notificacoes.py      Controle central dos envios EXTERNOS (embarcador,
                                transportadora): decidir(tipo, destino, fallback...)
                                devolve ENVIAR / PILOTO / NAO. Regra: geral -> tipo
@@ -2057,6 +2064,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               sem resposta: só o teste, o timer já roda a cada
                               5/2 min); POST só mesma origem; fora do
                               catálogo de telas por nível = só total)
+   /liberacoes                liberacoes.html + chaves_sistema.py (só total: liga e
+                              desliga as 33 chaves do catálogo em 5 grupos, com
+                              confirmação nas que têm efeito fora; mostra origem
+                              (tela/config/padrão), aviso "config diz o contrário",
+                              "Voltar a seguir o config" e histórico; grava nas
+                              tabelas chaves_sistema* (POST só mesma origem; fora do
+                              catálogo de telas por nível = só total, como a
+                              /notificacoes)
    /trocar-senha              login.html (trocar=True): troca da senha provisória
    /pedidos-parados          pedidos_parados_triagem.html (abas Registrar | Triagem;
                               #registrar/#triagem na URL; galpao/expedicao entram na
@@ -2690,6 +2705,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              controle_notificacoes.py (tela /notificacoes: estado
                              geral/tipo, exceção por cnpj ou transportadora, piloto,
                              histórico com desfazer)
+   chaves_sistema, chaves_sistema_historico
+                             chaves_sistema.py (tela /liberacoes: registro da chave
+                             ligada/desligada pela tela e histórico das mudanças;
+                             sem linha = vale o config)
    ciencias_dedicado, ciencias_dedicado_envios
                              ciencia_dedicado.py (criadas em conectar(); tela /ciencias-dedicado)
    notificacoes_disparos     painel_agentes/notificacoes_tela.py ("Disparar agora":
@@ -2873,6 +2892,21 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.
+ - Chaves do catálogo de chaves_sistema.py (33 liga/desliga): regra TELA > CONFIG > PADRÃO.
+   Depois de mexida na tela /liberacoes, o config NÃO vale mais para aquela chave até
+   "Voltar a seguir o config" (apaga a linha da tabela chaves_sistema). Sem linha ou sem
+   tabela = vale o config como sempre valeu.
+   Chave nova, tudo em chaves_sistema.py: a linha em _LINHAS (grupo, rótulo, caminho, padrão,
+   efeito externo), a frase em _DESCRICOES, o caminho em _LEITURA_TEXTO/_LEITURA_TEXTO_ESTRITO/
+   _LEITURA_ESTRITO se a leitura não for bool, e em _CONFIRMA_DESLIGAR + _EFEITO_DESLIGAR se
+   desligar pedir confirmação. O ponto de leitura chama chaves_sistema.ligado(config, caminho).
+   Testes a ajustar: test_chaves_sistema.py (contagem, campos e a lista literal das chaves de
+   padrão ligado) e painel_agentes/test_liberacoes_tela.py (contagem na tela), mais o teste do
+   ponto de leitura no módulo que usa a chave.
+   Deploy: processo de longa duração que importe um módulo com chave precisa ser reiniciado no
+   deploy que introduz a chave (painel-agentes, motorista-api, portal-cliente,
+   portal-cliente-envios, portal-cliente-chamados e portal-cliente-entradas, se instalado);
+   depois disso a mudança na tela vale sem reiniciar.
  - Envio do link de atualização e renomear grupos de motoristas NÃO passam pela tela /notificacoes: cada um
    tem a sua chave em atualizacao_motoristas (forcar_destino_whatsapp e renomear_grupos), desligadas por padrão.
  - Tela /notificacoes (controle_notificacoes.py), ordem da decisão: geral -> tipo

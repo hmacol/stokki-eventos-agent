@@ -41,6 +41,7 @@ from pathlib import Path
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 
+import chaves_sistema
 from flask import Flask, g, jsonify, render_template, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
@@ -110,9 +111,6 @@ def criar_app(config: dict | None = None) -> Flask:
     # Ponte núcleo -> Vuupt (12/11): rota da Vuupt operável pelo nosso app,
     # DESLIGADA por padrão -- liga em api_motorista.ponte_vuupt (ver o módulo).
     ponte_vuupt.definir_config(config)
-    # Checklist de carregamento: DESLIGADO por padrao (api_motorista.checklist_carregamento.ativo).
-    # operacao.montar_rota/iniciar_rota leem a mesma config pelo config global da ponte.
-    app.config["CHECKLIST_CARREGAMENTO"] = carregamento.config_carregamento(config)
     _ponte = ponte_vuupt.config_ponte(config)
     if _ponte["ativo"]:
         logger.info("Ponte Vuupt LIGADA (todos=%s, agentes=%s).", _ponte["todos"], sorted(_ponte["agentes"]))
@@ -347,7 +345,7 @@ def criar_app(config: dict | None = None) -> Flask:
     MSG_LINK_OFF = "Cadastro indisponível no momento."
 
     def _link_ativo() -> bool:
-        return bool((app.config["CONFIG_PROJETO"].get("cadastro_motorista_link") or {}).get("ativo"))
+        return chaves_sistema.ligado(app.config["CONFIG_PROJETO"], "cadastro_motorista_link.ativo")
 
     def _exigir_link() -> None:
         if not _link_ativo():
@@ -418,8 +416,7 @@ def criar_app(config: dict | None = None) -> Flask:
     # Atrás de atualizacao_motoristas.ativo, independente do cadastro novo.
     def _atualizacao_ativa() -> bool:
         # mesmo critério do painel (_pagina_atualizacao_ligada): "false" entre aspas não liga
-        from regras.preferencias_motoristas import _parse_bool
-        return _parse_bool((app.config["CONFIG_PROJETO"].get("atualizacao_motoristas") or {}).get("ativo"))
+        return chaves_sistema.ligado(app.config["CONFIG_PROJETO"], "atualizacao_motoristas.ativo")
 
     def _exigir_atualizacao() -> None:
         if not _atualizacao_ativa():
@@ -476,8 +473,7 @@ def criar_app(config: dict | None = None) -> Flask:
     # ── Link único de troca de PIX (CPF + chave nova; vira pedido pendente) ──
     # Atrás de pix_motoristas.ativo. A equipe aprova na /motoristas.
     def _pix_ativo() -> bool:
-        from regras.preferencias_motoristas import _parse_bool
-        return _parse_bool((app.config["CONFIG_PROJETO"].get("pix_motoristas") or {}).get("ativo"))
+        return chaves_sistema.ligado(app.config["CONFIG_PROJETO"], "pix_motoristas.ativo")
 
     @app.get("/pix")
     def pix_pagina():
@@ -503,12 +499,17 @@ def criar_app(config: dict | None = None) -> Flask:
         conn().commit()
         return jsonify({"ok": True})
 
+    def _cfg_fotos() -> dict:
+        # a config e lida na subida; so o liga/desliga vem da tela/config a cada chamada
+        return {**app.config["VALIDACAO_FOTOS"],
+                "ativo": chaves_sistema.ligado(app.config["CONFIG_PROJETO"], "api_motorista.validacao_fotos.ativo")}
+
     @app.get("/api/checklist")
     @requer_motorista
     def checklist():
         return jsonify({**operacao.carregar_checklist(conn()),
-                        "validacao_fotos": validacao_fotos.publico(app.config["VALIDACAO_FOTOS"]),
-                        "carregamento": {"ativo": app.config["CHECKLIST_CARREGAMENTO"]["ativo"]}})
+                        "validacao_fotos": validacao_fotos.publico(_cfg_fotos()),
+                        "carregamento": {"ativo": carregamento.config_carregamento(app.config["CONFIG_PROJETO"])["ativo"]}})
 
     @app.get("/api/rotas")
     @requer_motorista
@@ -615,7 +616,7 @@ def criar_app(config: dict | None = None) -> Flask:
         Reaproveita por sha256: a foto conferida no ato (POST /api/fotos/validar,
         com o motorista ainda no cliente) chega depois pela fila offline e
         NÃO é cobrada de novo no modelo."""
-        cfg = app.config["VALIDACAO_FOTOS"]
+        cfg = _cfg_fotos()
         nfs = validacao_fotos.nfs_do_pedido(conn(), parada["codigo"]) if parada is not None else []
         codigos = validacao_fotos.codigos_base(parada["codigo"]) if parada is not None else []
         ja = validacao_fotos.buscar_validacao(conn(), sha)
@@ -651,7 +652,7 @@ def criar_app(config: dict | None = None) -> Flask:
         por sha256 pra a fila não pagar o modelo de novo. Com a validação
         desligada devolve NAO_VERIFICADO e pode_seguir=true -- o app segue
         exatamente como hoje."""
-        cfg = app.config["VALIDACAO_FOTOS"]
+        cfg = _cfg_fotos()
         arquivo = request.files.get("arquivo")
         if arquivo is None or not arquivo.filename:
             raise OperacaoInvalida("Envie o arquivo no campo 'arquivo' (multipart).")
@@ -751,7 +752,7 @@ def criar_app(config: dict | None = None) -> Flask:
         r = _validar_conteudo(validacao_fotos.TIPO_CARREGAMENTO, conteudo, sha, rota_id=rota["id"], no_ato=True)
         if r is None:
             r = {"resultado": validacao_fotos.NAO_VERIFICADO, "motivo": "Validação automática desligada."}
-        veredito = validacao_fotos.aplicar_tentativas(app.config["VALIDACAO_FOTOS"], r, tentativa)
+        veredito = validacao_fotos.aplicar_tentativas(_cfg_fotos(), r, tentativa)
         if not veredito["pode_seguir"]:
             return jsonify({**veredito, "ok": False, "sha256": sha, "erro": veredito.get("motivo") or "Foto reprovada."}), 409
 

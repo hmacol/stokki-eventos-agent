@@ -52,6 +52,7 @@ _RAIZ = Path(__file__).parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
+import chaves_sistema
 from nucleo import banco, ponte_vuupt
 
 logger = logging.getLogger(__name__)
@@ -87,8 +88,8 @@ def config_ofertas(config: dict | None = None) -> dict:
     projeto = config if config is not None else ponte_vuupt._config_projeto()
     bruto = (projeto.get("api_motorista") or {}).get("rota_sem_aceite") or {}
     return {
-        "ativo": bool(bruto.get("ativo")),
-        "todos": bool(bruto.get("todos")),
+        "ativo": chaves_sistema.ligado(projeto, "api_motorista.rota_sem_aceite.ativo"),
+        "todos": chaves_sistema.ligado(projeto, "api_motorista.rota_sem_aceite.todos"),
         "agentes": ponte_vuupt.config_ponte(projeto)["agentes"],
         "grupo_id": bruto.get("grupo_id") or None,
         "link": bruto.get("link") or LINK_PADRAO,

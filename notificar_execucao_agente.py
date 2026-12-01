@@ -30,6 +30,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
+import chaves_sistema
 from email_utils import (COR_ACENTO, COR_BORDA, COR_DESTAQUE, COR_ERRO, COR_FUNDO, COR_PRIMARIA,
                          COR_TEXTO, COR_TEXTO_SUAVE, envelope_html, enviar_email)
 
@@ -165,7 +166,7 @@ def notificar_execucao(resumo_etapas: dict, duracao_total_seg: float,
     falha no envio não pode derrubar a rotina que chamou.
     """
     cfg_notif = config.get("notificacao_execucao", {})
-    if not cfg_notif.get("ativo", True):
+    if not chaves_sistema.ligado(config, "notificacao_execucao.ativo"):
         logger.debug("Notificação de execução desativada (notificacao_execucao.ativo=false).")
         return
 

@@ -70,6 +70,7 @@ if str(_RAIZ) not in sys.path:
 if str(Path(__file__).parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).parent))
 
+import chaves_sistema  # noqa: E402
 import email_utils  # noqa: E402
 import preferencias_notificacao  # noqa: E402
 from controle_notificacoes import acao_do_config, decidir  # noqa: E402
@@ -91,7 +92,7 @@ def _secao(config: dict) -> dict:
 
 
 def rotina_ativa(config: dict) -> bool:
-    return bool(_secao(config).get("ativo", True))
+    return chaves_sistema.ligado(config, "notificacao_faltas_recebimento.ativo")
 
 
 def forcar_destino_do_config(config: dict) -> str:

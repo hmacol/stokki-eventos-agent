@@ -17,6 +17,8 @@ import logging
 import re
 from xml.sax.saxutils import escape
 
+import chaves_sistema
+
 logger = logging.getLogger(__name__)
 
 # NF-e: xNome, xLgr, nro, xCpl e xBairro têm no máximo 60 caracteres
@@ -41,8 +43,7 @@ def _texto(valor) -> str:
 
 
 def entrega_ativa(config: dict | None) -> bool:
-    envios = (((config or {}).get("portal_cliente") or {}).get("envios") or {})
-    return bool(envios.get("endereco_entrega_ativo", False))
+    return chaves_sistema.ligado(config, "portal_cliente.envios.endereco_entrega_ativo")
 
 
 def montar_endereco(campos: dict, consultar=None) -> dict:

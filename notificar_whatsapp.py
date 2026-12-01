@@ -106,6 +106,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import chaves_sistema
 import integracao_openwa
 
 logger = logging.getLogger(__name__)
@@ -684,7 +685,13 @@ def texto_informativo_mensal(titulo_mes: str, feriados: list, link: str, agora: 
 
 
 def _cfg(config: dict | None) -> dict:
-    return (config or {}).get("whatsapp_notificacoes") or {}
+    """Secao whatsapp_notificacoes com `ativo` ja decidido (tela > config > padrao).
+    Copia: nunca mexe no dicionario do chamador."""
+    # avisar_chamados NAO vem decidido nesta copia: quem precisar dele usa
+    # chaves_sistema.ligado(config, "whatsapp_notificacoes.avisar_chamados").
+    cfg = dict((config or {}).get("whatsapp_notificacoes") or {})
+    cfg["ativo"] = chaves_sistema.ligado(config, "whatsapp_notificacoes.ativo")
+    return cfg
 
 
 def _cfg_clientes(config: dict | None) -> dict:
@@ -1193,7 +1200,8 @@ def avisar_cross_incremento(cross: dict, incremento: dict | None, config: dict, 
 
 def chamados_ligado(config: dict) -> bool:
     cfg = _cfg(config)
-    return bool(cfg.get("ativo") and cfg.get("avisar_chamados", True) and cfg.get("grupo_atendimento_id"))
+    return bool(cfg.get("ativo") and chaves_sistema.ligado(config, "whatsapp_notificacoes.avisar_chamados")
+                and cfg.get("grupo_atendimento_id"))
 
 
 def clientes_ligado(config: dict) -> bool:

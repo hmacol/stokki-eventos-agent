@@ -12,6 +12,8 @@ import sqlite3
 import unicodedata
 from datetime import datetime, timedelta
 
+import chaves_sistema
+
 logger = logging.getLogger(__name__)
 
 SISTEMA = ("virtual", "falta", "sobra", "ajuste", "recebimento")
@@ -453,10 +455,7 @@ STATUS = ("PENDENTE", "FEITA", "PARCIAL", "NADA", "JA_DEVOLVIDO", "ANTIGO", "DUV
 
 def ligado(config: dict) -> bool:
     """Chave stokki.devolucao_cancelamento.ativo; so o booleano True liga (ausente, "true", 1 = desligada)."""
-    try:
-        return ((config or {}).get("stokki") or {}).get("devolucao_cancelamento", {}).get("ativo") is True
-    except AttributeError:
-        return False
+    return chaves_sistema.ligado(config, "stokki.devolucao_cancelamento.ativo")
 
 
 def garantir_tabela(conn) -> None:

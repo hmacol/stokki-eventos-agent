@@ -71,6 +71,7 @@ from executor import (
 )
 from mapa_rotas import buscar_rotas_para_mapa
 import acompanhamento_rotas
+import chaves_sistema
 import cancelar_finalizacao
 from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
@@ -2802,6 +2803,84 @@ def api_notificacoes_disparo():
     return jsonify({"id": disparo_id})
 
 
+# --- Liberacoes (30/11): liga/desliga as chaves do catalogo de chaves_sistema.
+# So nivel total (sem niveis=) e fora do catalogo de acesso_telas, como /notificacoes.
+# As regras (tela > config > padrao) moram em chaves_sistema; aqui so autenticacao,
+# validacao do corpo, confirmacao e resposta.
+
+@app.route("/liberacoes")
+@requer_auth
+def liberacoes():
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        itens = chaves_sistema.estado(conn, config)
+        historico = chaves_sistema.historico(conn)
+    finally:
+        conn.close()
+    grupos = [{"nome": nome, "itens": [i for i in itens if i["grupo"] == nome]} for nome in chaves_sistema.GRUPOS]
+    return render_template("liberacoes.html", grupos=grupos, consulta=chaves_sistema.consulta(config),
+                           historico=historico, total_ligadas=sum(1 for i in itens if i["ligado"]),
+                           total_desligadas=sum(1 for i in itens if not i["ligado"]))
+
+
+@app.route("/api/liberacoes/definir", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_liberacoes_definir():
+    """Liga ou desliga uma chave. Mudar o que a chave marca como sensivel responde
+    409 com o efeito ate vir `confirmado: true`; repetir o estado atual nao pede nada."""
+    corpo = _corpo_dict()
+    caminho, ligado = corpo.get("caminho"), corpo.get("ligado")
+    if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO or not isinstance(ligado, bool):
+        return jsonify({"erro": "Chave ou valor inválido."}), 400
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        item = next(i for i in chaves_sistema.estado(conn, config) if i["caminho"] == caminho)
+        pede = item["confirma_ligar"] if ligado else item["confirma_desligar"]
+        if item["ligado"] != ligado and pede and corpo.get("confirmado") is not True:
+            return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
+                            "efeito": item["efeito_externo"] if ligado else item["efeito_desligar"],
+                            "vai_ligar": ligado}), 409
+        chaves_sistema.definir(conn, caminho, ligado, _autor_notificacoes())
+    finally:
+        conn.close()
+    logging.getLogger(__name__).info("liberacoes.definir caminho=%s ligado=%s por=%s",
+                                     caminho, ligado, _autor_notificacoes())
+    return jsonify({"ok": True})
+
+
+@app.route("/api/liberacoes/seguir-config", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_liberacoes_seguir_config():
+    """Apaga o registro da tela: a chave volta a valer o que o config diz. Se isso MUDA o
+    estado e a chave pede confirmacao nesse sentido, responde 409 com o efeito ate vir
+    `confirmado: true` (mesma regra do definir)."""
+    corpo = _corpo_dict()
+    caminho = corpo.get("caminho")
+    if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO:
+        return jsonify({"erro": "Chave inválida."}), 400
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        item = next(i for i in chaves_sistema.estado(conn, config) if i["caminho"] == caminho)
+        resultante = item["valor_config"]
+        if resultante is None:
+            resultante = chaves_sistema.CATALOGO[caminho]["padrao"]
+        pede = item["confirma_ligar"] if resultante else item["confirma_desligar"]
+        if item["origem"] == "tela" and item["ligado"] != resultante and pede and corpo.get("confirmado") is not True:
+            return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
+                            "efeito": item["efeito_externo"] if resultante else item["efeito_desligar"],
+                            "vai_ligar": resultante}), 409
+        chaves_sistema.seguir_config(conn, caminho, _autor_notificacoes())
+    finally:
+        conn.close()
+    logging.getLogger(__name__).info("liberacoes.seguir_config caminho=%s por=%s", caminho, _autor_notificacoes())
+    return jsonify({"ok": True})
+
+
 # Pedidos parados (24/10): galpao e expedicao entram pra REGISTRAR (aba
 # Registrar, no lugar do Fresh Hub do Lovable) e veem a triagem so leitura.
 NIVEIS_PP_VER = ("total", "operador", "logistica", "leitura", "atendimento", "galpao", "expedicao")
@@ -4109,7 +4188,7 @@ def api_ofertar_rota():
     Rotas FRESHLOG na rodada seguinte do timer, depois mensagem particular em etapas)."""
     def acao(ofertas, conn, rota, rascunho, config, usuario):
         if not ofertas.config_ofertas(config)["ativo"]:
-            raise ValueError("Divulgação de rotas desligada no config (api_motorista.rota_sem_aceite.ativo).")
+            raise ValueError("Divulgação de rotas desligada (api_motorista.rota_sem_aceite.ativo). Ligue na tela Liberações.")
         publicar_em = None
         hora = str((request.get_json(force=True) or {}).get("hora") or "").strip()
         if hora:        # "HH:MM", hoje, horario local do servidor (America/Sao_Paulo)
@@ -4523,7 +4602,7 @@ def _executar_cadastro_link(cadastro_id, acao, exige_ativo=False):
             return jsonify({"erro": "Cadastro não encontrado."}), 404
         config = _carregar_config()
         if exige_ativo and not link.link_ativo(config):
-            return jsonify({"erro": "Cadastro pelo link desligado no config."}), 409
+            return jsonify({"erro": "Cadastro pelo link desligado. Ligue na tela Liberações."}), 409
         return jsonify({"ok": True, "resultado": acao(conn, config)})
     except cad.CadastroInvalido as e:
         return jsonify({"erro": e.mensagem}), e.codigo
@@ -4988,10 +5067,11 @@ PASTA_REMESSAS_ITAU = _RAIZ / "dados" / "remessas_itau"
 def _config_itau() -> dict | None:
     """Secao itau_remessa do config.yaml quando `ativo`; None = recurso desligado (a tela nao mostra nada)."""
     try:
-        cfg = _carregar_config().get("itau_remessa") or {}
+        config = _carregar_config()
     except OSError:
         return None
-    return cfg if cfg.get("ativo") else None
+    cfg = config.get("itau_remessa") or {}
+    return cfg if chaves_sistema.ligado(config, "itau_remessa.ativo") else None
 
 
 def _conta_itau_ou_motivo(cfg: dict):
@@ -5900,8 +5980,7 @@ def _cfg_atualizacao(config):
 
 
 def _pagina_atualizacao_ligada(config) -> bool:
-    from regras.preferencias_motoristas import _parse_bool
-    return _parse_bool(_cfg_atualizacao(config).get("ativo"))
+    return chaves_sistema.ligado(config, "atualizacao_motoristas.ativo")
 
 
 def _validade_link_dias(config) -> int:
@@ -6058,14 +6137,13 @@ def api_motoristas_grupos_previa_renomear():
     """Nome atual -> novo de cada grupo confirmado; `ligado` = atualizacao_motoristas.renomear_grupos;
     `modo` = desligado | piloto (só a prévia) | real (o botão de aplicar só habilita em real)."""
     from nucleo import grupos_motoristas as grupos
-    from regras.preferencias_motoristas import _parse_bool
     config = _carregar_config()
     conn = _cadastro_conn()
     try:
         previa = grupos.previa_renomear(conn, config.get("whatsapp_notificacoes") or {})
     finally:
         conn.close()
-    return jsonify({"ligado": _parse_bool(_cfg_atualizacao(config).get("renomear_grupos")),
+    return jsonify({"ligado": chaves_sistema.ligado(config, "atualizacao_motoristas.renomear_grupos"),
                     "modo": grupos.modo_renomear(config), "previa": previa})
 
 

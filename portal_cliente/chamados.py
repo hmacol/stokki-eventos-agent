@@ -51,6 +51,7 @@ sys.path.insert(0, str(_AQUI))
 
 import yaml
 
+import chaves_sistema
 from email_leitura_utils import decodificar_header, extrair_texto_corpo, fetch_em_lote, remover_texto_citado
 from controle_notificacoes import acao_do_config, decidir
 from email_utils import enviar_email, envelope_html
@@ -219,7 +220,9 @@ def whatsapp_para_atendimento(chamado: dict, config: dict) -> None:
     atendimento, com o link (Hugo, 29/09/2026). Em segundo plano porque o
     envio pode esperar o intervalo minimo entre mensagens."""
     wa = (config or {}).get("whatsapp_notificacoes") or {}
-    if wa.get("ativo") and wa.get("avisar_chamados", True) and wa.get("grupo_atendimento_id"):
+    if (chaves_sistema.ligado(config, "whatsapp_notificacoes.ativo")
+            and chaves_sistema.ligado(config, "whatsapp_notificacoes.avisar_chamados")
+            and wa.get("grupo_atendimento_id")):
         em_segundo_plano(_whatsapp_chamado, chamado, config)
 
 

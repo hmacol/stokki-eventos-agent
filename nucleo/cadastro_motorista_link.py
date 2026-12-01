@@ -31,6 +31,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
+import chaves_sistema  # noqa: E402
 from nucleo import auth_motorista as auth, banco  # noqa: E402
 from nucleo.cadastro_motorista import (  # noqa: E402
     ORIGEM_LINK, STATUS_RECUSADO, CadastroInvalido, buscar_cadastro, sortear_pin,
@@ -73,7 +74,7 @@ class _PendenciaVuupt(ErroVuupt):
 
 def link_ativo(config: dict) -> bool:
     """cadastro_motorista_link.ativo: desligado também para o timer e o processamento (botão de parada)."""
-    return bool((config.get("cadastro_motorista_link") or {}).get("ativo"))
+    return chaves_sistema.ligado(config, "cadastro_motorista_link.ativo")
 
 
 def _max_agentes_dia(config: dict) -> int:

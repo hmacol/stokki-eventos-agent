@@ -43,6 +43,8 @@ from pathlib import Path
 
 import yaml
 
+import chaves_sistema
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
                     handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger("alertar_falha_job")
@@ -137,7 +139,7 @@ def main(argv=None) -> int:
 
     config = _config()
     cfg = config.get("alertas_jobs", {}) or {}
-    if not cfg.get("ativo", True):
+    if not chaves_sistema.ligado(config, "alertas_jobs.ativo"):
         logger.info("alertas_jobs.ativo=false -- nada enviado.")
         return 0
     destino = cfg.get("destinatario") or (config.get("notificacao_execucao", {}) or {}).get("destinatario") \
