@@ -482,3 +482,75 @@ class Retirado(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BaseNoNucleo(Base):
+    """A lista parte da baixa que o nucleo gravou (nucleo_eventos), nao da situacao
+    espelhada da Vuupt. Producao 30/11 (PS-44985-R2): o embarcador respondeu
+    "cancelar", a reentrega ja feita foi apagada da Vuupt, a sincronizacao marcou a
+    parada como CANCELADA / fora_da_rota e o retorno sumiu da tela sem ser recebido."""
+
+    def baixa(self, parada_id, tipo, quando=f"{HOJE.isoformat()} 11:35:38"):
+        from nucleo.rotas import registrar_evento
+        registrar_evento(self.conn, tipo, "APP", ocorrido_em=quando, parada_id=parada_id)
+        self.conn.commit()
+
+    def sumir_da_vuupt(self, parada_id):
+        # o mesmo UPDATE de nucleo/sincronizar_vuupt.py pra servico que saiu da rota
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'CANCELADA', status_provedor = 'fora_da_rota' "
+                          "WHERE id = ?", (parada_id,))
+        self.conn.commit()
+
+    def codigos(self):
+        return [p["codigo"] for g in retornos.listar_pendentes(self.conn, HOJE) for p in g["pedidos"]]
+
+    def test_insucesso_continua_na_lista_quando_o_servico_some_da_vuupt(self):
+        pid = self.parada("Fábio", "PS-44985-R2", caixas=4, motivo="Produto Divergente", failed_reason_id=5732)
+        self.baixa(pid, "INSUCESSO")
+        self.sumir_da_vuupt(pid)
+        self.assertEqual(self.codigos(), ["PS-44985-R2"])
+        pedido = retornos.listar_pendentes(self.conn, HOJE)[0]["pedidos"][0]
+        self.assertEqual((pedido["tipo"], pedido["caixas_esperadas"], pedido["motivo"]),
+                         ("INSUCESSO", 4, "Produto Divergente"))
+
+    def test_parcial_continua_parcial_quando_o_servico_some_da_vuupt(self):
+        pid = self.parada("Fábio", "PS-1", situacao="PARCIAL", motivo="Produto Avariado", failed_reason_id=None)
+        self.baixa(pid, "PARCIAL")
+        self.sumir_da_vuupt(pid)
+        pedido = retornos.listar_pendentes(self.conn, HOJE)[0]["pedidos"][0]
+        self.assertTrue(pedido["parcial"])
+        self.assertEqual(pedido["tipo"], "PARCIAL")
+
+    def test_recebe_o_retorno_de_parada_que_sumiu_da_vuupt(self):
+        pid = self.parada("Fábio", "PS-1", caixas=4)
+        self.baixa(pid, "INSUCESSO")
+        self.sumir_da_vuupt(pid)
+        self.receber([self.item(pid, caixas=4)])
+        self.assertEqual(self.codigos(), [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM retornos_recebidos WHERE parada_id = ?",
+                                           (pid,)).fetchone()[0], 1)
+
+    def test_entra_na_cobranca_de_atraso_mesmo_sumido_da_vuupt(self):
+        ontem = HOJE - timedelta(days=1)
+        pid = self.parada("Fábio", "PS-1", dia=ontem)
+        self.baixa(pid, "INSUCESSO", f"{ontem.isoformat()} 11:35:38")
+        self.sumir_da_vuupt(pid)
+        codigos = [p["codigo"] for g in retornos.pendentes_atrasados(self.conn, HOJE) for p in g["pedidos"]]
+        self.assertEqual(codigos, ["PS-1"])
+
+    def test_vale_a_ultima_baixa_insucesso_corrigido_pra_entregue_nao_e_retorno(self):
+        pid = self.parada("Fábio", "PS-1", situacao="ENTREGUE")
+        self.baixa(pid, "INSUCESSO", f"{HOJE.isoformat()} 10:00:00")
+        self.baixa(pid, "ENTREGUE", f"{HOJE.isoformat()} 10:05:00")
+        self.assertEqual(self.codigos(), [])
+
+    def test_parada_que_sumiu_da_vuupt_sem_baixa_continua_fora(self):
+        pid = self.parada("Fábio", "PS-1", situacao="PENDENTE", motivo="", failed_reason_id=None)
+        self.sumir_da_vuupt(pid)
+        self.assertEqual(self.codigos(), [])
+
+    def test_nao_coletado_que_sumiu_da_vuupt_continua_fora(self):
+        pid = self.parada("Fábio", "PS-1", failed_reason_id=5744, motivo="Não coletado")
+        self.baixa(pid, "INSUCESSO")
+        self.sumir_da_vuupt(pid)
+        self.assertEqual(self.codigos(), [])

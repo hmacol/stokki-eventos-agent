@@ -233,7 +233,8 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
     started_min = None
     paradas_existentes = {
         r["service_id"]: r for r in conn.execute(
-            "SELECT id, service_id, situacao, completed_at FROM nucleo_paradas WHERE rota_id = ?", (rota_id,)
+            "SELECT id, service_id, situacao, status_provedor, completed_at FROM nucleo_paradas WHERE rota_id = ?",
+            (rota_id,)
         ).fetchall()
     }
     # Rota da Vuupt operada pelo NOSSO app (nucleo/ponte_vuupt.py, 12/11): o
@@ -377,12 +378,30 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
     for service_id, anterior in paradas_existentes.items():
         if service_id is None or service_id in ids_atuais or anterior["situacao"] == banco.PARADA_CANCELADA:
             continue
-        conn.execute("""UPDATE nucleo_paradas SET situacao = ?, status_provedor = 'fora_da_rota',
-                        motivo_texto = COALESCE(motivo_texto, 'Retirada desta rota na VUUPT'), atualizado_em = ?
-                        WHERE id = ?""", (banco.PARADA_CANCELADA, agora, anterior["id"]))
+        # Baixa ja dada (entregue, parcial, insucesso) e fato do nucleo: servico
+        # APAGADO na Vuupt depois de feito nao desfaz a tentativa. A parada
+        # guarda o resultado, continua contando na rota e so ganha a marca
+        # 'fora_da_rota' (o comparador sabe que e de proposito). PS-44985-R2,
+        # 30/11: o insucesso virava CANCELADA e a carga no carro sumia das telas.
+        baixa_mantida = anterior["situacao"] in _SITUACOES_FINAIS
+        if baixa_mantida:
+            situacoes.append(anterior["situacao"])
+            if anterior["situacao"] == banco.PARADA_INSUCESSO:
+                insucessos += 1
+            else:
+                entregues += 1
+            if anterior["status_provedor"] == "fora_da_rota":
+                continue
+            conn.execute("UPDATE nucleo_paradas SET status_provedor = 'fora_da_rota', atualizado_em = ? WHERE id = ?",
+                         (agora, anterior["id"]))
+        else:
+            conn.execute("""UPDATE nucleo_paradas SET situacao = ?, status_provedor = 'fora_da_rota',
+                            motivo_texto = COALESCE(motivo_texto, 'Retirada desta rota na VUUPT'), atualizado_em = ?
+                            WHERE id = ?""", (banco.PARADA_CANCELADA, agora, anterior["id"]))
         registrar_evento(conn, "PARADA_REMOVIDA", banco.ORIGEM_VUUPT_SYNC, rota_id=rota_id,
                          parada_id=anterior["id"], agent_id=agent_id,
-                         dados={"service_id": service_id, "situacao_anterior": anterior["situacao"]})
+                         dados={"service_id": service_id, "situacao_anterior": anterior["situacao"],
+                                **({"baixa_mantida": True} if baixa_mantida else {})})
         stats["eventos"] += 1
         stats["paradas_removidas"] += 1
 

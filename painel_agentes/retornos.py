@@ -19,8 +19,10 @@ Regras combinadas com o Hugo (spec 2026-10-23-recebimento-retornos-design.md):
 - retorno nao recebido ate 07h do proximo dia util vira alerta no mesmo
   grupo (alertar_retornos_atrasados.py).
 
-Fonte dos retornos: nucleo_paradas + nucleo_rotas (espelho da Vuupt a cada
-30 min e rotas do app proprio). A chave do recebimento e a parada
+Fonte dos retornos: a ultima baixa da parada gravada no nucleo
+(nucleo_eventos: INSUCESSO/PARCIAL do app proprio ou da sincronizacao), com
+os dados de nucleo_paradas + nucleo_rotas. Servico apagado na Vuupt depois
+da baixa nao tira o retorno da lista. A chave do recebimento e a parada
 (nucleo_paradas.id), nunca so o codigo: reentrega reaproveita codigo.
 """
 import json
@@ -172,24 +174,33 @@ def eh_nao_coletado(failed_reason_id, motivo_id, motivo_texto, ids_nao_coletado:
 
 
 # Paradas que sao retorno esperado. O filtro de "Nao coletado" fica em Python.
+# Vale a ultima baixa que o NUCLEO gravou (nucleo_eventos), nao so a situacao
+# da parada: a situacao e reescrita pelo espelho da Vuupt, e servico apagado
+# la vira CANCELADA / fora_da_rota mesmo com a carga no carro do motorista
+# (PS-44985-R2, 30/11). A situacao continua valendo pra parada sem historico.
 _SQL_RETORNOS = """
     SELECT p.id AS parada_id, p.rota_id, p.service_id, p.codigo, p.destinatario_nome, p.remetente_nome,
-           p.volume_caixas, p.situacao, p.motivo_id, p.motivo_texto, p.failed_reason_id, p.completed_at,
+           p.volume_caixas, COALESCE(b.tipo, p.situacao) AS baixa, p.motivo_id, p.motivo_texto,
+           p.failed_reason_id, p.completed_at,
            r.motorista_nome, r.motorista_cpf, r.nome AS rota_nome, r.agent_id,
            CASE WHEN pr.id IS NOT NULL THEN substr(pr.criado_em, 1, 10)
                 ELSE COALESCE(substr(p.completed_at, 1, 10), r.data_rota) END AS dia_insucesso,
            pr.id IS NOT NULL AS retirado, pr.motivo AS retirado_motivo
     FROM nucleo_paradas p
     JOIN nucleo_rotas r ON r.id = p.rota_id
+    LEFT JOIN nucleo_eventos b ON b.id = (
+        SELECT e.id FROM nucleo_eventos e
+        WHERE e.parada_id = p.id AND e.tipo IN ('ENTREGUE', 'PARCIAL', 'INSUCESSO')
+        ORDER BY e.ocorrido_em DESC, e.id DESC LIMIT 1)
     LEFT JOIN retornos_recebidos rr ON rr.parada_id = p.id
     LEFT JOIN pedidos_retornando pr ON pr.parada_id = p.id AND pr.recebido_em IS NULL
-    WHERE (p.situacao IN ('INSUCESSO', 'PARCIAL') OR pr.id IS NOT NULL)
+    WHERE (COALESCE(b.tipo, p.situacao) IN ('INSUCESSO', 'PARCIAL') OR pr.id IS NOT NULL)
 """
 
 
 def _pedido(row, nomes_agentes: dict[int, str]) -> dict:
     retirado = bool(row["retirado"])  # tirado de rota iniciada: esta no carro (pedidos_retornando)
-    parcial = row["situacao"] == "PARCIAL" and not retirado
+    parcial = row["baixa"] == "PARCIAL" and not retirado
     tipo = "RETIRADO" if retirado else ("PARCIAL" if parcial else "INSUCESSO")
     agente = row["agent_id"]
     nome = (row["motorista_nome"] or nomes_agentes.get(agente)
@@ -346,7 +357,7 @@ def _paradas_por_id(conn, ids: list[int]) -> dict[int, sqlite3.Row]:
     if not ids:
         return {}
     marcas = ",".join("?" * len(ids))
-    sql = _SQL_RETORNOS.replace("WHERE (p.situacao", f"WHERE p.id IN ({marcas}) AND (p.situacao")
+    sql = _SQL_RETORNOS.replace("WHERE (COALESCE(b.tipo", f"WHERE p.id IN ({marcas}) AND (COALESCE(b.tipo")
     sql = sql.replace("SELECT p.id AS parada_id", "SELECT rr.id AS recebido_id, p.id AS parada_id")
     return {r["parada_id"]: r for r in conn.execute(sql, ids)}
 
