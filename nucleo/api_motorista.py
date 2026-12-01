@@ -111,9 +111,6 @@ def criar_app(config: dict | None = None) -> Flask:
     # Ponte núcleo -> Vuupt (12/11): rota da Vuupt operável pelo nosso app,
     # DESLIGADA por padrão -- liga em api_motorista.ponte_vuupt (ver o módulo).
     ponte_vuupt.definir_config(config)
-    # Checklist de carregamento: DESLIGADO por padrao (api_motorista.checklist_carregamento.ativo).
-    # operacao.montar_rota/iniciar_rota leem a mesma config pelo config global da ponte.
-    app.config["CHECKLIST_CARREGAMENTO"] = carregamento.config_carregamento(config)
     _ponte = ponte_vuupt.config_ponte(config)
     if _ponte["ativo"]:
         logger.info("Ponte Vuupt LIGADA (todos=%s, agentes=%s).", _ponte["todos"], sorted(_ponte["agentes"]))

@@ -207,7 +207,10 @@ Não há conflito com a `/notificacoes`.
 - Ramo próprio a partir de `origin/master`, em worktree (a master local está
   62 commits atrás e com trabalho de outras sessões).
 - `MAPA_DO_SISTEMA.txt` atualizado no mesmo commit (tela, módulo, tabelas).
-- Deploy reinicia `painel-agentes`, `motorista-api` e `portal-cliente`.
+- Deploy reinicia `painel-agentes`, `motorista-api`, `portal-cliente`, `portal-cliente-envios`
+  (`enviar_stokki.py --loop`), `portal-cliente-chamados` (`chamados.py ler --loop`) e
+  `portal-cliente-entradas` (`enviar_entradas_stokki.py --loop`, se instalado): os daemons `--loop`
+  importam módulos com chave e ficam com o código antigo em memória até reiniciar.
 - `CLAUDE.md` e o mapa passam a dizer que essas chaves se ligam pela tela.
 - Nenhuma chave é ligada no deploy. O Hugo liga pela tela.
 

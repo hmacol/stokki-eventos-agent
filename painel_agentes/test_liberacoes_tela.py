@@ -239,6 +239,8 @@ class TestLiberacoes(unittest.TestCase):
             self.assertIn(texto, html)
         self.assertNotIn("config →", html)
         self.assertNotIn("→ config", html)
+        self.assertRegex(html, r"\d{2}/\d{2}/\d{4} \d{2}:\d{2}")      # data com ano
+        self.assertNotIn("oculta-mobile", html)                         # coluna Quem aparece no celular
 
 
 if __name__ == "__main__":

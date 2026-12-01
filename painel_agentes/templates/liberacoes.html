@@ -52,13 +52,12 @@
   @media (max-width: 700px) {
     .acoes { align-items: flex-start; }
     .acoes .msg { text-align: left; }
-    .oculta-mobile { display: none; }
   }
 </style>
 {% endblock %}
 
 {% block conteudo %}
-{% macro quando(em) %}{{ em[8:10] }}/{{ em[5:7] }} {{ em[11:16] }}{% endmacro %}
+{% macro quando(em) %}{{ em[8:10] }}/{{ em[5:7] }}/{{ em[0:4] }} {{ em[11:16] }}{% endmacro %}
 <h1>Liberações</h1>
 <p class="sub">
   Liga e desliga as chaves do sistema sem mexer no config. Vale na hora (em até alguns segundos). O que for mexido aqui
@@ -123,10 +122,10 @@
   <h2>Histórico de mudanças</h2>
   {% if historico %}
   <div class="tabela-rolavel"><table class="hist"><thead>
-    <tr><th>Quando</th><th class="oculta-mobile">Quem</th><th>Chave</th><th>Mudança</th></tr>
+    <tr><th>Quando</th><th>Quem</th><th>Chave</th><th>Mudança</th></tr>
   </thead><tbody>
   {% for h in historico %}
-    <tr><td>{{ quando(h.em) }}</td><td class="oculta-mobile">{{ h.por }}</td><td>{{ h.rotulo }}</td>
+    <tr><td>{{ quando(h.em) }}</td><td>{{ h.por }}</td><td>{{ h.rotulo }}</td>
         <td>{{ {'ligado': 'Ligou', 'desligado': 'Desligou', 'config': 'Voltou a seguir o config'}.get(h.para, h.para) }}{% set antes = {'ligado': '(estava ligada)', 'desligado': '(estava desligada)', 'config': '(seguia o config)'}.get(h.de) %}{% if antes %} {{ antes }}{% endif %}</td></tr>
   {% endfor %}
   </tbody></table></div>

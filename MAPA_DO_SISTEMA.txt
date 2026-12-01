@@ -851,9 +851,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  chaves_sistema.py             Catálogo das 33 chaves liga/desliga (rótulo, grupo, padrão,
                                efeito externo) e a decisão única de cada uma:
                                TELA > CONFIG > PADRÃO (ligado(config, caminho)).
-                               Leitura nunca cria arquivo/tabela e erro de banco vale o
-                               config; tela em /liberacoes. CHAVES_SISTEMA_IGNORAR_TELA=1
-                               ignora a tela nos testes.
+                               A leitura não cria o banco nem tabela (em banco WAL pode
+                               criar dados.db-shm/-wal) e erro de banco vale o último valor
+                               lido (ou o config); tela em /liberacoes.
+                               CHAVES_SISTEMA_IGNORAR_TELA=1 ignora a tela nos testes.
  controle_notificacoes.py      Controle central dos envios EXTERNOS (embarcador,
                                transportadora): decidir(tipo, destino, fallback...)
                                devolve ENVIAR / PILOTO / NAO. Regra: geral -> tipo
@@ -2788,7 +2789,18 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - Chaves do catálogo de chaves_sistema.py (33 liga/desliga): regra TELA > CONFIG > PADRÃO.
    Depois de mexida na tela /liberacoes, o config NÃO vale mais para aquela chave até
    "Voltar a seguir o config" (apaga a linha da tabela chaves_sistema). Sem linha ou sem
-   tabela = vale o config como sempre valeu. Chave nova: entra em chaves_sistema._LINHAS.
+   tabela = vale o config como sempre valeu.
+   Chave nova, tudo em chaves_sistema.py: a linha em _LINHAS (grupo, rótulo, caminho, padrão,
+   efeito externo), a frase em _DESCRICOES, o caminho em _LEITURA_TEXTO/_LEITURA_TEXTO_ESTRITO/
+   _LEITURA_ESTRITO se a leitura não for bool, e em _CONFIRMA_DESLIGAR + _EFEITO_DESLIGAR se
+   desligar pedir confirmação. O ponto de leitura chama chaves_sistema.ligado(config, caminho).
+   Testes a ajustar: test_chaves_sistema.py (contagem, campos e a lista literal das chaves de
+   padrão ligado) e painel_agentes/test_liberacoes_tela.py (contagem na tela), mais o teste do
+   ponto de leitura no módulo que usa a chave.
+   Deploy: processo de longa duração que importe um módulo com chave precisa ser reiniciado no
+   deploy que introduz a chave (painel-agentes, motorista-api, portal-cliente,
+   portal-cliente-envios, portal-cliente-chamados e portal-cliente-entradas, se instalado);
+   depois disso a mudança na tela vale sem reiniciar.
  - Envio do link de atualização e renomear grupos de motoristas NÃO passam pela tela /notificacoes: cada um
    tem a sua chave em atualizacao_motoristas (forcar_destino_whatsapp e renomear_grupos), desligadas por padrão.
  - Tela /notificacoes (controle_notificacoes.py), ordem da decisão: geral -> tipo

@@ -686,6 +686,8 @@ def texto_informativo_mensal(titulo_mes: str, feriados: list, link: str, agora: 
 def _cfg(config: dict | None) -> dict:
     """Secao whatsapp_notificacoes com `ativo` ja decidido (tela > config > padrao).
     Copia: nunca mexe no dicionario do chamador."""
+    # avisar_chamados NAO vem decidido nesta copia: quem precisar dele usa
+    # chaves_sistema.ligado(config, "whatsapp_notificacoes.avisar_chamados").
     cfg = dict((config or {}).get("whatsapp_notificacoes") or {})
     cfg["ativo"] = chaves_sistema.ligado(config, "whatsapp_notificacoes.ativo")
     return cfg

@@ -283,7 +283,7 @@ class TestCadastrosPeloLink(unittest.TestCase):
         with mock.patch.object(proc, "processar") as pr, mock.patch.object(proc, "resolver_conflito") as res:
             for url, body in (("tentar", {}), ("resolver", {"usar_agent_id": 321}), ("resolver", {"usar_agent_id": None})):
                 r = self._post(f"/api/motoristas/cadastros-link/{self.cid}/{url}", body)
-                self.assertEqual((r.status_code, r.get_json()), (409, {"erro": "Cadastro pelo link desligado no config."}))
+                self.assertEqual((r.status_code, r.get_json()), (409, {"erro": "Cadastro pelo link desligado. Ligue na tela Liberações."}))
         pr.assert_not_called()
         res.assert_not_called()
         ok = {"situacao": "desfeito", "erro": None, "apagados": []}

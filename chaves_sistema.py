@@ -9,7 +9,7 @@ Spec: docs/superpowers/specs/2026-11-30-tela-liberacoes-design.md.
   2. Valor no config (interpretado como o ponto de leitura sempre fez)
   3. Padrao que o codigo ja usava quando a chave nao existe
 
-Leitura nunca cria arquivo nem tabela (abre o banco em modo somente leitura) e
+A leitura nao cria o banco nem tabela (abre o banco em modo somente leitura) e
 nunca levanta por erro de banco: vale o config, com aviso no log. So a tela
 (conectar/definir/seguir_config) escreve. Cache de poucos segundos por
 processo; definir/seguir_config invalidam na hora no processo que gravou.
@@ -72,11 +72,13 @@ _LINHAS = (
     (_G_MOT, "Validação de fotos", "api_motorista.validacao_fotos.ativo", False, "motorista refaz a foto no app"),
     (_G_MOT, "Checklist de carregamento", "api_motorista.checklist_carregamento.ativo", False,
      "motorista não sai sem conferir"),
-    (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False, "mensagem a motoristas"),
+    (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False,
+     "cria agente e veículo na Vuupt e manda boas-vindas com PIN ao motorista"),
     (_G_MOT, "Atualização de cadastro", "atualizacao_motoristas.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Renomear grupos de WhatsApp dos motoristas", "atualizacao_motoristas.renomear_grupos", False,
      "renomeia de verdade os grupos de WhatsApp dos motoristas"),
-    (_G_MOT, "PIX por link", "pix_motoristas.ativo", False, "mensagem a motoristas"),
+    (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
+     "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
     (_G_POR, "Endereço de entrega do XML", "portal_cliente.envios.endereco_entrega_ativo", False,
      "muda o endereço que vai à Stokki"),
@@ -107,7 +109,7 @@ _LINHAS = (
     (_G_FIN, "Remessa Itaú", "itau_remessa.ativo", False, "gera arquivo de pagamento"),
     (_G_FIN, "Dedicados para o financeiro", "financeiro.ativo", True, "e-mail interno"),
     (_G_AVI, "WhatsApp: chave geral", "whatsapp_notificacoes.ativo", False,
-     "TODO envio por WhatsApp: equipe, motoristas e clientes"),
+     "envios por WhatsApp (OpenWA) à equipe, a motoristas e a clientes"),
     (_G_AVI, "WhatsApp: avisar chamados", "whatsapp_notificacoes.avisar_chamados", True,
      "aviso em grupo interno de WhatsApp"),
     (_G_AVI, "Alerta de falha de rotina", "alertas_jobs.ativo", True, "e-mail interno"),
@@ -130,13 +132,13 @@ _DESCRICOES = {
     "api_motorista.checklist_carregamento.ativo":
         "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia.",
     "cadastro_motorista_link.ativo":
-        "Página pública de cadastro de motorista por link (e o processamento do cadastro pelo timer).",
+        "Página pública de cadastro de motorista por link e o processamento do cadastro pelo timer: cria o agente e o veículo na Vuupt, grava na tabela de motoristas, avisa o grupo e manda as boas-vindas com o PIN.",
     "atualizacao_motoristas.ativo":
         "Página pública de atualização de cadastro, pelo link enviado ao motorista.",
     "atualizacao_motoristas.renomear_grupos":
         "Permite renomear os grupos de WhatsApp dos motoristas; só renomeia de verdade com o WhatsApp ligado e sem destino de teste, senão fica só na prévia.",
     "pix_motoristas.ativo":
-        "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar).",
+        "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar). Ligar só abre a página; não manda mensagem.",
     "portal_cliente.alteracao_entrega.ativo":
         "Libera o cliente a alterar data e endereço do pedido pelo portal; clientes em piloto_cnpjs têm acesso mesmo desligada.",
     "portal_cliente.envios.endereco_entrega_ativo":
@@ -150,7 +152,7 @@ _DESCRICOES = {
     "portal_cliente.cotacao.visivel_cliente":
         "Mostra a calculadora de frete a todos os clientes; desligada, só a equipe e os CNPJs liberados (cliente teste) veem.",
     "ciencia_dedicado.ativo":
-        "Pede ciência ao embarcador dos pedidos dedicados fora do dia fixo (abre, lembra e encerra); o envio de cada aviso segue a tela Notificações.",
+        "Pede ciência ao embarcador dos pedidos dedicados fora do dia fixo (abre, lembra e encerra); o envio de cada aviso segue a tela Notificações. Ligada, o aviso único antigo de fora do dia fixo deixa de sair.",
     "estacao_impressao.informar_nf_portal.ativo":
         "A Estação de Impressão informa na Stokki a NF (XML anexado no portal) dos pedidos em Aguardando faturamento; falha vira e-mail para a equipe.",
     "stokki.devolucao_cancelamento.ativo":
@@ -174,7 +176,7 @@ _DESCRICOES = {
     "financeiro.ativo":
         "E-mail da quinzena (dias 1 e 16) ao financeiro com os pedidos dedicados; desligada, a rotina só roda em modo teste.",
     "whatsapp_notificacoes.ativo":
-        "Chave geral de TODO envio por WhatsApp: grupos da equipe, motoristas e clientes. Desligada, nada sai (os canais de motoristas e clientes têm chaves próprias por cima).",
+        "Chave geral dos envios por WhatsApp pelo OpenWA: grupos da equipe, motoristas e clientes. Desligada, esses envios não saem (os canais de motoristas e clientes têm chaves próprias por cima). A Central de atendimento e o aviso de rotas aos motoristas, que usam a Evolution, não passam por esta chave.",
     "whatsapp_notificacoes.avisar_chamados":
         "Chamado do portal que passa a depender da equipe avisa o grupo de atendimento por WhatsApp (precisa da chave geral ligada e do grupo no config).",
     "alertas_jobs.ativo":

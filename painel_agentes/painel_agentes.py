@@ -4182,7 +4182,7 @@ def api_ofertar_rota():
     Rotas FRESHLOG na rodada seguinte do timer, depois mensagem particular em etapas)."""
     def acao(ofertas, conn, rota, rascunho, config, usuario):
         if not ofertas.config_ofertas(config)["ativo"]:
-            raise ValueError("Divulgação de rotas desligada no config (api_motorista.rota_sem_aceite.ativo).")
+            raise ValueError("Divulgação de rotas desligada (api_motorista.rota_sem_aceite.ativo). Ligue na tela Liberações.")
         publicar_em = None
         hora = str((request.get_json(force=True) or {}).get("hora") or "").strip()
         if hora:        # "HH:MM", hoje, horario local do servidor (America/Sao_Paulo)
@@ -4596,7 +4596,7 @@ def _executar_cadastro_link(cadastro_id, acao, exige_ativo=False):
             return jsonify({"erro": "Cadastro não encontrado."}), 404
         config = _carregar_config()
         if exige_ativo and not link.link_ativo(config):
-            return jsonify({"erro": "Cadastro pelo link desligado no config."}), 409
+            return jsonify({"erro": "Cadastro pelo link desligado. Ligue na tela Liberações."}), 409
         return jsonify({"ok": True, "resultado": acao(conn, config)})
     except cad.CadastroInvalido as e:
         return jsonify({"erro": e.mensagem}), e.codigo
