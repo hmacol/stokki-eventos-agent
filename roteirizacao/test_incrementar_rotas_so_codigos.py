@@ -9,11 +9,13 @@ Rodar (da raiz):  py -3.11 -m unittest roteirizacao.test_incrementar_rotas_so_co
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(Path(__file__).parent))
 
+import incrementar_rotas as inc  # noqa: E402
 from test_incrementar_rotas import TestMainComRascunho, _servico  # noqa: E402
 
 RASCUNHO_ABERTO = [{"id": 7, "status": "RASCUNHO", "paradas": []}]
@@ -73,6 +75,35 @@ class TestSoCodigos(TestMainComRascunho):
         self.assertEqual(resumo["status"], "erro")
         self.assertIn("Nenhuma rota de hoje", self.resultado["erro"])
         self.assertEqual(self.resultado["pendentes"], [{"codigo": "#PS-1", "motivo": "incremento não concluído"}])
+
+    # Data automática (pedido que chegou depois do corte das 14h ganha D+2): na seleção ela não segura
+    # o pedido (Hugo, 30/11). data_alvo do harness = 06/10/2026.
+    def _pool_com_data(self, **extra):
+        return [dict(_servico(1), scheduled_start="2026-10-07T08:00:00-03:00", **extra), _servico(2)]
+
+    def _rodar_com_regra(self, regra, pool, so_codigos):
+        with mock.patch.object(inc, "regra_dia_fixo_do_servico", return_value=regra):
+            self._rodar([], RASCUNHO_ABERTO, pool=pool, so_codigos=so_codigos,
+                        res_rascunho={"alocados": [], "orfaos": []})
+
+    def test_data_automatica_nao_segura_o_pedido_da_selecao(self):
+        self._rodar_com_regra(None, self._pool_com_data(_data_automatica=True), {"PS-1"})
+        self.assertEqual([p["service_id"] for p in self.inc_rascunho.call_args[0][1]], [1])
+        self.assertEqual(self.resultado["pendentes"], [])
+
+    def test_data_do_cliente_continua_segurando(self):
+        self._rodar_com_regra(None, self._pool_com_data(), {"PS-1"})
+        self.inc_rascunho.assert_not_called()
+        self.assertEqual(self.resultado["pendentes"], [{"codigo": "#PS-1", "motivo": "agendado pra outra data"}])
+
+    def test_data_automatica_em_regiao_de_dia_fixo_continua_segurando(self):
+        self._rodar_com_regra({"nome": "Sorocaba"}, self._pool_com_data(_data_automatica=True), {"PS-1"})
+        self.inc_rascunho.assert_not_called()
+        self.assertEqual(self.resultado["pendentes"], [{"codigo": "#PS-1", "motivo": "agendado pra outra data"}])
+
+    def test_sem_selecao_a_data_automatica_segura_como_antes(self):
+        self._rodar_com_regra(None, self._pool_com_data(_data_automatica=True), None)
+        self.assertEqual([p["service_id"] for p in self.inc_rascunho.call_args[0][1]], [2])
 
     def test_selecao_sem_ninguem_no_pool_sai_sem_tocar_em_nada(self):
         self._rodar([], RASCUNHO_ABERTO, so_codigos={"PS-99"})

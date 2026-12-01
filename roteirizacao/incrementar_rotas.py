@@ -134,7 +134,7 @@ from notificar_agendamento_pendente import identificar_pendentes
 from regras.clientes_agendamento import carregar_clientes_agendamento, tem_agendamento
 from regras import feriados
 from agendamento_confirmacao import buscar_confirmacao
-from regioes_dia_fixo import aplicar_regioes_dia_fixo
+from regioes_dia_fixo import aplicar_regioes_dia_fixo, regra_dia_fixo_do_servico
 from notificar_agendamento_dia_fixo import notificar_agendamentos_dia_fixo
 from notificar_area_nao_atendida import (
     identificar_area_nao_atendida, notificar_remetentes as notificar_area_nao_atendida, EMAIL_TESTE,
@@ -686,7 +686,17 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
 
         # não_elegivel_data (agendamento com data futura) contado à parte
         # -- é o único filtro que ainda não tinha um "ids_..." próprio.
-        ids_nao_elegivel_data = {s["id"] for s in servicos if not elegivel_para_data(s, data_alvo)}
+        # Rodada Cross (Hugo, 30/11): na seleção, a data AUTOMÁTICA do sistema (pedido que chegou
+        # depois do corte das 14h ganha D+2) não segura o pedido -- ele entra na rota de data_alvo,
+        # como já entrava pelo botão "Incrementar". Data do cliente/equipe e dia fixo de região
+        # continuam valendo.
+        def _data_segura(s: dict) -> bool:
+            if elegivel_para_data(s, data_alvo):
+                return False
+            return not (so_codigos is not None and s.get("_data_automatica")
+                        and not regra_dia_fixo_do_servico(s))
+
+        ids_nao_elegivel_data = {s["id"] for s in servicos if _data_segura(s)}
 
         # Corte de 19h (pedido do Hugo, 10/09): pedido que chegou na VUUPT
         # depois de HORA_CORTE_PEDIDO do último dia útil anterior à data
@@ -710,7 +720,7 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
 
         novos = [
             s for s in servicos
-            if s["id"] not in ids_ja_em_alguma_rota and elegivel_para_data(s, data_alvo)
+            if s["id"] not in ids_ja_em_alguma_rota and s["id"] not in ids_nao_elegivel_data
             and s["id"] not in ids_pendentes_agendamento
             and s["id"] not in ids_area_nao_atendida
             and s["id"] not in ids_apos_corte
