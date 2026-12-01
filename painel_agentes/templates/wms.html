@@ -274,7 +274,7 @@
 
 <nav class="barra-inferior">
   <button class="aba on" data-aba="inicio"><span class="ic">⌂</span>Início</button>
-  <button class="aba" data-aba="receber"><span class="ic">⇩</span>Receber</button>
+  <button class="aba" data-aba="receber"><span class="ic">⇩</span>Recebimento</button>
   <button class="aba" data-aba="separar"><span class="ic">☑</span>Separar</button>
   <button class="aba" data-aba="estoque"><span class="ic">▤</span>Estoque</button>
 </nav>
@@ -515,9 +515,10 @@
     </div>
     <div id="ini-frio"></div>
     <div class="acoes">
-      ${S.etapasAtivo ? `<button class="primario" data-ir="receberChegada" style="grid-column:1 / -1"><b>Receber <span class="badge badge-atencao" id="ini-chegada-n">0</span></b><span>cargas esperadas · checklist da chegada do caminhão</span></button>` : ''}
-      <button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>${S.etapasAtivo ? 'Conferir Recebimento' : 'Receber'}</b><span id="ini-receber">entradas esperadas da Stokki</span></button>
-      ${S.etapasAtivo || S.guardaPendente > 0 ? `<button class="primario" data-ir="guardar" style="grid-column:1 / -1"><b>Guardar <span class="badge badge-atencao" id="ini-guardar-n">${S.guardaPendente}</span></b><span>itens na doca sem lugar</span></button>` : ''}
+      ${S.etapasAtivo
+        ? `<button class="primario" data-ir="receberHub" style="grid-column:1 / -1"><b>Recebimento</b><span id="ini-recebimento">receber, conferir e guardar</span></button>`
+        : `<button class="primario" data-ir="receber" style="grid-column:1 / -1"><b>Receber</b><span id="ini-receber">entradas esperadas da Stokki</span></button>
+      ${S.guardaPendente > 0 ? `<button class="primario" data-ir="guardar" style="grid-column:1 / -1"><b>Guardar <span class="badge badge-atencao" id="ini-guardar-n">${S.guardaPendente}</span></b><span>itens na doca sem lugar</span></button>` : ''}`}
       <button data-ir="etiquetar" style="grid-column:1 / -1"><b>Etiquetar</b><span id="ini-etiquetar">pedido finalizado na Stokki: etiquetas das caixas</span></button>
       <button class="primario" data-ir="mov" data-tipo="ENTRADA"><b>Entrada</b><span>produto chega na posição</span></button>
       <button data-ir="busca"><b>Consultar</b><span>onde está / o que tem</span></button>
@@ -540,15 +541,22 @@
     app.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir, b.dataset.tipo ? { tipo: b.dataset.tipo } : {})));
     const lr = document.getElementById('btn-limpar-recusados');
     if (lr) lr.addEventListener('click', () => { S.recusados = []; salvarRecusados(); render(); });
+    // Com etapas o Início tem um botão só (Recebimento) e ele diz quanto espera em cada etapa.
+    const resumo = { receber: null, conferir: null, guardar: S.guardaPendente };
+    const pintarResumo = () => {
+      const el = document.getElementById('ini-recebimento');
+      if (el && resumo.receber !== null) el.textContent = resumo.receber + ' para receber · ' + resumo.conferir + ' para conferir · ' + resumo.guardar + ' para guardar';
+    };
     api('/recebimentos?estado=ESPERADO').then((r) => {
       const el = document.getElementById('ini-receber'); const n = (r.recebimentos || []).filter(paraConferir).length;
-      const nc = document.getElementById('ini-chegada-n'); if (nc) nc.textContent = (r.recebimentos || []).filter(paraReceber).length;
+      resumo.receber = (r.recebimentos || []).filter(paraReceber).length; resumo.conferir = n; pintarResumo();
       if (el) el.textContent = n ? n + (n === 1 ? ' entrada esperada' : ' entradas esperadas') + ' · encerre ao terminar' : 'nenhuma entrada esperada agora';
     }).catch(() => { /* sem rede: fica o texto padrão */ });
     if (S.etapasAtivo || S.guardaPendente > 0) {
       api('/guarda/fila').then((r) => {
         const fila = r.itens || []; S.guardaPendente = fila.length;
         const n = document.getElementById('ini-guardar-n'); if (n) n.textContent = fila.length;
+        resumo.guardar = fila.length; pintarResumo();
         const frio = fila.filter(ehFrio); const el = document.getElementById('ini-frio');
         if (el && frio.length) el.innerHTML = '<div class="cartao atencao"><div class="sub">Na doca: <b>' + frio.length + ' refrigerado(s)/congelado(s)</b> há ' + Math.max.apply(null, frio.map((i) => minNaDoca(i.desde))) + ' min. Guarde primeiro.</div></div>';
       }).catch(() => { /* sem rede: fica o número do bootstrap */ });
