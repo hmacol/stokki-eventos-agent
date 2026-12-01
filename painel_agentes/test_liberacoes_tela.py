@@ -130,8 +130,54 @@ class TestLiberacoes(unittest.TestCase):
     def test_seguir_config_volta_ao_valor_do_config(self):
         self.post("/api/liberacoes/definir", {"caminho": D, "ligado": False})
         self.assertFalse(cs.ligado({}, D))
-        self.assertEqual(self.post("/api/liberacoes/seguir-config", {"caminho": D}).status_code, 200)
+        # D tem efeito externo e o config (padrao ligado) vai religar: pede confirmacao
+        self.assertEqual(self.post("/api/liberacoes/seguir-config", {"caminho": D}).status_code, 409)
+        self.assertEqual(self.post("/api/liberacoes/seguir-config", {"caminho": D, "confirmado": True}).status_code, 200)
         self.assertTrue(cs.ligado({}, D))
+
+    def test_desligar_mostra_o_efeito_de_desligar_e_ligar_o_de_ligar(self):
+        r = self.post("/api/liberacoes/definir", {"caminho": P, "ligado": False})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["efeito"], cs.CATALOGO[P]["efeito_desligar"])
+        self.assertNotEqual(r.get_json()["efeito"], cs.CATALOGO[P]["efeito_externo"])
+        self.assertTrue(cs.CATALOGO[P]["efeito_desligar"])
+
+    def _seguir_config_com(self, config, caminho, tela, corpo_extra=None):
+        cs.definir(self.conn, caminho, tela, "hugo")
+        config = dict(config, painel_agentes=CONFIG["painel_agentes"])
+        with mock.patch.object(painel_agentes, "_carregar_config", return_value=config):
+            return self.post("/api/liberacoes/seguir-config", dict({"caminho": caminho}, **(corpo_extra or {})))
+
+    def test_seguir_config_que_vai_ligar_algo_sensivel_pede_confirmacao(self):
+        config = {"api_motorista": {"checklist_carregamento": {"ativo": True}}}
+        r = self._seguir_config_com(config, C, False)
+        self.assertEqual(r.status_code, 409)
+        corpo = r.get_json()
+        self.assertEqual((corpo["confirmar"], corpo["caminho"], corpo["vai_ligar"]), (True, C, True))
+        self.assertEqual(corpo["efeito"], cs.CATALOGO[C]["efeito_externo"])
+        self.assertIn(C, {i["caminho"] for i in cs.estado(self.conn, config) if i["origem"] == "tela"})
+        r = self._seguir_config_com(config, C, False, {"confirmado": True})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn(C, {i["caminho"] for i in cs.estado(self.conn, config) if i["origem"] == "tela"})
+        self.assertTrue(cs.ligado(config, C))
+
+    def test_seguir_config_que_vai_desligar_a_ponte_pede_confirmacao(self):
+        # tela ligada, config sem a chave: o padrao (desligado) volta a valer
+        r = self._seguir_config_com({}, P, True)
+        self.assertEqual(r.status_code, 409)
+        corpo = r.get_json()
+        self.assertEqual((corpo["vai_ligar"], corpo["efeito"]), (False, cs.CATALOGO[P]["efeito_desligar"]))
+        self.assertTrue(cs.ligado({}, P))
+
+    def test_seguir_config_sem_mudar_o_estado_vale_na_hora(self):
+        r = self._seguir_config_com({}, D, True)      # tela ligada, padrao ligado
+        self.assertEqual(r.status_code, 200)
+
+    def test_seguir_config_de_chave_sem_confirmacao_vale_na_hora(self):
+        A = "compras.aprovacao_ativa"                 # sem efeito externo: nao pede confirmacao
+        r = self._seguir_config_com({"compras": {"aprovacao_ativa": True}}, A, False)   # vai ligar
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(cs.ligado({"compras": {"aprovacao_ativa": True}}, A))
 
     def test_historico_guarda_o_usuario_logado(self):
         self.post("/api/liberacoes/definir", {"caminho": D, "ligado": False})

@@ -2835,7 +2835,8 @@ def api_liberacoes_definir():
         pede = item["confirma_ligar"] if ligado else item["confirma_desligar"]
         if item["ligado"] != ligado and pede and corpo.get("confirmado") is not True:
             return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
-                            "efeito": item["efeito_externo"]}), 409
+                            "efeito": item["efeito_externo"] if ligado else item["efeito_desligar"],
+                            "vai_ligar": ligado}), 409
         chaves_sistema.definir(conn, caminho, ligado, _autor_notificacoes())
     finally:
         conn.close()
@@ -2848,12 +2849,25 @@ def api_liberacoes_definir():
 @requer_auth
 @exige_mesma_origem
 def api_liberacoes_seguir_config():
-    """Apaga o registro da tela: a chave volta a valer o que o config diz."""
-    caminho = _corpo_dict().get("caminho")
+    """Apaga o registro da tela: a chave volta a valer o que o config diz. Se isso MUDA o
+    estado e a chave pede confirmacao nesse sentido, responde 409 com o efeito ate vir
+    `confirmado: true` (mesma regra do definir)."""
+    corpo = _corpo_dict()
+    caminho = corpo.get("caminho")
     if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO:
         return jsonify({"erro": "Chave inválida."}), 400
+    config = _carregar_config()
     conn = chaves_sistema.conectar()
     try:
+        item = next(i for i in chaves_sistema.estado(conn, config) if i["caminho"] == caminho)
+        resultante = item["valor_config"]
+        if resultante is None:
+            resultante = chaves_sistema.CATALOGO[caminho]["padrao"]
+        pede = item["confirma_ligar"] if resultante else item["confirma_desligar"]
+        if item["origem"] == "tela" and item["ligado"] != resultante and pede and corpo.get("confirmado") is not True:
+            return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
+                            "efeito": item["efeito_externo"] if resultante else item["efeito_desligar"],
+                            "vai_ligar": resultante}), 409
         chaves_sistema.seguir_config(conn, caminho, _autor_notificacoes())
     finally:
         conn.close()

@@ -37,7 +37,8 @@ class TesteSemBanco(Base):
         self.assertEqual(len(cs.CATALOGO), 33)
         for caminho, item in cs.CATALOGO.items():
             self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
-                                         "confirma_ligar", "confirma_desligar", "leitura"})
+                                         "confirma_ligar", "confirma_desligar", "leitura", "efeito_desligar"})
+            self.assertEqual(bool(item["efeito_desligar"]), item["confirma_desligar"], caminho)
             self.assertIn(item["grupo"], cs.GRUPOS)
             self.assertIn(item["leitura"], ("bool", "estrito", "texto", "texto_estrito"))
 

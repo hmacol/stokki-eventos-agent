@@ -166,9 +166,12 @@
       msg.className = "msg"; msg.textContent = "Salvando...";
       let r = await chamar(url, corpo);
       if (r.status === 409 && confirmar) {
-        const ligando = corpo.ligado;
+        const ligando = r.dados.vai_ligar;
         const efeito = r.dados.efeito ? " Efeito: " + r.dados.efeito + "." : "";
-        if (!window.confirm((ligando ? "Ligar" : "Desligar") + " \"" + rotulo + "\"?" + efeito + " Confirma?")) {
+        const pergunta = url === URL_SEGUIR
+          ? "Voltar a seguir o config vai " + (ligando ? "LIGAR" : "DESLIGAR") + " \"" + rotulo + "\"."
+          : (ligando ? "Ligar" : "Desligar") + " \"" + rotulo + "\"?";
+        if (!window.confirm(pergunta + efeito + " Confirma?")) {
           msg.textContent = "";
           linha.querySelectorAll("button").forEach((b) => { b.disabled = false; });
           return;
@@ -189,7 +192,7 @@
     const seguir = linha.querySelector("[data-seguir]");
     if (seguir) seguir.addEventListener("click", () => {
       if (!window.confirm("Voltar a seguir o config para \"" + rotulo + "\"? O valor do config volta a valer.")) return;
-      enviar(URL_SEGUIR, { caminho }, false);
+      enviar(URL_SEGUIR, { caminho }, true);
     });
   });
 

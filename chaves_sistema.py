@@ -42,6 +42,17 @@ _CONFIRMA_DESLIGAR = {
     "api_motorista.ponte_vuupt.todos",
     "whatsapp_notificacoes.ativo",
 }
+# O que acontece ao DESLIGAR (o efeito_externo descreve o que acontece ao ligar).
+_EFEITO_DESLIGAR = {
+    "portal_cliente.envios.bloqueio_area_ativo":
+        "passam a entrar no envio pedidos de destino fora da região atendida, sem ficar seguros",
+    "api_motorista.ponte_vuupt.ativo":
+        "os motoristas deixam de operar a rota pelo app e a Vuupt deixa de receber o que eles fazem",
+    "api_motorista.ponte_vuupt.todos":
+        "só os motoristas listados em agentes continuam operando a rota pelo app; os demais deixam de operar",
+    "whatsapp_notificacoes.ativo":
+        "param os avisos por WhatsApp (OpenWA) à equipe, a motoristas e a clientes",
+}
 # Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
 # "texto_estrito": so True ou "true"/"sim"/"1" (a string "false" do config nao liga), como ciencia_dedicado fazia.
 _LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "atualizacao_motoristas.renomear_grupos", "pix_motoristas.ativo"}
@@ -181,6 +192,7 @@ def _montar_catalogo() -> dict:
             "grupo": grupo, "rotulo": rotulo, "descricao": _DESCRICOES.get(caminho, rotulo), "padrao": padrao,
             "efeito_externo": efeito, "confirma_ligar": bool(efeito),
             "confirma_desligar": caminho in _CONFIRMA_DESLIGAR, "leitura": leitura,
+            "efeito_desligar": _EFEITO_DESLIGAR.get(caminho, ""),
         }
     return catalogo
 
@@ -350,6 +362,7 @@ def estado(conn, config) -> list:
             "caminho": caminho, "grupo": item["grupo"], "rotulo": item["rotulo"],
             "descricao": item["descricao"], "efeito_externo": item["efeito_externo"],
             "confirma_ligar": item["confirma_ligar"], "confirma_desligar": item["confirma_desligar"],
+            "efeito_desligar": item["efeito_desligar"],
             "ligado": efetivo, "origem": origem, "por": por, "em": em,
             "valor_config": valor_config,
             "diverge": origem == "tela" and valor_config is not None and valor_config != efetivo,
