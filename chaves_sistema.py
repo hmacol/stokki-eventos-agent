@@ -58,6 +58,10 @@ _EFEITO_DESLIGAR = {
 _LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "atualizacao_motoristas.renomear_grupos", "pix_motoristas.ativo"}
 _LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo"}
 _LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
+# Folha None ou "" vale como AUSENTE (cai no padrao), como portal_cliente.cotacao.regras_de sempre fez.
+# Nas demais chaves a folha None continua valendo desligado.
+_VAZIO_E_AUSENTE = {"portal_cliente.cotacao.considerar_retorno", "portal_cliente.cotacao.abrir_chamado_no_aceite",
+                    "portal_cliente.cotacao.visivel_cliente"}
 
 # (grupo, rotulo, caminho, padrao, efeito_externo)  -- ordem = ordem da tela
 _LINHAS = (
@@ -236,6 +240,8 @@ def _valor_no_config(config, caminho: str):
         if not isinstance(atual, dict) or parte not in atual:
             return _FALTA
         atual = atual[parte]
+    if caminho in _VAZIO_E_AUSENTE and (atual is None or atual == ""):
+        return _FALTA
     return atual   # folha None (YAML "ativo:" vazio) = desligado, como em todo ponto de leitura
 
 
@@ -403,31 +409,39 @@ def historico(conn, limite: int = 50) -> list:
 
 
 def _chave_yaml(raiz: Path, secao: str, campo: str) -> bool:
-    """chaves.yaml (raiz, versionado, sem segredo). Ausente ou ilegivel = desligado."""
+    """chaves.yaml (raiz, versionado, sem segredo). Ausente = desligado; ilegivel = desligado, com aviso.
+    bool(), como expedir_pedidos.reentrega_automatica_ligada e finalizar_rotas_entregues."""
     try:
         import yaml
         with open(Path(raiz) / "chaves.yaml", encoding="utf-8") as f:
             dados = yaml.safe_load(f) or {}
-        return (dados.get(secao) or {}).get(campo) is True
-    except Exception:
+        return bool((dados.get(secao) or {}).get(campo))
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        logger.warning("chaves_sistema: chaves.yaml ilegivel, valor tratado como desligado (%s)", exc)
         return False
 
 
 def consulta(config, raiz=None) -> list:
-    """Grupo so de consulta: de onde o sistema le (nao se troca pela tela)."""
+    """Grupo so de consulta: de onde o sistema le (nao se troca pela tela). Mostra o que o codigo
+    decide: fonte desconhecida cai pra Vuupt (nucleo.pool.fonte_pool, expedir_pedidos.fonte_resultado)."""
     raiz = Path(raiz) if raiz else _RAIZ
     config = config if isinstance(config, dict) else {}
+    nomes = {"vuupt": "Vuupt", "nucleo": "Núcleo", "freshhub": "Freshhub", "stokki": "Stokki"}
 
-    def fonte(secao, campo):
+    def fonte(secao, campo, validas):
         v = (config.get(secao) or {}).get(campo) if isinstance(config.get(secao), dict) else None
-        return str(v).strip() if v else "vuupt"
+        v = str(v).strip().lower() if v else "vuupt"
+        return nomes[v if v in validas else "vuupt"]
 
     def onoff(valor):
-        return "ligado" if valor else "desligado"
+        return "Ligado" if valor else "Desligado"
 
     return [
-        {"rotulo": "Pool do planejamento", "valor": fonte("planejamento", "fonte_pool")},
-        {"rotulo": "Resultado da expedição", "valor": fonte("expedicao", "fonte_resultado")},
+        {"rotulo": "Pool do planejamento",
+         "valor": fonte("planejamento", "fonte_pool", ("vuupt", "nucleo", "freshhub", "stokki"))},
+        {"rotulo": "Resultado da expedição", "valor": fonte("expedicao", "fonte_resultado", ("vuupt", "nucleo"))},
         {"rotulo": "Reentrega automática",
          "valor": onoff(_chave_yaml(raiz, "expedicao", "reentrega_automatica"))},
         {"rotulo": "Fechar rota do app não iniciada",

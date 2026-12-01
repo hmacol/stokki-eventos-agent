@@ -106,6 +106,17 @@ class TestChavesPortal(unittest.TestCase):
             obtido = tuple(bool(ponto(v)) for v in valores)
             self.assertEqual(obtido, esperado[caminho], caminho)
 
+    def test_estado_mostra_o_mesmo_que_a_cotacao_decide(self):
+        # ausente, None, "", True, False: o que a tela mostra e o que cotacao.regras_de decide
+        for campo in ("considerar_retorno", "abrir_chamado_no_aceite", "visivel_cliente"):
+            caminho = "portal_cliente.cotacao." + campo
+            for valor in (cs._FALTA, None, "", True, False):
+                config = {} if valor is cs._FALTA else _cfg(caminho, valor)
+                with self.subTest(campo=campo, valor=valor):
+                    item = {i["caminho"]: i for i in cs.estado(self.conn, config)}[caminho]
+                    self.assertIs(item["ligado"], cotacao.regras_de(config)[campo])
+                    self.assertIs(cs.ligado(config, caminho), item["ligado"])
+
     def test_cotacao_decide_a_cada_chamada(self):
         c = "portal_cliente.cotacao.visivel_cliente"
         config = _cfg(c, False)
