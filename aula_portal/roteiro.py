@@ -241,8 +241,8 @@ def _dest(n: int, campo: str) -> str:
 
 _V5 = Video(
     numero=6, slug="enviar-pedidos", titulo="Enviar pedidos",
-    resumo="Subir os XMLs das notas (ou a planilha), conferir a prévia e confirmar o envio.",
-    estado="padrao",
+    resumo="Subir os XMLs das notas (ou a planilha), escolher o fluxo, conferir a prévia e confirmar o envio.",
+    estado="fluxos",
     passos=[
         _abertura("Enviar pedidos"),
         Passo("Para mandar pedidos novos, clique na aba Enviar pedidos.",
@@ -257,6 +257,11 @@ _V5 = Video(
               [("destacar", "#previa-rej")]),
         Passo("Na prévia você confere o destinatário, o endereço, os volumes, o peso e o valor de cada pedido.",
               [("destacar", "#previa-tabela")]),
+        Passo("Se a sua empresa trabalha com mais de um fluxo, aparece a coluna Fluxo. Armazenagem é para "
+              "mercadoria que fica em estoque. Cross é para pedido que já chega separado, com a nota original trocada depois.",
+              [("destacar", "#fl-todos")]),
+        Passo("Escolha o fluxo de cada pedido. Para aplicar o mesmo fluxo a todos, use a opção todos, no topo da coluna.",
+              [("escolher", "#fl-todos", "armazenagem")]),
         Passo("O boleto foi colocado sozinho no pedido certo, pelo número da nota. "
               "Ele vai impresso junto com a nota na entrega.",
               [("destacar", "#previa-tabela .anx")]),
