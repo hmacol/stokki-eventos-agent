@@ -237,6 +237,38 @@ class Trava(Base):
         self.assertFalse(rec["usa_etapas"])
 
 
+class ReceberTodos(Base):
+    """wms.receber_todos: o Receber vale pra qualquer embarcador, sem trava de conferir."""
+    def setUp(self):
+        super().setUp()
+        self.cfg["wms"]["pilotos"] = []
+        self.cfg["wms"]["receber_todos"] = True
+
+    def test_lista_marca_chegada_mas_nao_usa_etapas(self):
+        rid = self.receb()
+        rec = self.cliente.get("/api/wms/recebimentos").get_json()["recebimentos"][0]
+        self.assertEqual((rec["usa_etapas"], rec["chegada_estado"], rec["chegada_id"]), (False, "SEM_CHEGADA", None))
+        cid = self.abrir(rid)
+        rec = self.cliente.get(f"/api/wms/recebimentos/{rid}").get_json()["recebimento"]
+        self.assertEqual((rec["usa_etapas"], rec["chegada_estado"], rec["chegada_id"]), (False, "RASCUNHO", cid))
+
+    def test_conferir_sem_chegada_nao_e_barrado(self):
+        rid = self.receb()
+        r = self.enviar(f"/api/wms/recebimentos/{rid}/encerrar", {})
+        self.assertNotEqual((r.get_json() or {}).get("erro"), Trava.MSG)
+
+    def test_bootstrap_avisa_a_tela(self):
+        self.assertTrue(self.cliente.get("/api/wms/bootstrap").get_json()["receber_todos"])
+        self.cfg["wms"]["receber_todos"] = False
+        self.assertFalse(self.cliente.get("/api/wms/bootstrap").get_json()["receber_todos"])
+
+    def test_desligada_e_sem_etapas_nao_marca_nada(self):
+        self.cfg["wms"]["receber_todos"] = False
+        self.receb()
+        rec = self.cliente.get("/api/wms/recebimentos").get_json()["recebimentos"][0]
+        self.assertEqual((rec["usa_etapas"], rec["chegada_estado"], rec["chegada_id"]), (False, "SEM_CHEGADA", None))
+
+
 class EntradaNaDoca(Base):
     """ENTRADA por quantidade na doca (/movimentos) so pela conferencia de recebimento liberado."""
     def saldo_doca(self):

@@ -299,7 +299,7 @@
   const S = {
     operador: BOOT.operador, operadores: BOOT.operadores, areas: BOOT.areas, resumo: BOOT.resumo,
     produtosInfo: BOOT.produtos, podeAdministrar: BOOT.pode_administrar,
-    etapasAtivo: !!BOOT.etapas_ativo, leituraEtiqueta: !!BOOT.leitura_etiqueta, doca: BOOT.doca || 'DOC1-P1', guardaPendente: BOOT.guarda_pendente || 0,
+    etapasAtivo: !!BOOT.etapas_ativo, receberTodos: !!BOOT.receber_todos, leituraEtiqueta: !!BOOT.leitura_etiqueta, doca: BOOT.doca || 'DOC1-P1', guardaPendente: BOOT.guarda_pendente || 0,
     tela: 'inicio', pilha: [], ctx: {}, aguardando: null, fila: carregarFila(), recusados: carregarRecusados(),
   };
   const TIPOS_AREA = { CONTAINER: 'Container', SECA: 'Seca', CAM_CONGELADA: 'Câmara congelada', CAM_REFRIGERADA: 'Câmara refrigerada' };
@@ -1023,7 +1023,7 @@
   }
 
   // Receber -- checklist da chegada do caminhão (só com etapas)
-  const paraReceber = (x) => x.usa_etapas && ['SEM_CHEGADA', 'RASCUNHO', 'AGUARDANDO_ESCRITORIO'].includes(x.chegada_estado);
+  const paraReceber = (x) => (x.usa_etapas || S.receberTodos) && ['SEM_CHEGADA', 'RASCUNHO', 'AGUARDANDO_ESCRITORIO'].includes(x.chegada_estado);
   const paraConferir = (x) => !S.etapasAtivo || !x.usa_etapas || ['LIBERADA', 'JA_EM_CONFERENCIA'].includes(x.chegada_estado);
   const donoDe = (x) => String(x.stkkc_id || '').trim() || String(x.embarcador || '').trim().toUpperCase();
   const ROTULO_FOTO = { CAMINHAO_ABERTO: 'Caminhão aberto', PLACA: 'Placa', NOTA_FISCAL: 'Nota fiscal', TERMOMETRO: 'Termômetro', CARGA: 'Carga', AVARIA: 'Avaria' };
