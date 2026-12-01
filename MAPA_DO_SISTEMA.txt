@@ -1533,6 +1533,13 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            que falhou: contar serviços por dia de rota é por aqui
                            (JOIN nucleo_rotas pelo vuupt_route_id). Só a partir do
                            deploy; o histórico de antes não foi recuperado.
+                           criar_reentrega_sem_servico (01/12): botão Reenvio da /pedidos com
+                           fonte_pool stokki grava o PS-N-R<k> SÓ no núcleo (ABERTO, sem serviço,
+                           reentrega_de_service_id preenchido, payload copiado do original) e ele
+                           entra no pool; a Vuupt recebe o serviço na materialização. Original sem
+                           payload do pipeline no núcleo (ou fonte != stokki) = caminho antigo, cria
+                           pela Vuupt. A marca reentrega_de_service_id é o que libera o -R na
+                           materialização (-R solto sem ela continua recusado).
  rotas.py                  Materializa rota/paradas ao enviar rascunho.
  pool.py                   listar_pool_not_assigned: pool vem da Vuupt ou do
                            núcleo conforme config planejamento.fonte_pool.

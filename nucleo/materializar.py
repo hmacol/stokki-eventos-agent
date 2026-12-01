@@ -9,7 +9,8 @@ servico na Vuupt AO ENVIAR (rascunho, incremento, parada em rota enviada,
 criacao direta de rota, fila do freshhub). Aqui o servico nasce:
 
   1. recusa, com motivo, pedido que nao esta ABERTO no nucleo (cancelado,
-     em rota, entregue...), reentrega (-R) sem servico, pedido agrupado e linha
+     em rota, entregue...), reentrega (-R) sem servico que nao veio do botao Reenvio
+     da tela Pedidos, pedido agrupado e linha
      sem servico que nao NASCEU sem servico ou ja teve servico (nucleo_servicos):
      nunca cria duplicado. So recusa de regra tira a parada; falha tecnica
      (rede, 429, 5xx) vai em `transitorios` e a parada fica;
@@ -300,7 +301,9 @@ def _conferir_pedido(linha, codigo: str) -> None:
         raise _Recusa(f"pedido {codigo} nao esta no nucleo")
     if linha["status"] != banco.PEDIDO_ABERTO:
         raise _Recusa(f"pedido {codigo} esta {linha['status']} no nucleo (nao ABERTO): servico nao criado")
-    if linha["vuupt_service_id"] is None and _REENTREGA.search(codigo):
+    # so passa a reentrega gravada pelo botao Reenvio da tela Pedidos (pedidos.criar_reentrega_sem_servico:
+    # reentrega_de_service_id preenchido); -R sem essa marca e linha orfa e segue recusada
+    if linha["vuupt_service_id"] is None and _REENTREGA.search(codigo) and linha["reentrega_de_service_id"] is None:
         raise _Recusa(f"reentrega {codigo} sem servico na Vuupt: a reentrega nasce na Vuupt (recriar o pedido "
                       f"la), aqui nunca se cria outro servico")
 

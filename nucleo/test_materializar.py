@@ -787,5 +787,88 @@ class PedidoAgrupadoTest(_Base):
         self.assertEqual(len(vuupt.criados), 1)
 
 
+class ReentregaNoNucleoTest(_Base):
+    """Botao Reenvio da tela Pedidos (fonte stokki): a reentrega nasce no nucleo, entra no pool sem servico
+    e a Vuupt so recebe o servico na materializacao."""
+
+    def _entregue(self, codigo="PS-1", sid=77):
+        pedidos.registrar_importacao(_payload(codigo), {"service": {"id": sid}}, "criado", conn=self.conn)
+        self.conn.execute("UPDATE nucleo_pedidos SET status = 'ENTREGUE', customer_id = 5, nota = 'NOTA' "
+                          "WHERE codigo = ?", (codigo,))
+        self.conn.commit()
+        return sid
+
+    def test_nasce_aberta_sem_servico_com_dados_do_original_e_sem_a_data_antiga(self):
+        sid = self._entregue()
+        self.assertEqual(pedidos.criar_reentrega_sem_servico(self.conn, sid), "PS-1-R1")
+        r = pedidos.buscar_pedido("PS-1-R1", conn=self.conn)
+        self.assertEqual((r["status"], r["vuupt_service_id"], r["nasceu_sem_servico"]), ("ABERTO", None, 1))
+        self.assertEqual((r["reentrega_de_service_id"], r["reentrega_de_codigo"]), (77, "PS-1"))
+        self.assertEqual((r["customer_id"], r["nota"], r["sender_id"], r["caixas"]), (5, "NOTA", 11, 2))
+        self.assertEqual(r["destinatario_codigo"], "123")
+        self.assertIsNone(r["agendamento_inicio"])
+        self.assertIsNotNone(r["id_pool"])
+        self.assertTrue(r["titulo"].endswith("(reentrega R1)"))
+
+    def test_entra_no_pool_da_stokki_com_a_origem(self):
+        from nucleo import pool
+        sid = self._entregue()
+        pedidos.criar_reentrega_sem_servico(self.conn, sid)
+        (item,) = pool.listar_pool(self.conn, incluir_sem_servico=True)
+        self.assertEqual((item["code"], item["recreated_order_origin_id"]), ("#PS-1-R1", 77))
+        self.assertLess(item["id"], 0)
+
+    def test_segunda_com_a_primeira_ainda_no_pool_recusa(self):
+        sid = self._entregue()
+        pedidos.criar_reentrega_sem_servico(self.conn, sid)
+        with self.assertRaises(ValueError) as e:
+            pedidos.criar_reentrega_sem_servico(self.conn, sid)
+        self.assertIn("PS-1-R1", str(e.exception))
+        self.assertIsNone(pedidos.buscar_pedido("PS-1-R2", conn=self.conn))
+
+    def test_sufixo_pula_codigo_que_a_vuupt_ja_tem(self):
+        sid = self._entregue()
+        self.assertEqual(pedidos.criar_reentrega_sem_servico(self.conn, sid, lambda c: c == "#PS-1-R1"), "PS-1-R2")
+
+    def test_sufixo_pula_linha_excluida_do_nucleo(self):
+        sid = self._entregue()
+        self._entregue("PS-1-R1", 78)
+        self.conn.execute("UPDATE nucleo_pedidos SET excluido_em = '2026-11-30 10:00:00' WHERE codigo = 'PS-1-R1'")
+        self.conn.commit()
+        self.assertEqual(pedidos.criar_reentrega_sem_servico(self.conn, sid), "PS-1-R2")
+
+    def test_reentrega_da_reentrega_parte_do_codigo_base(self):
+        self._entregue()
+        self._entregue("PS-1-R1", 78)
+        self.assertEqual(pedidos.criar_reentrega_sem_servico(self.conn, 78), "PS-1-R2")
+
+    def test_original_sem_payload_do_pipeline_devolve_none(self):
+        self.conn.execute("INSERT INTO nucleo_pedidos (codigo, status, vuupt_service_id) VALUES ('PS-9', 'ENTREGUE', 99)")
+        self.conn.commit()
+        self.assertIsNone(pedidos.criar_reentrega_sem_servico(self.conn, 99))
+        self.assertIsNone(pedidos.criar_reentrega_sem_servico(self.conn, 12345))   # fora do nucleo
+        self.assertIsNone(pedidos.buscar_pedido("PS-9-R1", conn=self.conn))
+
+    def test_materializa_com_o_payload_do_original_e_recreated_origin(self):
+        sid = self._entregue()
+        pedidos.criar_reentrega_sem_servico(self.conn, sid)
+        id_sint = pedidos.id_sintetico(pedidos.buscar_pedido("PS-1-R1", conn=self.conn))
+        vuupt = FakeVuupt()
+        res = materializar.materializar_servicos([{"id": id_sint}], vuupt, {}, self.conn)
+        self.assertEqual(res.ok, {"PS-1-R1": 900}, res.falhas)
+        (enviado,) = vuupt.criados
+        self.assertEqual(enviado["code"], "#PS-1-R1")
+        self.assertEqual(enviado["recreated_order_origin_id"], 77)
+        self.assertEqual(enviado["customer"]["code"], "123")
+        self.assertNotIn("scheduled_start", enviado)
+        self.assertEqual(pedidos.buscar_pedido("PS-1-R1", conn=self.conn)["vuupt_service_id"], 900)
+
+    def test_reentrega_sem_a_marca_do_botao_segue_recusada(self):
+        # linha -R solta (sem reentrega_de_service_id): o guard antigo continua valendo
+        sid = self._pedido("PS-2-R1")
+        res = materializar.materializar_servicos([{"id": sid}], FakeVuupt(), {}, self.conn)
+        self.assertIn("reentrega", res.falhas["PS-2-R1"])
+
+
 if __name__ == "__main__":
     unittest.main()
