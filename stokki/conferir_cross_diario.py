@@ -9,6 +9,9 @@ principal e o SKU: so avanca pedido cujo unico item e o XD do embarcador; pedido
 armazenagem (itens reais) de embarcador que tambem tem cross fica como esta. Falha num
 pedido nao trava os demais; no fim sai com codigo 1 se algum falhou (OnFailure avisa).
 
+Desde 30/11 a rodada das 19h40 (roteirizacao/rodada_cross_incremento.py) chama rodar() de novo,
+pra alcancar o que a importacao criou depois das 18:06, e incrementa as rotas com a selecao.
+
     venv/bin/python stokki/conferir_cross_diario.py              # so mostra o plano
     venv/bin/python stokki/conferir_cross_diario.py --confirmar
 """
@@ -34,7 +37,7 @@ EXCLUIDOS = {79}          # Jersey Vale Agroindustrial
 STATUS_ABERTO = "Open"
 
 
-def _embarcadores_cross() -> list[dict]:
+def embarcadores_cross() -> list[dict]:
     conn = sqlite3.connect(f"file:{_RAIZ / 'dados' / 'dados.db'}?mode=ro", uri=True)
     try:
         ids = [r[0] for r in conn.execute(
@@ -45,14 +48,14 @@ def _embarcadores_cross() -> list[dict]:
         conn.close()
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Cross diario: Aberto -> Aguardando Transportador.")
-    ap.add_argument("--confirmar", action="store_true", help="executa (sem isso so lista)")
-    a = ap.parse_args()
-    config = yaml.safe_load((_RAIZ / "config.yaml").read_text(encoding="utf-8")) or {}
-    sessao = StokkiSession(config)
-    falhas = 0
-    for emb in _embarcadores_cross():
+def rodar(confirmar: bool, sessao=None) -> dict:
+    """Avanca os Cross em aberto e devolve {"abertos", "avancados", "falhas"} (sem `confirmar`
+    nada avanca). A rodada das 19h40 (roteirizacao/rodada_cross_incremento.py) usa a contagem."""
+    if sessao is None:
+        config = yaml.safe_load((_RAIZ / "config.yaml").read_text(encoding="utf-8")) or {}
+        sessao = StokkiSession(config)
+    abertos = avancados = falhas = 0
+    for emb in embarcadores_cross():
         if not emb["codigo_xd"]:
             print(f"-- {emb['apelido']} (stkkc {emb['stkkc']}): sem XD ({emb['erro_xd']}) -- pulado")
             continue
@@ -61,11 +64,21 @@ def main() -> int:
         print(f"-- {emb['apelido']} (stkkc {emb['stkkc']}, XD {emb['codigo_xd']}): {len(pids)} aberto(s)")
         # sem texto de cliente na guarda: o SKU XD do embarcador e a trava
         cc.PERFIL.update(sku=emb["codigo_xd"], linha="", conferencia="")
+        abertos += len(pids)
         for pid in pids:
-            if cc.executar([pid], a.confirmar) != 0:
+            if cc.executar([pid], confirmar) != 0:
                 falhas += 1
+            elif confirmar:
+                avancados += 1
     print(f"fim: {falhas} pedido(s) com falha")
-    return 1 if falhas else 0
+    return {"abertos": abertos, "avancados": avancados, "falhas": falhas}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Cross diario: Aberto -> Aguardando Transportador.")
+    ap.add_argument("--confirmar", action="store_true", help="executa (sem isso so lista)")
+    a = ap.parse_args()
+    return 1 if rodar(a.confirmar)["falhas"] else 0
 
 
 if __name__ == "__main__":

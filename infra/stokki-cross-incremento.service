@@ -1,0 +1,10 @@
+[Unit]
+Description=Stokki Eventos - Rodada Cross das 19h40: avanca o Cross, incrementa a selecao e avisa (rodada_cross_incremento.py)
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos/roteirizacao
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/roteirizacao/rodada_cross_incremento.py
