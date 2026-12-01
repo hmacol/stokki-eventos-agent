@@ -1085,6 +1085,9 @@ Pilotos (17/11): lista wms.pilotos no config ({id, nome, caixas}); lida por pain
 Os três scripts abaixo rodam um piloto por vez; `caixas: true` liga o controle por caixa só daquele
 embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um piloto só).
 `etapas: true` liga o recebimento por etapas (conferência na doca + fila Guardar) só daquele embarcador.
+ ligar_etapas_pilotos.py (raiz)  Liga `etapas: true` em todos os pilotos do config da VPS (root;
+                                 sem --gravar só confere; mexe só nas linhas dos pilotos, valida
+                                 por YAML e deixa cópia em /root). Não reinicia nada.
  sincronizar_pedidos_wms.py      Reserva estoque (FEFO) para os pedidos.
                                  Desde 17/11 le tambem os pedidos ABERTOS (itens pela tabela
                                  #example1, stokki.pedidos.extrair_itens_tabela_pedido) e grava
