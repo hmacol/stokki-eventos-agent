@@ -1425,7 +1425,9 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  incrementar_rotas.py      Encaixa pedidos novos nas rotas enviadas e, o que
                            sobra, nos rascunhos abertos (corte 22h). Pelo
                            botão do painel e, só com os Cross (--codigos /
-                           so_codigos, o resto do pool não é tocado), pela
+                           so_codigos, o resto do pool não é tocado; nessa
+                           seleção a data AUTOMÁTICA não segura o pedido,
+                           só data do cliente e dia fixo de região), pela
                            rodada das 19h40 (saiu das 18h em 09/11; a
                            sequência das 22h está desativada). Até 15
                            pedidos por rota comum (07/10; mesmo

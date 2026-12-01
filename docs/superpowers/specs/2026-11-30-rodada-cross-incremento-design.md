@@ -35,6 +35,10 @@ Junto: a importação da Quatro Estrelas perde o horário das 19:50 (ficam 16:20
 - **O que conta como Cross** (meu): pedido em "Aguardando Transportador" de embarcador com fluxo cross.
   O sistema não marca o fluxo por pedido; pedido de armazenagem de embarcador misto, já pronto, entra.
 - **Reentrega fica de fora** (meu): só casa o código exato (`PS-1`); `PS-1-R1` não entra na seleção.
+- **Data automática não segura** (Hugo, depois do 1º modo teste na VPS): pedido que chega depois do
+  corte das 14h ganha data automática D+2, e os 22 da Quatro Estrelas de 30/11 ficariam todos pendentes.
+  Na seleção, a data com origem AUTOMATICO é ignorada e o pedido entra na rota do dia seguinte, como
+  pelo botão "Incrementar". Data do cliente/equipe e dia fixo de região continuam valendo.
 - **Horário** (Hugo): 19:40, e a importação das 19:50 é cancelada.
 - **A rodada das 18:06 continua como está**, sem incremento nem aviso.
 - **Saída do processo**: falha de pedido no Cross não derruba a unit (vai na mensagem); erro do
