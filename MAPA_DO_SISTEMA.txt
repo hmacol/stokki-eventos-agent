@@ -204,7 +204,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              ESPERADO com o produto e chegada liberada (painel_agentes.py,
                                              _wms_exige_recebimento_liberado); uma chegada só aceita recebimentos de
                                              um embarcador. Telas do SPA (wms.html): receberChegada, chegada1, chegada2,
-                                             chegadaAguardando (aba Receber abre receberChegada com etapas).
+                                             chegadaAguardando (com etapas, a aba Recebimento e o botão Recebimento do Início abrem receberHub, a página das 3 etapas).
                                              Testes: test_wms_chegada.py, test_wms_chegada_avisos.py, test_wms_chegada_pdf.py,
                                              test_wms_chegada_tela.py, portal_cliente/test_link_liberacao.py.
  Ler lote e validade pela câmera ......... painel_agentes/wms_leitura_etiqueta.py (Conferir Recebimento, só embarcador com

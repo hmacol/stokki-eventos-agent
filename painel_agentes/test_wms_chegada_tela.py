@@ -476,6 +476,17 @@ class TelasNoHtml(Base):
                   "outro embarcador: faça um Receber separado", "Sem rede: a foto não foi enviada. Tente de novo."):
             self.assertIn(m, h)
 
+    def test_inicio_tem_um_botao_recebimento_que_abre_as_3_etapas(self):
+        # Hugo, 01/12: o botao do Inicio levava direto ao Receber; vira Recebimento (pagina das 3 etapas)
+        # e os atalhos Conferir Recebimento e Guardar saem do Inicio. A aba de baixo ganha o mesmo nome.
+        self.entrar("galpao")
+        h = self.cliente.get("/wms").get_data(as_text=True)
+        self.assertIn('data-ir="receberHub" style="grid-column:1 / -1"><b>Recebimento</b><span id="ini-recebimento">', h)
+        self.assertIn("' para receber · ' + resumo.conferir + ' para conferir · ' + resumo.guardar + ' para guardar'", h)
+        self.assertIn('data-aba="receber"><span class="ic">⇩</span>Recebimento</button>', h)
+        self.assertNotIn("ini-chegada-n", h)
+        self.assertNotIn("'Conferir Recebimento' : 'Receber'}</b><span id=\"ini-receber\">", h)
+
     def test_pedir_liberacao_desabilitado_depois_da_resposta(self):
         self.entrar("galpao")
         h = self.cliente.get("/wms").get_data(as_text=True)
