@@ -67,6 +67,8 @@ class _Avisos(base._Base):
         dados = {"motorista": "Jose Silva", "placa": "abc-1d23", "transportadora": "TransX", "volumes": "12",
                  "lacre": "L99", "integra": True, "observacao": "", "temperaturas": {}}
         dados.update(mudancas)
+        dados["temperaturas"] = dict(dados["temperaturas"])
+        dados["temperaturas"].setdefault("AMBIENTE", "22")   # produto sem marca = ambiente: tambem mede
         wms_chegada.concluir(self.conn, c["id"], dados, {}, self.OP)
         return c["id"]
 

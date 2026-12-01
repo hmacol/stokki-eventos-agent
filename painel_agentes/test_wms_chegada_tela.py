@@ -84,6 +84,8 @@ class Base(doca.Base):
         d = {"motorista": "Jose Silva", "placa": "ABC1D23", "integra": True, "observacao": "",
              "temperaturas": {"REFRIGERADO": "5"}}
         d.update(mud)
+        d["temperaturas"] = dict(d["temperaturas"])
+        d["temperaturas"].setdefault("AMBIENTE", "22")   # produto sem marca = ambiente: tambem mede
         return d
 
     def chegada_pronta(self, rid, **mud):
