@@ -185,5 +185,131 @@ class TestReentregarOrquestracao(unittest.TestCase):
         self.assertEqual(r["criadas"], [])
 
 
+class TestRespostaNaoReenviar(unittest.TestCase):
+    """Resposta "nao reenviar" do embarcador (aplicar_resposta_insucesso._cancelar_reentrega).
+    Producao 30/11 (PS-44985): as reentregas R1 e R2 ja tinham saido e falhado de novo; o
+    "cancelar" apagou as duas da Vuupt, a tentativa sumiu das rotas e o retorno saiu da tela.
+    Regra do Hugo (01/12): rota nao iniciada pode excluir; rota iniciada, o motorista e
+    avisado no app pra retornar com o pedido e a parada trava; o atendimento e sempre avisado."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        import aplicar_resposta_insucesso as resposta
+        from nucleo import banco
+        self.resposta = resposta
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db = Path(self._tmp.name) / "dados.db"
+        self.conn = banco.conectar(self.db)
+        self._patch = mock.patch.object(resposta, "_DB_PATH", self.db)
+        self._patch.start()
+
+    def tearDown(self):
+        self._patch.stop()
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _rota(self, status="PLANEJADA", situacao="PENDENTE", operada_app=1):
+        self.conn.execute("INSERT INTO nucleo_rotas (id, data_rota, nome, vuupt_route_id, agent_id, motorista_nome, "
+                          "status, operada_app) VALUES (1, '2026-12-01', 'Planejamento #1', 900, 44, 'João', ?, ?)",
+                          (status, operada_app))
+        self.conn.execute("INSERT INTO nucleo_paradas (id, rota_id, ordem, service_id, codigo, situacao) "
+                          "VALUES (10, 1, 1, 77, 'PS-1-R1', ?)", (situacao,))
+        self.conn.commit()
+
+    def _cancelar(self, status, status_done=None, route_id=None, token=""):
+        vuupt = mock.Mock()
+        vuupt.buscar_servico_por_code.return_value = {"id": 77, "code": "#PS-1-R1", "status": status,
+                                                      "status_done": status_done, "route_id": route_id}
+        with mock.patch("fingerprint_duplicacao_insucesso.buscar_novo_code", return_value="#PS-1-R1"),              mock.patch("fingerprint_duplicacao_insucesso.marcar_cancelado") as marcar:
+            ok, detalhe = self.resposta._cancelar_reentrega({"service_id": 1, "code": "#PS-1"}, vuupt, token)
+        return ok, detalhe, vuupt, marcar
+
+    def _parada(self):
+        return self.conn.execute("SELECT situacao, motivo_texto FROM nucleo_paradas WHERE id = 10").fetchone()
+
+    def _retornando(self):
+        import pedidos_retornando
+        c = pedidos_retornando.conectar(self.db)
+        try:
+            return [dict(r) for r in c.execute("SELECT * FROM pedidos_retornando WHERE recebido_em IS NULL")]
+        finally:
+            c.close()
+
+    def test_reentrega_ja_feita_nao_e_apagada_da_vuupt(self):
+        for status_done, trecho in (("failed", "insucesso"), ("success", "ENTREGUE")):
+            with self.subTest(status_done=status_done):
+                ok, detalhe, vuupt, marcar = self._cancelar("done", status_done, route_id=900)
+                self.assertTrue(ok)
+                vuupt.cancelar_servico.assert_not_called()
+                marcar.assert_called_once_with(1)  # a recusa fica registrada: nunca reenviar
+                self.assertIn(trecho, detalhe)
+
+    def test_reentrega_no_pool_e_apagada(self):
+        ok, detalhe, vuupt, marcar = self._cancelar("not_assigned")
+        self.assertTrue(ok)
+        vuupt.cancelar_servico.assert_called_once_with(77)
+        marcar.assert_called_once_with(1)
+        self.assertEqual(self._retornando(), [])
+
+    def test_rota_nao_iniciada_exclui_sem_retorno(self):
+        self._rota("PLANEJADA")
+        ok, _, vuupt, _ = self._cancelar("assigned", route_id=900)
+        self.assertTrue(ok)
+        vuupt.cancelar_servico.assert_called_once_with(77)
+        self.assertEqual(self._retornando(), [])
+        self.assertEqual(self._parada()["situacao"], "PENDENTE")  # a sincronizacao tira a parada
+
+    def test_rota_iniciada_trava_a_parada_e_manda_o_motorista_retornar(self):
+        self._rota("EM_ROTA")
+        ok, detalhe, vuupt, marcar = self._cancelar("assigned", route_id=900)
+        self.assertTrue(ok)
+        vuupt.cancelar_servico.assert_called_once_with(77)   # sai da Vuupt: nunca mais e roteirizado
+        marcar.assert_called_once_with(1)
+        p = self._parada()
+        self.assertEqual(p["situacao"], "CANCELADA")          # o app recusa iniciar/finalizar parada cancelada
+        self.assertIn("retorne com o pedido", p["motivo_texto"].lower())
+        ret = self._retornando()                               # entra na /retornos ate o galpao receber
+        self.assertEqual([(r["service_id"], r["parada_id"], r["motorista_nome"]) for r in ret], [(77, 10, "João")])
+        self.assertIn("João", detalhe)
+        self.assertIn("avisado no app", detalhe)
+
+    def test_motorista_no_app_da_vuupt_nao_recebe_aviso_e_o_atendimento_fica_sabendo(self):
+        self._rota("EM_ROTA", operada_app=0)
+        _, detalhe, _, _ = self._cancelar("assigned", route_id=900)
+        self.assertEqual(len(self._retornando()), 1)
+        self.assertNotIn("avisado no app", detalhe)
+        self.assertIn("AVISAR o motorista", detalhe)
+
+    def test_parada_ja_em_deslocamento_tambem_trava(self):
+        # nucleo ainda nao viu a rota comecar, mas o servico ja esta em andamento na Vuupt
+        self._rota("ACEITA", situacao="EM_DESLOCAMENTO")
+        self._cancelar("on_route", route_id=900)
+        self.assertEqual(self._parada()["situacao"], "CANCELADA")
+        self.assertEqual(len(self._retornando()), 1)
+
+    def test_rota_iniciada_so_na_vuupt_ao_vivo_tambem_conta(self):
+        # motorista no app da Vuupt: o nucleo so espelha a cada 15 min
+        self._rota("ACEITA")
+        ao_vivo = {"id": 900, "status": "started", "servicos": []}
+        with mock.patch("edicao_rota.ler_rota", return_value=ao_vivo) as ler:
+            self._cancelar("accepted", route_id=900, token="tok")
+        ler.assert_called_once_with("tok", 900)
+        self.assertEqual(self._parada()["situacao"], "CANCELADA")
+        self.assertEqual(len(self._retornando()), 1)
+
+    def test_atendimento_recebe_a_situacao_de_cada_pedido(self):
+        with mock.patch.object(self.resposta, "enviar_email") as enviar:
+            self.resposta._notificar_atendimento_cancelamento(
+                {"email_atendimento": "atendimento@teste"}, "Cliente ausente",
+                [("#PS-1", True, "No carro de João: motorista avisado para retornar com o pedido."),
+                 ("#PS-2", True, ""), ("#PS-3", False, "")],
+                "Resposta dada pela página web.", "cliente@teste")
+        corpo = enviar.call_args[0][2]
+        self.assertIn("No carro de João", corpo)
+        self.assertIn("Reenvio não será feito", corpo)
+        self.assertIn("FALHA", corpo)
+
+
 if __name__ == "__main__":
     unittest.main()

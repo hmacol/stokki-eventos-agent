@@ -140,7 +140,9 @@ def comparar_dia(dia: date, rotas_vuupt: list[dict], conn: sqlite3.Connection) -
                     categoria = "horario_parada_em_utc" if p["completed_at"] == str(bruto) else "horario_parada_diferente"
                     divergencias[categoria].append(item)
         for sid, p in paradas.items():
-            if sid not in esperado and p["situacao"] != banco.PARADA_CANCELADA:
+            # 'fora_da_rota' com baixa: servico apagado na Vuupt depois de feito, mantido de proposito.
+            if sid not in esperado and p["situacao"] != banco.PARADA_CANCELADA \
+                    and p["status_provedor"] != "fora_da_rota":
                 divergencias["parada_sobrando"].append({**base, "service_id": sid, "codigo": p["codigo"],
                                                         "situacao_nucleo": p["situacao"]})
 

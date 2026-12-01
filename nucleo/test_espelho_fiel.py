@@ -174,6 +174,37 @@ class TestSincronizarCorrigido(_BaseTemp):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM nucleo_eventos WHERE tipo = 'PARADA_REMOVIDA'"
                                            ).fetchone()[0], 1)
 
+    def _rota_com_baixa_apagada(self):
+        """Producao 30/11 (PS-44985-R2): reentrega que saiu, falhou e foi APAGADA da Vuupt."""
+        feito = _servico(9001, "#PS-1")
+        falhou = _servico(9002, "#PS-2-R1", status_done="failed", failed_reason_id=5732)
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt(servicos=[feito, falhou])], self.conn)
+        sem_o_apagado = _rota_vuupt(servicos=[feito])
+        sincronizar_vuupt.sincronizar_rotas([sem_o_apagado], self.conn)
+        return sem_o_apagado
+
+    def test_baixa_ja_dada_fica_no_nucleo_quando_o_servico_e_apagado_na_vuupt(self):
+        sem_o_apagado = self._rota_com_baixa_apagada()
+        p = self.conn.execute("SELECT situacao, status_provedor, failed_reason_id, completed_at "
+                              "FROM nucleo_paradas WHERE service_id = 9002").fetchone()
+        self.assertEqual((p["situacao"], p["status_provedor"], p["failed_reason_id"]),
+                         ("INSUCESSO", "fora_da_rota", 5732))
+        self.assertEqual(p["completed_at"], "2026-09-14 10:00:00")
+        # a rota continua contando a tentativa que o motorista fez
+        r = self.conn.execute("SELECT status, total_paradas, entregues, insucessos FROM nucleo_rotas").fetchone()
+        self.assertEqual((r["status"], r["total_paradas"], r["entregues"], r["insucessos"]), ("CONCLUIDA", 2, 1, 1))
+        # o sumico fica registrado uma vez so
+        sincronizar_vuupt.sincronizar_rotas([sem_o_apagado], self.conn)
+        eventos = [json.loads(e[0]) for e in self.conn.execute(
+            "SELECT dados_json FROM nucleo_eventos WHERE tipo = 'PARADA_REMOVIDA'")]
+        self.assertEqual(eventos, [{"service_id": 9002, "situacao_anterior": "INSUCESSO", "baixa_mantida": True}])
+
+    def test_baixa_mantida_nao_e_divergencia_no_comparador(self):
+        sem_o_apagado = self._rota_com_baixa_apagada()
+        self.conn.commit()
+        d = comparar_vuupt.comparar_dia(date(2026, 9, 14), [sem_o_apagado], self.conn)["divergencias"]
+        self.assertEqual({c: len(v) for c, v in d.items() if v}, {})
+
     def test_motorista_retirado_na_vuupt_sai_daqui(self):
         sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], self.conn)
         sincronizar_vuupt.sincronizar_rotas([_rota_vuupt(agent_id=None, status="not_started")], self.conn)
