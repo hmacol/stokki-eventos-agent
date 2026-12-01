@@ -6789,6 +6789,12 @@ def _wms_ids_etapas() -> set:
     return wms_pilotos.ids_com_etapas(_carregar_config() or {})
 
 
+def _wms_receber_todos() -> bool:
+    """wms.receber_todos: o checklist da chegada (Receber) vale pra todo embarcador. Nao liga
+    conferencia na doca nem trava: so quem tem etapas (wms.pilotos) fica preso ao Receber."""
+    return wms_pilotos.receber_todos(_carregar_config() or {})
+
+
 _MSG_TRAVA_CHEGADA = "Faça o Receber (checklist da chegada) antes de conferir."
 
 
@@ -6825,11 +6831,12 @@ def _wms_trava_chegada(conn, recebimento_id):
     return None
 
 
-def _wms_marcar_chegada(conn, rec: dict, etapas=None) -> None:
+def _wms_marcar_chegada(conn, rec: dict, etapas=None, receber_todos=None) -> None:
     """Acrescenta usa_etapas, chegada_estado e chegada_id ao recebimento (dict).
-    Sem embarcador com etapas nao consulta nada."""
+    Sem embarcador com etapas e sem receber_todos nao consulta nada."""
     etapas = _wms_ids_etapas() if etapas is None else etapas
-    if not etapas:
+    receber_todos = _wms_receber_todos() if receber_todos is None else receber_todos
+    if not etapas and not receber_todos:
         rec.update(usa_etapas=False, chegada_estado="SEM_CHEGADA", chegada_id=None)
         return
     rec["usa_etapas"] = _wms_recebimento_usa_etapas(conn, rec["id"], etapas)
@@ -6892,6 +6899,7 @@ def _wms_bootstrap(conn) -> dict:
         "caixas_ativo": bool(_wms_ids_caixas()),
         "etapas_embarcadores": sorted(etapas),
         "etapas_ativo": bool(etapas),
+        "receber_todos": _wms_receber_todos(),
         "leitura_etiqueta": wms_leitura_etiqueta.config_leitura(_carregar_config())["ativo"],
         "doca": wms_doca.DOCA_POSICAO,
         "guarda_pendente": _wms_guarda_pendente(conn),
@@ -7399,10 +7407,11 @@ def api_wms_recebimentos():
         rows = conn.execute(sql, params).fetchall()
         wms_chegada.garantir_tabelas(conn)
         etapas = _wms_ids_etapas()   # uma leitura do config por requisicao, nao por linha
+        todos = _wms_receber_todos()
         recebimentos = []
         for r in rows:
             d = dict(r)
-            _wms_marcar_chegada(conn, d, etapas)
+            _wms_marcar_chegada(conn, d, etapas, todos)
             recebimentos.append(d)
         return jsonify({"recebimentos": recebimentos})
     finally:
@@ -7431,7 +7440,7 @@ def api_wms_recebimento(recebimento_id):
             it["registrado"] = rascunho.get(it["id"], {"quantidade": 0.0, "caixas": 0})
         wms_chegada.garantir_tabelas(conn)
         recebimento = dict(rec)
-        _wms_marcar_chegada(conn, recebimento, com_etapas)
+        _wms_marcar_chegada(conn, recebimento, com_etapas, _wms_receber_todos())
         return jsonify({"recebimento": recebimento, "itens": itens})
     finally:
         conn.close()

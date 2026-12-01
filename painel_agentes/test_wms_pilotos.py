@@ -47,5 +47,13 @@ class TestPilotos(unittest.TestCase):
         self.assertEqual(wms_pilotos.ids_com_etapas({}), set())
 
 
+class ReceberTodos(unittest.TestCase):
+    def test_chave(self):
+        self.assertFalse(wms_pilotos.receber_todos({}))
+        self.assertFalse(wms_pilotos.receber_todos({"wms": {"receber_todos": False}}))
+        self.assertTrue(wms_pilotos.receber_todos({"wms": {"receber_todos": True}}))
+        self.assertTrue(wms_pilotos.receber_todos({"wms": {"receber_todos": "sim"}}))
+
+
 if __name__ == "__main__":
     unittest.main()

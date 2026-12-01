@@ -183,7 +183,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              wms_chegada_avisos.py (e-mails do escritório e do cliente; seção de config
                                              notificacao_chegada_recebimento; tipo chegada_recebimento na tela Notificações),
                                              wms_chegada_pdf.py (Relatório de Recebimento). Fotos em dados/chegadas/
-                                             (CHG-<id>-<8 hex>.jpg). Só embarcador com etapas; sem checklist LIBERADO a
+                                             (CHG-<id>-<8 hex>.jpg). Trava de conferir só p/ embarcador com etapas; config wms.receber_todos: true (01/12) libera só o Receber p/ todos os embarcadores, sem trava e sem doca/Guardar (wms_pilotos.receber_todos); sem checklist LIBERADO a
                                              conferência é barrada no servidor (ativar caixa, enderecar item e encerrar
                                              -> 400; o escritório encerra recebimento sem chegada viva, e recebimento
                                              que já tinha conferido antes das etapas segue sem checklist,

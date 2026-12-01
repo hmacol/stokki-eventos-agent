@@ -10,7 +10,13 @@ da Maria Dolores, cada piloto passa a dizer se opera por caixa:
         - {id: 48, nome: "MARIA DOLORES", caixas: false, etapas: true}
         - {id: 22, nome: "MOMBAK", caixas: true}
 
-Sem a lista, valem as chaves antigas (um piloto so). Modulo de dados puro:
+Sem a lista, valem as chaves antigas (um piloto so).
+
+Receber (checklist da chegada, etapa 1) pode valer pra qualquer embarcador, sem
+Conferir/Guardar por etapas e sem a trava de conferir (chave 01/12/2026):
+
+    wms:
+      receber_todos: true Modulo de dados puro:
 recebe o config ja carregado, nao le arquivo.
 """
 
@@ -50,3 +56,8 @@ def ids_com_caixas(config: dict) -> set[int]:
 
 def ids_com_etapas(config: dict) -> set[int]:
     return {p["id"] for p in pilotos(config) if p["etapas"]}
+
+
+def receber_todos(config: dict) -> bool:
+    """Etapa 1 (Receber) liberada pra todo embarcador, nao so pros pilotos com etapas."""
+    return _verdadeiro(((config or {}).get("wms") or {}).get("receber_todos", False))
