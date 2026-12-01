@@ -49,12 +49,14 @@ def embarcadores_cross() -> list[dict]:
 
 
 def rodar(confirmar: bool, sessao=None) -> dict:
-    """Avanca os Cross em aberto e devolve {"abertos", "avancados", "falhas"} (sem `confirmar`
-    nada avanca). A rodada das 19h40 (roteirizacao/rodada_cross_incremento.py) usa a contagem."""
+    """Avanca os Cross em aberto e devolve {"abertos", "avancados", "falhas", "armazenagem"} (sem
+    `confirmar` nada avanca). "armazenagem" = pedidos de itens reais que a trava de SKU deixou como
+    estavam; nao contam como falha. A rodada das 19h40 (roteirizacao/rodada_cross_incremento.py) usa
+    a contagem."""
     if sessao is None:
         config = yaml.safe_load((_RAIZ / "config.yaml").read_text(encoding="utf-8")) or {}
         sessao = StokkiSession(config)
-    abertos = avancados = falhas = 0
+    abertos = avancados = falhas = armazenagem = 0
     for emb in embarcadores_cross():
         if not emb["codigo_xd"]:
             print(f"-- {emb['apelido']} (stkkc {emb['stkkc']}): sem XD ({emb['erro_xd']}) -- pulado")
@@ -66,12 +68,15 @@ def rodar(confirmar: bool, sessao=None) -> dict:
         cc.PERFIL.update(sku=emb["codigo_xd"], linha="", conferencia="")
         abertos += len(pids)
         for pid in pids:
-            if cc.executar([pid], confirmar) != 0:
+            codigo = cc.executar([pid], confirmar)
+            if codigo == cc.SEM_XD:
+                armazenagem += 1   # pedido de armazenagem: fica como esta, nao e falha (01/12)
+            elif codigo != 0:
                 falhas += 1
             elif confirmar:
                 avancados += 1
-    print(f"fim: {falhas} pedido(s) com falha")
-    return {"abertos": abertos, "avancados": avancados, "falhas": falhas}
+    print(f"fim: {falhas} pedido(s) com falha, {armazenagem} de armazenagem deixado(s) como esta(o)")
+    return {"abertos": abertos, "avancados": avancados, "falhas": falhas, "armazenagem": armazenagem}
 
 
 def main() -> int:
