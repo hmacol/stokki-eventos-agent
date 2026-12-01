@@ -690,6 +690,12 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  03:00                       backup-gcs                      backup_dados_gcs.py
  xx:22 (toda hora)           backup-horario                  backup_dados_gcs.py --horario
  dom 05:30                   ensaio-restauracao              ensaiar_restauracao_backup.py
+ 03:30                       batimento-rota-nf               roteirizacao/batimento_rota.py --batimento nf (tira da
+                                                             rota pedido sem NF no romaneio; volta ao pool; avisa
+                                                             e-mail + WhatsApp grupo_logistica_id)
+ 03:35                       batimento-rota-prontidao        roteirizacao/batimento_rota.py --batimento prontidao
+                                                             (tira Aberto/Separação/Conferência/Espera, pelo retrato
+                                                             da Stokki; trava >50% e retrato >12h)
  03:50                       volumes-conferidos              roteirizacao/atualizar_volumes_conferidos.py --data hoje
                                                              (só LÊ a Stokki: volume conferido pelo galpão de cada
                                                              pedido das rotas do dia -> tabela volumes_conferidos;
@@ -1491,6 +1497,9 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                           (03h50) -> tabela volumes_conferidos; a capa do romaneio mostra
                           essas caixas; a lotação (normalizada ÷ capacidade do veículo)
                           fica só no log do romaneio, o motorista não vê.
+batimento_rota.py         Dois batimentos das rotas do dia antes do romaneio (nf | prontidao): tira o pedido da
+                          Vuupt (edicao_rota.tirar_pedido) e aplica rascunhos_rota.aplicar_efeitos_pos_remocao
+                          (pool, auditoria, romaneio). Só rota não iniciada. Testes: test_batimento_rota.py.
 documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  avisar_motoristas_rotas.py  Texto WhatsApp/e-mail + confirmações.
  sincronizar_respostas_confirmacao.py  Puxa respostas da página pública.
