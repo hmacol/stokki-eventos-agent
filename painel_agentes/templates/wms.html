@@ -1027,7 +1027,7 @@
   const paraConferir = (x) => !S.etapasAtivo || !x.usa_etapas || ['LIBERADA', 'JA_EM_CONFERENCIA'].includes(x.chegada_estado);
   const donoDe = (x) => String(x.stkkc_id || '').trim() || String(x.embarcador || '').trim().toUpperCase();
   const ROTULO_FOTO = { CAMINHAO_ABERTO: 'Caminhão aberto', PLACA: 'Placa', NOTA_FISCAL: 'Nota fiscal', TERMOMETRO: 'Termômetro', CARGA: 'Carga', AVARIA: 'Avaria' };
-  const ROTULO_CLASSE = { REFRIGERADO: 'Refrigerado', CONGELADO: 'Congelado' };
+  const ROTULO_CLASSE = { REFRIGERADO: 'Refrigerado', CONGELADO: 'Congelado', AMBIENTE: 'Ambiente' };
   const chaveRascunho = (id) => 'wms_chegada_' + id;
   function lerRascunho(id) { try { return JSON.parse(localStorage.getItem(chaveRascunho(id)) || '{}') || {}; } catch (e) { return {}; } }
   function guardarRascunho(id, campos) { try { localStorage.setItem(chaveRascunho(id), JSON.stringify(Object.assign(lerRascunho(id), campos))); } catch (e) { /* sem armazenamento: segue sem rascunho */ } }

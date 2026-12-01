@@ -36,7 +36,7 @@ BRANCO = (255, 255, 255)
 
 LEGENDA_FOTO = {"CAMINHAO_ABERTO": "Caminhão aberto", "PLACA": "Placa", "NOTA_FISCAL": "Nota fiscal",
                 "TERMOMETRO": "Termômetro", "CARGA": "Carga", "AVARIA": "Avaria"}
-ROTULO_CLASSE = {"REFRIGERADO": "Refrigerado", "CONGELADO": "Congelado"}
+ROTULO_CLASSE = {"REFRIGERADO": "Refrigerado", "CONGELADO": "Congelado", "AMBIENTE": "Ambiente"}
 
 _COLUNAS_FOTO = 2
 _FOTO_H = 400

@@ -53,15 +53,17 @@ class _Base(unittest.TestCase):
 
 class TestFaixas(_Base):
     def test_faixas_padrao_e_config(self):
-        self.assertEqual(wms_chegada.faixas({}), {"REFRIGERADO": (0.0, 7.0), "CONGELADO": (-18.0, -12.0)})
+        self.assertEqual(wms_chegada.faixas({}), {"REFRIGERADO": (0.0, 7.0), "CONGELADO": (-18.0, -12.0), "AMBIENTE": (15.0, 30.0)})
         f = wms_chegada.faixas({"wms": {"temperatura_faixas": {"REFRIGERADO": [2, 8], "CONGELADO": "x"}}})
-        self.assertEqual(f, {"REFRIGERADO": (2.0, 8.0), "CONGELADO": (-18.0, -12.0)})
+        self.assertEqual(f, {"REFRIGERADO": (2.0, 8.0), "CONGELADO": (-18.0, -12.0), "AMBIENTE": (15.0, 30.0)})
+        f = wms_chegada.faixas({"wms": {"temperatura_faixas": {"AMBIENTE": [10, 35]}}})
+        self.assertEqual(f["AMBIENTE"], (10.0, 35.0))
 
     def test_classes_da_carga(self):
-        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec]), ["REFRIGERADO", "CONGELADO"])
+        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec]), ["REFRIGERADO", "CONGELADO", "AMBIENTE"])
 
-    def test_carga_sem_temperatura_nao_tem_classe(self):
-        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec_seco]), [])
+    def test_produto_sem_marca_e_classe_ambiente(self):
+        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec_seco]), ["AMBIENTE"])
         self.assertEqual(wms_chegada.classes_da_carga(self.conn, []), [])
 
     def test_faixa_propria_do_produto_estreita(self):
@@ -356,6 +358,8 @@ class TestConcluir(_Base):
              "lacre": "L99", "integra": True, "observacao": "",
              "temperaturas": {"REFRIGERADO": "5", "CONGELADO": "-15"}}
         d.update(mudancas)
+        d["temperaturas"] = dict(d["temperaturas"])
+        d["temperaturas"].setdefault("AMBIENTE", "22")   # produto sem marca = ambiente: tambem mede
         return d
 
     def _concluir(self, cid, dados=None):
@@ -401,7 +405,7 @@ class TestConcluir(_Base):
                      "Avaria precisa de foto e de observação.")
 
     def test_avaria_completa_conclui(self):
-        cid = self._chegada(ids=[self.rec_seco], fotos=("CAMINHAO_ABERTO", "CARGA", "AVARIA"))
+        cid = self._chegada(ids=[self.rec_seco], fotos=("CAMINHAO_ABERTO", "CARGA", "AVARIA", "TERMOMETRO"))
         r = self._concluir(cid, self._dados(integra=False, observacao="caixas amassadas", temperaturas={}))
         self.assertIs(r["avaria"], True)
         self.assertEqual(r["chegada"]["integra"], 0)
@@ -434,7 +438,8 @@ class TestConcluir(_Base):
         self.assertTrue(c["concluida_em"])
         self.assertEqual([(t["classe"], t["medida_c"], t["faixa_min"], t["faixa_max"], t["fora"])
                           for t in c["temperaturas"]],
-                         [("CONGELADO", -15.0, -18.0, -12.0, 0), ("REFRIGERADO", 5.0, 0.0, 7.0, 0)])
+                         [("AMBIENTE", 22.0, 15.0, 30.0, 0), ("CONGELADO", -15.0, -18.0, -12.0, 0),
+                          ("REFRIGERADO", 5.0, 0.0, 7.0, 0)])
 
     def test_limite_da_faixa_esta_dentro(self):
         for i, (r, c) in enumerate((("7,0", "-12"), ("0,0", "-18"))):
@@ -450,7 +455,7 @@ class TestConcluir(_Base):
         self.assertEqual(r["chegada"]["estado"], "AGUARDANDO_ESCRITORIO")
         self.assertIs(r["fora_da_faixa"], True)
         fora = {t["classe"]: t["fora"] for t in r["chegada"]["temperaturas"]}
-        self.assertEqual(fora, {"CONGELADO": 1, "REFRIGERADO": 0})
+        self.assertEqual(fora, {"AMBIENTE": 0, "CONGELADO": 1, "REFRIGERADO": 0})
 
     def test_faixas_disjuntas_vao_para_o_escritorio(self):
         wms.definir_temperatura_produto(self.conn, 1, "REFRIGERADO", temp_min=0, temp_max=3)
@@ -471,26 +476,41 @@ class TestConcluir(_Base):
         cid = self._chegada()
         c = self._concluir(cid, self._dados(temperaturas={"REFRIGERADO": "6,5", "CONGELADO": "-18"}))["chegada"]
         self.assertEqual({t["classe"]: t["medida_c"] for t in c["temperaturas"]},
-                         {"REFRIGERADO": 6.5, "CONGELADO": -18.0})
+                         {"REFRIGERADO": 6.5, "CONGELADO": -18.0, "AMBIENTE": 22.0})
 
-    def test_carga_seca_nao_pede_temperatura(self):
+    def test_carga_seca_tambem_mede_temperatura_ambiente(self):
         cid = self._chegada(ids=[self.rec_seco], fotos=("CAMINHAO_ABERTO", "CARGA"))
-        r = self._concluir(cid, self._dados(temperaturas={}))
+        self._recusa(cid, self._dados(), "Falta a foto do termômetro.")
+        wms_chegada.salvar_foto(self.conn, cid, "TERMOMETRO", self._png(), pasta=self.pasta)
+        r = self._concluir(cid, self._dados(temperaturas={"AMBIENTE": "22"}))
         self.assertEqual(r["chegada"]["estado"], "LIBERADA")
-        self.assertEqual(r["chegada"]["temperaturas"], [])
+        self.assertEqual([(t["classe"], t["medida_c"], t["fora"]) for t in r["chegada"]["temperaturas"]],
+                         [("AMBIENTE", 22.0, 0)])
+
+    def test_ambiente_fora_da_faixa_aguarda_escritorio(self):
+        cid = self._chegada(ids=[self.rec_seco])
+        r = self._concluir(cid, self._dados(temperaturas={"AMBIENTE": "34"}))
+        self.assertEqual(r["chegada"]["estado"], "AGUARDANDO_ESCRITORIO")
+
+    def test_ambiente_sem_medida_recusa(self):
+        cid = self._chegada(ids=[self.rec_seco])
+        with self.assertRaises(wms_chegada.ErroChegada) as cm:
+            wms_chegada.concluir(self.conn, cid, {"motorista": "Jose Silva", "placa": "abc-1d23", "integra": True,
+                                                  "temperaturas": {}}, {}, self.OP)
+        self.assertEqual(str(cm.exception), "Informe a temperatura do ambiente.")
 
     def test_volumes_e_texto_livre(self):
         for i, (digitado, esperado) in enumerate((("4 pallets", "4 pallets"), ("12", "12"), (None, ""),
                                                   ("x" * 80, "x" * 60))):
             rec = self._receb(40 + i, [3])
             self.conn.commit()
-            cid = self._chegada(ids=[rec], uuid="v%d" % i, fotos=("CAMINHAO_ABERTO", "CARGA"))
+            cid = self._chegada(ids=[rec], uuid="v%d" % i, fotos=("CAMINHAO_ABERTO", "CARGA", "TERMOMETRO"))
             c = self._concluir(cid, self._dados(volumes=digitado, temperaturas={}))["chegada"]
             self.assertEqual(c["volumes"], esperado)
 
     def test_carga_mista_pede_as_duas(self):
         cid = self._chegada()
-        self.assertEqual(len(self._concluir(cid)["chegada"]["temperaturas"]), 2)
+        self.assertEqual(len(self._concluir(cid)["chegada"]["temperaturas"]), 3)   # refrigerado, congelado e o seco sem marca (ambiente)
 
     def test_concluir_duas_vezes_nao_muda(self):
         cid = self._chegada()

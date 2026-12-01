@@ -17,8 +17,10 @@ PASTA_FOTOS = DB_PATH.parent / "chegadas"
 MAX_FOTO_BYTES = 12 * 1024 * 1024
 TIPOS_FOTO = ("CAMINHAO_ABERTO", "PLACA", "NOTA_FISCAL", "TERMOMETRO", "CARGA", "AVARIA")
 
-FAIXAS_PADRAO = {"REFRIGERADO": (0.0, 7.0), "CONGELADO": (-18.0, -12.0)}
-CLASSES_FRIAS = ("REFRIGERADO", "CONGELADO")
+# Todo produto tem classe de temperatura: sem marca no cadastro vale AMBIENTE (regra de 01/12/2026:
+# todo recebimento mede temperatura). Faixas ajustaveis em config wms.temperatura_faixas.
+FAIXAS_PADRAO = {"REFRIGERADO": (0.0, 7.0), "CONGELADO": (-18.0, -12.0), "AMBIENTE": (15.0, 30.0)}
+CLASSES_MEDIDAS = ("REFRIGERADO", "CONGELADO", "AMBIENTE")
 
 
 class ErroChegada(ValueError):
@@ -130,8 +132,8 @@ def _produtos_da_carga(conn, recebimento_ids):
 
 
 def classes_da_carga(conn, recebimento_ids) -> list:
-    presentes = {p["temperatura"] for p in _produtos_da_carga(conn, recebimento_ids)}
-    return [c for c in CLASSES_FRIAS if c in presentes]
+    presentes = {p["temperatura"] or "AMBIENTE" for p in _produtos_da_carga(conn, recebimento_ids)}
+    return [c for c in CLASSES_MEDIDAS if c in presentes]
 
 
 def _faixas_efetivas(conn, recebimento_ids, classe, config) -> list:
@@ -139,7 +141,7 @@ def _faixas_efetivas(conn, recebimento_ids, classe, config) -> list:
     da_classe = faixas(config)[classe]
     efetivas = []
     for p in _produtos_da_carga(conn, recebimento_ids):
-        if p["temperatura"] != classe:
+        if (p["temperatura"] or "AMBIENTE") != classe:
             continue
         if p["temp_min"] is not None and p["temp_max"] is not None:
             efetivas.append((float(p["temp_min"]), float(p["temp_max"])))
@@ -320,7 +322,7 @@ def caminho_foto(conn, chegada_id: int, foto_id: int, pasta: Path | None = None)
     return (Path(pasta) if pasta else PASTA_FOTOS) / foto["arquivo"]
 
 
-_ROTULO_CLASSE = {"REFRIGERADO": "refrigerado", "CONGELADO": "congelado"}
+_ROTULO_CLASSE = {"REFRIGERADO": "refrigerado", "CONGELADO": "congelado", "AMBIENTE": "ambiente"}
 
 
 def estado_do_recebimento(conn, recebimento_id: int) -> str:
