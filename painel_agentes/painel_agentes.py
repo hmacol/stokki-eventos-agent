@@ -6117,14 +6117,13 @@ def api_motoristas_grupos_previa_renomear():
     """Nome atual -> novo de cada grupo confirmado; `ligado` = atualizacao_motoristas.renomear_grupos;
     `modo` = desligado | piloto (só a prévia) | real (o botão de aplicar só habilita em real)."""
     from nucleo import grupos_motoristas as grupos
-    from regras.preferencias_motoristas import _parse_bool
     config = _carregar_config()
     conn = _cadastro_conn()
     try:
         previa = grupos.previa_renomear(conn, config.get("whatsapp_notificacoes") or {})
     finally:
         conn.close()
-    return jsonify({"ligado": _parse_bool(_cfg_atualizacao(config).get("renomear_grupos")),
+    return jsonify({"ligado": chaves_sistema.ligado(config, "atualizacao_motoristas.renomear_grupos"),
                     "modo": grupos.modo_renomear(config), "previa": previa})
 
 

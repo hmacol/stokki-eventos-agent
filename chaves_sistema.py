@@ -44,7 +44,7 @@ _CONFIRMA_DESLIGAR = {
 }
 # Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
 # "texto_estrito": so True ou "true"/"sim"/"1" (a string "false" do config nao liga), como ciencia_dedicado fazia.
-_LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "pix_motoristas.ativo"}
+_LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "atualizacao_motoristas.renomear_grupos", "pix_motoristas.ativo"}
 _LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo"}
 _LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
 
@@ -59,6 +59,8 @@ _LINHAS = (
      "motorista não sai sem conferir"),
     (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Atualização de cadastro", "atualizacao_motoristas.ativo", False, "mensagem a motoristas"),
+    (_G_MOT, "Renomear grupos de WhatsApp dos motoristas", "atualizacao_motoristas.renomear_grupos", False,
+     "renomeia de verdade os grupos de WhatsApp dos motoristas"),
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False, "mensagem a motoristas"),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
     (_G_POR, "Endereço de entrega do XML", "portal_cliente.envios.endereco_entrega_ativo", False,
@@ -116,6 +118,8 @@ _DESCRICOES = {
         "Página pública de cadastro de motorista por link (e o processamento do cadastro pelo timer).",
     "atualizacao_motoristas.ativo":
         "Página pública de atualização de cadastro, pelo link enviado ao motorista.",
+    "atualizacao_motoristas.renomear_grupos":
+        "Permite renomear os grupos de WhatsApp dos motoristas; só renomeia de verdade com o WhatsApp ligado e sem destino de teste, senão fica só na prévia.",
     "pix_motoristas.ativo":
         "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar).",
     "portal_cliente.alteracao_entrega.ativo":

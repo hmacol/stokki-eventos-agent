@@ -20,7 +20,7 @@ sys.path.insert(0, str(_RAIZ))
 
 import chaves_sistema as cs  # noqa: E402
 from nucleo import api_motorista, auth_motorista as auth, banco, cadastro_motorista_link  # noqa: E402
-from nucleo import carregamento, ofertas_rota_enviada, ponte_vuupt, validacao_fotos  # noqa: E402
+from nucleo import carregamento, grupos_motoristas, ofertas_rota_enviada, ponte_vuupt, validacao_fotos  # noqa: E402
 
 CPF, PIN = "12345678901", "123456"
 
@@ -94,6 +94,37 @@ for _caminho, _ponto in PONTOS.items():
     setattr(TestPontosDeConfig, f"test_{_nome}_tela_liga_mesmo_com_config_desligado", _liga)
     setattr(TestPontosDeConfig, f"test_{_nome}_tela_desliga_mesmo_com_config_ligado", _desliga)
     setattr(TestPontosDeConfig, f"test_{_nome}_sem_tela_vale_o_config", _sem)
+
+
+class TestRenomearGrupos(BaseChave):
+    """modo_renomear: so a chave renomear_grupos decide aqui (canal de WhatsApp ligado e envio real no resto)."""
+    R = "atualizacao_motoristas.renomear_grupos"
+    WA = {"base_url": "http://x/api", "api_key": "k", "sessao": "s", "ativo": True}
+
+    def _cfg(self, valor, tem_chave=True):
+        atu = {"forcar_destino_whatsapp": ""}
+        if tem_chave:
+            atu["renomear_grupos"] = valor
+        return {"whatsapp_notificacoes": dict(self.WA), "atualizacao_motoristas": atu}
+
+    def test_renomear_grupos_tela_liga_mesmo_com_config_desligado(self):
+        self.assertEqual(grupos_motoristas.modo_renomear(self._cfg(False)), "desligado")
+        cs.definir(self.conn, self.R, True, "teste")
+        self.assertEqual(grupos_motoristas.modo_renomear(self._cfg(False)), "real")
+
+    def test_renomear_grupos_tela_desliga_mesmo_com_config_ligado(self):
+        self.assertEqual(grupos_motoristas.modo_renomear(self._cfg(True)), "real")
+        cs.definir(self.conn, self.R, False, "teste")
+        self.assertEqual(grupos_motoristas.modo_renomear(self._cfg(True)), "desligado")
+
+    def test_renomear_grupos_sem_tela_equivale_a_expressao_antiga(self):
+        # tabela: valor no config -> o que a expressao antiga (_parse_bool) decidia
+        for valor, tem, esperado in ((None, False, "desligado"), (None, True, "desligado"), (True, True, "real"),
+                                     (False, True, "desligado"), ("false", True, "desligado"), ("sim", True, "real")):
+            self.assertEqual(grupos_motoristas.modo_renomear(self._cfg(valor, tem)), esperado, (valor, tem))
+        # secao ausente e config vazio
+        for cfg in ({}, {"whatsapp_notificacoes": dict(self.WA)}, None):
+            self.assertEqual(grupos_motoristas.modo_renomear(cfg), "desligado")
 
 
 class TestApiMotorista(BaseChave):

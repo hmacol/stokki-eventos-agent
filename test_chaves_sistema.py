@@ -33,13 +33,22 @@ class Base(unittest.TestCase):
 
 
 class TesteSemBanco(Base):
-    def test_catalogo_tem_32_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 32)
+    def test_catalogo_tem_33_chaves_e_campos(self):
+        self.assertEqual(len(cs.CATALOGO), 33)
         for caminho, item in cs.CATALOGO.items():
             self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
                                          "confirma_ligar", "confirma_desligar", "leitura"})
             self.assertIn(item["grupo"], cs.GRUPOS)
             self.assertIn(item["leitura"], ("bool", "estrito", "texto", "texto_estrito"))
+
+    def test_renomear_grupos_esta_no_grupo_motoristas_depois_da_atualizacao(self):
+        r = "atualizacao_motoristas.renomear_grupos"
+        caminhos = list(cs.CATALOGO)
+        self.assertEqual(cs.CATALOGO[r]["grupo"], "Motoristas")
+        self.assertEqual(caminhos.index(r), caminhos.index("atualizacao_motoristas.ativo") + 1)
+        self.assertEqual((cs.CATALOGO[r]["padrao"], cs.CATALOGO[r]["leitura"],
+                          cs.CATALOGO[r]["confirma_ligar"], cs.CATALOGO[r]["confirma_desligar"]),
+                         (False, "texto", True, False))
 
     def test_sem_banco_e_sem_config_vale_o_padrao(self):
         for caminho, item in cs.CATALOGO.items():
