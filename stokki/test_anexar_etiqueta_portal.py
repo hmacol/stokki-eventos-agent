@@ -142,6 +142,85 @@ class TestAnexarEtiqueta(Base):
         self._rodar(config=cfg, executar=self._exec())
         self.assertEqual(self.chamadas, [[("PS-200", "Etiqueta")]])
 
+    def test_etiqueta_trocada_no_portal_nao_reusa_o_rotulo(self):
+        self._anexo(1)
+        self._rodar(executar=self._exec())
+        conn = sqlite3.connect(self.db)
+        conn.execute("DELETE FROM portal_envios_anexos WHERE id = 1")        # cliente removeu a errada
+        conn.commit()
+        conn.close()
+        self._anexo(2)                                                      # e anexou a certa
+        self.chamadas.clear()
+        self._rodar(executar=self._exec())
+        self.assertEqual(self.chamadas, [[("PS-100", "Etiqueta 2")]])
+
+    def test_so_codigos_invalido_nao_processa_ninguem(self):
+        self._anexo(1)
+        cfg = {"estacao_impressao": {"anexar_etiqueta_portal": {"ativo": True, "so_codigos": [45352]}}}
+        r = self._rodar(config=cfg, executar=self._exec())
+        self.assertIn("nada processado", r["motivo"])
+        self.assertEqual(self.chamadas, [])
+
+    def test_modulo_importa_o_stokki_documentos_so_com_a_raiz_no_path(self):
+        import subprocess
+        import sys
+        raiz = Path(aep.__file__).resolve().parent.parent
+        r = subprocess.run([sys.executable, "-c",
+                            "from stokki import anexar_etiqueta_portal as a; print(a._stokki_documentos().URL_PROVIDER_SHW)"],
+                           cwd=raiz, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class _Pagina:
+    """So o que _anexar_na_pagina usa; a aba ja traz os rotulos dados."""
+    def __init__(self, rotulos):
+        self.rotulos, self.preenchidos = rotulos, []
+
+    def goto(self, *a, **k): pass
+    def wait_for_timeout(self, *a): pass
+    def click(self, *a, **k): pass
+    def fill(self, _sel, valor):
+        self.preenchidos.append(valor)
+        self.rotulos = self.rotulos + [valor]
+    def query_selector(self, _sel): return object()
+
+    def query_selector_all(self, _sel):
+        pagina = self
+
+        class _Item:
+            def query_selector(self_i, _s):
+                class _P:
+                    def inner_text(_p): return pagina._atual.pop(0)
+                return _P()
+        self._atual = list(self.rotulos)
+        return [_Item() for _ in self.rotulos]
+
+    def expect_file_chooser(self):
+        class _Ctx:
+            def __enter__(c):
+                class _F:
+                    value = type("V", (), {"set_files": staticmethod(lambda *_: None)})
+                return _F()
+            def __exit__(c, *a): return False
+        return _Ctx()
+
+
+class TestPagina(unittest.TestCase):
+    def _cand(self, tentativas=0):
+        return {"rotulo": "Etiqueta", "tentativas": tentativas}
+
+    def test_anexo_novo_pula_rotulo_que_ja_esta_na_aba(self):
+        pagina, cand = _Pagina(["Etiqueta"]), self._cand()
+        with mock.patch.object(aep, "_stokki_documentos", return_value=mock.Mock(URL_PROVIDER_SHW="u")):
+            erro = aep._anexar_na_pagina(pagina, 100, Path("x.pdf"), cand)
+        self.assertEqual((erro, cand["rotulo"], pagina.preenchidos), ("", "Etiqueta 2", ["Etiqueta 2"]))
+
+    def test_retentativa_com_rotulo_na_aba_nao_sobe_de_novo(self):
+        pagina, cand = _Pagina(["Etiqueta"]), self._cand(tentativas=1)
+        with mock.patch.object(aep, "_stokki_documentos", return_value=mock.Mock(URL_PROVIDER_SHW="u")):
+            erro = aep._anexar_na_pagina(pagina, 100, Path("x.pdf"), cand)
+        self.assertEqual((erro, pagina.preenchidos), ("", []))
+
 
 if __name__ == "__main__":
     unittest.main()

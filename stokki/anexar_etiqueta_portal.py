@@ -17,8 +17,7 @@ da impressao):
      como feito (nao duplica); senao sobe o PDF com esse rotulo;
   4. recarrega a pagina: so vale como feito se o rotulo apareceu na aba.
 
-Chave: estacao_impressao.anexar_etiqueta_portal.ativo (padrao desligado; liga pela
-tela Liberacoes do painel ou no config), pro
+Chave: estacao_impressao.anexar_etiqueta_portal.ativo (padrao desligado), pro
 piloto .so_codigos: [PS-n] e, se precisar, .cnpjs: [cnpj] (padrao: Fabenne).
 Com dry_run so lista, mesmo com a chave desligada.
 Estado em portal_etiqueta_stokki (uma linha por anexo): ANEXADA | PENDENTE | ERRO.
@@ -30,8 +29,6 @@ import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-
-import chaves_sistema
 
 logger = logging.getLogger(__name__)
 
@@ -71,39 +68,57 @@ def garantir_tabela(conn: sqlite3.Connection) -> None:
         )""")
 
 
+def _stokki_documentos():
+    """documentos_pedido/ usa imports soltos (fingerprint_documentos): so resolve com a
+    pasta no sys.path, e os pontos de entrada da Estacao poem so a raiz."""
+    import sys
+    pasta = str(_RAIZ / "documentos_pedido")
+    if pasta not in sys.path:
+        sys.path.append(pasta)
+    import stokki_documentos
+    return stokki_documentos
+
+
 def _rotulo(posicao: int) -> str:
     return ROTULO if posicao == 1 else f"{ROTULO} {posicao}"
 
 
 def candidatos(conn: sqlite3.Connection, agora: datetime, cnpjs) -> list[dict]:
     """PDFs anexados no portal (pedido ja criado na Stokki) que faltam na aba
-    Documentos. O rotulo vem da ordem do anexo no pedido (1o = "Etiqueta",
-    2o = "Etiqueta 2"), contando tambem os ja anexados. So leitura."""
+    Documentos. Anexo que ja tem linha em portal_etiqueta_stokki mantem o rotulo
+    gravado; anexo novo recebe o proximo numero livre do pedido (conta as linhas
+    ja gravadas, mesmo de anexo removido depois: nunca reusa "Etiqueta"). So leitura."""
     tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     if not {"portal_envios", "portal_envios_anexos"} <= tabelas:
         return []
-    estado = ("LEFT JOIN portal_etiqueta_stokki s ON s.anexo_id = a.id" if "portal_etiqueta_stokki" in tabelas
-              else "LEFT JOIN (SELECT NULL anexo_id, NULL status, 0 tentativas) s ON s.anexo_id = a.id")
+    tem_estado = "portal_etiqueta_stokki" in tabelas
+    estado = ("LEFT JOIN portal_etiqueta_stokki s ON s.anexo_id = a.id" if tem_estado
+              else "LEFT JOIN (SELECT NULL anexo_id, NULL status, NULL rotulo, 0 tentativas) s ON s.anexo_id = a.id")
+    usados = {}
+    if tem_estado:
+        usados = dict(conn.execute("SELECT codigo_pedido, COUNT(*) FROM portal_etiqueta_stokki GROUP BY codigo_pedido"))
     fora = ",".join("?" * len(TIPOS_FORA))
     rows = conn.execute(f"""
         SELECT a.id, a.envio_id, a.arquivo, e.codigo_pedido, e.cnpj_embarcador,
-               a.criado_em, s.status, COALESCE(s.tentativas, 0)
+               a.criado_em, s.status, COALESCE(s.tentativas, 0), s.rotulo
         FROM portal_envios_anexos a JOIN portal_envios e ON e.id = a.envio_id {estado}
         WHERE COALESCE(a.tipo, '') NOT IN ({fora}) AND e.status = 'CRIADO' AND e.codigo_pedido IS NOT NULL
           AND a.criado_em >= datetime(?, ?)
+          AND (s.status IS NULL OR s.status = ?)
         ORDER BY a.envio_id, a.id""", (*TIPOS_FORA, agora.strftime("%Y-%m-%d %H:%M:%S"),
-                                       f"-{DIAS_JANELA} days")).fetchall()
+                                       f"-{DIAS_JANELA} days", STATUS_PENDENTE)).fetchall()
     alvo = {_digitos(c) for c in cnpjs}
-    cols = ("anexo_id", "envio_id", "arquivo", "codigo_pedido", "cnpj_embarcador", "criado_em", "status", "tentativas")
-    saida, posicao = [], {}
+    cols = ("anexo_id", "envio_id", "arquivo", "codigo_pedido", "cnpj_embarcador", "criado_em", "status",
+            "tentativas", "rotulo")
+    saida = []
     for r in rows:
         c = dict(zip(cols, r))
         if _digitos(c["cnpj_embarcador"]) not in alvo or not _id_do_codigo(c["codigo_pedido"]):
             continue
-        posicao[c["envio_id"]] = posicao.get(c["envio_id"], 0) + 1
-        c["rotulo"] = _rotulo(posicao[c["envio_id"]])
-        if c["status"] in (None, STATUS_PENDENTE):
-            saida.append(c)
+        if not c["rotulo"]:
+            usados[c["codigo_pedido"]] = usados.get(c["codigo_pedido"], 0) + 1
+            c["rotulo"] = _rotulo(usados[c["codigo_pedido"]])
+        saida.append(c)
     return saida
 
 
@@ -143,15 +158,19 @@ def _rotulos_da_aba(page) -> set[str]:
     return saida
 
 
-def _anexar_na_pagina(page, id_stokki: int, pdf: Path, rotulo: str) -> str:
+def _anexar_na_pagina(page, id_stokki: int, pdf: Path, cand: dict) -> str:
     """Sobe o PDF pelo mesmo caminho do canhoto (expedir_pedidos.anexar_canhoto,
     com outro rotulo). Devolve "" se o rotulo apareceu na aba depois, ou o erro."""
-    from documentos_pedido.stokki_documentos import URL_PROVIDER_SHW
-    url = f"{URL_PROVIDER_SHW}/{id_stokki}"
+    url = f"{_stokki_documentos().URL_PROVIDER_SHW}/{id_stokki}"
     page.goto(url, wait_until="networkidle", timeout=30_000)
     page.wait_for_timeout(400)
-    if rotulo.lower() in _rotulos_da_aba(page):
-        return ""                                   # ja esta la: nao duplica
+    rotulos = _rotulos_da_aba(page)
+    if cand["tentativas"] and cand["rotulo"].lower() in rotulos:
+        return ""                                   # tentativa anterior subiu e nao foi conferida: nao duplica
+    while cand["rotulo"].lower() in rotulos:        # anexo novo nunca assume documento que ja esta na aba
+        n = int(re.search(r"(\d+)$", cand["rotulo"]).group(1)) + 1 if re.search(r"\d+$", cand["rotulo"]) else 2
+        cand["rotulo"] = f"{ROTULO} {n}"
+    rotulo = cand["rotulo"]
     page.click("#document-tab", timeout=8_000)
     page.wait_for_timeout(250)
     for sel in ("a.btn_document.button-stokki", "a.dropdown-item.link-document-tab"):
@@ -178,8 +197,8 @@ def _anexar_na_pagina(page, id_stokki: int, pdf: Path, rotulo: str) -> str:
 def _executar_playwright(config: dict, prontos: list[tuple[dict, Path]]) -> dict[int, str]:
     """{anexo_id: erro ("" = anexado)}. Uma sessao da provider pra todos."""
     from playwright.sync_api import sync_playwright
-    from documentos_pedido import stokki_documentos as sd
     from stokki import sessao_uso
+    sd = _stokki_documentos()
 
     @sessao_uso.na_vez_da_provider
     def _rodar() -> dict[int, str]:
@@ -192,7 +211,7 @@ def _executar_playwright(config: dict, prontos: list[tuple[dict, Path]]) -> dict
                 for cand, pdf in prontos:
                     try:
                         resultado[cand["anexo_id"]] = _anexar_na_pagina(
-                            page, _id_do_codigo(cand["codigo_pedido"]), pdf, cand["rotulo"])
+                            page, _id_do_codigo(cand["codigo_pedido"]), pdf, cand)
                     except Exception as e:  # noqa: BLE001 -- um pedido ruim nao para os outros
                         resultado[cand["anexo_id"]] = f"{type(e).__name__}: {e}"
             finally:
@@ -209,11 +228,15 @@ def anexar_etiquetas_do_portal(config: dict, dry_run: bool = False, agora: datet
     prontos)` devolve {anexo_id: erro}; padrao = Playwright na conta provider."""
     resultado = {"candidatos": 0, "anexadas": [], "falhas": [], "desistidos": [], "simulados": [], "motivo": ""}
     cfg = ((config or {}).get("estacao_impressao", {}) or {}).get("anexar_etiqueta_portal", {}) or {}
-    if not dry_run and not chaves_sistema.ligado(config, "estacao_impressao.anexar_etiqueta_portal.ativo"):
+    if not dry_run and not cfg.get("ativo"):
         resultado["motivo"] = "desligada (estacao_impressao.anexar_etiqueta_portal.ativo)"
         return resultado
     agora = agora or datetime.now()
     so_codigos = {_id_do_codigo(c) for c in (cfg.get("so_codigos") or [])} - {None}
+    if cfg.get("so_codigos") and not so_codigos:
+        resultado["motivo"] = f"so_codigos sem nenhum código PS-n válido ({cfg['so_codigos']}): nada processado"
+        logger.warning(f"Etiqueta do portal: {resultado['motivo']}.")
+        return resultado
     pasta_anexos = pasta_anexos or PASTA_ANEXOS
 
     conn = sqlite3.connect(db_path or DB_PATH, timeout=30)
