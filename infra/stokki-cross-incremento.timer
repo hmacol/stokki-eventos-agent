@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-cross-incremento.service todo dia as 19:40 (depois da ultima importacao de XML, 18:50)
+
+[Timer]
+OnCalendar=*-*-* 19:40:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

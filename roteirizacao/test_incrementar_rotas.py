@@ -159,7 +159,8 @@ def _servico(sid):
 class TestMainComRascunho(unittest.TestCase):
     """main() de ponta a ponta com tudo que sai do processo mockado."""
 
-    def _rodar(self, rotas, rascunhos, modo_teste=False, res_rascunho=None, pool=None, pausados=frozenset()):
+    def _rodar(self, rotas, rascunhos, modo_teste=False, res_rascunho=None, pool=None, pausados=frozenset(),
+               so_codigos=None):
         pool = pool if pool is not None else [_servico(1), _servico(2)]
         self.aplicar_dia_fixo = mock.Mock(return_value=[])
         modulos_falsos = {
@@ -200,7 +201,9 @@ class TestMainComRascunho(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        inc.main(modo_teste=modo_teste)
+        self.resultado = inc.main(modo_teste=modo_teste, so_codigos=so_codigos)
+        if not self.notificar.call_args:  # saida antecipada (nenhum pedido novo) nao notifica
+            return None
         return self.notificar.call_args[0][0]["Incremento de rotas"]
 
     def test_sem_rota_enviada_vai_pro_rascunho_e_pula_quem_ja_esta_nele(self):

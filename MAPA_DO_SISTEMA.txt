@@ -759,6 +759,14 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  18:06                       conferir-cross-diario           stokki/conferir_cross_diario.py --confirmar: Cross de todo embarcador
                                                              com fluxo cross (menos Jersey Vale, 79) de Aberto
                                                              a Aguardando Transportador; fila da provider
+ 19:40                       cross-incremento                roteirizacao/rodada_cross_incremento.py (30/11): roda
+                                                             o Cross de novo (pega o que a importação das 18:50
+                                                             criou), lista os Cross em Aguardando Transportador e
+                                                             roda o incremento SÓ com eles (rota enviada, depois
+                                                             rascunho); avisa o Hugo no WhatsApp
+                                                             (grupo_resumo_email_id) quantos entraram e quantos
+                                                             ficaram pendentes, com o motivo. --modo-teste não
+                                                             avança, não encaixa e não envia
  20:00                       resumo-diario-embarcador        resumo_diario_embarcador.py --data hoje
  22:00 (DESATIVADO)          sequencia-noite                 infra/sequencia_noite.sh (abaixo). Timer
                                                              disabled na VPS, sem rodar desde pelo menos
@@ -1409,9 +1417,16 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  otimizacao_client.py      /route-optimization (só calcula).
  enviar_rascunhos_pendentes.py  Envia rascunhos não confirmados. SEM TIMER
                            desde 09/09 (não é chamado por ninguém).
+ rodada_cross_incremento.py  Rodada Cross das 19h40 (30/11): conferir_cross_diario
+                           .rodar + seleção dos Cross em Aguardando
+                           Transportador + incrementar_rotas.main(so_codigos)
+                           + aviso no WhatsApp do Hugo. Sai 1 se a Stokki
+                           não respondeu ou o incremento deu erro.
  incrementar_rotas.py      Encaixa pedidos novos nas rotas enviadas e, o que
-                           sobra, nos rascunhos abertos (corte 22h). Só pelo
-                           botão do painel (saiu das 18h em 09/11; a
+                           sobra, nos rascunhos abertos (corte 22h). Pelo
+                           botão do painel e, só com os Cross (--codigos /
+                           so_codigos, o resto do pool não é tocado), pela
+                           rodada das 19h40 (saiu das 18h em 09/11; a
                            sequência das 22h está desativada). Até 15
                            pedidos por rota comum (07/10; mesmo
                            TAMANHO_MAXIMO_ROTA do rascunho). Desde 16/10
