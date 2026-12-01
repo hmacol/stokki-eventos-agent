@@ -758,8 +758,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  18:00                       sequencia-incremento            infra/sequencia_incremento.sh (abaixo)
  18:06                       conferir-cross-diario           stokki/conferir_cross_diario.py --confirmar: Cross de todo embarcador
                                                              com fluxo cross (menos Jersey Vale, 79) de Aberto
-                                                             a Aguardando Transportador; fila da provider
- 19:40                       cross-incremento                roteirizacao/rodada_cross_incremento.py (30/11): roda
+                                                             a Aguardando Transportador; fila da provider.
+                                                             Pedido de armazenagem (itens reais, sem SKU XD)
+                                                             fica como está e não conta como falha (01/12)
+ 19:40                      cross-incremento                roteirizacao/rodada_cross_incremento.py (30/11): roda
                                                              o Cross de novo (pega o que a importação das 18:50
                                                              criou), lista os Cross em Aguardando Transportador e
                                                              roda o incremento SÓ com eles (rota enviada, depois
