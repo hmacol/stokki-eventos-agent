@@ -4,7 +4,8 @@ Acoes da tela /pedidos (Hugo, 10/11). Cada acao confere o status na Vuupt na
 hora (o nucleo pode estar ate 15 min atrasado) e chama a funcao que ja roda na
 Torre / portal / planejamento. Nenhuma acao manda e-mail ou WhatsApp.
 
-Hoje: Reenvio (novo servico #PS-N-R<k> copiado do existente).
+Hoje: Reenvio (novo #PS-N-R<k> copiado do existente; com fonte_pool stokki nasce so no nucleo,
+no pool, e a Vuupt recebe o servico ao enviar a rota).
 """
 import json
 import logging
@@ -22,7 +23,7 @@ for _p in (_RAIZ, _AQUI):
         sys.path.insert(0, str(_p))
 
 from nucleo import banco  # noqa: E402
-from nucleo.pool import eh_sem_servico  # noqa: E402
+from nucleo.pool import FONTE_STOKKI, eh_sem_servico, fonte_pool  # noqa: E402
 import torre_controle  # noqa: E402
 import tratativas  # noqa: E402
 
@@ -106,6 +107,15 @@ def _erro(msg: str) -> dict:
     return {"ok": False, "novo_code": "", "erro": msg}
 
 
+def _reenvio_no_nucleo() -> bool:
+    """Fonte stokki (pool direto da Stokki): o reenvio nasce no nucleo e a Vuupt so recebe o servico ao
+    enviar a rota. Qualquer outra fonte (ou config ilegivel) segue criando o servico na Vuupt."""
+    try:
+        return fonte_pool(torre_controle._carregar_config()) == FONTE_STOKKI
+    except Exception:  # noqa: BLE001 - sem config legivel, o caminho antigo
+        return False
+
+
 def reenviar(service_id: int, motivo: str, usuario: str, *, vuupt=None, stokki=situacao_stokki) -> dict:
     motivo = (motivo or "").strip()
     if not 5 <= len(motivo) <= 200:
@@ -178,7 +188,7 @@ def _conferir_e_criar(service_id, codigo, base, servico, grupo, insucesso, motiv
     r = torre_controle.duplicar_pedido_manual(
         service_id, codigo, origem="PEDIDOS", servico_original=servico,
         texto=f"{usuario}: Reenvio pela tela Pedidos → {{novo}}: {motivo}",
-        marcar_tratado=insucesso)
+        marcar_tratado=insucesso, no_nucleo=_reenvio_no_nucleo())
     if not r.get("ok"):
         return _erro(r.get("erro") or "Falha ao criar a reentrega.")
     return {"ok": True, "novo_code": r.get("novo_code", ""), "erro": ""}

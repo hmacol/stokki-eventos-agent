@@ -13,8 +13,10 @@ Espelho local dos pedidos (nucleo_pedidos) -- Fase A. Duas fontes:
 Chave: `codigo` (PS-XXXXX), o mesmo elo Stokki <-> VUUPT usado em todo o
 projeto. Sempre upsert; nunca apaga.
 """
+import copy
 import json
 import logging
+import re
 import sqlite3
 
 from nucleo import banco, normalizacao
@@ -472,3 +474,60 @@ def buscar_pedido(codigo: str, conn: sqlite3.Connection | None = None) -> dict |
     finally:
         if fechar:
             conn.close()
+
+
+_RE_SUFIXO_REENTREGA = re.compile(r"-R\d.*$")
+# colunas do pedido original que a reentrega herda (o que o Planejamento/portal editou vale mais que o payload)
+_COLUNAS_HERDADAS = ("endereco", "latitude", "longitude", "destinatario_nome", "destinatario_codigo",
+                     "destinatario_telefone", "horario_inicio", "horario_fim", "remetente_nome", "remetente_codigo",
+                     "sender_id", "caixas", "customer_id", "nota", "complemento", "zona", "zona_id", "fluxo")
+
+
+def criar_reentrega_sem_servico(conn: sqlite3.Connection, service_id: int, existe_fora=lambda code: False) -> str | None:
+    """Reenvio da tela Pedidos no pool direto da Stokki: grava o PS-N-R<k> como pedido ABERTO SEM servico (entra
+    no pool; o servico na Vuupt nasce na materializacao, ao enviar a rota). Copia o payload do pipeline do pedido
+    original (o customer com codigo, que a Vuupt resolve) e as colunas dele; sem a data antiga. `existe_fora(code)`
+    diz se a Vuupt ja tem aquele codigo (o sufixo nunca colide com ela nem com linha do nucleo, excluida ou nao).
+    Devolve o codigo novo, ou None quando o original nao da pra copiar (nao esta no nucleo, sem payload do pipeline,
+    servico com varios pedidos): quem chama segue o caminho antigo, pela Vuupt. ValueError com o motivo se ja ha
+    tentativa aberta sem servico no pool. Commita."""
+    orig = conn.execute("SELECT * FROM nucleo_pedidos WHERE vuupt_service_id = ?", (service_id,)).fetchone()
+    if orig is None or "," in orig["codigo"]:
+        return None
+    try:
+        base_payload = (json.loads(orig["dados_json"] or "{}") or {}).get("payload")
+    except (TypeError, ValueError):
+        base_payload = None
+    if not isinstance(base_payload, dict) or not base_payload.get("code"):
+        return None
+    base = _RE_SUFIXO_REENTREGA.sub("", orig["codigo"])
+    grupo = conn.execute("SELECT codigo, status, vuupt_service_id, excluido_em FROM nucleo_pedidos "
+                         "WHERE codigo = ? OR codigo LIKE ?", (base, f"{base}-R%")).fetchall()
+    for g in grupo:
+        if g["vuupt_service_id"] is None and g["status"] == banco.PEDIDO_ABERTO and g["excluido_em"] is None:
+            raise ValueError(f"{g['codigo']} ja esta no pool (aberto, ainda sem servico na Vuupt)")
+    usados = {c for (c,) in conn.execute("SELECT codigo FROM nucleo_pedidos WHERE codigo LIKE ? "
+                                         "UNION SELECT codigo FROM nucleo_servicos WHERE codigo LIKE ?",
+                                         (f"{base}-R%", f"{base}-R%"))}
+    k = 1
+    while f"{base}-R{k}" in usados or existe_fora(f"#{base}-R{k}"):
+        k += 1
+    novo = f"{base}-R{k}"
+
+    payload = copy.deepcopy(base_payload)
+    payload["code"] = f"#{novo}"
+    payload["title"] = f"{orig['titulo'] or payload.get('title') or ''} (reentrega R{k})"
+    payload["recreated_order_origin_id"] = service_id
+    payload.pop("scheduled_start", None)
+    payload.pop("scheduled_end", None)
+    campos = _campos_do_payload(payload)
+    for coluna in _COLUNAS_HERDADAS:
+        if orig[coluna] is not None:
+            campos[coluna] = orig[coluna]
+    campos["reentrega_de_service_id"] = service_id
+    campos["reentrega_de_codigo"] = orig["codigo"]
+    upsert_pedido(conn, novo, campos, origem=banco.ORIGEM_PAINEL,
+                  dados_json={"payload": payload, "acao": ACAO_SEM_SERVICO, "service": None})
+    conn.execute("UPDATE nucleo_pedidos SET nasceu_sem_servico = 1 WHERE codigo = ?", (novo,))
+    conn.commit()
+    return novo

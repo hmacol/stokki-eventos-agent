@@ -93,6 +93,20 @@ class TestReenvio(unittest.TestCase):
         self.assertIn("cliente recusou", kw["texto"])
         self.stokki.assert_called_once_with("#PS-1")
 
+    def test_fonte_stokki_manda_criar_no_nucleo(self):
+        for fonte, esperado in (("stokki", True), ("vuupt", False), ("nucleo", False), (None, False)):
+            cfg = {"planejamento": {"fonte_pool": fonte}} if fonte else {}
+            with mock.patch.object(acoes_pedidos.torre_controle, "_carregar_config", return_value=cfg):
+                self.dup.reset_mock()
+                self.assertTrue(acoes_pedidos.reenviar(101, "cliente recusou", "hugo", vuupt=self._vuupt(s101="done"),
+                                                       stokki=self.stokki)["ok"])
+                self.assertIs(self.dup.call_args.kwargs["no_nucleo"], esperado, fonte)
+
+    def test_config_ilegivel_cai_no_caminho_antigo(self):
+        with mock.patch.object(acoes_pedidos.torre_controle, "_carregar_config", side_effect=OSError("sem config")):
+            acoes_pedidos.reenviar(101, "cliente recusou", "hugo", vuupt=self._vuupt(s101="done"), stokki=self.stokki)
+        self.assertIs(self.dup.call_args.kwargs["no_nucleo"], False)
+
     def test_reenvio_de_insucesso_marca_tratado(self):
         r = acoes_pedidos.reenviar(101, "reentrega pedida", "hugo", vuupt=self._vuupt(s101="failed"),
                                    stokki=self.stokki)

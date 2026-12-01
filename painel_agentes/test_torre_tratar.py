@@ -13,6 +13,7 @@ pasta temporaria e o cliente da VUUPT e um dublê.
 Rodar (da raiz):
     py -3.11 -m unittest painel_agentes.test_torre_tratar -v
 """
+import contextlib
 import sys
 import tempfile
 import types
@@ -104,6 +105,45 @@ class TestDuplicarMarcaTratado(unittest.TestCase):
             resultado = torre_controle.duplicar_pedido_manual(555, "#PS-1")
         self.assertFalse(resultado["ok"])
         self.assertEqual(torre_controle._buscar_tratadas(["insucesso:#PS-1"]), {})
+
+
+    # no_nucleo=True (fonte stokki, 01/12): a reentrega nasce so no nucleo; a Vuupt nao e chamada.
+
+    @contextlib.contextmanager
+    def _nucleo(self, retorno=None, erro=None):
+        with mock.patch("nucleo.banco.conectar"), \
+                mock.patch("nucleo.pedidos.criar_reentrega_sem_servico", side_effect=erro, return_value=retorno) as criar:
+            yield criar
+
+    def test_cria_no_nucleo_sem_tocar_na_vuupt_e_registra(self):
+        with self._expedir(None), self._nucleo("PS-1-R1") as criar:   # _expedir(None): a Vuupt falharia
+            resultado = torre_controle.duplicar_pedido_manual(
+                555, "#PS-1", origem="PEDIDOS", servico_original={"id": 555, "code": "#PS-1"},
+                texto="hugo: Reenvio → {novo}", marcar_tratado=False, no_nucleo=True)
+        self.assertEqual(resultado, {"ok": True, "novo_code": "#PS-1-R1"})
+        self.assertEqual(criar.call_args.args[1], 555)
+        self.assertEqual(self._fingerprint.marcados, [(555, "#PS-1-R1")])
+        self.assertEqual(torre_controle.tratativas.registrar_evento.call_args.kwargs["texto"], "hugo: Reenvio → #PS-1-R1")
+
+    def test_ja_no_pool_recusa_sem_criar_pela_vuupt(self):
+        with self._expedir({"id": 999, "code": "#PS-1-R9"}), self._nucleo(erro=ValueError("PS-1-R1 ja esta no pool")):
+            resultado = torre_controle.duplicar_pedido_manual(
+                555, "#PS-1", servico_original={"id": 555}, marcar_tratado=False, no_nucleo=True)
+        self.assertFalse(resultado["ok"])
+        self.assertTrue(resultado["no_pool"])
+        self.assertIn("PS-1-R1", resultado["erro"])
+        self.assertEqual(self._fingerprint.marcados, [])
+
+    def test_original_sem_payload_cai_no_caminho_da_vuupt(self):
+        with self._expedir({"id": 999, "code": "#PS-1-R2"}), self._nucleo(None):
+            resultado = torre_controle.duplicar_pedido_manual(
+                555, "#PS-1", servico_original={"id": 555}, marcar_tratado=False, no_nucleo=True)
+        self.assertEqual(resultado, {"ok": True, "novo_code": "#PS-1-R2"})
+
+    def test_sem_no_nucleo_nao_mexe_no_nucleo(self):
+        with self._expedir({"id": 999, "code": "#PS-1-R2"}), self._nucleo("PS-1-R1") as criar:
+            torre_controle.duplicar_pedido_manual(555, "#PS-1", servico_original={"id": 555}, marcar_tratado=False)
+        criar.assert_not_called()
 
 
 class TestTratarEmLote(unittest.TestCase):

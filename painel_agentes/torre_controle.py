@@ -246,7 +246,8 @@ def _expedir_pedidos_raiz():
 def duplicar_pedido_manual(service_id: int, codigo: str,
                            motorista: str | None = None, rota: str | None = None, *,
                            origem: str = "TORRE", texto: str | None = None,
-                           servico_original: dict | None = None, marcar_tratado: bool = True) -> dict:
+                           servico_original: dict | None = None, marcar_tratado: bool = True,
+                           no_nucleo: bool = False) -> dict:
     """
     Duplica manualmente um pedido com insucesso -- botão 'Duplicar
     pedido' da fila de ação (pedido do Hugo, 17/08: poder disparar a
@@ -259,7 +260,10 @@ def duplicar_pedido_manual(service_id: int, codigo: str,
 
     Tela /pedidos (10/11) reaproveita: origem="PEDIDOS", servico_original (já lido
     na Vuupt, não busca por code), texto com o marcador {novo} (vira o novo code)
-    e marcar_tratado=False (só insucesso sai da fila de ação).
+    e marcar_tratado=False (só insucesso sai da fila de ação). no_nucleo=True (pool direto da
+    Stokki, 01/12): a reentrega nasce só no núcleo, entra no pool sem serviço e a Vuupt recebe o
+    serviço ao enviar a rota (nucleo/materializar); original sem payload no núcleo cai no
+    caminho antigo, pela Vuupt.
     """
     import fingerprint_duplicacao_insucesso  # já no sys.path (insucesso_entrega/)
 
@@ -277,7 +281,23 @@ def duplicar_pedido_manual(service_id: int, codigo: str,
         return {"ok": False, "erro": f"Pedido {codigo} não encontrado no VUUPT."}
 
     modulo = _expedir_pedidos_raiz()
-    novo = modulo.duplicar_servico_por_insucesso(vuupt, servico_original)
+    novo = None
+    if no_nucleo:
+        from nucleo import banco as nucleo_banco, pedidos as nucleo_pedidos
+        conn = nucleo_banco.conectar()
+        try:
+            codigo_novo = nucleo_pedidos.criar_reentrega_sem_servico(
+                conn, service_id, existe_fora=lambda c: bool(vuupt.buscar_servico_por_code(c)))
+        except ValueError as e:
+            return {"ok": False, "no_pool": True, "erro": f"Não duplicado: {e}."}
+        finally:
+            conn.close()
+        if codigo_novo:
+            novo = {"code": f"#{codigo_novo}"}
+        else:
+            logger.warning(f"[torre] Reenvio de {codigo}: sem payload do pipeline no núcleo, criando pela Vuupt.")
+    if novo is None:
+        novo = modulo.duplicar_servico_por_insucesso(vuupt, servico_original)
     if not novo:
         no_pool = getattr(modulo, "servico_ja_no_pool", lambda *_: None)(vuupt, servico_original)
         if no_pool:
