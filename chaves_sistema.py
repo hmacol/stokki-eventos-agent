@@ -13,7 +13,7 @@ Leitura nunca cria arquivo nem tabela (abre o banco em modo somente leitura) e
 nunca levanta por erro de banco: vale o config, com aviso no log. So a tela
 (conectar/definir/seguir_config) escreve. Cache de poucos segundos por
 processo; definir/seguir_config invalidam na hora no processo que gravou.
-CHAVES_SISTEMA_IGNORAR_TELA=1 ignora a tela (testes dos modulos antigos).
+CHAVES_SISTEMA_IGNORAR_TELA=1 (so o valor 1) ignora a tela (testes dos modulos antigos).
 """
 import logging
 import os
@@ -201,7 +201,11 @@ CATALOGO = _montar_catalogo()
 
 _VALORES_VERDADEIROS = {"SIM", "S", "TRUE", "VERDADEIRO", "1", "YES"}
 _FALTA = object()
-_cache = {"chave": None, "ate": 0.0, "dados": {}}
+# Cache por processo. As duas variaveis sao SEMPRE trocadas inteiras (nunca alteradas por campo),
+# entao uma thread nunca enxerga o cache pela metade.
+_leitura = (None, 0.0, {})    # (banco, valido ate, {caminho: ligado}) da ultima consulta, com sucesso ou erro
+_ultimo_bom = None            # (banco, {caminho: ligado}) da ultima consulta COM SUCESSO; limpar_cache nao mexe
+_avisou_ignorar = False
 
 
 def _agora() -> str:
@@ -236,27 +240,46 @@ def _valor_no_config(config, caminho: str):
 
 
 def limpar_cache() -> None:
-    _cache.update(chave=None, ate=0.0, dados={})
+    """Forca reler na proxima chamada. Nao apaga o ultimo valor lido com sucesso (fallback de erro)."""
+    global _leitura
+    _leitura = (None, 0.0, {})
+
+
+def _ler_banco() -> dict:
+    """Arquivo ou tabela ausente e leitura boa e vazia; qualquer outro erro sobe."""
+    if not DB_PATH.exists():
+        return {}
+    try:
+        uri = DB_PATH.absolute().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
+            return {c: bool(l) for c, l in conn.execute("SELECT caminho, ligado FROM chaves_sistema")}
+    except sqlite3.Error as exc:
+        if "no such table" in str(exc):
+            return {}
+        raise
 
 
 def _registros_da_tela() -> dict:
     """{caminho: ligado(bool)} do banco, em modo somente leitura e com cache."""
-    if os.environ.get("CHAVES_SISTEMA_IGNORAR_TELA"):
+    global _leitura, _ultimo_bom, _avisou_ignorar
+    if os.environ.get("CHAVES_SISTEMA_IGNORAR_TELA") == "1":
+        if not _avisou_ignorar:
+            _avisou_ignorar = True
+            logger.warning("chaves_sistema: CHAVES_SISTEMA_IGNORAR_TELA=1 ativa, a tela esta sendo ignorada")
         return {}
     chave = str(DB_PATH)
-    agora = time.monotonic()
-    if _cache["chave"] == chave and agora < _cache["ate"]:
-        return _cache["dados"]
-    dados = {}
-    if DB_PATH.exists():
-        try:
-            uri = DB_PATH.absolute().as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
-                dados = {c: bool(l) for c, l in conn.execute("SELECT caminho, ligado FROM chaves_sistema")}
-        except sqlite3.Error as exc:
-            if "no such table" not in str(exc):
-                logger.warning("chaves_sistema: erro lendo o banco, vale o config (%s)", exc)
-    _cache.update(chave=chave, ate=agora + CACHE_SEGUNDOS, dados=dados)
+    lida = _leitura
+    if lida[0] == chave and time.monotonic() < lida[1]:
+        return lida[2]
+    try:
+        dados = _ler_banco()
+        _ultimo_bom = (chave, dados)
+    except (sqlite3.Error, OSError) as exc:
+        ultimo = _ultimo_bom
+        dados = ultimo[1] if ultimo and ultimo[0] == chave else {}
+        logger.warning("chaves_sistema: erro lendo o banco, vale %s (%s)",
+                       "o ultimo valor lido da tela" if dados else "o config", exc)
+    _leitura = (chave, time.monotonic() + CACHE_SEGUNDOS, dados)   # validade contada DEPOIS da leitura
     return dados
 
 

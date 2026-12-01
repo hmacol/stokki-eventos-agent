@@ -182,5 +182,89 @@ class TesteComBanco(Base):
         self.assertEqual(list(por), list(cs.CATALOGO))  # ordem do catalogo
 
 
+class TesteLeituraRobusta(Base):
+    """Erro de banco depois de uma leitura boa: vale a tela que ja foi lida, nao o config."""
+
+    CONFIG_LIGADO = {"api_motorista": {"checklist_carregamento": {"ativo": True}}}
+
+    def setUp(self):
+        super().setUp()
+        self.conn = cs.conectar()
+        self.addCleanup(self.conn.close)
+        self.relogio = [1000.0]
+        patcher = mock.patch("chaves_sistema.time.monotonic", side_effect=lambda: self.relogio[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _passa(self, segundos):
+        self.relogio[0] += segundos
+
+    def test_erro_depois_de_leitura_boa_mantem_o_valor_da_tela(self):
+        cs.definir(self.conn, C, False, "hugo")          # tela desligada, config ligado
+        self.assertFalse(cs.ligado(self.CONFIG_LIGADO, C))
+        self._passa(cs.CACHE_SEGUNDOS + 1)
+        with mock.patch("chaves_sistema.sqlite3.connect", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertLogs("chaves_sistema", level="WARNING"):
+                self.assertFalse(cs.ligado(self.CONFIG_LIGADO, C))
+            cs.limpar_cache()                             # limpar_cache nao apaga o ultimo valor lido
+            with self.assertLogs("chaves_sistema", level="WARNING"):
+                self.assertFalse(cs.ligado(self.CONFIG_LIGADO, C))
+
+    def test_erro_sem_leitura_boa_antes_vale_o_config(self):
+        cs.limpar_cache()
+        with mock.patch("chaves_sistema.sqlite3.connect", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertLogs("chaves_sistema", level="WARNING"):
+                self.assertTrue(cs.ligado(self.CONFIG_LIGADO, C))
+
+    def test_erro_e_cacheado_e_o_banco_volta_sozinho(self):
+        cs.definir(self.conn, C, False, "hugo")
+        cs.ligado(self.CONFIG_LIGADO, C)
+        self._passa(cs.CACHE_SEGUNDOS + 1)
+        with mock.patch("chaves_sistema.sqlite3.connect", side_effect=sqlite3.OperationalError("locked")) as con:
+            with self.assertLogs("chaves_sistema", level="WARNING"):
+                cs.ligado(self.CONFIG_LIGADO, C)
+            cs.ligado(self.CONFIG_LIGADO, C)
+            self.assertEqual(con.call_count, 1)           # o erro tambem vale pela janela do cache
+        self._passa(cs.CACHE_SEGUNDOS + 1)
+        outro = sqlite3.connect(cs.DB_PATH)
+        outro.execute("UPDATE chaves_sistema SET ligado=1")
+        outro.commit()
+        outro.close()
+        self.assertTrue(cs.ligado(self.CONFIG_LIGADO, C))
+
+    def test_validade_do_cache_conta_depois_da_leitura(self):
+        real = sqlite3.connect
+
+        def lenta(*a, **kw):
+            self._passa(10)                               # leitura lenta (banco travado ate dar timeout)
+            return real(*a, **kw)
+
+        with mock.patch("chaves_sistema.sqlite3.connect", side_effect=lenta) as con:
+            cs.ligado({}, C)
+            self._passa(2)                                # 2 s depois do fim da leitura: ainda vale
+            cs.ligado({}, C)
+            self.assertEqual(con.call_count, 1)
+            self._passa(cs.CACHE_SEGUNDOS)
+            cs.ligado({}, C)
+            self.assertEqual(con.call_count, 2)
+
+    def test_erro_de_so_ao_checar_o_arquivo_nao_levanta(self):
+        with mock.patch.object(type(cs.DB_PATH), "exists", side_effect=PermissionError("negado")):
+            with self.assertLogs("chaves_sistema", level="WARNING"):
+                self.assertTrue(cs.ligado(self.CONFIG_LIGADO, C))
+
+    def test_so_o_valor_1_ignora_a_tela_e_avisa_uma_vez(self):
+        cs.definir(self.conn, C, True, "hugo")
+        with mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "0"}):
+            self.assertTrue(cs.ligado({}, C))
+        with mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": ""}):
+            self.assertTrue(cs.ligado({}, C))
+        with mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "1"}),                 mock.patch.object(cs, "_avisou_ignorar", False):
+            with self.assertLogs("chaves_sistema", level="WARNING"):
+                self.assertFalse(cs.ligado({}, C))
+            with self.assertNoLogs("chaves_sistema", level="WARNING"):
+                self.assertFalse(cs.ligado({}, C))
+
+
 if __name__ == "__main__":
     unittest.main()
