@@ -33,8 +33,8 @@ class Base(unittest.TestCase):
 
 
 class TesteSemBanco(Base):
-    def test_catalogo_tem_33_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 33)
+    def test_catalogo_tem_35_chaves_e_campos(self):
+        self.assertEqual(len(cs.CATALOGO), 35)
         for caminho, item in cs.CATALOGO.items():
             self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
                                          "confirma_ligar", "confirma_desligar", "leitura", "efeito_desligar"})
@@ -50,6 +50,18 @@ class TesteSemBanco(Base):
         self.assertEqual((cs.CATALOGO[r]["padrao"], cs.CATALOGO[r]["leitura"],
                           cs.CATALOGO[r]["confirma_ligar"], cs.CATALOGO[r]["confirma_desligar"]),
                          (False, "texto", True, False))
+
+    def test_chaves_da_etiqueta_do_portal_e_da_leitura_pela_camera_estao_no_grupo_do_galpao(self):
+        etiqueta, camera = "estacao_impressao.anexar_etiqueta_portal.ativo", "wms.leitura_etiqueta.ativo"
+        caminhos = list(cs.CATALOGO)
+        self.assertEqual(caminhos.index(etiqueta), caminhos.index("estacao_impressao.informar_nf_portal.ativo") + 1)
+        self.assertEqual(caminhos.index(camera), caminhos.index("notificacao_faltas_recebimento.ativo") + 1)
+        for caminho in (etiqueta, camera):
+            item = cs.CATALOGO[caminho]
+            self.assertEqual((item["grupo"], item["padrao"], item["leitura"], item["confirma_ligar"],
+                              item["confirma_desligar"]),
+                             ("Galpão, Stokki e impressão", False, "bool", True, False), caminho)
+            self.assertNotEqual(item["descricao"], item["rotulo"], caminho)   # tem descricao propria
 
     def test_sem_banco_e_sem_config_vale_o_padrao(self):
         for caminho, item in cs.CATALOGO.items():

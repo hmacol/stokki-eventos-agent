@@ -24,6 +24,7 @@ import compras  # noqa: E402
 import pagamentos_pontuais  # noqa: E402
 from test_pagamentos_pontuais import painel_agentes  # noqa: E402  (importa o painel sem arquivo de segredos)
 import wms_faltas_recebimento  # noqa: E402
+import wms_leitura_etiqueta  # noqa: E402
 
 
 def _cfg(caminho, valor):
@@ -46,6 +47,11 @@ def _itau(config):
         return painel_agentes._config_itau() is not None
 
 
+def _leitura_etiqueta(config):
+    """config_leitura com a chave do modelo presente: so a chave de liga/desliga decide."""
+    return wms_leitura_etiqueta.config_leitura({**config, "anthropic": {"api_key": "k"}})["ativo"]
+
+
 # caminho -> funcao(config) que devolve o que o ponto de leitura decide
 PONTOS = {
     "notificacao_faltas_recebimento.ativo": wms_faltas_recebimento.rotina_ativa,
@@ -53,6 +59,7 @@ PONTOS = {
     "compras.ativo": lambda c: compras.config_compras(c)["ativo"],
     "compras.aprovacao_ativa": lambda c: compras.config_compras(c)["aprovacao_ativa"],
     "itau_remessa.ativo": _itau,
+    "wms.leitura_etiqueta.ativo": _leitura_etiqueta,
 }
 
 
@@ -93,6 +100,7 @@ class TestChavesPainel(unittest.TestCase):
             "compras.ativo": (False, False, False, True, False, True),
             "compras.aprovacao_ativa": (False, False, False, True, False, True),
             "itau_remessa.ativo": (False, False, False, True, False, True),
+            "wms.leitura_etiqueta.ativo": (False, False, False, True, False, True),
         }
         for caminho, ponto in PONTOS.items():
             valores = ({}, _cfg_secao_sem_chave(caminho), _cfg(caminho, None), _cfg(caminho, True),
@@ -106,6 +114,11 @@ class TestChavesPainel(unittest.TestCase):
             cfg = painel_agentes._config_itau()
         self.assertEqual(cfg, {})                                     # ligado, mas sem dados da conta
         self.assertIsNone(painel_agentes._conta_itau_ou_motivo(cfg)[0])
+
+    def test_leitura_de_etiqueta_ligada_pela_tela_sem_chave_do_modelo_continua_desligada(self):
+        cs.definir(self.conn, "wms.leitura_etiqueta.ativo", True, "teste")
+        self.assertFalse(wms_leitura_etiqueta.config_leitura({})["ativo"])
+        self.assertTrue(wms_leitura_etiqueta.config_leitura({"anthropic": {"api_key": "k"}})["ativo"])
 
     def test_compras_decide_a_cada_chamada(self):
         config = _cfg("compras.ativo", False)

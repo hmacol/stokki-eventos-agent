@@ -88,9 +88,9 @@ class TestLiberacoes(unittest.TestCase):
         self.assertEqual(cs.historico(self.conn), [])
         self.assertEqual(self.como("total").get("/liberacoes").status_code, 200)
 
-    def test_tela_lista_todos_os_grupos_e_as_33_chaves(self):
+    def test_tela_lista_todos_os_grupos_e_as_35_chaves(self):
         html = self.client.get("/liberacoes").get_data(as_text=True)
-        self.assertEqual(len(cs.CATALOGO), 33)
+        self.assertEqual(len(cs.CATALOGO), 35)
         for g in cs.GRUPOS:
             self.assertIn(g.replace("&", "&amp;"), html)
         for item in cs.CATALOGO.values():

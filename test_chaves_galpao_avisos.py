@@ -33,7 +33,7 @@ import notificar_execucao_agente  # noqa: E402
 import notificar_whatsapp  # noqa: E402
 import vigia_fila_impressao  # noqa: E402
 from retiradas import regras_retirada  # noqa: E402
-from stokki import devolucao_estoque, informar_nf_portal  # noqa: E402
+from stokki import anexar_etiqueta_portal, devolucao_estoque, informar_nf_portal  # noqa: E402
 
 
 def _cfg(caminho, valor):
@@ -59,6 +59,13 @@ def _nf_portal(config):
     """True se informar_nfs_do_portal passou da chave (nao devolveu 'desligada')."""
     with tempfile.TemporaryDirectory() as pasta:
         r = informar_nf_portal.informar_nfs_do_portal(config, db_path=Path(pasta) / "t.db", ler_aguardando=lambda c: set())
+    return not r["motivo"].startswith("desligada")
+
+
+def _etiqueta_portal(config):
+    """True se anexar_etiquetas_do_portal passou da chave (nao devolveu 'desligada')."""
+    with tempfile.TemporaryDirectory() as pasta,             mock.patch.object(anexar_etiqueta_portal, "candidatos", return_value=[]):
+        r = anexar_etiqueta_portal.anexar_etiquetas_do_portal(config, db_path=Path(pasta) / "t.db")
     return not r["motivo"].startswith("desligada")
 
 
@@ -128,6 +135,7 @@ def _wa_chamados(config):
 # caminho -> funcao(config) que devolve o que o ponto de leitura decide
 PONTOS = {
     "estacao_impressao.informar_nf_portal.ativo": _nf_portal,
+    "estacao_impressao.anexar_etiqueta_portal.ativo": _etiqueta_portal,
     "stokki.devolucao_cancelamento.ativo": devolucao_estoque.ligado,
     "retiradas.ativo": _retiradas,
     "vigia_impressao.ativo": _vigia,
@@ -177,6 +185,7 @@ class TestChavesGalpaoAvisos(Base):
         # (secao ausente, chave ausente, None, True, False, "false") como cada ponto de leitura antigo decidia
         esperado = {
             "estacao_impressao.informar_nf_portal.ativo": (False, False, False, True, False, True),
+            "estacao_impressao.anexar_etiqueta_portal.ativo": (False, False, False, True, False, True),
             "stokki.devolucao_cancelamento.ativo": (False, False, False, True, False, False),
             "retiradas.ativo": (True, True, False, True, False, True),
             "vigia_impressao.ativo": (True, True, False, True, False, True),

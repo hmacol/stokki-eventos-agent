@@ -17,7 +17,8 @@ da impressao):
      como feito (nao duplica); senao sobe o PDF com esse rotulo;
   4. recarrega a pagina: so vale como feito se o rotulo apareceu na aba.
 
-Chave: estacao_impressao.anexar_etiqueta_portal.ativo (padrao desligado), pro
+Chave: estacao_impressao.anexar_etiqueta_portal.ativo (padrao desligado; liga pela
+tela Liberacoes do painel ou no config), pro
 piloto .so_codigos: [PS-n] e, se precisar, .cnpjs: [cnpj] (padrao: Fabenne).
 Com dry_run so lista, mesmo com a chave desligada.
 Estado em portal_etiqueta_stokki (uma linha por anexo): ANEXADA | PENDENTE | ERRO.
@@ -29,6 +30,8 @@ import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+
+import chaves_sistema
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +209,7 @@ def anexar_etiquetas_do_portal(config: dict, dry_run: bool = False, agora: datet
     prontos)` devolve {anexo_id: erro}; padrao = Playwright na conta provider."""
     resultado = {"candidatos": 0, "anexadas": [], "falhas": [], "desistidos": [], "simulados": [], "motivo": ""}
     cfg = ((config or {}).get("estacao_impressao", {}) or {}).get("anexar_etiqueta_portal", {}) or {}
-    if not dry_run and not cfg.get("ativo"):
+    if not dry_run and not chaves_sistema.ligado(config, "estacao_impressao.anexar_etiqueta_portal.ativo"):
         resultado["motivo"] = "desligada (estacao_impressao.anexar_etiqueta_portal.ativo)"
         return resultado
     agora = agora or datetime.now()

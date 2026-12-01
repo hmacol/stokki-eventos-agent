@@ -96,12 +96,16 @@ _LINHAS = (
      "segura o pedido e avisa o embarcador por e-mail e WhatsApp"),
     (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False,
      "informa a NF na Stokki"),
+    (_G_GAL, "Estação anexa a etiqueta do portal na Stokki", "estacao_impressao.anexar_etiqueta_portal.ativo", False,
+     "sobe a etiqueta na aba Documentos do pedido na Stokki"),
     (_G_GAL, "Devolução de estoque no cancelamento", "stokki.devolucao_cancelamento.ativo", False,
      "escreve na Stokki e avisa o galpão por WhatsApp"),
     (_G_GAL, "Retiradas", "retiradas.ativo", True, "mostra e fecha retiradas na Vuupt"),
     (_G_GAL, "Vigia da fila de impressão", "vigia_impressao.ativo", True, "e-mail interno e grupo de WhatsApp"),
     (_G_GAL, "Faltas no recebimento", "notificacao_faltas_recebimento.ativo", True,
      "e-mail ao embarcador (conferir destinatário e Notificações)"),
+    (_G_GAL, "Leitura de lote e validade pela câmera", "wms.leitura_etiqueta.ativo", False,
+     "envia a foto da etiqueta a um modelo de IA (custo por leitura)"),
     (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, "baixa documentos na Stokki"),
     (_G_FIN, "Pagamentos pontuais", "pagamentos_pontuais.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: aviso no WhatsApp", "compras.ativo", False, "aviso em grupo de WhatsApp"),
@@ -155,6 +159,10 @@ _DESCRICOES = {
         "Pede ciência ao embarcador dos pedidos dedicados fora do dia fixo (abre, lembra e encerra); o envio de cada aviso segue a tela Notificações. Ligada, o aviso único antigo de fora do dia fixo deixa de sair.",
     "estacao_impressao.informar_nf_portal.ativo":
         "A Estação de Impressão informa na Stokki a NF (XML anexado no portal) dos pedidos em Aguardando faturamento; falha vira e-mail para a equipe.",
+    "estacao_impressao.anexar_etiqueta_portal.ativo":
+        "A Estação de Impressão sobe na aba Documentos do pedido na Stokki a etiqueta (PDF) que o cliente anexou no portal. Vale só para os CNPJs do config (padrão: Fabenne); falha vira e-mail para a equipe.",
+    "wms.leitura_etiqueta.ativo":
+        "Na Conferir Recebimento do galpão, o operador fotografa a etiqueta e a tela preenche lote e validade para ele conferir. Só age com anthropic.api_key no config.",
     "stokki.devolucao_cancelamento.ativo":
         "Pedido cancelado depois da separação tem o saldo do endereço Virtual devolvido na Stokki, e o galpão é avisado por WhatsApp.",
     "retiradas.ativo":
