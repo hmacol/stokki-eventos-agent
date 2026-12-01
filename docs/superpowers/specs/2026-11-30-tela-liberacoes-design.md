@@ -114,7 +114,7 @@ em `nucleo/api_motorista.py` e `nucleo/cadastro_motorista_link.py`).
 ### Tela `/liberacoes` (painel)
 
 - Só nível total, fora do catálogo de `acesso_telas`, como a `/notificacoes`.
-  Item no menu lateral ao lado de Notificações.
+  Item "Liberações" no menu lateral, no grupo "Sistema" (primeiro item).
 - Um bloco por grupo, na ordem do catálogo. Cada linha: rótulo, descrição,
   etiqueta de efeito externo quando houver, estado (Ligado/Desligado), origem,
   avisos de piloto, botão de trocar.
@@ -145,6 +145,7 @@ cada ponto de leitura e ajusta o texto.
 | Motoristas | Checklist de carregamento | `api_motorista.checklist_carregamento.ativo` | desligado | ausente (desligado) | motorista não sai sem conferir |
 | Motoristas | Cadastro por link | `cadastro_motorista_link.ativo` | desligado | ligado | mensagem a motoristas |
 | Motoristas | Atualização de cadastro | `atualizacao_motoristas.ativo` | desligado | ligado | mensagem a motoristas |
+| Motoristas | Renomear grupos de WhatsApp dos motoristas | `atualizacao_motoristas.renomear_grupos` | desligado | a conferir | renomeia de verdade os grupos de WhatsApp dos motoristas |
 | Motoristas | PIX por link | `pix_motoristas.ativo` | desligado | ligado | mensagem a motoristas |
 | Portal do cliente | Alterar entrega | `portal_cliente.alteracao_entrega.ativo` | desligado | ligado (com lista de piloto) | cliente altera pedido |
 | Portal do cliente | Endereço de entrega do XML | `portal_cliente.envios.endereco_entrega_ativo` | desligado | ligado | muda o endereço que vai à Stokki |
@@ -228,4 +229,7 @@ Não há conflito com a `/notificacoes`.
   painel e portal). Prova: testes automáticos, tela mostrada ao Hugo rodando
   local em outra porta e, depois do deploy, conferência de que nenhum estado
   mudou em produção.
+- Depois de ver a tela (30/11): chave nova `atualizacao_motoristas.renomear_grupos` (renomear
+  grupos de WhatsApp dos motoristas, 33 chaves no total) e o item "Liberações" do menu sai de
+  "Clientes" e vai para o grupo "Sistema".
 - Desenho aprovado; segue para o plano.

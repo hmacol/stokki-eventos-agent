@@ -123,11 +123,11 @@
   <h2>Histórico de mudanças</h2>
   {% if historico %}
   <div class="tabela-rolavel"><table class="hist"><thead>
-    <tr><th>Quando</th><th class="oculta-mobile">Quem</th><th>Chave</th><th>De → para</th></tr>
+    <tr><th>Quando</th><th class="oculta-mobile">Quem</th><th>Chave</th><th>Mudança</th></tr>
   </thead><tbody>
   {% for h in historico %}
     <tr><td>{{ quando(h.em) }}</td><td class="oculta-mobile">{{ h.por }}</td><td>{{ h.rotulo }}</td>
-        <td>{{ h.de }} → {{ h.para }}</td></tr>
+        <td>{{ {'ligado': 'Ligou', 'desligado': 'Desligou', 'config': 'Voltou a seguir o config'}.get(h.para, h.para) }}{% set antes = {'ligado': '(estava ligada)', 'desligado': '(estava desligada)', 'config': '(seguia o config)'}.get(h.de) %}{% if antes %} {{ antes }}{% endif %}</td></tr>
   {% endfor %}
   </tbody></table></div>
   {% else %}

@@ -80,11 +80,11 @@ class TestLiberacoes(unittest.TestCase):
 
     def test_tela_so_para_nivel_total(self):
         for nivel in ("operador", "leitura", "logistica", "atendimento"):
-            self.assertIn(self.como(nivel).get("/liberacoes").status_code, (302, 403), nivel)
+            self.assertEqual(self.como(nivel).get("/liberacoes").status_code, 403, nivel)
             r = self.client.post("/api/liberacoes/definir", json={"caminho": D, "ligado": False}, headers=ORIGEM)
-            self.assertIn(r.status_code, (302, 403), nivel)
+            self.assertEqual(r.status_code, 403, nivel)
             r = self.client.post("/api/liberacoes/seguir-config", json={"caminho": D}, headers=ORIGEM)
-            self.assertIn(r.status_code, (302, 403), nivel)
+            self.assertEqual(r.status_code, 403, nivel)
         self.assertEqual(cs.historico(self.conn), [])
         self.assertEqual(self.como("total").get("/liberacoes").status_code, 200)
 
@@ -163,6 +163,36 @@ class TestLiberacoes(unittest.TestCase):
         self.assertIn("Voltar a seguir o config", html)
         self.assertIn('href="/notificacoes"', html)
         self.assertIn(cs.CATALOGO[D]["rotulo"], html)
+
+    def test_menu_liga_liberacoes_no_grupo_sistema_e_nao_no_clientes(self):
+        html = self.client.get("/liberacoes").get_data(as_text=True)
+        link = html.index('href="/liberacoes"')
+        sistema = html.index('data-area="Sistema"')
+        clientes = html.index('data-area="Clientes"')
+        proximo = min(p for p in (html.find('data-area="', clientes + 1), html.find('class="grupo"', clientes + 1)) if p > 0)
+        self.assertGreater(link, sistema)
+        self.assertFalse(clientes < link < proximo, "Liberacoes nao pode ficar no grupo Clientes")
+        # primeiro item do grupo Sistema
+        primeiro_do_sistema = html.index('<a href="', html.index("</summary>", sistema))
+        self.assertEqual(primeiro_do_sistema, html.rindex('<a href="', 0, link + 10))
+
+    def test_nivel_sem_acesso_total_nao_recebe_o_item_no_menu(self):
+        # /transportadoras e uma tela que o nivel leitura abre
+        with mock.patch.object(painel_agentes, "_carregar_config", return_value=CONFIG):
+            r = self.como("leitura").get("/transportadoras")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn('href="/liberacoes"', r.get_data(as_text=True))
+
+    def test_historico_em_portugues_de_tela(self):
+        self.post("/api/liberacoes/definir", {"caminho": C, "ligado": True, "confirmado": True})
+        self.post("/api/liberacoes/definir", {"caminho": C, "ligado": False})
+        self.post("/api/liberacoes/seguir-config", {"caminho": C})
+        html = self.client.get("/liberacoes").get_data(as_text=True)
+        for texto in ("Ligou", "Desligou", "Voltou a seguir o config", "(estava ligada)", "(estava desligada)",
+                      "(seguia o config)", "<th>Mudança</th>"):
+            self.assertIn(texto, html)
+        self.assertNotIn("config →", html)
+        self.assertNotIn("→ config", html)
 
 
 if __name__ == "__main__":

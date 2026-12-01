@@ -848,7 +848,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  resumo_diario_embarcador.py   20h: status das notas do dia (opt-in no portal).
  preferencias_notificacao.py   Preferências de e-mail por embarcador + número de
                                WhatsApp (coluna whatsapp) e chave chamado_sem_resposta.
- chaves_sistema.py             Catálogo das 32 chaves liga/desliga (rótulo, grupo, padrão,
+ chaves_sistema.py             Catálogo das 33 chaves liga/desliga (rótulo, grupo, padrão,
                                efeito externo) e a decisão única de cada uma:
                                TELA > CONFIG > PADRÃO (ligado(config, caminho)).
                                Leitura nunca cria arquivo/tabela e erro de banco vale o
@@ -1961,7 +1961,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               5/2 min); POST só mesma origem; fora do
                               catálogo de telas por nível = só total)
    /liberacoes                liberacoes.html + chaves_sistema.py (só total: liga e
-                              desliga as 32 chaves do catálogo em 5 grupos, com
+                              desliga as 33 chaves do catálogo em 5 grupos, com
                               confirmação nas que têm efeito fora; mostra origem
                               (tela/config/padrão), aviso "config diz o contrário",
                               "Voltar a seguir o config" e histórico; grava nas
@@ -2785,7 +2785,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.
- - Chaves do catálogo de chaves_sistema.py (32 liga/desliga): regra TELA > CONFIG > PADRÃO.
+ - Chaves do catálogo de chaves_sistema.py (33 liga/desliga): regra TELA > CONFIG > PADRÃO.
    Depois de mexida na tela /liberacoes, o config NÃO vale mais para aquela chave até
    "Voltar a seguir o config" (apaga a linha da tabela chaves_sistema). Sem linha ou sem
    tabela = vale o config como sempre valeu. Chave nova: entra em chaves_sistema._LINHAS.
