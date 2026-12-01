@@ -7,7 +7,8 @@ de registrar. Nada e gravado aqui: o modulo so le a foto. Falha de rede, foto ru
 recusa do modelo viram {"ok": False, "motivo": ...} com o texto que a tela mostra, nunca
 excecao, e a digitacao manual continua sempre disponivel.
 
-Liga no config.yaml (desligado por padrao; sem anthropic.api_key conta como desligado):
+Liga na tela Liberacoes do painel ou no config.yaml (desligado por padrao; sem anthropic.api_key
+conta como desligado):
 
     wms:
       leitura_etiqueta:
@@ -22,7 +23,15 @@ import io
 import json
 import logging
 import re
+import sys
 from datetime import date, timedelta
+from pathlib import Path
+
+_RAIZ = Path(__file__).parent.parent
+if str(_RAIZ) not in sys.path:
+    sys.path.insert(0, str(_RAIZ))
+
+import chaves_sistema  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +69,7 @@ def config_leitura(config: dict | None) -> dict:
     cfg = (((config or {}).get("wms") or {}).get("leitura_etiqueta") or {})
     chave = ((config or {}).get("anthropic") or {}).get("api_key")
     return {
-        "ativo": bool(cfg.get("ativo", False)) and bool(chave),
+        "ativo": chaves_sistema.ligado(config, "wms.leitura_etiqueta.ativo") and bool(chave),
         "modelo": str(cfg.get("modelo") or MODELO_PADRAO),
         "api_key": chave,
     }
