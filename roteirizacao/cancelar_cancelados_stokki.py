@@ -41,6 +41,7 @@ if str(_RAIZ) not in sys.path:
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
+from nucleo import em_rota  # noqa: E402
 from nucleo.normalizacao import normalizar_codigo  # noqa: E402
 from roteirizacao import cancelar_servico as cs  # noqa: E402
 
@@ -173,12 +174,17 @@ def processar(conn: sqlite3.Connection, vuupt, token: str, modo_teste: bool = Fa
             if status in ("done", "canceled"):
                 continue  # nucleo atrasado: nada a fazer
         rascunho_id, status_rascunho = cs.rascunho_do_servico(sid)
+        # 01/12: not_assigned NAO prova que esta no pool. Rota do incremento ou feita a mao nao tem
+        # rascunho e, sem aceite do motorista, o servico continua not_assigned (nucleo/em_rota.py).
+        em_rota_nossa = not c.get("sem_servico") and em_rota.servico_em_rota(conn, atual)
         no_pool = (status in (cs.VuuptClient.STATUS_ATUALIZAVEL, "sem_servico")
-                   and status_rascunho not in _RASCUNHO_COM_MOTORISTA)
+                   and status_rascunho not in _RASCUNHO_COM_MOTORISTA and not em_rota_nossa)
         item = {**c, "status": status, "rascunho": rascunho_id}
 
         if not no_pool:
             onde = f"rascunho {rascunho_id} {status_rascunho}" if status_rascunho in _RASCUNHO_COM_MOTORISTA else ""
+            if not onde and em_rota_nossa:
+                onde = f"em rota enviada sem aceite (rota {atual.get('route_id') or 'do nucleo'})"
             item["detalhe"] = f"status {status}" + (f", {onde}" if onde else "")
             logger.info(f"{c['codigo']}: cancelado na Stokki mas em rota na Vuupt ({item['detalhe']}): nao mexe")
             if modo_teste:

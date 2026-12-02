@@ -84,6 +84,16 @@ class Processar(Base):
             self.assertEqual(len(r["em_rota"]), 1, st)
         self.cancelar.assert_not_called()
 
+    def test_not_assigned_em_rota_sem_rascunho_nao_cancela(self):
+        """01/12: rota do incremento ou feita a mao nao tem rascunho e, sem aceite do motorista, o
+        servico segue not_assigned. O route_id do proprio servico prova a rota: so avisa."""
+        self.pedido("PS-1", 11)
+        self.vuupt.buscar_servico_por_id.side_effect = lambda sid: {"id": sid, "status": "not_assigned", "route_id": 900}
+        r = self.rodar()
+        self.cancelar.assert_not_called()
+        self.assertEqual([i["codigo"] for i in r["em_rota"]], ["PS-1"])
+        self.assertIn("em rota enviada sem aceite", r["em_rota"][0]["detalhe"])
+
     def test_not_assigned_em_rascunho_nao_enviado_cancela(self):
         self.pedido("PS-1", 11)
         self.rascunho.return_value = (7, "RASCUNHO")

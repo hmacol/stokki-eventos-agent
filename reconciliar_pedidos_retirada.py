@@ -41,6 +41,7 @@ from stokki import pedidos as stokki_pedidos
 from regras.transportadoras import CatalogoTransportadoras
 import tratativas
 from notificar_execucao_agente import notificar_execucao
+from nucleo import em_rota
 
 logging.basicConfig(
     level=logging.INFO,
@@ -127,6 +128,14 @@ def main(modo_teste: bool = True, cancelar: bool = False, dias: int = 10):
             f"{code}: transportadora no Stokki agora é '{nome_transp}' (RETIRADA), "
             f"mas o serviço {s['id']} segue not_assigned no VUUPT."
         )
+
+        # 01/12: not_assigned também é o status de quem está em rota enviada sem aceite do
+        # motorista. Cancelar ali deixava a parada fantasma na rota, sem avisar ninguém.
+        if em_rota.servico_em_rota_agora(s):
+            logger.warning(f"  [EM ROTA] {code}: já está em rota enviada -- não cancela sozinho.")
+            avisos.append(f"{code}: virou RETIRADA ('{nome_transp}') mas JÁ ESTÁ EM ROTA enviada -- "
+                          f"tirar da rota e cancelar à mão")
+            continue
 
         if modo_teste:
             logger.info(f"  [MODO TESTE] Seria cancelado o serviço ID {s['id']}.")

@@ -59,6 +59,16 @@ class CanceladoNaStokkiNaoSobeTest(unittest.TestCase):
         self._nada_criado(v)
         v.cancelar_servico_oficial.assert_called_once_with(55112055)
 
+    def test_servico_em_rota_enviada_sem_aceite_nao_e_cancelado(self):
+        """01/12: not_assigned tambem e o status de quem esta em rota enviada sem aceite; cancelar
+        o servico ali deixava a parada fantasma na rota. Quem avisa e o cancelar_cancelados_stokki."""
+        v = self._vuupt({"id": 55112055, "status": "not_assigned", "route_id": 900})
+        with mock.patch.object(pipeline, "_em_rota_enviada", return_value=True) as guarda:
+            res = self._processar(v)
+        guarda.assert_called_once()
+        v.cancelar_servico_oficial.assert_not_called()
+        self.assertIn("em rota enviada", res["observacao"])
+
     def test_modo_teste_nao_cancela(self):
         v = self._vuupt({"id": 9, "status": "not_assigned"})
         self._processar(v, modo_teste=True)

@@ -645,6 +645,14 @@ def _pedido_sem_servico(config_app: dict | None, codigo_ps: str):
     return True, servico
 
 
+def _em_rota_enviada(servico: dict | None) -> bool:
+    """O servico esta not_assigned na Vuupt mas ja esta em rota enviada (sem aceite do motorista)?
+    Pelo nosso banco (nucleo/em_rota.py), 01/12: o pipeline cancelava o servico de pedido em rota
+    sem tira-lo da rota. Nunca levanta; sem conseguir ler, vale o comportamento de sempre."""
+    from nucleo import em_rota
+    return em_rota.servico_em_rota_agora(servico)
+
+
 def _fechar_sem_servico(codigo_ps: str, id_sintetico: int, motivo: str, modo_teste: bool,
                         resultado: dict) -> None:
     """Cancelado na Stokki / virou retirada, pedido sem servico na Vuupt: CANCELADO no nucleo
@@ -861,6 +869,10 @@ def processar_pedido(
                     _fechar_sem_servico(codigo_ps, servico_existente["id"],
                                         f"cancelado na Stokki ({detalhe['situacao']})",
                                         modo_teste, resultado)
+                elif _em_rota_enviada(servico_existente):
+                    # o cancelar_cancelados_stokki (15 min) avisa a equipe do "cancelado, mas em rota"
+                    resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
+                                                f"(sem aceite): não cancela sozinho.")
                 elif modo_teste:
                     logger.info(f"  [TESTE] {codigo_ps}: cancelado na Stokki -- cancelaria o serviço "
                                 f"{servico_existente['id']} (not_assigned) na VUUPT.")
@@ -917,6 +929,10 @@ def processar_pedido(
                     _fechar_sem_servico(codigo_ps, servico_existente["id"],
                                         f"virou retirada no galpao via {nome_transp}",
                                         modo_teste, resultado)
+                elif _em_rota_enviada(servico_existente):
+                    # o reconciliar_pedidos_retirada (2 h) avisa a equipe do "retirada, mas em rota"
+                    resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
+                                                f"(sem aceite): não cancela sozinho.")
                 elif modo_teste:
                     logger.info(f"  [TESTE] {codigo_ps}: RETIRADA -- cancelaria o serviço "
                                 f"{servico_existente['id']} (not_assigned) na VUUPT.")

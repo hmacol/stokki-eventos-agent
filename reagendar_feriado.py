@@ -130,7 +130,11 @@ def ler_pool(config: dict, vuupt) -> list[dict]:
     sintetico); senao a mesma leitura da Vuupt de sempre."""
     if nucleo_pool.fonte_pool(config) == nucleo_pool.FONTE_STOKKI:
         return nucleo_pool.listar_pool(incluir_sem_servico=True)
-    return vuupt.listar_servicos([{"field": "status", "operator": "eq", "value": "not_assigned"}])
+    # 01/12: not_assigned tambem e o status de quem esta em rota enviada sem aceite do motorista;
+    # reagendar ali deixava o pedido na rota de um dia com a data de outro (nucleo/em_rota.py).
+    from nucleo import em_rota
+    return em_rota.livres_agora(
+        vuupt.listar_servicos([{"field": "status", "operator": "eq", "value": "not_assigned"}]))
 
 
 def main(argv=None) -> int:
