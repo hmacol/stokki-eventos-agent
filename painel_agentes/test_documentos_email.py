@@ -49,6 +49,20 @@ class _Base(unittest.TestCase):
         self.conn.execute("CREATE TABLE documentos_processados (hash_conteudo TEXT PRIMARY KEY, origem TEXT, nome_arquivo TEXT,"
                           " tipo TEXT, codigo_pedido TEXT, status TEXT, numero_nf TEXT, numero_parcela INTEGER, processado_em TEXT)")
         self.enviados = []
+        # DANFE gerada do XML original (02/12): nos testes o gerador e simulado; so gera onde o teste liga
+        self.gera_danfe = False
+        self.xmls_desenhados = []
+        patcher = mock.patch.object(de.danfe_original, "gerar", self._gerar_danfe)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _gerar_danfe(self, caminho_xml):
+        if not self.gera_danfe:
+            return None
+        self.xmls_desenhados.append(Path(caminho_xml))
+        pdf = self.pasta / f"gerada_{Path(caminho_xml).stem}.pdf"
+        pdf.write_bytes(b"%PDF-1.4 gerada do original")
+        return pdf
 
     def resolver(self, nome):
         caminho = self.pdfs / nome
@@ -341,6 +355,74 @@ class TestNotaOriginalDoCross(_Base):
         self.doc("h1", "Nota Fiscal", "PS-10", nf="500")
         with mock.patch.object(de, "_danfe_convertida", side_effect=AssertionError("nao era pra abrir")):
             self.assertEqual(self.levantar("PS-10")[0]["faltando"], ["BOLETO"])
+
+
+class TestDanfeDoXmlOriginal(_Base):
+    """02/12 (Hugo): "a partir do momento em que o cliente lanca o XML eu quero criar um PDF dessa NF e
+    incluir em documentos; sempre a nota original, nao as conversoes que fizermos"."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_pedido TEXT,"
+                          " status TEXT, chave_nfe TEXT, xml_path TEXT)")
+        patcher = mock.patch.object(de, "_RAIZ", self.pasta)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.gera_danfe = True
+
+    def envio(self, ps, nf):
+        destino = self.pasta / "dados" / "portal_envios" / "111" / f"{ps}.xml"
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text(_XML.format(nf), encoding="utf-8")
+        self.conn.execute("INSERT INTO portal_envios (codigo_pedido, status, chave_nfe, xml_path) VALUES (?, 'CRIADO', ?, ?)",
+                          (ps, "3126" + "1" * 40, f"dados/portal_envios/111/{ps}.xml"))
+        self.conn.commit()
+        return destino.resolve()
+
+    def test_xml_do_cliente_sem_danfe_guardada_ja_tem_o_pdf(self):
+        original = self.envio("PS-10", "68453")
+        (p,) = self.levantar("PS-10")
+        self.assertEqual([(a["tipo"], a["nome"], a["ref"]) for a in p["arquivos"]],
+                         [("XML", "XML_NF68453.xml", "xml:PS-10"), ("DANFE", "DANFE_NF68453.pdf", "danfe:PS-10")])
+        self.assertEqual(p["faltando"], ["BOLETO"])
+        self.assertEqual(self.xmls_desenhados, [original])
+        caminho, nome = de.arquivo(self.conn, "PS-10", "danfe:PS-10", self.xmls, self.resolver)
+        self.assertEqual((caminho.read_bytes(), nome), (b"%PDF-1.4 gerada do original", "DANFE_NF68453.pdf"))
+
+    def test_pdf_do_original_vale_no_lugar_da_danfe_guardada_da_mesma_nota(self):
+        self.envio("PS-10", "68453")
+        self.doc("stokki", "Nota Fiscal", "PS-10", nf="68453")
+        self.doc("outra", "Nota Fiscal", "PS-10", nf="999")       # outra nota do mesmo pedido continua
+        self.doc("b1", "Boleto", "PS-10", nf="68453")
+        (p,) = self.levantar("PS-10")
+        self.assertEqual(sorted(a["ref"] for a in p["arquivos"]), ["b1", "danfe:PS-10", "outra", "xml:PS-10"])
+
+    def test_gerador_que_falha_deixa_a_danfe_guardada_como_estava(self):
+        self.envio("PS-10", "68453")
+        self.doc("stokki", "Nota Fiscal", "PS-10", nf="68453")
+        self.gera_danfe = False
+        (p,) = self.levantar("PS-10")
+        self.assertEqual([a["ref"] for a in p["arquivos"]], ["xml:PS-10", "stokki"])
+
+    def test_xml_da_coleta_so_gera_quando_nao_ha_danfe_guardada(self):
+        self.xml("PS-10", "500")
+        self.doc("stokki", "Nota Fiscal", "PS-10", nf="500")
+        self.xml("PS-11", "600")
+        p10, p11 = self.levantar("PS-10", "PS-11")
+        self.assertEqual([a["ref"] for a in p10["arquivos"]], ["xml:PS-10", "stokki"])
+        self.assertEqual([a["ref"] for a in p11["arquivos"]], ["xml:PS-11", "danfe:PS-11"])
+        self.assertEqual(self.xmls_desenhados, [self.xmls / "PS-11.xml"])
+
+    def test_sem_xml_original_nada_e_gerado(self):
+        self.doc("stokki", "Nota Fiscal", "PS-10", nf="500")
+        (p,) = self.levantar("PS-10")
+        self.assertEqual(([a["ref"] for a in p["arquivos"]], self.xmls_desenhados), (["stokki"], []))
+
+    def test_pdf_do_original_vai_no_email(self):
+        self.envio("PS-10", "68453")
+        r = self.enviar([{"codigo": "PS-10"}])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual([n for _, n in self.enviados[0]["anexos"]], ["XML_NF68453.xml", "DANFE_NF68453.pdf"])
 
 
 class TestDanfeConvertida(unittest.TestCase):

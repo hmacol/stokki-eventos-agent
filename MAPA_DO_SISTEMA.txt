@@ -113,7 +113,11 @@
                                              (documentos_processados + XML), nada na Stokki. So a nota ORIGINAL (02/12):
                                              XML na ordem fila de troca de NF > dados/portal_envios > importador por
                                              e-mail (pela chave) > coleta dados/xml_stokki; nota convertida do Cross
-                                             (item XD) nunca aparece, nem a DANFE que a Stokki gerou dela. Rotas
+                                             (item XD) nunca aparece, nem a DANFE que a Stokki gerou dela. DANFE da
+                                             nota original (02/12): havendo o XML original, o PDF e gerado dele por
+                                             documentos_pedido/danfe_original.py (biblioteca brazilfiscalreport,
+                                             guarda em dados/danfe_original/<chave>.pdf) e vale no lugar da DANFE
+                                             guardada da mesma nota; XML da coleta so gera se nao ha DANFE. Rotas
                                              POST /api/pedidos/documentos/conferir e .../enviar, GET .../arquivo.
                                              Tabelas pedidos_documentos_envios e pedidos_documentos_destinos.
                                              Fila "Boleto atrasado" (16/11, ?documentos=boleto_atrasado): boleto processado

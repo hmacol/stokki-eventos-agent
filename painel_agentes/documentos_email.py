@@ -19,6 +19,11 @@ Nada e buscado na Stokki aqui: so o que ja esta guardado.
     chave) e so entao a coleta. Nota convertida nunca aparece: melhor faltar.
   - DANFE de pedido Cross: a que a Stokki gerou da nota convertida (item XD no
     texto do PDF) tambem fica de fora.
+  - DANFE da nota ORIGINAL (Hugo, 02/12): havendo o XML original, o PDF e
+    gerado dele aqui mesmo (documentos_pedido/danfe_original.py, guardado em
+    dados/danfe_original/<chave>.pdf) e vale no lugar da DANFE guardada da
+    mesma nota. Existe desde que o cliente lanca o XML: nasce na primeira vez
+    que alguem abre os documentos do pedido.
 
 Nome dos anexos (pedido do Hugo): XML_NF<numero>, DANFE_NF<numero>,
 BOLETO_NF<numero>. Boleto parcelado ganha _1, _2... Sem numero de nota
@@ -43,6 +48,7 @@ if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
 import email_utils  # noqa: E402
+from documentos_pedido import danfe_original  # noqa: E402
 from documentos_pedido.localizar_arquivos import resolver_arquivo_local  # noqa: E402
 from nucleo.nf_pedido import SEM_NF  # noqa: E402
 
@@ -222,11 +228,20 @@ def _arquivos_do_ps(conn, ps: str, pasta_xml: Path, resolver) -> list[dict]:
             boletos.append(item)
     numeros = [n for n in danfes if n]
     # XML do portal de nota diferente da DANFE guardada = NF trocada depois do envio: nao e o deste pedido
-    xml = next((c for origem, c in fontes if origem != "portal" or not numeros or _nf_do_xml(c) in numeros), None)
+    origem_xml, xml = next(((origem, c) for origem, c in fontes
+                            if origem != "portal" or not numeros or _nf_do_xml(c) in numeros), (None, None))
     nf_xml = _nf_do_xml(xml) if xml else None
     nf_pedido = numeros[0] if len(numeros) == 1 else (nf_xml if not numeros else None)
     if xml:
         arquivos.append({"ref": f"xml:{ps}", "tipo": "XML", "nf": nf_xml or nf_pedido, "caminho": xml, "ext": ".xml"})
+        # PDF da nota ORIGINAL (Hugo, 02/12): gerado do XML que o cliente mandou, vale no lugar da DANFE
+        # guardada da mesma nota (a da Stokki pode ser a da nota convertida). O XML da coleta e o da propria
+        # Stokki: so gera dele quando nao ha DANFE nenhuma guardada.
+        pdf = danfe_original.gerar(xml) if origem_xml != "coleta" or not danfes else None
+        if pdf:
+            danfes.pop(nf_xml, None)
+            arquivos.append({"ref": f"danfe:{ps}", "tipo": "DANFE", "nf": nf_xml or nf_pedido, "caminho": Path(pdf),
+                             "ext": ".pdf"})
     for item in danfes.values():
         arquivos.append({**item, "tipo": "DANFE", "nf": item["nf"] or nf_pedido, "ext": ".pdf"})
     for item in sorted(boletos, key=lambda b: (b["parcela"], b["ref"])):
