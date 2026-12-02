@@ -1104,7 +1104,13 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                                  #example1, stokki.pedidos.extrair_itens_tabela_pedido) e grava
                                  em wms_pedidos a data de expedicao, a data de entrega ajustada
                                  pelo dia da regiao (calcular_data_entrega) e o destino.
- sincronizar_recebimentos_wms.py Recebimentos viram entrada esperada.
+ sincronizar_recebimentos_wms.py Recebimentos viram entrada esperada. Com wms.receber_todos (02/12) a rodada
+                                 é uma só, de TODOS os embarcadores (listagem sem filtro de cliente, 100
+                                 por página), não um piloto por vez. Todo #PE aberto entra: "Em trânsito",
+                                 "Aguardando recebimento" e "Recebimento iniciado" com a quantidade
+                                 esperada, "Recebido" com a recebida; em trânsito sem mudança não é relido. #PE de quem não é piloto que sai dos abertos da Stokki
+                                 fecha sozinho aqui (ENDERECADO, encerrado_por 'Stokki'), salvo com
+                                 conferência ou checklist de chegada em andamento.
  sincronizar_produtos_stokki.py  Catálogo -> wms_produtos.
  checar_caixas_wms.py            Caixas x saldo da Stokki (divergências; 06h40).
                                  Só age com wms.caixas_ativo: true (padrão desligado;

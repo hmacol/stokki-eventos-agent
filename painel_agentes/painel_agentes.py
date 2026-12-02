@@ -7404,7 +7404,8 @@ def api_wms_recebimentos():
             sql += " WHERE r.estado = ?"
             params.append(estado)
         sql += " ORDER BY r.id DESC LIMIT ?"
-        params.append(request.args.get("limite", 50, type=int))
+        # 200 (era 50): com os #PE de todos os embarcadores (02/12) os abertos passam de 50 e os mais antigos sumiam da tela
+        params.append(request.args.get("limite", 200, type=int))
         rows = conn.execute(sql, params).fetchall()
         wms_chegada.garantir_tabelas(conn)
         etapas = _wms_ids_etapas()   # uma leitura do config por requisicao, nao por linha
