@@ -110,7 +110,10 @@
                                              de um ou varios pedidos num e-mail so, pro endereco digitado (envio REAL,
                                              sem forcar_destino); anexos XML_NF<n>/DANFE_NF<n>/BOLETO_NF<n>; lembra o
                                              e-mail por destinatario/pedido. So le o que ja esta guardado
-                                             (documentos_processados + dados/xml_stokki), nada na Stokki. Rotas
+                                             (documentos_processados + XML), nada na Stokki. So a nota ORIGINAL (02/12):
+                                             XML na ordem fila de troca de NF > dados/portal_envios > importador por
+                                             e-mail (pela chave) > coleta dados/xml_stokki; nota convertida do Cross
+                                             (item XD) nunca aparece, nem a DANFE que a Stokki gerou dela. Rotas
                                              POST /api/pedidos/documentos/conferir e .../enviar, GET .../arquivo.
                                              Tabelas pedidos_documentos_envios e pedidos_documentos_destinos.
                                              Fila "Boleto atrasado" (16/11, ?documentos=boleto_atrasado): boleto processado

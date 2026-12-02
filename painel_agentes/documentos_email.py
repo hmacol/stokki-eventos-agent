@@ -10,7 +10,15 @@ nem enviado e o cliente cobrou.
 Nada e buscado na Stokki aqui: so o que ja esta guardado.
   - DANFE e boleto: documentos_processados (status ENVIADO) + arquivo em disco
     (documentos_pedido/localizar_arquivos.resolver_arquivo_local);
-  - XML: dados/xml_stokki/PS-<n>.xml (coleta noturna, coletar_xml_nfe.py).
+  - XML: sempre o da nota ORIGINAL (Hugo, 02/12). Pedido Cross nasce na Stokki
+    com a nota convertida (um item so, o XD do embarcador) e a coleta noturna
+    (dados/xml_stokki/PS-<n>.xml) guardou essa em muitos pedidos; pedido que
+    entrou pelo portal nem passa pela coleta. Por isso a ordem e: original da
+    fila de troca de NF (trocas_nf_pendentes), original que o cliente mandou
+    pelo portal (portal_envios), original do importador por e-mail (pela
+    chave) e so entao a coleta. Nota convertida nunca aparece: melhor faltar.
+  - DANFE de pedido Cross: a que a Stokki gerou da nota convertida (item XD no
+    texto do PDF) tambem fica de fora.
 
 Nome dos anexos (pedido do Hugo): XML_NF<numero>, DANFE_NF<numero>,
 BOLETO_NF<numero>. Boleto parcelado ganha _1, _2... Sem numero de nota
@@ -21,6 +29,7 @@ um aviso automatico: nao passa por forcar_destino). O endereco usado fica
 lembrado por destinatario e por pedido: no envio seguinte a tela pergunta se
 vai pro mesmo ou se altera.
 """
+import functools
 import html
 import json
 import re
@@ -48,6 +57,11 @@ FMT = "%Y-%m-%d %H:%M:%S"
 _RE_PS = re.compile(r"PS-(\d+)", re.IGNORECASE)
 _RE_EMAIL = re.compile(r"[^@\s,;<>\"'()]+@[^@\s,;<>\"'()]+\.[A-Za-z]{2,}")
 _RE_NNF = re.compile(rb"<nNF>\s*(\d+)\s*</nNF>")
+_RE_CPROD = re.compile(rb"<cProd>\s*([^<]+)")
+_RE_CHAVE = re.compile(rb'Id="NFe(\d{44})"')
+_RE_XD_NA_DANFE = re.compile(r"\bXD[A-Z0-9]{3,}")
+# originais do Cross importado por e-mail (outro projeto; mesma pasta de portal_cliente/enfileirar_trocas_virada.py)
+PASTA_IMPORTADOR = Path("/opt/agente-importacao-stokki/clientes")
 
 
 class ErroDocumentos(Exception):
@@ -110,10 +124,90 @@ def _docs_do_banco(conn, ps: str) -> list[sqlite3.Row]:
         "ORDER BY processado_em DESC, hash_conteudo", (ps, numero, f"#{ps}")).fetchall()
 
 
+def _tem_tabela(conn, nome: str) -> bool:
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (nome,)).fetchone())
+
+
+def _ler(caminho: Path) -> bytes:
+    try:
+        return Path(caminho).read_bytes()
+    except OSError:
+        return b""
+
+
+def _nota_convertida(conteudo: bytes) -> bool:
+    """XML do Cross como a Stokki recebe: um item so, o produto XD do embarcador
+    (portal_cliente/enviar_stokki.transformar_xml). Nao e a nota que o cliente emitiu."""
+    codigos = _RE_CPROD.findall(conteudo)
+    return bool(codigos) and all(c.strip().upper().startswith(b"XD") for c in codigos)
+
+
+@functools.lru_cache(maxsize=4096)
+def _danfe_convertida(caminho: str) -> bool:
+    """DANFE que a Stokki gerou da nota convertida: o item impresso e o XD. PDF que nao abre
+    segue aparecendo (o arquivo guardado nao muda: o cache vale)."""
+    try:
+        from pypdf import PdfReader
+        texto = " ".join(pagina.extract_text() or "" for pagina in PdfReader(caminho).pages)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(_RE_XD_NA_DANFE.search(texto.upper()))
+
+
+def _fontes_xml(conn, ps: str, pasta_xml: Path) -> tuple[list[tuple[str, Path]], bool]:
+    """([(origem, caminho)] dos XMLs com a nota ORIGINAL, do mais confiavel pro menos; pedido e Cross?).
+    Origens: troca (fila de troca de NF), portal, importador (e-mail) e coleta (Stokki). Fica de fora:
+    nota convertida, envio cancelado/duplicado, pedido de planilha (o arquivo guardado nao e XML),
+    chave placeholder (99...) e caminho fora das pastas do portal e do importador."""
+    codigos = (ps, ps[3:], f"#{ps}")
+    pastas = ((_RAIZ / "dados" / "portal_envios").resolve(), PASTA_IMPORTADOR.resolve())
+    achados, chaves, cross = [], [], False
+
+    def entra(origem: str, texto, chave=None) -> None:
+        if chave:
+            chaves.append(str(chave))
+        caminho = Path(str(texto or ""))
+        caminho = (caminho if caminho.is_absolute() else _RAIZ / caminho).resolve()
+        if caminho.suffix.lower() == ".xml" and any(caminho.is_relative_to(p) for p in pastas) and caminho.is_file():
+            achados.append((origem, caminho))
+
+    if _tem_tabela(conn, "trocas_nf_pendentes"):
+        for caminho, chave in conn.execute(
+                "SELECT caminho_xml_original, chave_nfe FROM trocas_nf_pendentes WHERE codigo_pedido IN (?, ?, ?) "
+                "ORDER BY id DESC", codigos).fetchall():
+            cross = True
+            entra("troca", caminho, chave)
+    if _tem_tabela(conn, "portal_envios"):
+        for caminho, chave in conn.execute(
+                "SELECT xml_path, chave_nfe FROM portal_envios WHERE codigo_pedido IN (?, ?, ?) "
+                "AND coalesce(chave_nfe, '') != '' AND chave_nfe NOT LIKE '99%' "
+                "AND coalesce(status, '') NOT IN ('CANCELADO', 'DUPLICADO') ORDER BY id DESC", codigos).fetchall():
+            entra("portal", caminho, chave)
+    coleta = Path(pasta_xml) / f"{ps}.xml"
+    if coleta.is_file():
+        achados.append(("coleta", coleta))
+    originais = []
+    for origem, caminho in achados:
+        conteudo = _ler(caminho)
+        if _nota_convertida(conteudo):
+            cross = True
+            chaves += [m.decode() for m in _RE_CHAVE.findall(conteudo[:4000])]
+        else:
+            originais.append((origem, caminho))
+    if cross:   # o importador por e-mail guarda o original pelo numero da chave
+        for chave in dict.fromkeys(c for c in chaves if len(c) == 44 and c.isdigit()):
+            for caminho in PASTA_IMPORTADOR.glob(f"*/dados/xmls_extraidos/*{chave}.xml"):
+                if not _nota_convertida(_ler(caminho)):
+                    originais.append(("importador", caminho))
+    ordem = ("troca", "portal", "importador", "coleta")
+    return sorted(originais, key=lambda oc: ordem.index(oc[0])), cross
+
+
 def _arquivos_do_ps(conn, ps: str, pasta_xml: Path, resolver) -> list[dict]:
     """XML, DANFE(s) e boleto(s) guardados de um PS, ainda sem o nome final."""
     arquivos = []
     danfes, boletos = {}, []
+    fontes, cross = _fontes_xml(conn, ps, pasta_xml)
     for r in _docs_do_banco(conn, ps):
         caminho = resolver(r["nome_arquivo"])
         if caminho is None:
@@ -121,14 +215,17 @@ def _arquivos_do_ps(conn, ps: str, pasta_xml: Path, resolver) -> list[dict]:
         item = {"ref": r["hash_conteudo"], "nf": _nf(r["numero_nf"]), "caminho": Path(caminho),
                 "parcela": r["numero_parcela"] or 0}
         if r["tipo"] == "Nota Fiscal":
+            if cross and _danfe_convertida(str(caminho)):
+                continue
             danfes.setdefault(item["nf"], item)   # a mesma nota chega pela Stokki e por e-mail: fica a mais nova
         else:
             boletos.append(item)
-    xml = Path(pasta_xml) / f"{ps}.xml"
-    nf_xml = _nf_do_xml(xml) if xml.is_file() else None
     numeros = [n for n in danfes if n]
+    # XML do portal de nota diferente da DANFE guardada = NF trocada depois do envio: nao e o deste pedido
+    xml = next((c for origem, c in fontes if origem != "portal" or not numeros or _nf_do_xml(c) in numeros), None)
+    nf_xml = _nf_do_xml(xml) if xml else None
     nf_pedido = numeros[0] if len(numeros) == 1 else (nf_xml if not numeros else None)
-    if xml.is_file():
+    if xml:
         arquivos.append({"ref": f"xml:{ps}", "tipo": "XML", "nf": nf_xml or nf_pedido, "caminho": xml, "ext": ".xml"})
     for item in danfes.values():
         arquivos.append({**item, "tipo": "DANFE", "nf": item["nf"] or nf_pedido, "ext": ".pdf"})

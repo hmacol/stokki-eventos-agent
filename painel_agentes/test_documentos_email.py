@@ -161,6 +161,200 @@ class TestLevantar(_Base):
         self.assertEqual(self.levantar("PS-10")[0]["arquivos"], [])
 
 
+class TestXmlDoPortal(_Base):
+    """02/12 (PS-45502): pedido que entrou pelo portal nao passa pela coleta noturna; o XML
+    original esta em dados/portal_envios e a tela nao olhava la."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_pedido TEXT,"
+                          " status TEXT, chave_nfe TEXT, xml_path TEXT)")
+        patcher = mock.patch.object(de, "_RAIZ", self.pasta)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def envio(self, ps, nf, status="CRIADO", chave="3126" + "1" * 40, arquivo="nota.xml", pasta="dados/portal_envios/111"):
+        destino = self.pasta / pasta / arquivo
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text(_XML.format(nf), encoding="utf-8")
+        self.conn.execute("INSERT INTO portal_envios (codigo_pedido, status, chave_nfe, xml_path) VALUES (?, ?, ?, ?)",
+                          (ps, status, chave, f"{pasta}/{arquivo}"))
+        self.conn.commit()
+        return destino
+
+    def test_pedido_do_portal_sem_coleta_mostra_o_xml_do_portal(self):
+        destino = self.envio("PS-10", "68453")
+        self.doc("h1", "Nota Fiscal", "PS-10", nf="68453")
+        (p,) = self.levantar("#PS-10")
+        self.assertEqual([a["nome"] for a in p["arquivos"]], ["XML_NF68453.xml", "DANFE_NF68453.pdf"])
+        self.assertEqual(p["faltando"], ["BOLETO"])
+        caminho, nome = de.arquivo(self.conn, "PS-10", "xml:PS-10", self.xmls, self.resolver)
+        self.assertEqual((caminho, nome), (destino.resolve(), "XML_NF68453.xml"))
+
+    def test_original_do_portal_vale_na_frente_da_coleta(self):
+        """A Stokki recebe o XML ja mexido pela regra do embarcador; o original e o do portal."""
+        destino = self.envio("PS-10", "1")
+        self.xml("PS-10", "1")
+        (p,) = self.levantar("PS-10")
+        self.assertEqual(p["arquivos"][0]["caminho"], destino.resolve())
+
+    def test_envio_cancelado_duplicado_placeholder_ou_de_outro_pedido_nao_entra(self):
+        self.envio("PS-10", "1", status="CANCELADO", arquivo="a.xml")
+        self.envio("PS-10", "1", status="DUPLICADO", arquivo="b.xml")
+        self.envio("PS-10", "1", chave="99" + "0" * 42, arquivo="c.xml")
+        self.envio("PS-10", "1", chave="", arquivo="d.xml")
+        self.envio("PS-100", "1", arquivo="e.xml")
+        self.assertEqual(self.levantar("PS-10")[0]["faltando"], ["XML", "DANFE", "BOLETO"])
+
+    def test_pedido_de_planilha_nao_vira_xml(self):
+        self.envio("PS-10", "1", arquivo="pedidos.xlsx")
+        self.assertIn("XML", self.levantar("PS-10")[0]["faltando"])
+
+    def test_caminho_fora_da_pasta_do_portal_nao_e_servido(self):
+        self.envio("PS-10", "1", pasta="dados/outra_pasta")
+        self.envio("PS-11", "1", pasta="dados/portal_envios/../segredos")
+        p10, p11 = self.levantar("PS-10", "PS-11")
+        self.assertIn("XML", p10["faltando"])
+        self.assertIn("XML", p11["faltando"])
+
+    def test_arquivo_que_sumiu_do_disco_nao_quebra(self):
+        self.envio("PS-10", "1").unlink()
+        self.assertIn("XML", self.levantar("PS-10")[0]["faltando"])
+
+    def test_nota_diferente_da_danfe_guardada_fica_de_fora(self):
+        """NF trocada depois do envio: o XML do portal e o da nota antiga."""
+        self.envio("PS-10", "100")
+        self.doc("h1", "Nota Fiscal", "PS-10", nf="200")
+        (p,) = self.levantar("PS-10")
+        self.assertEqual([a["tipo"] for a in p["arquivos"]], ["DANFE"])
+
+    def test_sem_danfe_guardada_o_xml_do_portal_entra_e_da_o_numero_da_nota(self):
+        self.envio("PS-10", "000777")
+        self.doc("h2", "Boleto", "PS-10")
+        (p,) = self.levantar("PS-10")
+        self.assertEqual([a["nome"] for a in p["arquivos"]], ["XML_NF777.xml", "BOLETO_NF777.pdf"])
+
+    def test_xml_do_portal_vai_no_email(self):
+        self.envio("PS-10", "68453")
+        r = self.enviar([{"codigo": "PS-10"}])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual([n for _, n in self.enviados[0]["anexos"]], ["XML_NF68453.xml"])
+
+
+class TestNotaOriginalDoCross(_Base):
+    """02/12 (Hugo): "e importante que a NF original seja a que apareca nos documentos". Pedido Cross
+    nasce na Stokki com a nota convertida (um item, o XD); a coleta noturna guardou essa em 1.712
+    pedidos e a DANFE da Stokki de antes da troca tambem e a convertida."""
+
+    CHAVE = "3526" + "7" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_pedido TEXT,"
+                          " status TEXT, chave_nfe TEXT, xml_path TEXT)")
+        self.conn.execute("CREATE TABLE trocas_nf_pendentes (id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_pedido TEXT,"
+                          " chave_nfe TEXT, caminho_xml_original TEXT, status TEXT)")
+        self.importador = self.pasta / "importador" / "clientes"
+        self.convertidas = set()
+        for patcher in (mock.patch.object(de, "_RAIZ", self.pasta),
+                        mock.patch.object(de, "PASTA_IMPORTADOR", self.importador),
+                        mock.patch.object(de, "_danfe_convertida", lambda c: Path(c).name in self.convertidas)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def nota(self, caminho, nf, itens):
+        dets = "".join(f'<det nItem="{i}"><prod><cProd>{c}</cProd><xProd>item</xProd></prod></det>'
+                       for i, c in enumerate(itens, 1))
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_text(f'<?xml version="1.0"?><nfeProc><NFe><infNFe Id="NFe{self.CHAVE}"><ide><nNF>{nf}</nNF></ide>'
+                           f"{dets}</infNFe></NFe></nfeProc>", encoding="utf-8")
+        return caminho
+
+    def coleta_convertida(self, ps="PS-10", nf="500"):
+        return self.nota(self.xmls / f"{ps}.xml", nf, ["XDQUATROESTRELAS"])
+
+    def troca(self, ps, caminho, status="FEITA"):
+        self.conn.execute("INSERT INTO trocas_nf_pendentes (codigo_pedido, chave_nfe, caminho_xml_original, status) "
+                          "VALUES (?, ?, ?, ?)", (ps, self.CHAVE, str(caminho), status))
+        self.conn.commit()
+
+    def xml_mostrado(self, ps="PS-10"):
+        (p,) = self.levantar(ps)
+        return next((a["caminho"] for a in p["arquivos"] if a["tipo"] == "XML"), None)
+
+    def test_original_da_troca_vale_no_lugar_da_coleta_convertida(self):
+        self.coleta_convertida()
+        original = self.nota(self.pasta / "dados" / "portal_envios" / "111" / "orig.xml", "500", ["10837-9", "21546-6"])
+        for caminho in (original, "dados/portal_envios/111/orig.xml"):   # a fila guarda absoluto e relativo
+            self.conn.execute("DELETE FROM trocas_nf_pendentes")
+            self.troca("PS-10", caminho)
+            self.assertEqual(self.xml_mostrado(), original.resolve())
+
+    def test_troca_que_falhou_tambem_mostra_o_original(self):
+        self.coleta_convertida()
+        original = self.nota(self.pasta / "dados" / "portal_envios" / "111" / "orig.xml", "500", ["A1"])
+        self.troca("PS-10", original, status="ERRO")
+        self.assertEqual(self.xml_mostrado(), original.resolve())
+
+    def test_nota_convertida_nunca_aparece_melhor_faltar(self):
+        self.coleta_convertida()
+        (p,) = self.levantar("PS-10")
+        self.assertEqual((p["arquivos"], p["faltando"]), ([], ["XML", "DANFE", "BOLETO"]))
+
+    def test_original_do_importador_por_email_e_achado_pela_chave(self):
+        self.coleta_convertida()
+        for nome in (f"{self.CHAVE}.xml", f"NFe{self.CHAVE}.xml"):
+            original = self.nota(self.importador / "qe" / "dados" / "xmls_extraidos" / nome, "500", ["A1", "B2"])
+            self.assertEqual(self.xml_mostrado(), original)
+            original.unlink()
+        self.nota(self.importador / "qe" / "dados" / "xmls_extraidos" / f"{'8' * 44}.xml", "500", ["A1"])   # outra chave
+        self.assertIsNone(self.xml_mostrado())
+
+    def test_convertido_guardado_como_original_tambem_fica_de_fora(self):
+        """Dourado 23 e 30/10: o arquivo enviado pelo portal ja era a nota convertida."""
+        convertido = self.nota(self.pasta / "dados" / "portal_envios" / "222" / "x.xml", "500", ["XDDOURADO"])
+        self.conn.execute("INSERT INTO portal_envios (codigo_pedido, status, chave_nfe, xml_path) VALUES "
+                          "('PS-10', 'CRIADO', ?, 'dados/portal_envios/222/x.xml')", (self.CHAVE,))
+        self.troca("PS-10", convertido)
+        self.assertIsNone(self.xml_mostrado())
+
+    def test_caminho_da_troca_fora_das_pastas_conhecidas_nao_e_servido(self):
+        self.troca("PS-10", self.nota(self.pasta / "outra" / "orig.xml", "500", ["A1"]))
+        self.assertIsNone(self.xml_mostrado())
+
+    def test_coleta_com_a_nota_de_verdade_continua_aparecendo(self):
+        coleta = self.nota(self.xmls / "PS-10.xml", "500", ["A1", "XD9"])   # item XD no meio dos de verdade nao e conversao
+        self.assertEqual(self.xml_mostrado(), coleta)
+
+    def test_danfe_da_nota_convertida_some_e_a_original_fica(self):
+        self.coleta_convertida()
+        self.doc("velha", "Nota Fiscal", "PS-10", nf="500", quando="2026-11-10 17:25:00")   # original, por e-mail
+        self.doc("nova", "Nota Fiscal", "PS-10", nf="500", quando="2026-11-10 17:40:00")    # Stokki, item XD
+        self.convertidas = {"nova.pdf"}
+        (p,) = self.levantar("PS-10")
+        self.assertEqual([a["ref"] for a in p["arquivos"]], ["velha"])
+        self.convertidas = {"nova.pdf", "velha.pdf"}
+        self.assertEqual(self.levantar("PS-10")[0]["faltando"], ["XML", "DANFE", "BOLETO"])
+
+    def test_pedido_que_nao_e_cross_nem_abre_o_pdf_da_danfe(self):
+        self.xml("PS-10", "500")
+        self.doc("h1", "Nota Fiscal", "PS-10", nf="500")
+        with mock.patch.object(de, "_danfe_convertida", side_effect=AssertionError("nao era pra abrir")):
+            self.assertEqual(self.levantar("PS-10")[0]["faltando"], ["BOLETO"])
+
+
+class TestDanfeConvertida(unittest.TestCase):
+    def test_pdf_que_nao_abre_segue_aparecendo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruim = Path(tmp) / "ruim.pdf"
+            ruim.write_bytes(b"%PDF-xxxx")
+            self.assertFalse(de._danfe_convertida(str(ruim)))
+
+    def test_item_xd_no_texto_e_nota_convertida(self):
+        self.assertTrue(de._RE_XD_NA_DANFE.search("ALIQ. IPI XDQUATROESTRELAS MERCADORIA QUATRO ESTRELAS 21069030"))
+        self.assertFalse(de._RE_XD_NA_DANFE.search("QUEIJO MINAS PADRAO FRACIONADO 0,480 CAIXA XD 12"))
+
+
 class TestEmails(unittest.TestCase):
     def test_aceita_varios_separadores_e_tira_repetido(self):
         self.assertEqual(de.validar_emails(" A@x.com; b@y.com.br , a@x.com "), ["a@x.com", "b@y.com.br"])
