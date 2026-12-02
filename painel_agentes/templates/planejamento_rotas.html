@@ -7583,6 +7583,18 @@
   // placa no rodízio do dia + rota com parada no Centro Expandido: pede
   // confirmação (não bloqueia -- a troca à mão é decisão de quem opera).
   // true = pode seguir com a troca.
+  // Aviso (02/12): o mesmo motorista escolhido em duas rotas. Não bloqueia
+  // (a decisão é de quem opera, ex.: duas viagens em horários diferentes);
+  // Lalamove repete por natureza e fica de fora.
+  function confirmarMotoristaRepetido(rascunhoId, agentId) {
+    if (!agentId || (LALAMOVE && LALAMOVE.agent_id === agentId)) return true;
+    const outras = RASCUNHOS.filter(x => x.id !== rascunhoId && x.agent_id === agentId);
+    if (!outras.length) return true;
+    const nomeDe = x => (document.querySelector(`#card-rota-${x.id} .titulo-rota .nome`)?.textContent || x.nome || `Rota ${x.id}`).trim();
+    const motorista = motoristaDaRota(outras[0]);
+    return confirm(`${motorista} já está na rota ${outras.map(nomeDe).join(", ")}. Colocar o mesmo motorista em outra rota mesmo assim?`);
+  }
+
   function confirmarRodizio(r, vehicleId) {
     if (!vehicleId || vehicleId === r.vehicle_id) return true;
     const veiculo = (VEICULOS || []).find(v => v.vehicle_id === vehicleId);
@@ -8545,6 +8557,10 @@
       // trocar o motorista põe o carro do cadastro dele (o seletor de carro ajusta depois);
       // o carro novo passa pelo mesmo aviso de rodízio da troca de carro
       const rAtual = RASCUNHOS.find(x => x.id === rascunhoId);
+      if (rAtual && !confirmarMotoristaRepetido(rascunhoId, agentId)) {
+        e.target.value = rAtual.agent_id ? String(rAtual.agent_id) : "";
+        return;
+      }
       if (rAtual && !confirmarRodizio(rAtual, motorista ? motorista.vehicle_id : null)) {
         e.target.value = rAtual.agent_id ? String(rAtual.agent_id) : "";
         atualizarCarroNoCard(rAtual);
