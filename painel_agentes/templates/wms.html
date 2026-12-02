@@ -572,42 +572,17 @@
     <h1>Quem está operando?<small>aparelho compartilhado · o operador fica ativo por ${BOOT.sessao_operador_horas} h sem uso</small></h1>
     ${S.operador ? `<div class="cartao ok"><div class="rotulo">Ativo agora</div><div class="valor">${esc(S.operador.nome)}</div><div class="botoes" style="margin:8px 0 0"><button class="botao neutro" id="btn-sair-op">Trocar operador</button></div></div>` : ''}
     <div class="lista">${S.operadores.map((o) => `<div class="item" data-op="${o.id}" data-nome="${esc(o.nome)}" style="grid-template-columns:1fr"><div class="cod">${esc(o.nome)}</div></div>`).join('') || '<div class="vazio">Nenhum operador cadastrado. Peça ao Hugo pra cadastrar.</div>'}</div>
-    <div id="area-pin" hidden>
-      <div class="cartao"><div class="rotulo">PIN de <span id="pin-nome"></span></div><div class="pin-visor mono" id="pin-visor"></div></div>
-      <div class="pin">${[1,2,3,4,5,6,7,8,9].map((n) => `<button data-d="${n}">${n}</button>`).join('')}<button data-d="apagar">⌫</button><button data-d="0">0</button><button data-d="ok" style="background:var(--acento);color:#fff;border-color:var(--acento)">Entrar</button></div>
-      <input type="password" inputmode="numeric" id="pin-input" maxlength="4" style="position:absolute;opacity:0;pointer-events:none" aria-hidden="true">
-    </div>`;
+    `;
   TELAS_POS.operador = () => {
-    let opId = null, pin = '';
-    const visor = document.getElementById('pin-visor');
-    const mostrar = () => { visor.textContent = '●'.repeat(pin.length) + '○'.repeat(Math.max(0, 4 - pin.length)); };
-    app.querySelectorAll('[data-op]').forEach((el) => el.addEventListener('click', () => {
-      opId = Number(el.dataset.op); pin = '';
-      app.querySelectorAll('[data-op]').forEach((x) => x.style.borderColor = ''); el.style.borderColor = 'var(--acento)';
-      document.getElementById('area-pin').hidden = false; document.getElementById('pin-nome').textContent = el.dataset.nome; mostrar();
-      el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    }));
-    async function entrar() {
-      if (!opId || pin.length !== 4) return;
+    async function entrar(opId) {
       try {
-        const r = await api('/operador/entrar', { method: 'POST', body: { operador_id: opId, pin } });
+        const r = await api('/operador/entrar', { method: 'POST', body: { operador_id: opId } });
         if (!S.operador || S.operador.id !== r.operador.id) resetInv();
         S.operador = r.operador; toast('Olá, ' + r.operador.nome.split(' ')[0] + '!');
         if (S.pilha.length) voltar(); else ir('inicio');
-      } catch (e) { pin = ''; mostrar(); toast(e.message, true); }
+      } catch (e) { toast(e.message, true); }
     }
-    app.querySelectorAll('.pin button').forEach((b) => b.addEventListener('click', () => {
-      const d = b.dataset.d;
-      if (d === 'apagar') pin = pin.slice(0, -1); else if (d === 'ok') return entrar(); else if (pin.length < 4) pin += d;
-      mostrar(); if (pin.length === 4 && d !== 'ok') entrar();
-    }));
-    document.addEventListener('keydown', function tecla(e) {
-      if (S.tela !== 'operador') { document.removeEventListener('keydown', tecla); return; }
-      if (!opId) return;
-      if (/^\d$/.test(e.key) && pin.length < 4) { pin += e.key; mostrar(); if (pin.length === 4) entrar(); }
-      else if (e.key === 'Backspace') { pin = pin.slice(0, -1); mostrar(); }
-      else if (e.key === 'Enter') entrar();
-    });
+    app.querySelectorAll('[data-op]').forEach((el) => el.addEventListener('click', () => entrar(Number(el.dataset.op))));
     const sair = document.getElementById('btn-sair-op');
     if (sair) sair.addEventListener('click', async () => { await api('/operador/sair', { method: 'POST', body: {} }); S.operador = null; resetInv(); render(); });
   };

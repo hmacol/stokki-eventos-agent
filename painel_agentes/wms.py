@@ -452,6 +452,14 @@ def desativar_operador(conn, operador_id: int, ativo: bool = False):
     conn.commit()
 
 
+def entrar_operador(conn, operador_id: int) -> dict:
+    """Entrada sem PIN (Hugo, 02/12): quem esta logado no galpao escolhe o proprio nome."""
+    row = conn.execute("SELECT id, nome FROM wms_operadores WHERE id = ? AND ativo = 1", (operador_id,)).fetchone()
+    if not row:
+        raise ErroWMS("Operador não encontrado.")
+    return {"id": row["id"], "nome": row["nome"]}
+
+
 def autenticar_operador(conn, operador_id: int, pin: str) -> dict:
     row = conn.execute("SELECT * FROM wms_operadores WHERE id = ? AND ativo = 1", (operador_id,)).fetchone()
     if not row:

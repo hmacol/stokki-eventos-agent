@@ -6995,7 +6995,7 @@ def api_wms_operador_entrar():
     body = request.get_json(force=True) or {}
     conn = wms.conectar()
     try:
-        op = wms.autenticar_operador(conn, int(body.get("operador_id") or 0), body.get("pin", ""))
+        op = wms.entrar_operador(conn, int(body.get("operador_id") or 0))
     except (wms.ErroWMS, ValueError) as e:
         return _wms_json_erro(e, 401)
     finally:
