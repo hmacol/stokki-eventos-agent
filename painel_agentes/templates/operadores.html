@@ -48,7 +48,11 @@
 (function() {
   const aviso = document.getElementById("aviso");
   const URL_LISTA = "{{ url_for('api_operadores_lista') }}";
-  function esc(t) { const d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+  // Codifica tambem aspas: o texto entra em atributos (value, data-nome), nao so no corpo da tag.
+  function esc(t) {
+    return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
   function dizer(msg, tipo) { aviso.textContent = msg || ""; aviso.className = tipo || ""; }
   async function chamar(url, corpo) {
     const init = { credentials: "same-origin", headers: { "Accept": "application/json" } };

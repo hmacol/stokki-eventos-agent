@@ -100,6 +100,13 @@ class Operadores(unittest.TestCase):
         # so mudar a caixa do proprio nome e permitido
         self.assertEqual(self.c.post(f"/api/operadores/{bia}/nome", json={"nome": "BIA"}, headers=ORIGEM).status_code, 200)
 
+    def test_tela_codifica_aspas_nos_atributos(self):
+        """Nome vem do banco e entra em value=/data-nome=: o esc() da tela precisa codificar aspas."""
+        self.logar("operador")
+        html = self.c.get("/operadores").get_data(as_text=True)
+        self.assertIn('.replace(/"/g, "&quot;")', html)
+        self.assertIn(".replace(/'/g, \"&#39;\")", html)
+
     def test_galpao_nao_edita_nome(self):
         self.logar("galpao")
         self.assertEqual(self.c.post("/api/operadores/1/nome", json={"nome": "X"}, headers=ORIGEM).status_code, 403)
