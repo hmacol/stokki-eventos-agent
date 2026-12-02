@@ -511,6 +511,23 @@ def servico_ja_no_pool(vuupt, servico_original: dict) -> dict | None:
     return None
 
 
+def _servico_completo_da_vuupt(vuupt, do_nucleo: dict) -> dict | None:
+    """O servico da Vuupt de um insucesso lido do nucleo (expedicao.fonte_resultado:
+    nucleo), pra reentrega copiar todos os campos. None (e a reentrega nao e
+    criada nesta rodada) se a Vuupt nao devolver o servico."""
+    sid = do_nucleo.get("id")
+    try:
+        achados = vuupt.listar_servicos([{"field": "id", "operator": "eq", "value": sid}], limite_paginas=1)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"  {do_nucleo.get('code')}: servico {sid} nao lido na Vuupt ({e}) -- reentrega nao criada agora.")
+        return None
+    for s in achados or []:
+        if s.get("id") == sid:
+            return s
+    logger.warning(f"  {do_nucleo.get('code')}: servico {sid} nao existe mais na Vuupt -- reentrega nao criada.")
+    return None
+
+
 def duplicar_servico_por_insucesso(vuupt, servico_original: dict) -> dict | None:
     """
     Cria um NOVO serviço a partir de um insucesso de entrega, pra nova
@@ -539,6 +556,12 @@ def duplicar_servico_por_insucesso(vuupt, servico_original: dict) -> dict | None
     (loga o erro, não propaga exceção -- quem chama decide como
     tratar uma falha de duplicação).
     """
+    if servico_original.get("_fonte") == FONTE_NUCLEO:
+        # o retrato do nucleo nao tem zona, duracao, telefone, dimensoes nem
+        # skills: a copia sai sempre do servico de verdade na Vuupt
+        servico_original = _servico_completo_da_vuupt(vuupt, servico_original)
+        if servico_original is None:
+            return None
     code_bruto = (servico_original.get("code") or "").lstrip("#")
     m = _PADRAO_CODIGO_BASE.match(code_bruto)
     code_original = m.group(0) if m else code_bruto

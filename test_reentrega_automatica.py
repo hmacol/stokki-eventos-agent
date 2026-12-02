@@ -90,6 +90,26 @@ class TestDuplicarCopiaCaixas(unittest.TestCase):
         self.assertEqual(payload["skills"], [{"id": 11}])
         self.assertEqual(payload["code"], "#PS-100-R1")
 
+    def test_insucesso_lido_do_nucleo_copia_do_servico_completo_da_vuupt(self):
+        completo = {"id": 1, "code": "#PS-100", "title": "T", "zone_id": 3, "duration_id": 4, "phone_number": "11",
+                    "dimension_1": 2, "dimension_3": 7, "note": "portaria", "skills": [{"id": 11}]}
+        vuupt = mock.Mock()
+        vuupt.buscar_servico_por_code.return_value = None
+        vuupt.criar_servico.return_value = {"id": 9}
+        vuupt.listar_servicos.return_value = [completo]
+        do_nucleo = {"id": 1, "code": "#PS-100", "title": "T do nucleo", "_fonte": "nucleo"}
+        ep.duplicar_servico_por_insucesso(vuupt, do_nucleo)
+        payload = vuupt.criar_servico.call_args[0][0]
+        self.assertEqual((payload["zone_id"], payload["duration_id"], payload["phone_number"], payload["dimension_1"],
+                          payload["skills"], payload["title"]), (3, 4, "11", 2, [{"id": 11}], "T (reentrega R1)"))
+
+    def test_insucesso_do_nucleo_sem_o_servico_na_vuupt_nao_cria_reentrega(self):
+        for resposta in ([], [{"id": 2}], RuntimeError("fora do ar")):
+            vuupt = mock.Mock()
+            vuupt.listar_servicos.side_effect = [resposta] if isinstance(resposta, list) else resposta
+            self.assertIsNone(ep.duplicar_servico_por_insucesso(vuupt, {"id": 1, "code": "#PS-100", "_fonte": "nucleo"}))
+            vuupt.criar_servico.assert_not_called()
+
     def test_nao_duplica_se_reentrega_ja_esta_no_pool(self):
         achados = {"PS-100": {"code": "PS-100", "status": "failed"},
                    "#PS-100-R1": {"code": "#PS-100-R1", "status": "not_assigned"}}

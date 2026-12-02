@@ -66,11 +66,13 @@ def registrar(app, *, config: dict, secret: str):
             return _indisponivel("Comprovante não encontrado", "Não encontramos o comprovante deste link.", 404)
         codigo = servico.get("code") or str(alvo["service_id"])
         checklist_id = dados.checklist_id_do_servico(servico)
-        if not checklist_id:
+        # a nossa foto vale sozinha: a Vuupt so e exigida quando nos nao temos nada (01/12)
+        if not checklist_id and not dados.tem_foto_propria(servico):
             return _indisponivel("Comprovante ainda não disponível",
                                  "O motorista ainda não enviou a foto do canhoto deste pedido, ou ela ainda "
                                  "está sendo processada. Tente de novo mais tarde, pelo mesmo link.", 404)
-        pdf = dados.comprovante_proprio(servico, config) or dados.baixar_canhoto_pdf(token_vuupt, checklist_id, codigo)
+        pdf = dados.comprovante_proprio(servico, config) or (
+            checklist_id and dados.baixar_canhoto_pdf(token_vuupt, checklist_id, codigo))
         if not pdf:
             return _indisponivel("Comprovante indisponível",
                                  "Não conseguimos gerar o comprovante agora. Tente de novo em alguns minutos.", 502)

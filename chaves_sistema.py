@@ -452,6 +452,8 @@ def consulta(config, raiz=None) -> list:
         {"rotulo": "Pool do planejamento",
          "valor": fonte("planejamento", "fonte_pool", ("vuupt", "nucleo", "freshhub", "stokki"))},
         {"rotulo": "Resultado da expedição", "valor": fonte("expedicao", "fonte_resultado", ("vuupt", "nucleo"))},
+        {"rotulo": "E-mail de entrega concluída",
+         "valor": fonte("notificacao_entregas", "fonte_resultado", ("vuupt", "nucleo"))},
         {"rotulo": "Rotas do dia (romaneio, volumes, batimentos)",
          "valor": fonte("planejamento", "fonte_rotas_do_dia", ("vuupt", "nucleo"))},
         {"rotulo": "Reentrega automática",

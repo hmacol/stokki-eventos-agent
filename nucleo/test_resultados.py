@@ -55,12 +55,12 @@ class _Base(unittest.TestCase):
         return cur.lastrowid
 
     def parada(self, rota_id, service_id, codigo, situacao=banco.PARADA_ENTREGUE,
-               completed_at="2026-11-27 18:00:00", canhotos=1, failed_reason_id=None):
+               completed_at="2026-11-27 18:00:00", canhotos=1, failed_reason_id=None, destinatario="Cliente A"):
         cur = self.conn.execute(
             """INSERT INTO nucleo_paradas (rota_id, ordem, service_id, codigo, titulo, destinatario_nome, endereco,
-                                           sender_id, situacao, completed_at, failed_reason_id)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (rota_id, 1, service_id, codigo, f"#{codigo} - 12 / BRAZO / CLIENTE", "Cliente A", "Rua A, 1", 11,
+                                           sender_id, volume_caixas, situacao, completed_at, failed_reason_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (rota_id, 1, service_id, codigo, f"#{codigo} - 12 / BRAZO / CLIENTE", destinatario, "Rua A, 1", 11, 6,
              situacao, completed_at, failed_reason_id))
         for _ in range(canhotos):
             self.conn.execute("INSERT INTO nucleo_comprovantes (rota_id, parada_id, tipo) VALUES (?,?,'CANHOTO')",
@@ -112,6 +112,24 @@ class TestListarConcluidos(_Base):
         (s,) = resultados.listar_concluidos(resultados.SUCESSO, 24, self.conn, AGORA)
         self.assertEqual((s["id"], s["code"], s["completed_at"], s["_parada_id"], s["checklistAnswers"]["data"]),
                          (5002, "#PS-100", "2026-11-27 21:00:00", None, []))
+
+    def test_reentrega_com_o_mesmo_codigo_nao_empresta_o_endereco_do_outro_servico(self):
+        # PS-45060 (29/11): falhou em Osasco (5001) e foi reentregue noutro endereco (5002, mesmo codigo)
+        self.parada(self.rota(), 5001, "PS-100", banco.PARADA_INSUCESSO, failed_reason_id=5431, canhotos=0)
+        sinc.sincronizar_servicos([_servico_vuupt(5002, "#PS-100", status="assigned", status_done=None,
+                                                  completed_at=None, address="Rua B, 9", note="outra nota")], self.conn)
+        (s,) = resultados.listar_concluidos(resultados.FALHA, 24, self.conn, AGORA)
+        self.assertEqual((s["id"], s["address"], s["customer"]["name"], s["sender_id"], s["note"], s["dimension_3"]),
+                         (5001, "Rua A, 1", "Cliente A", 11, None, 6))
+
+    def test_retrato_da_parada_vale_sobre_o_pedido_atualizado_depois(self):
+        sinc.sincronizar_servicos([_servico_vuupt(5001, "#PS-100", status="assigned", status_done=None,
+                                                  completed_at=None, customer={"name": "Nome novo"},
+                                                  address="Rua nova, 2", note="portaria")], self.conn)
+        self.parada(self.rota(), 5001, "PS-100", destinatario="Cliente A (reentrega R1) (reentrega R2)")
+        (s,) = resultados.listar_concluidos(resultados.SUCESSO, 24, self.conn, AGORA)
+        self.assertEqual((s["address"], s["customer"]["name"], s["dimension_3"]), ("Rua A, 1", "Cliente A", 6))
+        self.assertEqual((s["note"], s["customer_id"]), ("portaria", 77))   # o resto vem do pedido
 
     def test_insucesso_fora_de_rota_traz_o_motivo_do_espelho(self):
         sinc.sincronizar_servicos([_servico_vuupt(5001, "#PS-100", "failed", fotos=0, failed_reason_id=5431)],

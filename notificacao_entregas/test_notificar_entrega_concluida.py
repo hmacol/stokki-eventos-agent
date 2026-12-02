@@ -5,6 +5,7 @@
 """
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -180,6 +181,59 @@ class TestProcessar(Base):
     def test_mais_antigo_primeiro(self):
         self._rodar([_servico(31, minutos_atras=5), _servico(32, minutos_atras=50)])
         self.assertIn("PS-32", self.enviados[0]["assunto"])
+
+
+class TestFonteNucleo(Base):
+    """notificacao_entregas.fonte_resultado: nucleo (saida da Vuupt, 29/11)."""
+
+    def _do_nucleo(self, sid, canhoto_proprio=False, **extra):
+        s = _servico(sid, fotos=0, **extra)
+        s["checklistAnswers"] = {"data": [{"id": -sid, "images_quantity": 1}] if canhoto_proprio else []}
+        s["_fonte"] = "nucleo"
+        return s
+
+    def test_sem_a_chave_a_fonte_continua_a_vuupt(self):
+        self.assertEqual(r.carregar_cfg({}).fonte_resultado, "vuupt")
+        self.assertEqual(r.carregar_cfg({"notificacao_entregas": {"fonte_resultado": " Nucleo "}}).fonte_resultado, "nucleo")
+
+    def test_um_servico_so_e_vale_o_resultado_mais_recente(self):
+        falhou = self._do_nucleo(1, status_done="failed", minutos_atras=300)
+        entregue = self._do_nucleo(1, minutos_atras=10)
+        outro = self._do_nucleo(2, minutos_atras=20)
+        with mock.patch("nucleo.resultados.listar_concluidos", side_effect=[[entregue, outro], [falhou]]) as listar:
+            servicos = n.concluidos_do_nucleo(12)
+        self.assertEqual(sorted((s["id"], s["status_done"]) for s in servicos), [(1, "success"), (2, "success")])
+        self.assertEqual(listar.call_args_list, [mock.call("success", 12), mock.call("failed", 12)])
+
+    def test_canhoto_de_parada_baixada_no_app_da_vuupt_vem_de_reserva(self):
+        sem_canhoto, com_proprio = self._do_nucleo(1), self._do_nucleo(2, canhoto_proprio=True)
+        falha, ja_enviado = self._do_nucleo(3, status_done="failed"), self._do_nucleo(4)
+        servicos = [sem_canhoto, com_proprio, falha, ja_enviado]
+        completados = n.completar_canhoto_da_vuupt(servicos, {4: "ENVIADO"}, lambda: [_servico(1), _servico(4)])
+        self.assertEqual(completados, 1)
+        self.assertEqual(r.checklist_id_com_foto(sem_canhoto), 10)      # checklist real da Vuupt
+        self.assertEqual(r.checklist_id_com_foto(com_proprio), -2)      # o nosso nao e trocado
+        self.assertIsNone(r.checklist_id_com_foto(ja_enviado))          # e-mail ja saiu: nao mexe
+
+    def test_sem_pendente_nao_chama_a_vuupt_e_vuupt_fora_nao_trava(self):
+        buscar = mock.Mock(side_effect=RuntimeError("Vuupt fora do ar"))
+        self.assertEqual(n.completar_canhoto_da_vuupt([self._do_nucleo(2, canhoto_proprio=True)], {}, buscar), 0)
+        buscar.assert_not_called()
+        pendente = self._do_nucleo(1)
+        self.assertEqual(n.completar_canhoto_da_vuupt([pendente], {}, buscar), 0)
+        buscar.assert_called_once()
+        self.assertIsNone(r.checklist_id_com_foto(pendente))
+
+    def test_entrega_com_canhoto_proprio_sai_com_anexo(self):
+        c = self._rodar([self._do_nucleo(7, canhoto_proprio=True)])
+        self.assertEqual((c["enviados"], c["com_canhoto"]), (1, 1))
+        self.assertEqual(self.baixados, [-7])
+        self.assertEqual([nome for _, nome in self.enviados[0]["anexos"]], ["Canhoto_PS-7.pdf"])
+
+    def test_trocar_a_fonte_nao_reenvia_o_que_ja_saiu(self):
+        self._rodar([_servico(1)])                                        # saiu lendo a Vuupt
+        self._rodar([self._do_nucleo(1, canhoto_proprio=True, minutos_atras=35)])   # mesma entrega, lida do nucleo
+        self.assertEqual(len(self.enviados), 1)
 
 
 class TestModoTeste(Base):

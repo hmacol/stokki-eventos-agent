@@ -61,10 +61,11 @@ class TestRota(unittest.TestCase):
         self.pdf = Path(self._tmp.name) / "canhoto.pdf"
         self.pdf.write_bytes(b"%PDF-1.4 teste")
 
-    def _abrir(self, token, servico, checklist_id=9, pdf="padrao", proprio=None):
+    def _abrir(self, token, servico, checklist_id=9, pdf="padrao", proprio=None, foto_propria=False):
         dados = self.portal.dados
         with patch.object(dados, "buscar_servico", return_value=servico) as buscar, \
              patch.object(dados, "checklist_id_do_servico", return_value=checklist_id), \
+             patch.object(dados, "tem_foto_propria", return_value=foto_propria), \
              patch.object(dados, "comprovante_proprio", return_value=proprio), \
              patch.object(dados, "baixar_canhoto_pdf", return_value=self.pdf if pdf == "padrao" else pdf) as self.vuupt:
             resposta = self.tc.get(f"/c/{token}")
@@ -102,6 +103,27 @@ class TestRota(unittest.TestCase):
         r, _ = self._abrir(self.token, {"id": 555, "sender_id": 101, "code": "#PS-1"}, checklist_id=None)
         self.assertEqual(r.status_code, 404)
         self.assertTrue("ainda não disponível" in r.get_data(as_text=True))
+
+    def test_foto_nossa_vale_mesmo_sem_checklist_na_vuupt(self):
+        """01/12: entrega baixada no nosso app em que a ponte nao repetiu o checklist na Vuupt.
+        A foto esta no nosso servidor: o comprovante sai, e a Vuupt nem e consultada pro PDF."""
+        proprio = Path(self._tmp.name) / "comprovante.pdf"
+        proprio.write_bytes(b"%PDF-1.4 proprio")
+        r, _ = self._abrir(self.token, {"id": 555, "sender_id": 101, "code": "#PS-1"}, checklist_id=None,
+                           proprio=proprio, foto_propria=True)
+        self.assertEqual((r.status_code, r.get_data()), (200, b"%PDF-1.4 proprio"))
+        self.vuupt.assert_not_called()
+
+    def test_foto_nossa_que_nao_virou_pdf_nao_cai_na_vuupt_sem_checklist(self):
+        r, _ = self._abrir(self.token, {"id": 555, "sender_id": 101, "code": "#PS-1"}, checklist_id=None,
+                           proprio=None, foto_propria=True)
+        self.assertEqual(r.status_code, 502)
+        self.vuupt.assert_not_called()
+
+    def test_foto_nossa_nao_abre_comprovante_de_outro_embarcador(self):
+        r, _ = self._abrir(self.token, {"id": 555, "sender_id": 999, "code": "#PS-1"}, checklist_id=None,
+                           foto_propria=True)
+        self.assertEqual(r.status_code, 404)
 
     def test_rota_logada_antiga_continua_funcionando(self):
         # api_canhoto usa o mesmo miolo; sem sessao segue exigindo login

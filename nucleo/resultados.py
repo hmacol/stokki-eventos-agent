@@ -27,12 +27,13 @@ SUCESSO = "success"
 FALHA = "failed"
 _SITUACOES = {SUCESSO: (banco.PARADA_ENTREGUE, banco.PARADA_PARCIAL), FALHA: (banco.PARADA_INSUCESSO,)}
 _PADRAO_PS = re.compile(r"#?PS-\d+", re.IGNORECASE)
+_SUFIXO_REENTREGA = re.compile(r"(\s*\(reentrega R\d+\))+\s*$", re.IGNORECASE)
 # diferenca de horario que nao e divergencia: a ponte repete na Vuupt segundos depois do app
 TOLERANCIA_HORARIO_S = 15 * 60
 
 _SQL = """
 SELECT p.id AS parada_id, p.service_id, p.codigo, p.titulo, p.destinatario_nome, p.endereco, p.sender_id,
-       p.situacao, p.failed_reason_id, p.motivo_texto,
+       p.volume_caixas, p.situacao, p.failed_reason_id, p.motivo_texto,
        COALESCE(p.completed_at, p.atualizado_em) AS concluido_em,
        r.vuupt_route_id, r.operada_app,
        (SELECT count(*) FROM nucleo_comprovantes c WHERE c.parada_id = p.id AND c.tipo = 'CANHOTO') AS canhotos,
@@ -49,7 +50,7 @@ SELECT p.id AS parada_id, p.service_id, p.codigo, p.titulo, p.destinatario_nome,
 # parada, so a linha do espelho de servicos.
 _SQL_SEM_ROTA = """
 SELECT NULL AS parada_id, s.vuupt_service_id AS service_id, s.codigo, NULL AS titulo, NULL AS destinatario_nome,
-       NULL AS endereco, NULL AS sender_id, s.failed_reason_id, s.concluido_em,
+       NULL AS endereco, NULL AS sender_id, NULL AS volume_caixas, s.failed_reason_id, s.concluido_em,
        NULL AS vuupt_route_id, 0 AS operada_app, 0 AS canhotos, NULL AS canhoto_validado_em
   FROM nucleo_servicos s
  WHERE s.status = ? AND s.excluido_em IS NULL AND s.concluido_em >= ?
@@ -61,11 +62,22 @@ _STATUS_SEM_ROTA = {SUCESSO: banco.PEDIDO_ENTREGUE, FALHA: banco.PEDIDO_INSUCESS
 
 def _servico(parada, pedido, status_done: str) -> dict:
     codigo = normalizar_codigo(parada["codigo"])
-    if pedido is not None:
+    # nucleo_pedidos tem 1 linha por CODIGO: reentrega com o mesmo codigo e outro
+    # servico (outro endereco, outra nota) -- ai a linha nao e deste servico
+    if pedido is not None and pedido["vuupt_service_id"] in (None, parada["service_id"]):
         servico = pool.pedido_para_servico(pedido)
     else:
-        servico = {"title": parada["titulo"], "address": parada["endereco"], "sender_id": parada["sender_id"],
-                   "customer": {"name": parada["destinatario_nome"]}, "note": None}
+        servico = {"customer": {}, "note": None}
+    # o retrato da parada (o que o motorista atendeu) vale sobre o pedido de hoje,
+    # que o pipeline continua atualizando depois da entrega
+    for chave, coluna in (("title", "titulo"), ("address", "endereco"), ("sender_id", "sender_id"),
+                          ("dimension_3", "volume_caixas")):
+        if parada[coluna] is not None or chave not in servico:
+            servico[chave] = parada[coluna]
+    if parada["destinatario_nome"] or "name" not in servico["customer"]:
+        # a parada espelhada herda do titulo o "(reentrega R1)": nao e parte do nome
+        nome = _SUFIXO_REENTREGA.sub("", parada["destinatario_nome"] or "") or None
+        servico["customer"] = {**servico["customer"], "name": nome}
     canhotos = int(parada["canhotos"] or 0)
     servico.update({
         "id": parada["service_id"],
@@ -75,7 +87,8 @@ def _servico(parada, pedido, status_done: str) -> dict:
         "completed_at": local_para_vuupt(parada["concluido_em"]),
         "failed_reason_id": parada["failed_reason_id"] if status_done == FALHA else None,
         "route_id": parada["vuupt_route_id"],
-        "checklistAnswers": {"data": [{"id": None, "images_quantity": canhotos,
+        # id NEGATIVO (-parada): canhoto do NOSSO servidor, nunca um checklist da Vuupt
+        "checklistAnswers": {"data": [{"id": -parada["parada_id"], "images_quantity": canhotos,
                                        "validated_at": parada["canhoto_validado_em"]}] if canhotos else []},
         "_fonte": pool.FONTE_NUCLEO,
         "_parada_id": parada["parada_id"],

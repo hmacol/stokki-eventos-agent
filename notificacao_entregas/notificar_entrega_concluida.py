@@ -165,6 +165,44 @@ def canhoto_pdf(servico: dict | None, config: dict, pasta: Path, reserva) -> Pat
     return reserva()
 
 
+# ── Fonte dos concluidos: nucleo (notificacao_entregas.fonte_resultado) ────────
+
+def concluidos_do_nucleo(horas: int) -> list[dict]:
+    """Entregues e insucessos das ultimas `horas` lidos do NOSSO banco
+    (nucleo/resultados.py), no formato do servico da Vuupt. Um por servico:
+    se o mesmo servico falhou numa rota e foi entregue noutra, vale o ultimo."""
+    from nucleo import resultados
+    por_id: dict = {}
+    todos = resultados.listar_concluidos(resultados.SUCESSO, horas) + resultados.listar_concluidos(resultados.FALHA, horas)
+    for s in sorted(todos, key=lambda s: s.get("completed_at") or ""):
+        por_id[s["id"]] = s
+    return list(por_id.values())
+
+
+def completar_canhoto_da_vuupt(servicos: list[dict], estados: dict, buscar_na_vuupt) -> int:
+    """Parada baixada pelo app da Vuupt so tem canhoto la: copia o checklist da
+    Vuupt pros entregues do nucleo que ainda nao tiveram e-mail e nao tem
+    canhoto nosso. E so reserva: sem pendente nao chama a Vuupt, e Vuupt fora
+    do ar nao trava nada (o e-mail sai sem canhoto depois do prazo de espera).
+    Devolve quantos foram completados."""
+    faltam = [s for s in servicos if s.get("status_done") != "failed"
+              and regras.checklist_id_com_foto(s) is None and estados.get(s.get("id")) not in regras.ESTADOS_FINAIS]
+    if not faltam:
+        return 0
+    try:
+        da_vuupt = {s.get("id"): s for s in buscar_na_vuupt()}
+    except Exception as e:  # noqa: BLE001 -- a Vuupt e reserva: sem ela, segue
+        logger.warning(f"Canhoto de reserva da Vuupt indisponivel ({e}): {len(faltam)} entrega(s) seguem sem ele.")
+        return 0
+    completados = 0
+    for s in faltam:
+        v = da_vuupt.get(s.get("id"))
+        if v and regras.checklist_id_com_foto(v) is not None:
+            s["checklistAnswers"] = v.get("checklistAnswers")
+            completados += 1
+    return completados
+
+
 # ── Núcleo ─────────────────────────────────────────────────────────────────────
 
 def _ordem_modo_teste(servicos: list[dict]) -> list[dict]:
@@ -343,18 +381,27 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
         if not servicos:
             logger.error(f"Nenhum servico concluido com o codigo {pedido} na Vuupt.")
             return 1
+    elif cfg.fonte_resultado == regras.FONTE_NUCLEO:
+        servicos = concluidos_do_nucleo(cfg.max_atraso_horas)
+        logger.info(f"Concluidos lidos do nucleo (notificacao_entregas.fonte_resultado): {len(servicos)}.")
     else:
         servicos = vuupt_entregas.buscar_concluidos(token, agora, horas=cfg.max_atraso_horas)
 
-    por_checklist = {regras.checklist_id_com_foto(s): s for s in servicos}
     conn = fp.conectar()
     try:
+        if not pedido and cfg.fonte_resultado == regras.FONTE_NUCLEO:
+            completar_canhoto_da_vuupt(
+                servicos, fp.estados(conn, [s.get("id") for s in servicos]),
+                lambda: vuupt_entregas.buscar_concluidos(token, agora, horas=cfg.max_atraso_horas))
+        por_checklist = {regras.checklist_id_com_foto(s): s for s in servicos}
         c = processar(
             servicos, embarcadores=aplicar_preferencias(carregar_embarcadores(conn), fp.DB_PATH), cfg=cfg, agora=agora, conn=conn,
             enviar=lambda to, assunto, corpo, **kw: enviar_email(to, assunto, corpo, config_email, **kw),
             baixar_canhoto=lambda checklist_id, codigo: canhoto_pdf(
                 por_checklist.get(checklist_id), config, vuupt_entregas.CANHOTOS_DIR,
-                reserva=lambda: vuupt_entregas.baixar_canhoto_pdf(token, checklist_id, codigo)),
+                # id negativo = canhoto do nosso servidor (nucleo): nao existe checklist na Vuupt
+                reserva=lambda: None if isinstance(checklist_id, int) and checklist_id < 0
+                else vuupt_entregas.baixar_canhoto_pdf(token, checklist_id, codigo)),
             buscar_nf=lambda codigo: buscar_nf_no_banco(conn, codigo),
             portal_url=portal_url,
             # O e-mail de insucesso com botoes obedece a chave-mestra; so

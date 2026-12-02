@@ -1620,6 +1620,13 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            ai anexa na Stokki o comprovante proprio. Sombra, so
                            leitura: expedir_pedidos.py --sombra-resultado HORAS
                            (saida 2 = nucleo deu entregue o que a Vuupt nao da).
+                           Endereco, destinatario, volume e embarcador saem da
+                           PARADA (o que o motorista atendeu): nucleo_pedidos tem 1
+                           linha por codigo e reentrega com o mesmo codigo e outro
+                           servico. Canhoto proprio vem com id de checklist
+                           NEGATIVO (-parada): nunca e id da Vuupt. A reentrega
+                           (duplicar_servico_por_insucesso) de insucesso lido do
+                           nucleo copia sempre do servico completo da Vuupt.
 
  Espelhamento e conferência
  sincronizar_vuupt.py      Rotas/paradas da Vuupt -> núcleo (30 min).
@@ -2483,6 +2490,14 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    notificar_entrega_concluida.py (orquestrador), regras_entrega.py,
    montar_email_entrega.py, vuupt_entregas.py (fonte de dados — trocar ao
    sair da Vuupt), fingerprint_notificacao_entrega.py, test_*.py.
+   29/11 (saida da Vuupt): config notificacao_entregas.fonte_resultado: nucleo
+   (ausente = vuupt) faz a lista de concluidos vir de nucleo/resultados.py; a
+   Vuupt fica so de reserva pro canhoto da parada baixada pelo app dela
+   (completar_canhoto_da_vuupt: sem pendente nao chama, Vuupt fora nao trava).
+   O estado e por service_id, entao trocar a fonte nao reenvia e-mail.
+   comparar_fontes.py [--horas N]: sombra SO LEITURA, o e-mail que cada fonte
+   mandaria, pedido a pedido (saida 2 = muda o que o cliente recebe; horario
+   diferente e informativo). Rodar antes de ligar a chave.
 
  comprovante_entrega/      Comprovante de entrega PROPRIO em PDF (17/11, modelo
                            "recibo"), no lugar do PDF de checklist da Vuupt.

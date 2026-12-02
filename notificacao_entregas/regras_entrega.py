@@ -36,6 +36,10 @@ ESTADOS_FINAIS = {ESTADO_ENVIADO, ESTADO_IGNORADO, ESTADO_SEM_DESTINATARIO, ESTA
 
 MAX_TENTATIVAS_ENVIO = 3
 
+# notificacao_entregas.fonte_resultado (saida da Vuupt, 29/11). Ausente = vuupt.
+FONTE_VUUPT = "vuupt"
+FONTE_NUCLEO = "nucleo"
+
 _PADRAO_CODIGO = re.compile(r"^PS-\d+(-R\d+)?$")
 _PADRAO_CODIGO_BASE = re.compile(r"PS-\d+")
 
@@ -51,6 +55,7 @@ class ConfigEntregas:
     espera_canhoto_min: int = 30
     max_atraso_horas: int = 12
     cc: list[str] = field(default_factory=list)
+    fonte_resultado: str = FONTE_VUUPT     # de onde vem a lista de concluidos: vuupt | nucleo
 
 
 @dataclass
@@ -71,6 +76,7 @@ def carregar_cfg(config: dict) -> ConfigEntregas:
         espera_canhoto_min=int(sec.get("espera_canhoto_min", padrao.espera_canhoto_min)),
         max_atraso_horas=int(sec.get("max_atraso_horas", padrao.max_atraso_horas)),
         cc=[str(e).strip() for e in (sec.get("cc") or []) if "@" in str(e)],
+        fonte_resultado=str(sec.get("fonte_resultado") or FONTE_VUUPT).strip().lower(),
     )
 
 

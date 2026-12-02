@@ -777,13 +777,14 @@ def api_canhoto(service_id):
     if not servico or servico.get("sender_id") not in g.cliente["sender_ids"]:
         abort(404)
     checklist_id = dados.checklist_id_do_servico(servico)
-    if not checklist_id:
+    # a nossa foto vale sozinha: a Vuupt so e exigida quando nos nao temos nada (01/12)
+    if not checklist_id and not dados.tem_foto_propria(servico):
         return render_template("mensagem.html", titulo="Comprovante ainda não disponível",
                                texto="O motorista ainda não enviou a foto do canhoto deste pedido, "
                                      "ou ela ainda está sendo processada. Tente de novo mais tarde.",
                                voltar=url_for("inicio")), 404
-    pdf = dados.comprovante_proprio(servico, _CONFIG) or \
-        dados.baixar_canhoto_pdf(token, checklist_id, servico.get("code") or str(service_id))
+    pdf = dados.comprovante_proprio(servico, _CONFIG) or (
+        checklist_id and dados.baixar_canhoto_pdf(token, checklist_id, servico.get("code") or str(service_id)))
     if not pdf:
         return render_template("mensagem.html", titulo="Comprovante indisponível",
                                texto="Não conseguimos gerar o comprovante agora. Tente de novo em alguns minutos.",

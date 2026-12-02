@@ -930,6 +930,18 @@ def checklist_id_do_servico(servico: dict) -> int | None:
     return cl.get("id")
 
 
+def tem_foto_propria(servico: dict) -> bool:
+    """O NOSSO servidor tem foto desse servico (entrega baixada pelo nosso app)? 01/12: o comprovante
+    so era tentado quando a Vuupt tinha checklist com imagem; entrega do app em que a ponte nao
+    conseguiu repetir o checklist la ficava "ainda nao disponivel" pra sempre, com a foto aqui."""
+    try:
+        from comprovante_entrega import fotos_nucleo
+        return bool(fotos_nucleo.buscar_fotos(servico))
+    except Exception:
+        logger.exception(f"[portal] foto propria de {servico.get('code')} nao conferida")
+        return False
+
+
 def comprovante_proprio(servico: dict, config: dict) -> Path | None:
     """Comprovante no modelo da Freshlog (comprovante_entrega/, 17/11), com a
     foto original do canhoto. None = a foto nao baixou ou a geracao falhou:
