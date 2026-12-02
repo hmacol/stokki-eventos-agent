@@ -8365,6 +8365,50 @@ def _ondas_embarcadores() -> list:
     return [{"id": p["id"], "nome": p["nome"]} for p in wms_pilotos.pilotos(_carregar_config() or {}) if p["caixas"]]
 
 
+@app.route("/operadores")
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+def operadores():
+    return render_template("operadores.html")
+
+
+@app.route("/api/operadores")
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+def api_operadores_lista():
+    conn = wms.conectar()
+    try:
+        return jsonify({"operadores": wms.listar_operadores(conn, apenas_ativos=False)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/operadores", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_cadastrar():
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        r = wms.cadastrar_operador(conn, body.get("nome", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e, 400)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "operador": {"id": r["id"], "nome": r["nome"]}, "reativado": r["reativado"]})
+
+
+@app.route("/api/operadores/<int:operador_id>/ativo", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_ativo(operador_id):
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        wms.desativar_operador(conn, operador_id, bool(body.get("ativo")))
+    finally:
+        conn.close()
+    return jsonify({"ok": True})
+
+
 @app.route("/ondas")
 @requer_auth(niveis=_NIVEIS_WMS_ADMIN)
 def ondas():

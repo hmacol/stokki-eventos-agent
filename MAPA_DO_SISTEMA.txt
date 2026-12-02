@@ -235,6 +235,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Telas: abas Separar/Conferir/Volumes do app do galpão (wms.html, rotas
                                              /api/wms/separacao/*) e /ondas do escritório (ondas.html, /api/ondas/*,
                                              só total e operador: fica FORA de /wms pra o login do galpão não ver).
+                                             Operadores do galpão (02/12): tela /operadores (operadores.html, /api/operadores,
+                                             só total e operador) cadastra, desativa e reativa; a entrada no /wms é tocando
+                                             no nome, sem PIN (wms.entrar_operador / wms.cadastrar_operador).
                                              Etiqueta de volume 10x15: painel_agentes/wms_etiqueta_volume.py, sai
                                              Lote e validade (17/11): sem lote indicado pelo cliente a separação
                                              exige FEFO (recusa a caixa se outra disponível vence antes) e nunca

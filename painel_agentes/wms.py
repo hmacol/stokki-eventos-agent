@@ -447,6 +447,15 @@ def listar_operadores(conn, apenas_ativos: bool = True) -> list[dict]:
     return [dict(r) for r in conn.execute(f"SELECT id, nome, ativo FROM wms_operadores {where} ORDER BY nome").fetchall()]
 
 
+def cadastrar_operador(conn, nome: str) -> dict:
+    """Cadastro pela tela /operadores (sem PIN, Hugo 02/12): a coluna do PIN e NOT NULL, entao
+    grava um sorteado que ninguem usa. Nome ja existente e reativado. Devolve {id, nome, reativado}."""
+    nome = " ".join(str(nome or "").split())[:60]
+    existia = conn.execute("SELECT 1 FROM wms_operadores WHERE nome = ? COLLATE NOCASE", (nome,)).fetchone() is not None
+    op = criar_operador(conn, nome, f"{secrets.randbelow(10000):04d}")
+    return {"id": op["id"], "nome": op["nome"], "reativado": existia}
+
+
 def desativar_operador(conn, operador_id: int, ativo: bool = False):
     conn.execute("UPDATE wms_operadores SET ativo = ? WHERE id = ?", (1 if ativo else 0, operador_id))
     conn.commit()

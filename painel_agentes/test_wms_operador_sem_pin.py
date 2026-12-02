@@ -30,6 +30,19 @@ class TestEntrarOperador(unittest.TestCase):
         with self.assertRaises(wms.ErroWMS):
             wms.entrar_operador(self.conn, 9999)
 
+    def test_cadastrar_sem_pin_e_reativar(self):
+        novo = wms.cadastrar_operador(self.conn, "  Bia   Lima ")
+        self.assertEqual((novo["nome"], novo["reativado"]), ("Bia Lima", False))
+        self.assertEqual(wms.entrar_operador(self.conn, novo["id"])["nome"], "Bia Lima")
+        wms.desativar_operador(self.conn, novo["id"])
+        de_novo = wms.cadastrar_operador(self.conn, "bia lima")
+        self.assertEqual((de_novo["id"], de_novo["reativado"]), (novo["id"], True))
+        self.assertIn("Bia Lima", [o["nome"] for o in wms.listar_operadores(self.conn)])
+
+    def test_nome_vazio_recusado(self):
+        with self.assertRaises(wms.ErroWMS):
+            wms.cadastrar_operador(self.conn, "   ")
+
 
 if __name__ == "__main__":
     unittest.main()
