@@ -155,5 +155,51 @@ class TestPoolPelaNossaEvidencia(_Base):
         self.assertEqual(em_rota.service_ids_em_rota(self.conn), set())
 
 
+class TestServicoEmRota(_Base):
+    """Etapa 2: quem tem o serviço da Vuupt na mão e ia tratá-lo como livre só por estar not_assigned."""
+
+    def test_pelo_route_id_do_proprio_servico(self):
+        self._rota(900, HOJE)
+        self.assertTrue(em_rota.servico_em_rota(self.conn, _servico(route_id=900)))
+        self.assertFalse(em_rota.servico_em_rota(self.conn, _servico(route_id=None)))
+
+    def test_pela_nossa_parada_mesmo_sem_route_id_na_vuupt(self):
+        self._parada(self._rota(None, AMANHA), 5001)
+        self.assertTrue(em_rota.servico_em_rota(self.conn, _servico(route_id=None)))
+
+    def test_rota_cancelada_ou_de_ontem_nao_conta(self):
+        self._rota(900, HOJE, status=banco.ROTA_CANCELADA)
+        self._rota(901, ONTEM)
+        self.assertFalse(em_rota.servico_em_rota(self.conn, _servico(route_id=900)))
+        self.assertFalse(em_rota.servico_em_rota(self.conn, _servico(route_id=901)))
+
+    def test_sem_servico_e_falso(self):
+        self.assertFalse(em_rota.servico_em_rota(self.conn, None))
+        self.assertFalse(em_rota.servico_em_rota_agora(None))
+
+    def test_agora_le_o_banco_sem_criar_nem_migrar(self):
+        self._rota(900, HOJE)
+        self.conn.commit()
+        self.assertTrue(em_rota.servico_em_rota_agora(_servico(route_id=900)))
+
+    def test_livres_agora_tira_quem_esta_em_rota_e_mantem_o_resto(self):
+        self._rota(900, HOJE)
+        self._parada(self._rota(None, AMANHA), 5003)
+        self.conn.commit()
+        lista = [_servico(5001, "#PS-1", route_id=900), _servico(5002, "#PS-2"), _servico(5003, "#PS-3")]
+        self.assertEqual([s["id"] for s in em_rota.livres_agora(lista)], [5002])
+
+    def test_livres_agora_sem_banco_devolve_a_lista_inteira(self):
+        lista = [_servico(5001, "#PS-1", route_id=900)]
+        with mock.patch.object(banco, "DB_PATH", Path(self._tmp.name) / "nao_existe.db"),                 self.assertLogs(em_rota.logger, "WARNING"):
+            self.assertEqual(em_rota.livres_agora(lista), lista)
+
+    def test_agora_sem_banco_devolve_falso_e_nao_cria_arquivo(self):
+        sem_banco = Path(self._tmp.name) / "nao_existe.db"
+        with mock.patch.object(banco, "DB_PATH", sem_banco), self.assertLogs(em_rota.logger, "WARNING"):
+            self.assertFalse(em_rota.servico_em_rota_agora(_servico(route_id=900)))
+        self.assertFalse(sem_banco.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

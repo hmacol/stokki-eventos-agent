@@ -91,6 +91,21 @@ class TestAtualizarAgendamentosConfirmados(unittest.TestCase):
         self.vuupt.atualizar_servico.assert_not_called()
         self.assertIsNone(self._aplicado_em("PS-1"))
 
+    def test_servico_em_rota_enviada_sem_aceite_nao_e_alterado(self):
+        """01/12: not_assigned tambem e o status de quem ja esta em rota enviada sem aceite do
+        motorista; trocar a data ali deixava o pedido na rota de um dia com a data de outro."""
+        self._gravar("PS-3", _proxima_quinta())
+        self.vuupt.buscar_servico_por_code.return_value = {
+            "id": 3, "status": "not_assigned", "route_id": 900,
+            "address": "Rua X, 1, Sao Paulo - SP, 01000-000, Brasil"}
+
+        with patch.object(aac.em_rota, "servico_em_rota_agora", return_value=True) as guarda:
+            aac.main()
+
+        guarda.assert_called_once()
+        self.vuupt.atualizar_servico.assert_not_called()
+        self.assertIsNone(self._aplicado_em("PS-3"))
+
     def test_data_ja_passada_nem_consulta_a_vuupt(self):
         self._gravar("PS-2", date.today() - timedelta(days=3))
 

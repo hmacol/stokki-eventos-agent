@@ -56,6 +56,7 @@ from datetime import date
 
 from vuupt_client import VuuptClient, VuuptAPIError, _converter_data_para_iso
 from notificar_execucao_agente import notificar_execucao
+from nucleo import em_rota
 
 DB_PATH = _RAIZ / "dados" / "dados.db"
 
@@ -188,6 +189,12 @@ def main(modo_teste: bool = False):
             # ou cancelado, a data do serviço não é mais deste agente.
             if servico.get("status") != "not_assigned":
                 logger.info(f"  {pedido}: serviço com status '{servico.get('status')}' -- não altera a data.")
+                pulados += 1
+                continue
+            # 01/12: not_assigned também é o status de quem está em rota enviada sem aceite do
+            # motorista -- trocar a data ali deixava o pedido na rota de um dia com a data de outro.
+            if em_rota.servico_em_rota_agora(servico):
+                logger.info(f"  {pedido}: já está em rota enviada (sem aceite) -- não altera a data.")
                 pulados += 1
                 continue
 

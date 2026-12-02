@@ -7,6 +7,18 @@ trava `nucleo/test_acoplamento_vuupt.py` (lista de arquivos que chamam a Vuupt).
 Decisão do Hugo que orienta o corte (28/11): **continuar alimentando a Vuupt, mas não depender dela para nada.**
 Então escrita e leitura feita só para conseguir escrever FICAM; leitura que decide ou mostra SAI.
 
+## Andamento do corte (ramo `cortar-lacos-vuupt`)
+
+| Etapa | Situação | O que entrou |
+|---|---|---|
+| 1. O espelho para de rebaixar | feita | `nucleo/em_rota.py`; sync de serviços grava EM_ROTA para `not_assigned` com rota válida; pool tira quem tem parada nossa; geração das 16h não replaneja o que já está planejado e continua o lote ativo; `comparar_pool` ajustado |
+| 2. Uma pergunta nossa para "está em rota?" | feita em parte | pipeline não cancela serviço de pedido em rota; `cancelar_cancelados_stokki`, `atualizar_agendamentos_confirmados`, `reconciliar_pedidos_retirada` e `reagendar_feriado` tratam pedido em rota como em rota |
+
+Ficou de fora da etapa 2, de propósito: o pipeline continua ATUALIZANDO (PUT) o serviço de pedido em rota sem
+aceite (endereço, volumes), como sempre fez; `conferir_pool` e a trava de reentrega do `expedir_pedidos` leem o
+resultado da entrega (laço 4); o portal (`alterar_entrega`, `solicitacoes_execucao`) e o `realocar` da tela usam
+travas ao vivo (laço 5).
+
 ## Como este mapa foi feito e o que foi conferido
 
 - Inventário mecânico: 73 arquivos de produção falam com a Vuupt; cerca de 55 leem.
