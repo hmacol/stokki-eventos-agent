@@ -51,7 +51,7 @@ sys.path.insert(0, str(_RAIZ / "roteirizacao"))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from nucleo import banco, freshhub_client, pool
+from nucleo import em_rota, banco, freshhub_client, pool
 from nucleo.normalizacao import normalizar_codigo
 from regioes_dia_fixo import regra_dia_fixo_do_servico
 from roteirizacao_dados import resolver_janela
@@ -380,6 +380,11 @@ def main(argv=None) -> int:
                          buscar_servico=vuupt.buscar_servico_por_id)
         else:
             pool_fonte = pool.listar_pool(conn, incluir_sem_servico=(args.fonte == FONTE_STOKKI))
+            # 01/12: `not_assigned` que já está em rota (enviada sem aceite) não é pool de nenhum
+            # dos lados -- o núcleo já o deixa fora (nucleo/em_rota.py), então sai da Vuupt também.
+            ids_em_rota = em_rota.service_ids_em_rota(conn)
+            pool_vuupt = [s for s in pool_vuupt if s.get("id") not in ids_em_rota
+                          and not em_rota.rota_segura_o_pedido(conn, s.get("route_id"))]
             r = comparar(pool_vuupt, pool_fonte)
         if args.salvar:
             salvar(r, conn, fonte=args.fonte)

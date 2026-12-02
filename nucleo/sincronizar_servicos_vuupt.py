@@ -51,7 +51,7 @@ sys.path.insert(0, str(_RAIZ))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from nucleo import banco, pedidos as nucleo_pedidos
+from nucleo import banco, em_rota, pedidos as nucleo_pedidos
 from nucleo.normalizacao import normalizar_codigo, vuupt_para_local
 from nucleo.rotas import registrar_evento
 
@@ -88,6 +88,19 @@ def status_do_servico(s: dict) -> str:
     if s.get("deleted_at"):
         return banco.PEDIDO_CANCELADO
     return _STATUS_SERVICO.get(bruto, banco.PEDIDO_ABERTO)
+
+
+def status_no_nucleo(s: dict, conn: sqlite3.Connection) -> str:
+    """O status que vai pro núcleo. `not_assigned` com rota NÃO é pedido livre: rota enviada sem
+    motorista aceito deixa o serviço assim na Vuupt, e gravar ABERTO devolvia ao pool pedido que já
+    estava em rota (01/12: a geração das 16h replanejou 103 pedidos de 11 rotas enviadas; o espelho
+    de ROTAS gravava EM_ROTA e este aqui desfazia 5 min depois). Rota cancelada ou de dia passado
+    não segura o pedido -- ver nucleo/em_rota.py."""
+    status = status_do_servico(s)
+    if (status == banco.PEDIDO_ABERTO and (s.get("status") or "").lower() == "not_assigned"
+            and em_rota.rota_segura_o_pedido(conn, s.get("route_id"))):
+        return banco.PEDIDO_EM_ROTA
+    return status
 
 
 def fluxo_do_servico(s: dict) -> str:
@@ -183,7 +196,7 @@ def sincronizar_servicos(servicos: list[dict], conn: sqlite3.Connection) -> dict
             # recriado com o MESMO código (reimportação do mesmo pedido do
             # Stokki). Apontar o pedido pra ele mesmo não diz nada.
             campos["reentrega_de_codigo"] = origem if origem and origem != codigo else None
-        status = status_do_servico(s)
+        status = status_no_nucleo(s, conn)
         # Revisão 24/09: serviço editado na Vuupt pra agrupar outro pedido
         # ("PS-10" virou "PS-10, PS-20") deixava a linha antiga ABERTA com o
         # mesmo id -- fantasma no pool, pra sempre. O id é de UMA linha só.
@@ -308,7 +321,7 @@ def reconciliar_pool(servicos_pool: list[dict], conn: sqlite3.Connection, buscar
         # sincronizar_servicos; a linha ficava ABERTA pra sempre com o servico ja
         # cancelado/concluido na Vuupt -- pedido fantasma no pool lido do nucleo.
         # O servico respondeu (tem code) e nao esta mais aberto: grava o status dele.
-        status = status_do_servico(servico)
+        status = status_no_nucleo(servico, conn)
         if servico.get("code") and status != banco.PEDIDO_ABERTO:
             cur = conn.execute("""UPDATE nucleo_pedidos SET status = ?, status_provedor = ?, atualizado_em = ?
                                   WHERE codigo = ? AND status = ?""",
@@ -504,9 +517,11 @@ def executar(vuupt, conn: sqlite3.Connection, token: str, inicio: str | None = N
         abertos = conn.execute("SELECT COUNT(*) FROM nucleo_pedidos WHERE status = ?"
                                + (" AND vuupt_service_id IS NOT NULL" if sem_servico_local else ""),
                                (banco.PEDIDO_ABERTO,)).fetchone()[0]
-        if abertos != len(pool):
-            logger.warning(f"Pool do núcleo ({abertos}) != pool da VUUPT ({len(pool)}) -- "
-                           f"confira com nucleo/comparar_pool.py.")
+        # not_assigned que já está em rota (sem aceite) não é pool: sai da conta dos dois lados
+        livres_vuupt = sum(1 for s in pool if status_no_nucleo(s, conn) == banco.PEDIDO_ABERTO)
+        if abertos != livres_vuupt:
+            logger.warning(f"Pool do núcleo ({abertos}) != pool da VUUPT ({livres_vuupt} livres de {len(pool)} "
+                           f"not_assigned) -- confira com nucleo/comparar_pool.py.")
         resultado.update({"pool": stats_pool, "vinculo": stats_vinculo, "abertos": abertos, "pool_vuupt": len(pool)})
     # Cursor com margem: perder mudança é pior do que reprocessar.
     gravar_cursor(conn, (agora_utc - timedelta(minutes=MARGEM_MIN)).strftime("%Y-%m-%d %H:%M:%S"), stats)
