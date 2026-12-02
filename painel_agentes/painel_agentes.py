@@ -2961,6 +2961,17 @@ def api_pedidos_parados_dados():
         return jsonify({"erro": str(e)}), 500
 
 
+@app.route("/api/pedidos-parados/historico")
+@requer_auth(niveis=NIVEIS_PP_VER)
+def api_pedidos_parados_historico():
+    try:
+        return jsonify({"pedidos": pedidos_parados_triagem.listar_historico(
+            request.args.get("q", ""), request.args.get("de", ""), request.args.get("ate", ""))})
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao montar historico de pedidos parados")
+        return jsonify({"erro": str(e)}), 500
+
+
 @app.route("/api/pedidos-parados/classificar", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica", "atendimento"))
 @exige_mesma_origem

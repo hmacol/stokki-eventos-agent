@@ -1957,7 +1957,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            escolhida na hora (26/10; Verificar sugere Atendimento;
                            ENCAMINHAMENTO_DEMANDAS_ATIVO=True). "Na Vuupt" (30/10)
                            = no pool sem rota, fica pendente; o Consultar Vuupt
-                           preenche sozinho. Testes:
+                           preenche sozinho. Aba Histórico (02/12): pedidos que
+                           saíram da Triagem ficam consultáveis, com data do
+                           último preenchimento e todos os registros
+                           (listar_historico, GET /api/pedidos-parados/historico).
+                           Testes:
                            test_pedidos_parados_registro.py.
  atendimento_chamados.py   Tela /atendimento (chamados do portal e do app).
  grupos_equipe.py          Aba "Grupos" do /atendimento (19/10): grupos internos
