@@ -60,7 +60,12 @@ class TestFaixas(_Base):
         self.assertEqual(f["AMBIENTE"], (10.0, 35.0))
 
     def test_classes_da_carga(self):
-        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec]), ["REFRIGERADO", "CONGELADO", "AMBIENTE"])
+        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec]), ["CONGELADO"])   # mais frio prevalece
+
+    def test_refrigerado_prevalece_sobre_o_seco(self):
+        rec = self._receb(12, [1, 3])
+        self.conn.commit()
+        self.assertEqual(wms_chegada.classes_da_carga(self.conn, [rec]), ["REFRIGERADO"])
 
     def test_produto_sem_marca_e_classe_ambiente(self):
         self.assertEqual(wms_chegada.classes_da_carga(self.conn, [self.rec_seco]), ["AMBIENTE"])
@@ -413,14 +418,14 @@ class TestConcluir(_Base):
 
     def test_temperatura_faltando_por_classe(self):
         cid = self._chegada()
-        self._recusa(cid, self._dados(temperaturas={"CONGELADO": "-15"}), "Informe a temperatura do refrigerado.")
+        # carga mista: so o congelado (o mais frio) e medido; a medida do refrigerado nao substitui
         self._recusa(cid, self._dados(temperaturas={"REFRIGERADO": "5"}), "Informe a temperatura do congelado.")
 
     def test_temperatura_vazia_ou_texto(self):
         cid = self._chegada()
         for ruim in ("", "  ", "abc", None, "nan", "inf", "5 graus"):
-            self._recusa(cid, self._dados(temperaturas={"REFRIGERADO": ruim, "CONGELADO": "-15"}),
-                         "Informe a temperatura do refrigerado.")
+            self._recusa(cid, self._dados(temperaturas={"CONGELADO": ruim, "REFRIGERADO": "5"}),
+                         "Informe a temperatura do congelado.")
 
     def test_falta_foto_termometro(self):
         self._recusa(self._chegada(fotos=("CAMINHAO_ABERTO", "CARGA")), self._dados(), "Falta a foto do termômetro.")
@@ -438,8 +443,7 @@ class TestConcluir(_Base):
         self.assertTrue(c["concluida_em"])
         self.assertEqual([(t["classe"], t["medida_c"], t["faixa_min"], t["faixa_max"], t["fora"])
                           for t in c["temperaturas"]],
-                         [("AMBIENTE", 22.0, 15.0, 30.0, 0), ("CONGELADO", -15.0, -18.0, -12.0, 0),
-                          ("REFRIGERADO", 5.0, 0.0, 7.0, 0)])
+                         [("CONGELADO", -15.0, -18.0, -12.0, 0)])
 
     def test_limite_da_faixa_esta_dentro(self):
         for i, (r, c) in enumerate((("7,0", "-12"), ("0,0", "-18"))):
@@ -455,7 +459,7 @@ class TestConcluir(_Base):
         self.assertEqual(r["chegada"]["estado"], "AGUARDANDO_ESCRITORIO")
         self.assertIs(r["fora_da_faixa"], True)
         fora = {t["classe"]: t["fora"] for t in r["chegada"]["temperaturas"]}
-        self.assertEqual(fora, {"AMBIENTE": 0, "CONGELADO": 1, "REFRIGERADO": 0})
+        self.assertEqual(fora, {"CONGELADO": 1})
 
     def test_faixas_disjuntas_vao_para_o_escritorio(self):
         wms.definir_temperatura_produto(self.conn, 1, "REFRIGERADO", temp_min=0, temp_max=3)
@@ -474,9 +478,8 @@ class TestConcluir(_Base):
 
     def test_temperatura_com_virgula_e_negativa(self):
         cid = self._chegada()
-        c = self._concluir(cid, self._dados(temperaturas={"REFRIGERADO": "6,5", "CONGELADO": "-18"}))["chegada"]
-        self.assertEqual({t["classe"]: t["medida_c"] for t in c["temperaturas"]},
-                         {"REFRIGERADO": 6.5, "CONGELADO": -18.0, "AMBIENTE": 22.0})
+        c = self._concluir(cid, self._dados(temperaturas={"CONGELADO": "-17,5"}))["chegada"]
+        self.assertEqual({t["classe"]: t["medida_c"] for t in c["temperaturas"]}, {"CONGELADO": -17.5})
 
     def test_carga_seca_tambem_mede_temperatura_ambiente(self):
         cid = self._chegada(ids=[self.rec_seco], fotos=("CAMINHAO_ABERTO", "CARGA"))
@@ -508,9 +511,10 @@ class TestConcluir(_Base):
             c = self._concluir(cid, self._dados(volumes=digitado, temperaturas={}))["chegada"]
             self.assertEqual(c["volumes"], esperado)
 
-    def test_carga_mista_pede_as_duas(self):
-        cid = self._chegada()
-        self.assertEqual(len(self._concluir(cid)["chegada"]["temperaturas"]), 3)   # refrigerado, congelado e o seco sem marca (ambiente)
+    def test_carga_mista_mede_so_o_mais_frio(self):
+        cid = self._chegada()   # congelado + refrigerado + seco sem marca
+        t = self._concluir(cid)["chegada"]["temperaturas"]
+        self.assertEqual([x["classe"] for x in t], ["CONGELADO"])
 
     def test_concluir_duas_vezes_nao_muda(self):
         cid = self._chegada()

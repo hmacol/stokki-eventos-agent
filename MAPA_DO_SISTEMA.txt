@@ -180,7 +180,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  Receber / checklist da chegada (etapas) ... painel_agentes/wms_chegada.py (tabelas wms_chegadas, wms_chegada_recebimentos,
                                              wms_chegada_fotos, wms_chegada_temperaturas, wms_chegada_envios; faixas de
                                              temperatura: padrão no código, config wms.temperatura_faixas; todo recebimento
-                                             mede temperatura: produto sem marca = classe AMBIENTE, faixa 15 a 30 °C, desde 01/12),
+                                             mede temperatura: produto sem marca = classe AMBIENTE, faixa 15 a 30 °C, desde 01/12; carga mista mede só a
+                                             classe mais fria: congelado > refrigerado > ambiente),
                                              wms_chegada_avisos.py (e-mails do escritório e do cliente; seção de config
                                              notificacao_chegada_recebimento; tipo chegada_recebimento na tela Notificações),
                                              wms_chegada_pdf.py (Relatório de Recebimento). Fotos em dados/chegadas/
