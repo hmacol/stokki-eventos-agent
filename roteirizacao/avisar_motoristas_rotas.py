@@ -142,18 +142,40 @@ def _zona_da_rota(sublote: list[dict], api_key: str | None) -> str:
     return zona or "Zona não identificada"
 
 
-def buscar_rotas_do_dia(token: str, data_alvo: date) -> list[dict]:
-    """Lista as rotas (com serviços) cujo start_at cai no dia informado,
-    excluindo rotas com status='canceled' (mesmo padrão de
-    incrementar_rotas.py) -- essas não representam entregas de verdade."""
-    inicio = data_alvo.strftime("%Y-%m-%d") + " 00:00:00"
-    fim = (data_alvo + timedelta(days=1)).strftime("%Y-%m-%d") + " 00:00:00"
+def buscar_rotas_do_dia_na_vuupt(token: str, data_alvo: date) -> list[dict]:
+    """Lista na Vuupt as rotas (com serviços) cujo start_at cai no dia LOCAL informado,
+    excluindo rotas com status='canceled' (mesmo padrão de incrementar_rotas.py) -- essas não
+    representam entregas de verdade. Os limites saem de janela_utc_do_dia (01/12): o start_at
+    da Vuupt é UTC, e filtrar com a data local crua jogava no dia seguinte a rota que sai entre
+    21h e 23h59 (mesma correção que buscar_rotas_do_periodo do portal já tinha)."""
+    from nucleo.normalizacao import janela_utc_do_dia
+    inicio, fim = janela_utc_do_dia(data_alvo)
     filtro = [
         {"field": "start_at", "operator": "gte", "value": inicio},
         {"field": "start_at", "operator": "lt", "value": fim},
     ]
     rotas = listar_rotas(token, include=["services"], filtro=filtro)
     return [r for r in rotas if r.get("status") != "canceled"]
+
+
+def buscar_rotas_do_dia(token: str, data_alvo: date) -> list[dict]:
+    """As rotas do dia (com serviços), pra romaneio, volumes, batimentos, transportadoras,
+    documentação da rota e Expedição. A fonte sai de `planejamento.fonte_rotas_do_dia`
+    ('vuupt' | 'nucleo'; ausente = vuupt) -- ver nucleo/rotas_do_dia.py. Com 'nucleo' a lista
+    vem do nosso banco no MESMO formato; se a leitura falhar, cai pra Vuupt com erro no log
+    (o romaneio das 04h não pode deixar de sair por isso)."""
+    from nucleo import rotas_do_dia
+    try:
+        fonte = rotas_do_dia.fonte_rotas(_carregar_config())
+    except Exception as e:  # noqa: BLE001 - sem config legível vale o comportamento de sempre
+        logger.warning(f"rotas_do_dia: config ilegível ({e}); seguindo pela Vuupt")
+        fonte = rotas_do_dia.FONTE_VUUPT
+    if fonte == rotas_do_dia.FONTE_NUCLEO:
+        try:
+            return rotas_do_dia.do_nucleo(data_alvo)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"rotas_do_dia.nucleo_indisponivel: caindo pra Vuupt nesta rodada ({e})")
+    return buscar_rotas_do_dia_na_vuupt(token, data_alvo)
 
 
 def agrupar_por_motorista(rotas: list[dict], api_key: str | None) -> dict:

@@ -13,11 +13,18 @@ Então escrita e leitura feita só para conseguir escrever FICAM; leitura que de
 |---|---|---|
 | 1. O espelho para de rebaixar | feita | `nucleo/em_rota.py`; sync de serviços grava EM_ROTA para `not_assigned` com rota válida; pool tira quem tem parada nossa; geração das 16h não replaneja o que já está planejado e continua o lote ativo; `comparar_pool` ajustado |
 | 2. Uma pergunta nossa para "está em rota?" | feita em parte | pipeline não cancela serviço de pedido em rota; `cancelar_cancelados_stokki`, `atualizar_agendamentos_confirmados`, `reconciliar_pedidos_retirada` e `reagendar_feriado` tratam pedido em rota como em rota |
+| 3. Rotas do dia pelo núcleo | pronta, DESLIGADA | `nucleo/rotas_do_dia.py` + chave `planejamento.fonte_rotas_do_dia` (ausente = vuupt); `buscar_rotas_do_dia` virou o ponto único e teve o fuso corrigido no caminho da Vuupt; sombra em produção em 01/12: 12 x 12 rotas de 02/12 e 13 x 13 de 01/12, 0 divergências |
 
 Ficou de fora da etapa 2, de propósito: o pipeline continua ATUALIZANDO (PUT) o serviço de pedido em rota sem
 aceite (endereço, volumes), como sempre fez; `conferir_pool` e a trava de reentrega do `expedir_pedidos` leem o
 resultado da entrega (laço 4); o portal (`alterar_entrega`, `solicitacoes_execucao`) e o `realocar` da tela usam
 travas ao vivo (laço 5).
+
+Etapa 3, o que falta pra ligar a chave: rodar a sombra por alguns dias (`py -3.11 -m nucleo.rotas_do_dia --data hoje`
+e `--data amanha`) e ligar `planejamento.fonte_rotas_do_dia: nucleo` no config da VPS. Não cobertos pela chave: a
+cópia do portal (`portal_cliente/dados_cliente.buscar_rotas_do_dia`, que alimenta o portal e os e-mails das 07h e das
+20h e ainda tem o fuso cru) e as telas que chamam `listar_rotas` direto (Torre, mapa). Rota que só existe no app (sem
+id na Vuupt) fica fora da lista do núcleo até os consumidores aceitarem rota sem esse id.
 
 ## Como este mapa foi feito e o que foi conferido
 

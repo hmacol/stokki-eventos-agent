@@ -1551,6 +1551,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            pela Vuupt. A marca reentrega_de_service_id é o que libera o -R na
                            materialização (-R solto sem ela continua recusado).
  rotas.py                  Materializa rota/paradas ao enviar rascunho.
+ rotas_do_dia.py           As rotas do dia lidas do NOSSO banco no formato da listagem da Vuupt (do_nucleo) + sombra
+                           Vuupt x núcleo (py -3.11 -m nucleo.rotas_do_dia --data hoje, só leitura, sai 2 se divergir).
+                           Chave planejamento.fonte_rotas_do_dia (vuupt | nucleo; ausente = vuupt): troca a fonte de
+                           roteirizacao/avisar_motoristas_rotas.buscar_rotas_do_dia, usada por romaneio, volumes,
+                           batimentos, transportadoras, documentação da rota e Expedição. Núcleo fora = cai pra Vuupt.
  em_rota.py                "Este pedido já está em rota?" pelo NOSSO banco (parada de rascunho ENVIADO ou parada
                            viva de rota do núcleo, de hoje em diante), nunca pelo status da Vuupt. Usado pelo pool,
                            pelo sync de serviços (not_assigned com rota = EM_ROTA) e pelo comparar_pool. Mapa do
