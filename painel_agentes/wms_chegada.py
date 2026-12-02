@@ -20,7 +20,7 @@ TIPOS_FOTO = ("CAMINHAO_ABERTO", "PLACA", "NOTA_FISCAL", "TERMOMETRO", "CARGA", 
 # Todo produto tem classe de temperatura: sem marca no cadastro vale AMBIENTE (regra de 01/12/2026:
 # todo recebimento mede temperatura). Faixas ajustaveis em config wms.temperatura_faixas.
 FAIXAS_PADRAO = {"REFRIGERADO": (0.0, 7.0), "CONGELADO": (-18.0, -12.0), "AMBIENTE": (15.0, 30.0)}
-CLASSES_MEDIDAS = ("REFRIGERADO", "CONGELADO", "AMBIENTE")
+CLASSES_MEDIDAS = ("CONGELADO", "REFRIGERADO", "AMBIENTE")   # do mais frio ao menos frio: a primeira presente prevalece
 
 
 class ErroChegada(ValueError):
@@ -132,8 +132,10 @@ def _produtos_da_carga(conn, recebimento_ids):
 
 
 def classes_da_carga(conn, recebimento_ids) -> list:
+    """Uma classe so: a mais fria presente na carga (congelado > refrigerado > ambiente). Carga mista
+    e medida como a classe mais fria (decisao do Hugo, 01/12/2026)."""
     presentes = {p["temperatura"] or "AMBIENTE" for p in _produtos_da_carga(conn, recebimento_ids)}
-    return [c for c in CLASSES_MEDIDAS if c in presentes]
+    return [c for c in CLASSES_MEDIDAS if c in presentes][:1]
 
 
 def _faixas_efetivas(conn, recebimento_ids, classe, config) -> list:
