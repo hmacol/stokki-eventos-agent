@@ -18,6 +18,7 @@
   .linha:last-child { border-bottom: none; }
   .linha .nome { flex: 1; font-size: 14px; font-weight: 600; }
   .linha.inativo .nome { color: var(--texto-suave); font-weight: 400; }
+  .linha input.edita { flex: 1; min-width: 140px; padding: 6px 9px; border: 1px solid var(--acento); border-radius: 6px; background: var(--fundo); color: var(--texto); font: inherit; font-size: 14px; }
   .selo { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--nunca-bg); color: var(--texto-suave); }
   .selo.ok { background: var(--sucesso-bg); color: var(--acento-texto); }
   .vazio { color: var(--texto-suave); font-size: 13px; padding: 10px 2px; }
@@ -65,8 +66,12 @@
       el.innerHTML = r.operadores.map(function(o) {
         return '<div class="linha' + (o.ativo ? "" : " inativo") + '"><span class="nome">' + esc(o.nome) + "</span>" +
           '<span class="selo' + (o.ativo ? " ok" : "") + '">' + (o.ativo ? "ativo" : "inativo") + "</span>" +
+          '<button class="btn" data-editar="' + o.id + '" data-nome="' + esc(o.nome) + '">Editar</button>' +
           '<button class="btn' + (o.ativo ? " perigo" : "") + '" data-id="' + o.id + '" data-ativo="' + (o.ativo ? 0 : 1) + '">' + (o.ativo ? "Desativar" : "Reativar") + "</button></div>";
       }).join("");
+      el.querySelectorAll("button[data-editar]").forEach(function(b) {
+        b.addEventListener("click", function() { editar(b.closest(".linha"), b.dataset.editar, b.dataset.nome); });
+      });
       el.querySelectorAll("button[data-id]").forEach(function(b) {
         b.addEventListener("click", async function() {
           b.disabled = true;
@@ -75,6 +80,23 @@
         });
       });
     } catch (e) { el.innerHTML = '<div class="vazio">' + esc(e.message) + "</div>"; }
+  }
+  function editar(linha, id, nomeAtual) {
+    linha.innerHTML = '<input class="edita" type="text" maxlength="60" value="' + esc(nomeAtual) + '">' +
+      '<button class="btn primario" data-salvar>Salvar</button><button class="btn" data-cancelar>Cancelar</button>';
+    const campo = linha.querySelector("input");
+    campo.focus(); campo.select();
+    async function salvar() {
+      try {
+        const r = await chamar(URL_LISTA + "/" + id + "/nome", { nome: campo.value });
+        dizer("Nome alterado para " + r.operador.nome + ".", "ok"); await carregar();
+      } catch (e) { dizer(e.message, "erro"); }
+    }
+    linha.querySelector("[data-salvar]").addEventListener("click", salvar);
+    linha.querySelector("[data-cancelar]").addEventListener("click", function() { dizer(""); carregar(); });
+    campo.addEventListener("keydown", function(ev) {
+      if (ev.key === "Enter") salvar(); else if (ev.key === "Escape") { dizer(""); carregar(); }
+    });
   }
   document.getElementById("form-novo").addEventListener("submit", async function(ev) {
     ev.preventDefault();

@@ -456,6 +456,21 @@ def cadastrar_operador(conn, nome: str) -> dict:
     return {"id": op["id"], "nome": op["nome"], "reativado": existia}
 
 
+def renomear_operador(conn, operador_id: int, nome: str) -> dict:
+    """Edita o nome (tela /operadores). Recusa vazio e nome ja usado por OUTRO operador; o id nao muda,
+    entao o historico (bipes, etiquetas) continua ligado a mesma pessoa."""
+    nome = " ".join(str(nome or "").split())[:60]
+    if not nome:
+        raise ErroWMS("Nome do operador é obrigatório.")
+    if not conn.execute("SELECT 1 FROM wms_operadores WHERE id = ?", (operador_id,)).fetchone():
+        raise ErroWMS("Operador não encontrado.")
+    if conn.execute("SELECT 1 FROM wms_operadores WHERE nome = ? COLLATE NOCASE AND id <> ?", (nome, operador_id)).fetchone():
+        raise ErroWMS(f"Já existe um operador chamado {nome}.")
+    conn.execute("UPDATE wms_operadores SET nome = ? WHERE id = ?", (nome, operador_id))
+    conn.commit()
+    return {"id": operador_id, "nome": nome}
+
+
 def desativar_operador(conn, operador_id: int, ativo: bool = False):
     conn.execute("UPDATE wms_operadores SET ativo = ? WHERE id = ?", (1 if ativo else 0, operador_id))
     conn.commit()

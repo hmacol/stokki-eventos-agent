@@ -8396,6 +8396,21 @@ def api_operadores_cadastrar():
     return jsonify({"ok": True, "operador": {"id": r["id"], "nome": r["nome"]}, "reativado": r["reativado"]})
 
 
+@app.route("/api/operadores/<int:operador_id>/nome", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_renomear(operador_id):
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        r = wms.renomear_operador(conn, operador_id, body.get("nome", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e, 400)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "operador": r})
+
+
 @app.route("/api/operadores/<int:operador_id>/ativo", methods=["POST"])
 @requer_auth(niveis=_NIVEIS_WMS_ADMIN)
 @exige_mesma_origem

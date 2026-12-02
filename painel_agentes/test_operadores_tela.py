@@ -83,6 +83,27 @@ class Operadores(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("obrigatório", r.get_json()["erro"])
 
+    def test_edita_o_nome_sem_mudar_o_id(self):
+        self.logar("operador")
+        ana = self.c.post("/api/operadores", json={"nome": "Ana"}, headers=ORIGEM).get_json()["operador"]["id"]
+        bia = self.c.post("/api/operadores", json={"nome": "Bia"}, headers=ORIGEM).get_json()["operador"]["id"]
+        r = self.c.post(f"/api/operadores/{ana}/nome", json={"nome": "  Ana   Souza "}, headers=ORIGEM)
+        self.assertEqual((r.status_code, r.get_json()["operador"]), (200, {"id": ana, "nome": "Ana Souza"}))
+        nomes = {o["id"]: o["nome"] for o in self.c.get("/api/operadores").get_json()["operadores"]}
+        self.assertEqual(nomes, {ana: "Ana Souza", bia: "Bia"})
+        # igual ao de outro operador (sem diferenciar maiuscula) e vazio sao recusados
+        r = self.c.post(f"/api/operadores/{ana}/nome", json={"nome": "bia"}, headers=ORIGEM)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Já existe", r.get_json()["erro"])
+        self.assertEqual(self.c.post(f"/api/operadores/{ana}/nome", json={"nome": " "}, headers=ORIGEM).status_code, 400)
+        self.assertEqual(self.c.post("/api/operadores/9999/nome", json={"nome": "X"}, headers=ORIGEM).status_code, 400)
+        # so mudar a caixa do proprio nome e permitido
+        self.assertEqual(self.c.post(f"/api/operadores/{bia}/nome", json={"nome": "BIA"}, headers=ORIGEM).status_code, 200)
+
+    def test_galpao_nao_edita_nome(self):
+        self.logar("galpao")
+        self.assertEqual(self.c.post("/api/operadores/1/nome", json={"nome": "X"}, headers=ORIGEM).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()
