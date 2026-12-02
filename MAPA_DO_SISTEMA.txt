@@ -1551,6 +1551,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            pela Vuupt. A marca reentrega_de_service_id é o que libera o -R na
                            materialização (-R solto sem ela continua recusado).
  rotas.py                  Materializa rota/paradas ao enviar rascunho.
+ em_rota.py                "Este pedido já está em rota?" pelo NOSSO banco (parada de rascunho ENVIADO ou parada
+                           viva de rota do núcleo, de hoje em diante), nunca pelo status da Vuupt. Usado pelo pool,
+                           pelo sync de serviços (not_assigned com rota = EM_ROTA) e pelo comparar_pool. Mapa do
+                           corte de laços: docs/referencias/2026-12-01-mapa-leituras-vuupt.md.
  pool.py                   listar_pool_not_assigned: pool vem da Vuupt ou do
                            núcleo conforme config planejamento.fonte_pool.
                            listar_pool(incluir_sem_servico=True) = fonte stokki (id -id_pool).

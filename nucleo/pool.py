@@ -31,7 +31,7 @@ import logging
 import sqlite3
 import time
 
-from nucleo import banco, freshhub_client, pedidos
+from nucleo import banco, em_rota, freshhub_client, pedidos
 from nucleo.normalizacao import local_para_vuupt
 
 logger = logging.getLogger("nucleo.pool")
@@ -131,7 +131,9 @@ def listar_pool(conn: sqlite3.Connection | None = None, incluir_sem_servico: boo
     id sintético negativo (-id_pool), um item por pedido; nunca colide com id real.
     Só entra a linha que NASCEU sem serviço (pedidos.nasceu_sem_servico): linha ABERTA
     sem id por serviço renomeado/apagado na Vuupt ou "pulado" antigo fica fora (o envio
-    criaria um segundo serviço), com 1 INFO por chamada."""
+    criaria um segundo serviço), com 1 INFO por chamada.
+    Pedido que NÓS sabemos estar em rota de hoje em diante (nucleo/em_rota.py) fica fora mesmo se
+    o status disser ABERTO: o espelho da Vuupt pode ter gravado ABERTO num pedido de rota sem aceite."""
     sql = _SQL_BASE + ("" if incluir_sem_servico else " AND vuupt_service_id IS NOT NULL")
     fechar = conn is None
     conn = conn or banco.conectar()
@@ -141,6 +143,8 @@ def listar_pool(conn: sqlite3.Connection | None = None, incluir_sem_servico: boo
         por_id: dict[int, sqlite3.Row] = {}
         sem_id_pool: list[str] = []
         legados: list[str] = []
+        ids_em_rota = em_rota.service_ids_em_rota(conn)
+        em_rota_fora: list[str] = []
         for p in conn.execute(sql, (banco.PEDIDO_ABERTO, banco.FLUXO_ENTREGA, banco.FLUXO_ENTREGA)):
             if p["vuupt_service_id"] is None and p["codigo"] in agrupados:
                 sid, composto = agrupados[p["codigo"]]
@@ -155,12 +159,19 @@ def listar_pool(conn: sqlite3.Connection | None = None, incluir_sem_servico: boo
                 legados.append(p["codigo"])   # ja teve servico / pulado antigo: nao e pedido novo sem servico
                 continue
             chave = p["vuupt_service_id"] if p["vuupt_service_id"] is not None else pedidos.id_sintetico(p)
+            if chave in ids_em_rota:
+                em_rota_fora.append(p["codigo"])
+                continue
             atual = por_id.get(chave)
             if atual is None or (p["atualizado_em"] or "") > (atual["atualizado_em"] or ""):
                 por_id[chave] = p
         if sem_id_pool:
             logger.warning("pool.sem_id_pool: %d pedido(s) sem servico e sem id_pool fora do pool: %s "
                            "(reabrir uma conexao do nucleo faz o backfill)", len(sem_id_pool), ", ".join(sem_id_pool))
+        if em_rota_fora:
+            logger.info("pool.ja_em_rota: %d pedido(s) ABERTO(s) fora do pool porque ja estao em rota enviada "
+                        "de hoje em diante: %s%s", len(em_rota_fora), ", ".join(em_rota_fora[:20]),
+                        " ..." if len(em_rota_fora) > 20 else "")
         if legados:
             logger.info("pool.sem_servico_legado: %d pedido(s) ABERTO(s) sem servico que nao nasceram sem servico "
                         "(servico renomeado/apagado na Vuupt ou pulado antigo) fora do pool: %s%s", len(legados),

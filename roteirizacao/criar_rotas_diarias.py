@@ -43,6 +43,7 @@ COMO USAR:
 """
 import argparse
 import logging
+import re
 import sys
 import time
 from collections import Counter
@@ -99,6 +100,7 @@ from rotas_client import criar_rota_removendo_conflitos, listar_rotas
 from fingerprint_rotas import marcar_alocado
 from documentacao_rota import agendar as agendar_documentacao, aguardar as aguardar_documentacao
 sys.path.insert(0, str(_RAIZ_PROJETO / "painel_agentes"))
+import rascunhos_rota
 from rascunhos_rota import criar_lote_rascunhos
 from nucleo.pool import listar_pool_not_assigned
 from nucleo import materializar  # pool direto da Stokki: servico na Vuupt nasce ao criar a rota
@@ -866,6 +868,29 @@ def _frase_rotas_adiadas(rotas_adiadas: list[str]) -> str:
             + " | ".join(rotas_adiadas) + ".")
 
 
+_PADRAO_INDICE_ROTA = re.compile(r"#(\d+)\s*$")
+
+
+def continuar_do_planejado(existentes: list[dict]) -> tuple[int, dict[int, int]]:
+    """(próximo '#N', rotas por motorista) a partir dos rascunhos que a tela já mostra pra data:
+    a geração automática continua a numeração e o equilíbrio de motoristas do que já existe,
+    igual ao botão "Roteirizar" da tela (planejamento_rotas.roteirizar_selecionados)."""
+    indice, contagem = 1, {}
+    for r in existentes:
+        m = _PADRAO_INDICE_ROTA.search(r.get("nome") or "")
+        if m:
+            indice = max(indice, int(m.group(1)) + 1)
+        if r.get("agent_id"):
+            contagem[r["agent_id"]] = contagem.get(r["agent_id"], 0) + 1
+    return indice, contagem
+
+
+def tirar_ja_planejados(servicos: list[dict], ja_planejados: set) -> tuple[list[dict], list[dict]]:
+    """(livres, ja_planejados): pedido que já está em rascunho vivo ou rota enviada não é replanejado."""
+    livres = [s for s in servicos if s.get("id") not in ja_planejados]
+    return livres, [s for s in servicos if s.get("id") in ja_planejados]
+
+
 def main(modo_teste: bool = False, gerar_rascunho: bool = False):
     inicio = time.time()
     prefixo_log = "[MODO TESTE] " if modo_teste else ("[RASCUNHO] " if gerar_rascunho else "")
@@ -902,6 +927,17 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         # planejamento.fonte_pool -- ver nucleo/pool.py.
         servicos_brutos = listar_pool_not_assigned(config, vuupt)
         logger.info(f"{len(servicos_brutos)} serviço(s) 'not_assigned' encontrado(s).")
+
+        # Hugo, 01/12: a geração automática não substitui o que já foi planejado. Pedido que já
+        # está num rascunho que a tela mostra (ou em rota enviada) fica fora ANTES de qualquer regra
+        # -- não ganha data de dia fixo, não gera aviso e não é replanejado. O que sobrar entra como
+        # rota nova no MESMO lote (mais abaixo), sem esconder os rascunhos em edição.
+        if gerar_rascunho:
+            servicos_brutos, _ja_planejados = tirar_ja_planejados(
+                servicos_brutos, rascunhos_rota.service_ids_em_rascunho_vivo(agora_brasilia.date()))
+            if _ja_planejados:
+                logger.info(f"{len(_ja_planejados)} pedido(s) já planejado(s) (rascunho em edição ou rota "
+                            f"enviada) ficam fora desta geração; sobram {len(servicos_brutos)}.")
 
         # Em espera a pedido do cliente (27/10): pausado não entra em rota. Sai
         # ANTES do dia fixo -- senão ele grava data e avisa o remetente de um
@@ -1106,6 +1142,14 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         rotas_criadas = 0
         pedidos_alocados = 0
         indice_global = 1
+        lote_destino = None
+        if gerar_rascunho:
+            # continua o lote que a tela já mostra pra data: numeração '#N', equilíbrio de
+            # motoristas e o próprio lote (lote novo esconderia os rascunhos em edição)
+            lote_destino = rascunhos_rota.lote_ativo(data_alvo)
+            indice_global, _ja_alocados = continuar_do_planejado(rascunhos_rota.listar_rascunhos_do_dia(data_alvo))
+            for _agente, _qtd in _ja_alocados.items():
+                contagem_alocacoes_dia[_agente] = contagem_alocacoes_dia.get(_agente, 0) + _qtd
         rotas_tarde = pedidos_tarde = 0
         rotas_adiadas: list[str] = []   # "nome (motivo)": rota nao criada por falha tecnica (nunca sai parcial)
         modelos_vencedores: dict[str, str] = {}
@@ -1312,7 +1356,8 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
             _rotear_tarde(plano.get("tarde") or [])
 
         if gerar_rascunho and rascunhos_acumulados:
-            lote_id = criar_lote_rascunhos(data_alvo, rascunhos_acumulados, modo_teste=modo_teste)
+            lote_id = criar_lote_rascunhos(data_alvo, rascunhos_acumulados, lote_id=lote_destino,
+                                           modo_teste=modo_teste)
             logger.info(f"Lote de rascunhos gravado: '{lote_id}' ({len(rascunhos_acumulados)} rascunho(s)) "
                        f"-- aguardando revisão no painel de planejamento.")
 
