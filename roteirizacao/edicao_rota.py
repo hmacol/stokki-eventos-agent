@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import requests
 
 import rotas_client
+from nucleo import banco as _nucleo_banco, em_rota
 
 STATUS_PODE_SAIR = frozenset({"not_assigned", "assigned", "accepted"})
 STATUS_COMECADO = frozenset({"on_route", "arrived", "done"})
@@ -30,6 +31,12 @@ MSG_VUUPT_OCUPADA = "Vuupt ocupada, tente de novo em instantes."
 MSG_VUUPT_SEM_RESPOSTA = "Vuupt não respondeu a tempo, tente de novo em instantes."
 MSG_ROTA_DE_OUTRO = "Esta rota não é mais sua. Fale com a logística."
 MSG_TEMPO_ESGOTADO = "Tempo esgotado, tente de novo."
+
+
+# situacao da parada no NOSSO banco em que o pedido ja nao pode sair da rota
+_SITUACAO_NOSSA_COMECADA = frozenset({_nucleo_banco.PARADA_EM_DESLOCAMENTO, _nucleo_banco.PARADA_EM_ROTA,
+                                      _nucleo_banco.PARADA_ENTREGUE, _nucleo_banco.PARADA_PARCIAL,
+                                      _nucleo_banco.PARADA_INSUCESSO})
 
 
 class ErroEdicao(Exception):
@@ -79,7 +86,7 @@ def ler_rota(token: str, route_id: int, interativo: bool = False) -> dict:
             raise ErroEdicao(_erro_curto(e))
         raise ErroEdicao(f"Falha ao consultar a rota #{route_id} na Vuupt: {e}")
     rota = _rota_do_corpo(corpo)
-    return {
+    dados = {
         "id": rota.get("id", route_id),
         "name": rota.get("name"),
         "status": rota.get("status"),
@@ -91,11 +98,18 @@ def ler_rota(token: str, route_id: int, interativo: bool = False) -> dict:
             for s in _servicos_do_corpo(rota)
         ],
     }
+    # 01/12: o que o NOSSO banco sabe da execucao (rota operada pelo app nao aparece como iniciada
+    # na Vuupt). So entra quando conhecemos a rota; nunca afrouxa a trava da Vuupt, so acrescenta.
+    nosso = em_rota.execucao_da_rota(dados["id"])
+    if nosso:
+        dados["nosso"] = nosso
+    return dados
 
 
 def rota_iniciada(rota: dict) -> bool:
-    """Algum servico on_route/arrived/done, ou rota started/finished."""
-    if rota.get("status") in _STATUS_ROTA_COMECADA:
+    """Algum servico on_route/arrived/done, ou rota started/finished na Vuupt -- ou a rota ja
+    comecou no NOSSO app (rota["nosso"], preenchido por ler_rota)."""
+    if rota.get("status") in _STATUS_ROTA_COMECADA or (rota.get("nosso") or {}).get("iniciada"):
         return True
     return any(s.get("status") in STATUS_COMECADO for s in rota.get("servicos", []))
 
@@ -147,6 +161,12 @@ def tirar_pedido(token: str, route_id: int, service_id: int, agent_id_esperado=N
         return {"ok": False, "fora_da_rota": True, "erro": f"Pedido {service_id} não está mais nessa rota."}
     if alvo["status"] not in STATUS_PODE_SAIR:
         return {"ok": False, "erro": _erro_status_servico(alvo)}
+    situacao_nossa = ((rota.get("nosso") or {}).get("situacoes") or {}).get(service_id)
+    if situacao_nossa in _SITUACAO_NOSSA_COMECADA:
+        # a Vuupt ainda mostra pendente (a ponte repete com atraso, ou desistiu), mas o motorista
+        # ja mexeu nesse pedido no nosso app
+        return {"ok": False, "erro": f"Pedido {service_id} já começou no nosso app "
+                                     f"({situacao_nossa.replace('_', ' ').lower()}) e não pode sair da rota."}
 
     iniciada = rota_iniciada(rota)
     sobram = [s for s in rota["servicos"] if s["id"] != service_id]

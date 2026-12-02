@@ -2055,6 +2055,11 @@ def cancelar_rota_enviada(rascunho_id: int, token: str) -> dict:
         return {"rascunho_id": rascunho_id, "ok": False,
                 "erro": f"Rota #{route_id} não pode ser cancelada por aqui (status atual na VUUPT: "
                         f"'{status_atual}') -- só rotas que ainda não iniciaram deslocamento."}
+    # 01/12: rota operada pelo nosso app não aparece como iniciada na Vuupt -- o nosso banco sabe.
+    from nucleo import em_rota
+    if (em_rota.execucao_da_rota(route_id) or {}).get("iniciada"):
+        return {"rascunho_id": rascunho_id, "ok": False,
+                "erro": f"Rota #{route_id} já foi iniciada pelo motorista no nosso app -- não pode ser cancelada por aqui."}
 
     try:
         cancelar_rota(token, route_id, services_action="unassign")

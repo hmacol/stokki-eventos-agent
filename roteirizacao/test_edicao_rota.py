@@ -259,5 +259,57 @@ class TestEdicaoRota(unittest.TestCase):
             self.assertTrue(edicao_rota.rota_iniciada({"status": "x", "servicos": [{"status": st}]}), st)
 
 
+class TestTravaPeloNossoBanco(TestEdicaoRota):
+    """01/12 (etapa 4 do corte de lacos): rota operada pelo nosso app nao aparece como iniciada na
+    Vuupt. A regra passa a ouvir o que o NOSSO banco sabe; so acrescenta trava, nunca afrouxa."""
+
+    def _nosso(self, iniciada=False, situacoes=None):
+        p = mock.patch.object(edicao_rota.em_rota, "execucao_da_rota",
+                              return_value={"iniciada": iniciada, "situacoes": situacoes or {}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_ler_rota_traz_o_que_o_nosso_banco_sabe(self):
+        self._nosso(iniciada=True, situacoes={1: "ENTREGUE"})
+        self._com(_Rotas(_corpo([_servico(1)])))
+        rota = edicao_rota.ler_rota("t", 7)
+        self.assertEqual(rota["nosso"], {"iniciada": True, "situacoes": {1: "ENTREGUE"}})
+        self.assertTrue(edicao_rota.rota_iniciada(rota))        # a Vuupt diz not_started
+
+    def test_rota_desconhecida_do_nosso_banco_fica_como_antes(self):
+        with mock.patch.object(edicao_rota.em_rota, "execucao_da_rota", return_value=None):
+            self._com(_Rotas(_corpo([_servico(1)])))
+            rota = edicao_rota.ler_rota("t", 7)
+        self.assertNotIn("nosso", rota)
+        self.assertFalse(edicao_rota.rota_iniciada(rota))
+
+    def test_pedido_que_o_motorista_ja_mexeu_no_app_nao_sai_da_rota(self):
+        self._nosso(iniciada=True, situacoes={1: "EM_DESLOCAMENTO", 2: "PENDENTE"})
+        r = self._com(_Rotas(_corpo([_servico(1), _servico(2)])))    # Vuupt: os dois assigned
+        res = edicao_rota.tirar_pedido("t", 7, 1)
+        self.assertFalse(res["ok"])
+        self.assertIn("nosso app", res["erro"])
+        self.assertEqual(r.deletes, [])
+
+    def test_pedido_pendente_de_rota_iniciada_no_app_sai_como_rota_iniciada(self):
+        self._nosso(iniciada=True, situacoes={1: "ENTREGUE", 2: "PENDENTE"})
+        r = self._com(_Rotas(_corpo([_servico(1), _servico(2)])))
+        res = edicao_rota.tirar_pedido("t", 7, 2)
+        self.assertEqual((res["ok"], res["rota_iniciada"], r.deletes), (True, True, [(7, 2)]))
+
+    def test_ultimo_pedido_de_rota_iniciada_no_app_nao_cancela_a_rota(self):
+        self._nosso(iniciada=True, situacoes={1: "PENDENTE"})
+        r = self._com(_Rotas(_corpo([_servico(1)])))
+        res = edicao_rota.tirar_pedido("t", 7, 1)
+        self.assertEqual((res["ok"], res["rota_cancelada"], r.cancelamentos, r.deletes), (True, False, [], [(7, 1)]))
+
+    def test_troca_de_motorista_recusada_em_rota_iniciada_no_app(self):
+        self._nosso(iniciada=True)
+        r = self._com(_Rotas(_corpo([_servico(1)], agent_id=10)))
+        res = edicao_rota.trocar_motorista_veiculo("t", 7, 99, 20)
+        self.assertFalse(res["ok"])
+        self.assertEqual(r.puts, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ Então escrita e leitura feita só para conseguir escrever FICAM; leitura que de
 | 1. O espelho para de rebaixar | feita | `nucleo/em_rota.py`; sync de serviços grava EM_ROTA para `not_assigned` com rota válida; pool tira quem tem parada nossa; geração das 16h não replaneja o que já está planejado e continua o lote ativo; `comparar_pool` ajustado |
 | 2. Uma pergunta nossa para "está em rota?" | feita em parte | pipeline não cancela serviço de pedido em rota; `cancelar_cancelados_stokki`, `atualizar_agendamentos_confirmados`, `reconciliar_pedidos_retirada` e `reagendar_feriado` tratam pedido em rota como em rota |
 | 3. Rotas do dia pelo núcleo | pronta, DESLIGADA | `nucleo/rotas_do_dia.py` + chave `planejamento.fonte_rotas_do_dia` (ausente = vuupt); `buscar_rotas_do_dia` virou o ponto único e teve o fuso corrigido no caminho da Vuupt; sombra em produção em 01/12: 12 x 12 rotas de 02/12 e 13 x 13 de 01/12, 0 divergências |
+| 4. Travas pelo núcleo | feita | `em_rota.execucao_da_rota` (o que o nosso banco sabe da execução); `edicao_rota` (tirar pedido, trocar motorista, rota iniciada), "Cancelar rota" do Planejamento e a trava do incremento em rota de hoje passam a recusar quando a rota ou o pedido já começou no NOSSO app, mesmo com a Vuupt dizendo que não. Só acrescenta trava, nunca afrouxa |
 
 Ficou de fora da etapa 2, de propósito: o pipeline continua ATUALIZANDO (PUT) o serviço de pedido em rota sem
 aceite (endereço, volumes), como sempre fez; `conferir_pool` e a trava de reentrega do `expedir_pedidos` leem o

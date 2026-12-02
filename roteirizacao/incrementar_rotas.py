@@ -117,7 +117,7 @@ from otimizacao_rotas import ordenar_2opt, pedido_cabe_no_trajeto
 from rotas_client import listar_rotas, adicionar_atividades, atualizar_rota
 from documentacao_rota import agendar_varias as agendar_documentacao_varias, aguardar as aguardar_documentacao
 from nucleo.pool import listar_pool_not_assigned
-from nucleo import eventos_freshhub, prontidao_stokki  # plano 1.2 do sistema novo
+from nucleo import em_rota, eventos_freshhub, prontidao_stokki  # plano 1.2 do sistema novo
 from nucleo.normalizacao import normalizar_codigo
 from nucleo import materializar, pool as nucleo_pool  # pool direto da Stokki: servico nasce no envio
 from criar_rotas_diarias import (
@@ -293,7 +293,11 @@ def _rota_e_de_hoje_ou_passada(rota: dict) -> bool:
         if data_start_at < date.today():
             return True
         if data_start_at == date.today():
-            return rota.get("status") not in STATUS_ROTA_HOJE_LIBERADOS
+            if rota.get("status") not in STATUS_ROTA_HOJE_LIBERADOS:
+                return True
+            # 01/12: rota operada pelo NOSSO app não aparece como iniciada na Vuupt -- sem esta
+            # pergunta ao nosso banco, o incremento punha pedido em rota que já estava na rua.
+            return bool((em_rota.execucao_da_rota(rota.get("id")) or {}).get("iniciada"))
         return False
     return _data_da_rota_e_passada(rota.get("name", ""))
 

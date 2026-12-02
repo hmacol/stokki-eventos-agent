@@ -201,5 +201,33 @@ class TestServicoEmRota(_Base):
         self.assertFalse(sem_banco.exists())
 
 
+class TestExecucaoDaRota(_Base):
+    """Etapa 4: o que o nosso banco sabe da execução de uma rota (pra travas de edição)."""
+
+    def test_rota_que_nao_conhecemos_e_none(self):
+        self.conn.commit()
+        self.assertIsNone(em_rota.execucao_da_rota(900))
+        self.assertIsNone(em_rota.execucao_da_rota(None))
+
+    def test_planejada_com_paradas_pendentes_nao_esta_iniciada(self):
+        self._parada(self._rota(900, HOJE), 5001)
+        self.conn.commit()
+        self.assertEqual(em_rota.execucao_da_rota(900), {"iniciada": False, "situacoes": {5001: banco.PARADA_PENDENTE}})
+
+    def test_iniciada_pelo_status_pelo_carimbo_ou_por_uma_parada(self):
+        self._rota(901, HOJE, status=banco.ROTA_EM_ROTA)
+        rid = self._rota(902, HOJE)
+        self.conn.execute("UPDATE nucleo_rotas SET iniciada_em = '2026-12-01 06:10:00' WHERE id = ?", (rid,))
+        self._parada(self._rota(903, HOJE), 5001, situacao=banco.PARADA_EM_DESLOCAMENTO)
+        self._parada(self._rota(904, HOJE), 5002, situacao=banco.PARADA_CANCELADA)
+        self.conn.commit()
+        self.assertEqual([em_rota.execucao_da_rota(i)["iniciada"] for i in (901, 902, 903, 904)],
+                         [True, True, True, False])
+
+    def test_sem_banco_devolve_none_com_aviso(self):
+        with mock.patch.object(banco, "DB_PATH", Path(self._tmp.name) / "nao_existe.db"),                 self.assertLogs(em_rota.logger, "WARNING"):
+            self.assertIsNone(em_rota.execucao_da_rota(900))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -104,6 +104,38 @@ def servico_em_rota_agora(servico: dict | None) -> bool:
         return False
 
 
+_PARADA_NAO_COMECOU = (banco.PARADA_PENDENTE, banco.PARADA_CANCELADA)
+
+
+def execucao_da_rota(vuupt_route_id) -> dict | None:
+    """O que NÓS sabemos da execução da rota (etapa 4 do mapa): {"iniciada": bool,
+    "situacoes": {service_id: situacao}}. Rota operada pelo nosso app não aparece como iniciada
+    na Vuupt, então quem só perguntava a ela liberava tirar pedido, trocar motorista ou cancelar
+    uma rota que já estava andando. None quando não conhecemos a rota ou não deu pra ler o nosso
+    banco (a trava da Vuupt continua valendo; esta só ACRESCENTA)."""
+    if not vuupt_route_id:
+        return None
+    try:
+        conn = _somente_leitura()
+        try:
+            rota = conn.execute("SELECT id, status, iniciada_em FROM nucleo_rotas WHERE vuupt_route_id = ?",
+                                (vuupt_route_id,)).fetchone()
+            if rota is None:
+                return None
+            situacoes = {linha[0]: linha[1] for linha in conn.execute(
+                "SELECT service_id, situacao FROM nucleo_paradas WHERE rota_id = ? AND service_id IS NOT NULL",
+                (rota[0],))}
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("em_rota: nao consegui ler a execucao da rota %s no nucleo (%s); vale so a Vuupt",
+                       vuupt_route_id, str(e)[:120])
+        return None
+    iniciada = (rota[1] in (banco.ROTA_EM_ROTA, banco.ROTA_CONCLUIDA) or bool(rota[2])
+                or any(s not in _PARADA_NAO_COMECOU for s in situacoes.values()))
+    return {"iniciada": iniciada, "situacoes": situacoes}
+
+
 def rota_segura_o_pedido(conn: sqlite3.Connection, vuupt_route_id, hoje: date | str | None = None) -> bool:
     """A rota em que o serviço está ainda segura o pedido fora do pool? Não, se nós sabemos que ela
     foi cancelada ou é de dia passado. Rota que ainda não conhecemos conta como sim: o espelho de
