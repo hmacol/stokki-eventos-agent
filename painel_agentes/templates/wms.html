@@ -1064,10 +1064,46 @@
   TELAS.receberChegada = (ctx) => `
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
     <h1>Receber<small>checklist da chegada do caminhão · antes de conferir a carga</small></h1>
+    <div id="bloco-danfe" style="border:1px solid var(--borda,#ddd);border-radius:10px;padding:12px;margin-bottom:12px">
+      <b>Ler DANFE</b> <small style="color:var(--texto-suave)">confere se a NF tem Pedido de Entrada</small>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="danfe-chave" inputmode="numeric" autocomplete="off" placeholder="Chave de 44 dígitos" style="flex:1;min-width:0">
+        <button class="botao" type="button" id="btn-danfe-cam">Câmera</button>
+        <button class="botao" type="button" id="btn-danfe-ok">Conferir</button>
+      </div>
+      <div id="danfe-resultado" style="margin-top:8px"></div>
+      <div id="danfe-seguradas"></div>
+    </div>
     <div class="lista" id="lista-chegada"><div class="vazio">Carregando…</div></div>
     <div class="botoes"><button class="botao" type="button" id="btn-comecar" disabled>Começar o Receber</button></div>`;
   TELAS_POS.receberChegada = async (ctx) => {
     document.getElementById('btn-voltar').addEventListener('click', voltar);
+    // Leitor de DANFE: NF sem Pedido de Entrada fica segurada ate o #PE aparecer ou o escritorio liberar
+    const danfeRes = document.getElementById('danfe-resultado'); const danfeSeg = document.getElementById('danfe-seguradas');
+    const pintarSeguradas = (lista) => {
+      danfeSeg.innerHTML = lista.length ? '<div style="margin-top:10px"><b style="color:#b91c1c">NFs seguradas (' + lista.length + ')</b>' + lista.map((x) => `<div style="margin-top:6px;font-size:14px">NF ${esc(x.numero_nf)} · ${esc(x.embarcador)} <small style="color:var(--texto-suave)">sem Pedido de Entrada</small>${S.podeAdministrar ? ` <button class="voltar" type="button" data-lib="${x.id}" style="font-size:13px;text-decoration:underline">Liberar</button>` : ''}</div>`).join('') + '</div>' : '';
+      danfeSeg.querySelectorAll('[data-lib]').forEach((b) => b.addEventListener('click', async () => {
+        const texto = prompt('Motivo da liberação (ex.: Pedido de Entrada lançado direto na Stokki):'); if (!texto) return;
+        try { await api('/danfe/' + b.dataset.lib + '/liberar', { method: 'POST', body: { texto } }); toast('NF liberada.'); carregarSeguradas(); } catch (e) { toast(e.message); }
+      }));
+    };
+    const carregarSeguradas = async () => { try { pintarSeguradas((await api('/danfe/seguradas')).seguradas || []); } catch (e) { /* sem rede: segue sem a lista */ } };
+    const lerDanfe = async (texto) => {
+      danfeRes.innerHTML = '<small>Conferindo…</small>';
+      try {
+        const r = await api('/danfe/ler', { method: 'POST', body: { chave: texto } });
+        danfeRes.innerHTML = r.tem_pe
+          ? `<div style="color:#15803d"><b>✓ NF ${esc(r.numero_nf)}</b> · ${esc(r.embarcador)}<br>Pedido de Entrada lançado${r.codigo ? ': ' + esc(r.codigo) : ''}. Pode seguir o Receber.</div>`
+          : r.estado === 'LIBERADA' ? `<div style="color:#b45309"><b>NF ${esc(r.numero_nf)}</b> · ${esc(r.embarcador)}<br>Sem Pedido de Entrada, mas liberada pelo escritório.</div>`
+          : `<div style="color:#b91c1c"><b>✗ NF ${esc(r.numero_nf)}</b> · ${esc(r.embarcador)}<br>Não há Pedido de Entrada lançado. Receber segurado: o embarcador e o atendimento foram avisados.</div>`;
+        document.getElementById('danfe-chave').value = '';
+      } catch (e) { danfeRes.innerHTML = '<div style="color:#b91c1c">' + esc(e.status ? e.message : 'Sem rede: não consegui conferir a NF.') + '</div>'; }
+      carregarSeguradas();
+    };
+    document.getElementById('btn-danfe-ok').addEventListener('click', () => lerDanfe(document.getElementById('danfe-chave').value));
+    document.getElementById('danfe-chave').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); lerDanfe(ev.target.value); } });
+    document.getElementById('btn-danfe-cam').addEventListener('click', () => abrirCamera((texto) => lerDanfe(texto)));
+    carregarSeguradas();
     const el = document.getElementById('lista-chegada'); const btn = document.getElementById('btn-comecar');
     let lista;
     try { lista = (await api('/recebimentos?estado=ESPERADO')).recebimentos.filter(paraReceber); }

@@ -196,6 +196,9 @@ def rodar(conn, sess, piloto_nome: str, piloto_id: str, limite: int, modo_teste:
 
         try:
             recebimento_id = wms_pedidos.registrar_recebimento(conn, dados, itens)
+            # Leitor de DANFE do Receber: guarda a chave/Ref. do Pedido pra achar o #PE pela NF.
+            conn.execute("UPDATE wms_recebimentos SET chave_nfe = ?, ref_pedido = ? WHERE id = ?",
+                         (detalhe["chave_nfe"] or "", detalhe["ref_pedido"] or "", recebimento_id))
             conn.commit()
             res["gravados"] += 1
             # Aba Pedidos de Entrada do portal (25/09): amarra o #PE a entrada

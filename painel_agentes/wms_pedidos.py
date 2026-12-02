@@ -155,7 +155,9 @@ _COLUNAS_NOVAS = {
                          "encerrado_em": "TEXT NOT NULL DEFAULT ''",
                          "encerrado_por": "TEXT NOT NULL DEFAULT ''",
                          "portal_entrada_id": "INTEGER",
-                         "data_prevista": "TEXT NOT NULL DEFAULT ''"},
+                         "data_prevista": "TEXT NOT NULL DEFAULT ''",
+                         "chave_nfe": "TEXT NOT NULL DEFAULT ''",     # leitor de DANFE do Receber (wms_danfe.py)
+                         "ref_pedido": "TEXT NOT NULL DEFAULT ''"},
     "wms_recebimento_itens": {"falta_un": "REAL NOT NULL DEFAULT 0"},
 }
 

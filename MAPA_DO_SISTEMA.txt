@@ -2006,6 +2006,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  pagina_inicial.py         Dados da página inicial /inicio (pendências por
                            nível, resumo do dia via snapshot da Torre,
                            rotinas do painel). Nunca chama fonte cara.
+ wms_danfe.py             Leitor de DANFE da aba Receber: chave de 44 digitos -> tem Pedido de Entrada (portal_entradas OU
+                           wms_recebimentos.chave_nfe/ref_pedido)? Sem PE: NF SEGURADA (wms_danfe_leituras), avisa 1x o
+                           embarcador (e-mail, tipo chegada_recebimento; chamado so se ligado na tela) e o atendimento
+                           (WhatsApp grupo_atendimento_id). Rotas /api/wms/danfe/*. Testes: test_wms_danfe.py.
  wms.py, wms_pedidos.py, wms_etiqueta_produto.py, wms_faltas_recebimento.py,
  wms_caixas.py, wms_fila_impressao.py, wms_doca.py
                            WMS do galpão (posições, movimentos, reservas,

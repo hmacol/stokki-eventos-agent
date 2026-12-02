@@ -128,6 +128,7 @@ import expedicao_volumes
 import wms_faltas_recebimento
 import wms_chegada
 import wms_chegada_avisos
+import wms_danfe
 import wms_chegada_pdf
 import acesso_telas
 import avisos_pendencias
@@ -7475,6 +7476,48 @@ def _wms_tentar(log_nome: str, fn, *args):
     except Exception:
         logging.getLogger(__name__).exception("chegada: aviso %s falhou", log_nome)
         return None
+
+
+# ── Receber: leitor de DANFE (NF tem Pedido de Entrada?) ────────────────────
+# Regras e avisos em wms_danfe.py. Aqui so HTTP.
+
+@app.route("/api/wms/danfe/ler", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_danfe_ler():
+    op = _wms_exige_operador()
+    body = request.get_json(force=True) or {}
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify(wms_danfe.ler(conn, body.get("chave"), op["nome"], _carregar_config() or {}))
+    except wms_danfe.ErroDanfe as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/danfe/seguradas")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_danfe_seguradas():
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify({"seguradas": wms_danfe.seguradas(conn)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/danfe/<int:leitura_id>/liberar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_danfe_liberar(leitura_id):
+    body = request.get_json(force=True) or {}
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify({"leitura": wms_danfe.liberar(conn, leitura_id, body.get("texto"), _wms_usuario())})
+    except wms_danfe.ErroDanfe as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
 
 
 @app.route("/api/wms/chegadas", methods=["POST"])
