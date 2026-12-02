@@ -58,6 +58,18 @@ class DiaLocalDaRotaTest(unittest.TestCase):
         self.assertIsNone(dc.dia_local_da_rota({"id": 1}))
 
 
+class JanelaDoDiaNaVuuptTest(unittest.TestCase):
+    """01/12: buscar_rotas_do_dia (portal e e-mails das 07h e das 20h) filtrava com a data local crua;
+    a rota que sai entre 21h e 23h59 caia no dia seguinte. Agora pede o dia LOCAL em UTC."""
+
+    def test_pede_o_dia_local_em_utc(self):
+        with mock.patch.object(dc, "listar_rotas", return_value=[]) as listar:
+            dc.buscar_rotas_do_dia("tok", HOJE)
+        filtro = listar.call_args.kwargs["filtro"]
+        self.assertEqual([f["value"] for f in filtro], ["2026-09-21 03:00:00", "2026-09-22 03:00:00"])
+        self.assertEqual([f["operator"] for f in filtro], ["gte", "lt"])
+
+
 class LinhasDasRotasTest(unittest.TestCase):
     def test_linha_carrega_a_data_local_da_rota(self):
         rota = _rota(7, date(2026, 9, 15), servicos=[_servico("#PS-1")])

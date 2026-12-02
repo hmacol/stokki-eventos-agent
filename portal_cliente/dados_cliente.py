@@ -323,9 +323,10 @@ def _remetentes(sender) -> tuple[int, ...]:
 def buscar_rotas_do_dia(token: str, data_alvo: date) -> list[dict]:
     """Rotas da VUUPT com start_at no dia, com services/customer/agent. Separado
     de linhas_das_rotas pra quem percorre VARIOS embarcadores (e-mail diario
-    notificar_nfs_em_rota.py) buscar na VUUPT uma vez so."""
-    inicio = data_alvo.strftime("%Y-%m-%d") + " 00:00:00"
-    fim = (data_alvo + timedelta(days=1)).strftime("%Y-%m-%d") + " 00:00:00"
+    notificar_nfs_em_rota.py) buscar na VUUPT uma vez so.
+    Os limites saem de janela_utc_do_dia (01/12), como buscar_rotas_do_periodo ja fazia: o start_at
+    da VUUPT e UTC, e a data local crua jogava no dia seguinte a rota que sai entre 21h e 23h59."""
+    inicio, fim = janela_utc_do_dia(data_alvo)
     filtro = [{"field": "start_at", "operator": "gte", "value": inicio},
               {"field": "start_at", "operator": "lt", "value": fim}]
     return listar_rotas(token, include=["services", "services.customer", "agent"], filtro=filtro)
