@@ -117,7 +117,10 @@
                                              nota original (02/12): havendo o XML original, o PDF e gerado dele por
                                              documentos_pedido/danfe_original.py (biblioteca brazilfiscalreport,
                                              guarda em dados/danfe_original/<chave>.pdf) e vale no lugar da DANFE
-                                             guardada da mesma nota; XML da coleta so gera se nao ha DANFE. Rotas
+                                             guardada da mesma nota; XML da coleta so gera se nao ha DANFE. O PDF
+                                             nasce no envio pelo portal (worker portal-cliente-envios, a cada ciclo,
+                                             enviar_stokki.gerar_danfes_dos_envios; envios das ultimas 48 h, ate 10
+                                             por ciclo) ou, pros antigos, na primeira abertura da tela. Rotas
                                              POST /api/pedidos/documentos/conferir e .../enviar, GET .../arquivo.
                                              Tabelas pedidos_documentos_envios e pedidos_documentos_destinos.
                                              Fila "Boleto atrasado" (16/11, ?documentos=boleto_atrasado): boleto processado

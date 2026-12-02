@@ -103,6 +103,11 @@ class TestGerarComGeradorSimulado(_Base):
         self.assertIsNone(do.gerar(self.pasta / "nao_existe.xml", self.saida))
         self.assertEqual(self.desenhos, [])
 
+    def test_arquivo_grande_demais_nao_e_desenhado(self):
+        with mock.patch.object(do, "MAX_BYTES_XML", 100):
+            self.assertIsNone(do.gerar(self.xml, self.saida))
+        self.assertEqual(self.desenhos, [])
+
     def test_falha_do_gerador_devolve_none_sem_deixar_lixo(self):
         with mock.patch.object(do, "_desenhar", side_effect=RuntimeError("xml que a biblioteca nao le")):
             self.assertIsNone(do.gerar(self.xml, self.saida))

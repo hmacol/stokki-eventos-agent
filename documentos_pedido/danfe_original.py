@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 _RAIZ = Path(__file__).resolve().parent.parent
 PASTA = _RAIZ / "dados" / "danfe_original"
 _RE_CHAVE = re.compile(rb'Id="NFe(\d{44})"')
+# O maior XML de NF-e guardado em producao tem 60 KB (12.661 arquivos, 02/12). Acima disto nao e nota de
+# verdade: desenhar milhares de itens seguraria a tela do painel e a fila de envios do portal.
+MAX_BYTES_XML = 2 * 1024 * 1024
 
 
 def _desenhar(xml: str, destino: Path) -> None:
@@ -42,6 +45,9 @@ def gerar(caminho_xml, pasta: Path | None = None) -> Path | None:
     caminho_xml = Path(caminho_xml)
     pasta = Path(pasta) if pasta else PASTA
     try:
+        if caminho_xml.stat().st_size > MAX_BYTES_XML:
+            logger.warning("DANFE do XML original nao gerada (%s): arquivo grande demais.", caminho_xml.name)
+            return None
         conteudo = caminho_xml.read_bytes()
         achado = _RE_CHAVE.search(conteudo[:4000])
         if not achado:
