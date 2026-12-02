@@ -14,6 +14,7 @@ O piloto do galpao (wms_volumes, QR de 4 campos) continua em wms_separacao.py.
 Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
 """
 import re
+from datetime import datetime
 import secrets
 import sqlite3
 
@@ -45,6 +46,12 @@ CREATE TABLE IF NOT EXISTS expedicao_volumes (
     """
 CREATE INDEX IF NOT EXISTS idx_expedicao_volumes_codigo
     ON expedicao_volumes (codigo, anulado_em)
+""",
+    """
+CREATE TABLE IF NOT EXISTS expedicao_volumes_ignorados (   -- "zerar" a lista de prontos sem etiqueta (02/12)
+    codigo TEXT PRIMARY KEY,
+    em     TEXT NOT NULL
+)
 """,
 )
 
@@ -317,11 +324,30 @@ def marcar_impresso(conn, impressao_id, operador: dict | None) -> dict:
     return {"impressao_id": feito["id"], "situacao": feito["situacao"]}
 
 
+def zerar_prontos(conn) -> int:
+    """Tira da lista "prontos sem etiqueta" todo pedido que JA esta em aguardando transportador agora
+    (Hugo, 02/12: comecar do zero, so os que ficarem prontos dali pra frente). Nao bloqueia nada:
+    etiquetar um desses pedidos continua valendo. Devolve quantos entraram na lista de ignorados."""
+    garantir_tabela(conn)
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    novos = 0
+    for r in _linhas(conn, "SELECT codigo FROM vigia_stokki_abertos WHERE status_stokki = ?", (STATUS_PRONTO_STOKKI,)):
+        try:
+            codigo = codigo_base(r["codigo"])
+        except wms.ErroWMS:
+            continue
+        novos += conn.execute("INSERT OR IGNORE INTO expedicao_volumes_ignorados (codigo, em) VALUES (?, ?)",
+                              (codigo, agora)).rowcount
+    conn.commit()
+    return novos
+
+
 def prontos_sem_etiqueta(conn, limite: int = 50) -> dict:
     """Pedidos em aguardando transportador na Stokki (retrato do pipeline, atrasado ate a proxima
     rodada) que ainda nao tem etiqueta nossa: total e os `limite` mais novos. So cobranca."""
     com_etiqueta = {r["codigo"] for r in _linhas(
         conn, "SELECT DISTINCT codigo FROM expedicao_volumes WHERE anulado_em IS NULL")}
+    com_etiqueta |= {r["codigo"] for r in _linhas(conn, "SELECT codigo FROM expedicao_volumes_ignorados")}
     itens = []
     for r in _linhas(conn, "SELECT codigo, embarcador, primeira_vez_em FROM vigia_stokki_abertos "
                            "WHERE status_stokki = ? ORDER BY primeira_vez_em DESC, codigo", (STATUS_PRONTO_STOKKI,)):
@@ -332,3 +358,16 @@ def prontos_sem_etiqueta(conn, limite: int = 50) -> dict:
         if codigo not in com_etiqueta:
             itens.append({"codigo": codigo, "embarcador": r["embarcador"] or "", "desde": r["primeira_vez_em"] or ""})
     return {"total": len(itens), "itens": itens[:max(0, int(limite))]}
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["zerar-prontos"]:
+        _c = wms.conectar()
+        try:
+            print(f"{zerar_prontos(_c)} pedido(s) saiu(ram) da lista de prontos sem etiqueta")
+            print(f"agora na lista: {prontos_sem_etiqueta(_c)['total']}")
+        finally:
+            _c.close()
+    else:
+        print("uso: expedicao_volumes.py zerar-prontos")
