@@ -1949,6 +1949,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            carro fica na ultima parada concluida. Dado chega com 15-30 min
                            (timers stokki-nucleo-sincronizar-*). Despesas so pra quem abre
                            /financeiro/pedagios (a chave nem vai no JSON).
+                           Mapa geral (03/12): sem rota escolhida o mapa mostra 1 pino por motorista
+                           (listar_rotas devolve `posicao`; cor = semaforo; sem GPS = pino opaco na
+                           ultima parada); clicar abre a rota, "Ver todos os motoristas" volta.
                            Cores por fase da parada (selo, borda, mapa). Botao "Documentos por
                            e-mail" usa as rotas /api/pedidos/documentos/* da tela Pedidos.
  cancelar_finalizacao.py   Botao "Cancelar finalizacao" da /acompanhamento (22/11): a Vuupt nao

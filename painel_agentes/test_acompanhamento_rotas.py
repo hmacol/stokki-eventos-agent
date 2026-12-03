@@ -201,6 +201,20 @@ class TestLista(_Base):
         self.assertTrue(rota["tem_gps"])
         self.assertEqual(rota["ultimo_gps_em"], "2026-11-20 09:00:00")
 
+    def test_lista_traz_posicao_pro_mapa_geral(self):
+        agora = datetime(2026, 11, 20, 10, 0, 0)
+        gps = self.rota(nome="Com GPS")
+        self.conn.execute("INSERT INTO nucleo_eventos (rota_id, tipo, origem, ocorrido_em, latitude, longitude)"
+                          " VALUES (?, 'GPS', 'APP', '2026-11-20 09:58:00', -23.0, -46.0)", (gps,))
+        sem = self.rota(nome="Sem GPS")
+        self.parada(sem, 1, "2026-11-20 08:30:00", lat=-23.2, lng=-46.2)
+        self.rota(nome="Concluida", status="CONCLUIDA")
+        self.conn.commit()
+        por_nome = {r["nome"]: r for r in ar.listar_rotas(self.conn, DIA, agora=agora)}
+        self.assertEqual((por_nome["Com GPS"]["posicao"]["fonte"], por_nome["Com GPS"]["posicao"]["ao_vivo"]), ("GPS", True))
+        self.assertEqual(por_nome["Sem GPS"]["posicao"]["fonte"], "ULTIMA_PARADA")
+        self.assertIsNone(por_nome["Concluida"]["posicao"])
+
 
 AGORA = datetime(2026, 11, 20, 10, 0, 0)
 
