@@ -50,6 +50,13 @@ def _campo(draw, x: int, y: int, rotulo: str, largura: int):
                (x + largura, y)], fill=NAVY, width=2)
 
 
+def _assinatura(draw):
+    """Assinatura do motorista no pe de CADA pagina da folha."""
+    y = A4_PAISAGEM[1] - 150
+    _campo(draw, MARGEM, y, "Assinatura do motorista:", 800)
+    _campo(draw, 1000, y, "Data:", 654)
+
+
 def gerar_folha(rota: dict, itens: list[dict], nome_motorista: str, data_alvo: date):
     """Retorna as paginas (Pillow) da folha de separacao da rota."""
     nome_rota = rota.get("name") or f"Rota {rota.get('id')}"
@@ -75,9 +82,10 @@ def gerar_folha(rota: dict, itens: list[dict], nome_motorista: str, data_alvo: d
     paginas = [img]
     y = _cabecalho_tabela(draw, y)
     f_ped, f_txt = _fonte(24, True), _fonte(22)
-    limite_y = A4_PAISAGEM[1] - 130
+    limite_y = A4_PAISAGEM[1] - 240          # reserva o pe da ultima pagina pra assinatura
     for item in itens:
         if y + _ALTURA_LINHA > limite_y:
+            _assinatura(draw)
             rom._rodape(img, draw)
             img, draw = _pagina_branca(A4_PAISAGEM)
             y = _cabecalho(img, draw, "FOLHA DE SEPARAÇÃO (continuação)", nome_rota)
@@ -101,6 +109,7 @@ def gerar_folha(rota: dict, itens: list[dict], nome_motorista: str, data_alvo: d
         draw.line([(_C_OBS, meio + 18), (A4_PAISAGEM[0] - MARGEM - 10, meio + 18)], fill=CINZA_LINHA, width=2)
         y += _ALTURA_LINHA
 
+    _assinatura(draw)
     if any(i["volumes"] and not i["volumes_conferidos"] for i in itens):
         draw.text((MARGEM, A4_PAISAGEM[1] - 88),
                   "* quantidade ainda não conferida pelo galpão (número da nota fiscal ou estimativa).",
