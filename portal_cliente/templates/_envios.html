@@ -13,7 +13,7 @@
   @media (max-width: 1280px) { .env-grade { grid-template-columns: minmax(0, 1fr); } }
   /* Tabela de envios (19/11): colunas com largura pensada pra caber sem cortar "Ações" */
   /* Prévia do envio: título clicável ordena (A→Z, de novo Z→A); borda do título arrasta pra mudar a largura */
-  #previa-tabela th, #env-tabela th, #tabela th { position: relative; cursor: pointer; user-select: none; padding-right: 16px; }
+  #previa-tabela th, #env-tabela th, #tabela th { position: sticky; top: 0; z-index: 2; background: var(--superficie); cursor: pointer; user-select: none; padding-right: 16px; }
   #previa-tabela th select, #env-tabela th select, #tabela th select { cursor: default; }
   #previa-tabela th .seta, #env-tabela th .seta, #tabela th .seta { margin-left: 4px; font-size: 9px; }
   #previa-tabela th .grip, #env-tabela th .grip, #tabela th .grip { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; }
