@@ -20,7 +20,7 @@ sys.path.insert(0, str(_RAIZ))
 
 import chaves_sistema as cs  # noqa: E402
 from nucleo import api_motorista, auth_motorista as auth, banco, cadastro_motorista_link  # noqa: E402
-from nucleo import carregamento, grupos_motoristas, ofertas_rota_enviada, ponte_vuupt, validacao_fotos  # noqa: E402
+from nucleo import carregamento, grupos_motoristas, ofertas_rota_enviada, operacao, ponte_vuupt, validacao_fotos  # noqa: E402
 
 CPF, PIN = "12345678901", "123456"
 
@@ -61,6 +61,7 @@ PONTOS = {
     "api_motorista.ponte_vuupt.todos": lambda c: ponte_vuupt.config_ponte(c)["todos"],
     "api_motorista.validacao_fotos.ativo": lambda c: validacao_fotos.config_validacao(c)["ativo"],
     "api_motorista.checklist_carregamento.ativo": lambda c: carregamento.config_carregamento(c)["ativo"],
+    "api_motorista.chegada_carregamento.trava": lambda c: operacao.trava_chegada_ligada(c),
     "cadastro_motorista_link.ativo": lambda c: cadastro_motorista_link.link_ativo(c),
 }
 

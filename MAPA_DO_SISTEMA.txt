@@ -1539,6 +1539,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
 
  Base
  banco.py                  Esquema idempotente e conexão.
+                           Chegada para carregamento (03/12, em operacao.py, não aqui): botão
+                           "Cheguei para carregar" do app depois do aceite, POST
+                           /api/rotas/<id>/chegada-carregamento; evento ROTA_CHEGADA_CARREGAMENTO
+                           (GPS + distancia_km até o galpão, não barra longe; vale o do motorista
+                           atual). Rota do app e da ponte Vuupt. Chave da tela Liberações
+                           api_motorista.chegada_carregamento.trava (padrão desligada) trava o
+                           Iniciar rota. Selo no card do /planejamento
+                           (planejamento_rotas.carregar_chegadas_carregamento).
  carregamento.py           Checklist de carregamento (22/11): antes de iniciar a rota o motorista
                            fotografa o baú e desmarca o que não carregou. POST
                            /api/rotas/<id>/carregamento (api_motorista.py). Tabelas

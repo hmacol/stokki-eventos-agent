@@ -1223,6 +1223,39 @@ def _anotar_centro_expandido(rascunhos: list[dict]) -> None:
             for p in r["paradas"])
 
 
+def carregar_chegadas_carregamento(rascunho_ids: list[int], db_path=None) -> dict[int, dict]:
+    """{rascunho_id: {em, distancia_km}}: "Cheguei para carregar" do app dos motoristas
+    (evento ROTA_CHEGADA_CARREGAMENTO, nucleo/operacao.py), so do motorista atual da rota."""
+    import sqlite3
+    if not rascunho_ids:
+        return {}
+    marcas = ",".join("?" * len(rascunho_ids))
+    try:
+        conn = sqlite3.connect(str(db_path or rascunhos_rota.DB_PATH))
+        try:
+            linhas = conn.execute(f"""
+                SELECT r.rascunho_id, e.ocorrido_em, e.dados_json
+                FROM nucleo_rotas r
+                JOIN nucleo_eventos e ON e.rota_id = r.id AND e.agent_id = r.agent_id
+                                     AND e.tipo = 'ROTA_CHEGADA_CARREGAMENTO'
+                WHERE r.rascunho_id IN ({marcas}) AND r.status != 'CANCELADA'
+                ORDER BY e.ocorrido_em, e.id
+            """, list(rascunho_ids)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning(f"Chegada para carregamento indisponivel no planejamento: {e}")
+        return {}
+    chegadas = {}
+    for rascunho_id, em, dados in linhas:   # o mais recente fica
+        try:
+            distancia = (json.loads(dados) if dados else {}).get("distancia_km")
+        except (ValueError, AttributeError):
+            distancia = None
+        chegadas[rascunho_id] = {"em": em, "distancia_km": distancia}
+    return chegadas
+
+
 def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
     """
     Retorna {"data_alvo", "rascunhos": [...], "pool": [...],
@@ -1244,9 +1277,11 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
 
     rascunhos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
     confirmacoes_dia = listar_confirmacoes_do_dia(data_alvo)
+    chegadas = carregar_chegadas_carregamento([r["id"] for r in rascunhos])
     _ofertas_das_rotas_enviadas(rascunhos)
     for r in rascunhos:
         r["badges"] = _badges_trava(r)
+        r["chegada_carregamento"] = chegadas.get(r["id"])
         r["selo_tarde"] = _selo_tarde(r)
         # confirmação do motorista (página pública na VPS, ver
         # confirmacao_motoristas/) só existe pra rota já enviada à

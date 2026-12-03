@@ -553,6 +553,13 @@ def criar_app(config: dict | None = None) -> Flask:
         d = corpo()
         return jsonify(operacao.recusar_rota(conn(), rota_id, agent_id(), d.get("motivo"), d.get("ocorrido_em"), d.get("uuid")))
 
+    @app.post("/api/rotas/<int:rota_id>/chegada-carregamento")
+    @requer_motorista
+    def chegada_carregamento(rota_id):
+        d = corpo()
+        return jsonify(operacao.informar_chegada_carregamento(conn(), rota_id, agent_id(), d.get("ocorrido_em"),
+                                                              d.get("latitude"), d.get("longitude"), d.get("uuid")))
+
     @app.post("/api/rotas/<int:rota_id>/iniciar")
     @requer_motorista
     def iniciar(rota_id):

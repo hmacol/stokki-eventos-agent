@@ -149,6 +149,58 @@ def _estado_carregamento(conn: sqlite3.Connection, rota: sqlite3.Row) -> dict:
             "feito": carregamento.carregamento_do_motorista_atual(conn, rota) is not None}
 
 
+# Chegada para carregamento (Hugo, 03/12): botao "Cheguei para carregar" no app,
+# depois do aceite. So registra (evento + GPS e distancia ate o galpao, sem barrar
+# longe). Com a chave da tela Liberacoes ligada, rota operada pelo app so inicia
+# depois do informe. Vale o informe do motorista ATUAL da rota.
+EVENTO_CHEGADA_CARREGAMENTO = "ROTA_CHEGADA_CARREGAMENTO"
+CHAVE_TRAVA_CHEGADA = "api_motorista.chegada_carregamento.trava"
+
+
+def trava_chegada_ligada(config: dict | None = None) -> bool:
+    import chaves_sistema
+    return chaves_sistema.ligado(config if config is not None else ponte_vuupt._config_projeto(), CHAVE_TRAVA_CHEGADA)
+
+
+def chegada_carregamento(conn: sqlite3.Connection, rota: sqlite3.Row) -> dict | None:
+    """{em, distancia_km} do informe de chegada do motorista atual da rota, ou None."""
+    ev = conn.execute("""
+        SELECT ocorrido_em, dados_json FROM nucleo_eventos
+        WHERE rota_id = ? AND agent_id = ? AND tipo = ?
+        ORDER BY ocorrido_em DESC, id DESC LIMIT 1
+    """, (rota["id"], rota["agent_id"], EVENTO_CHEGADA_CARREGAMENTO)).fetchone()
+    if not ev:
+        return None
+    return {"em": ev["ocorrido_em"], "distancia_km": _ler_json(ev["dados_json"]).get("distancia_km")}
+
+
+def informar_chegada_carregamento(conn: sqlite3.Connection, rota_id: int, agent_id: int, ocorrido_em: str | None = None,
+                                  latitude=None, longitude=None, uuid: str | None = None) -> dict:
+    rota = rota_do_motorista(conn, rota_id, agent_id)
+    _exigir_liberada(rota)
+    if rota["status"] != banco.ROTA_ACEITA:
+        raise OperacaoInvalida("A chegada para carregamento é informada depois de aceitar a rota e antes de iniciar.", 409)
+    if chegada_carregamento(conn, rota) is None:
+        import math
+        from regras.km_cobrado import COORD_CD
+        # NaN/Infinity passam no JSON do Python e quebrariam o JSON do /planejamento: so
+        # coordenada finita e no intervalo valido conta; o resto vira "sem GPS".
+        try:
+            latitude, longitude = float(latitude), float(longitude)
+            if not (math.isfinite(latitude) and math.isfinite(longitude)
+                    and -90 <= latitude <= 90 and -180 <= longitude <= 180):
+                raise ValueError
+        except (TypeError, ValueError):
+            latitude = longitude = None
+        distancia = (round(_haversine_km(latitude, longitude, COORD_CD[0], COORD_CD[1]), 2)
+                     if latitude is not None else None)
+        registrar_evento(conn, EVENTO_CHEGADA_CARREGAMENTO, banco.ORIGEM_APP, ocorrido_em, rota_id=rota_id,
+                         agent_id=agent_id, latitude=latitude, longitude=longitude,
+                         dados={"distancia_km": distancia}, uuid=uuid)
+        conn.commit()
+    return montar_rota(conn, rota)
+
+
 def montar_rota(conn: sqlite3.Connection, rota: sqlite3.Row) -> dict:
     if not rota_liberada(rota):
         # So o aviso de que ha rota no dia: nada de paradas, nome ou valores.
@@ -166,6 +218,8 @@ def montar_rota(conn: sqlite3.Connection, rota: sqlite3.Row) -> dict:
     d["pedagios"] = listar_pedagios(conn, rota["id"])
     # Confirmação (badge do Planejamento) quando a rota é da VUUPT
     d["carregamento"] = _estado_carregamento(conn, rota)
+    d["chegada_carregamento"] = chegada_carregamento(conn, rota)
+    d["chegada_exigida"] = d["editavel"] and trava_chegada_ligada()
     d["confirmacao"] = None
     if rota["vuupt_route_id"] and _tem_tabela(conn, "confirmacoes_rota"):
         c = conn.execute("SELECT status, respondido_em, motivo_recusa FROM confirmacoes_rota WHERE vuupt_route_id = ? AND agent_id = ?",
@@ -491,6 +545,8 @@ def iniciar_rota(conn: sqlite3.Connection, rota_id: int, agent_id: int, ocorrido
     estado = _estado_carregamento(conn, rota)
     if estado["exigido"] and not estado["feito"]:
         raise OperacaoInvalida("Faça o checklist de carregamento antes de iniciar a rota.", 409)
+    if trava_chegada_ligada() and chegada_carregamento(conn, rota) is None:
+        raise OperacaoInvalida("Informe a chegada para carregamento antes de iniciar a rota.", 409)
     agora = banco.agora()
     conn.execute("UPDATE nucleo_rotas SET status = ?, iniciada_em = COALESCE(iniciada_em, ?), atualizado_em = ? WHERE id = ?",
                  (banco.ROTA_EM_ROTA, ocorrido_em or agora, agora, rota_id))

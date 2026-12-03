@@ -185,6 +185,8 @@ export const rota = (id: number) => chamar<Rota>(`/rotas/${id}`);
 export const trajeto = (rotaId: number) => chamar<Trajeto>(`/rotas/${rotaId}/trajeto`);
 export const aceitarRota = (id: number, corpo: object) => chamar<Rota>(`/rotas/${id}/aceitar`, { metodo: 'POST', corpo });
 export const recusarRota = (id: number, motivo: string) => chamar<Rota>(`/rotas/${id}/recusar`, { metodo: 'POST', corpo: { motivo } });
+export const informarChegadaCarregamento = (id: number, corpo: object) =>
+  chamar<Rota>(`/rotas/${id}/chegada-carregamento`, { metodo: 'POST', corpo });
 export const iniciarRota = (id: number, corpo: object) => chamar<Rota>(`/rotas/${id}/iniciar`, { metodo: 'POST', corpo });
 export const finalizarRota = (id: number, corpo: object) => chamar<Rota>(`/rotas/${id}/finalizar`, { metodo: 'POST', corpo });
 export const eventoParada = (paradaId: number, corpo: object) =>

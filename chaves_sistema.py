@@ -72,6 +72,8 @@ _LINHAS = (
     (_G_MOT, "Validação de fotos", "api_motorista.validacao_fotos.ativo", False, "motorista refaz a foto no app"),
     (_G_MOT, "Checklist de carregamento", "api_motorista.checklist_carregamento.ativo", False,
      "motorista não sai sem conferir"),
+    (_G_MOT, "Chegada para carregamento obrigatória", "api_motorista.chegada_carregamento.trava", False,
+     "motorista não inicia a rota sem informar a chegada"),
     (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False,
      "cria agente e veículo na Vuupt e manda boas-vindas com PIN ao motorista"),
     (_G_MOT, "Atualização de cadastro", "atualizacao_motoristas.ativo", False, "mensagem a motoristas"),
@@ -135,6 +137,8 @@ _DESCRICOES = {
         "Confere nitidez e NF das fotos de canhoto e pedágio no ato; foto reprovada faz o motorista refazer no app.",
     "api_motorista.checklist_carregamento.ativo":
         "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia.",
+    "api_motorista.chegada_carregamento.trava":
+        "No app dos motoristas, a rota operada pelo app só pode ser iniciada depois do botão \"Cheguei para carregar\". Desligada, o botão aparece e registra, mas não trava. Só ligue com todos os motoristas na versão do app que tem o botão.",
     "cadastro_motorista_link.ativo":
         "Página pública de cadastro de motorista por link e o processamento do cadastro pelo timer: cria o agente e o veículo na Vuupt, grava na tabela de motoristas, avisa o grupo e manda as boas-vindas com o PIN.",
     "atualizacao_motoristas.ativo":

@@ -3685,6 +3685,16 @@
     return erro + programado;
   }
 
+  // "Cheguei para carregar" do app dos motoristas (03/12): hora do informe e,
+  // se longe, a distância até o galpão (o informe não é barrado por isso).
+  function chegadaCarregamentoHtml(rascunho) {
+    const c = rascunho.chegada_carregamento;
+    if (!c) return "";
+    const hora = (c.em || "").slice(11, 16);
+    const longe = c.distancia_km != null && c.distancia_km > 1 ? ` · a ${Number(c.distancia_km).toFixed(1)} km do galpão` : "";
+    return `<div class="badge-confirmacao ok" title="Informado pelo motorista no app em ${escaparHtml(c.em || "")}">🚚 Chegou para carregar ${escaparHtml(hora)}${escaparHtml(longe)}</div>`;
+  }
+
   function confirmacaoMotoristaHtml(rascunho) {
     // Confirmação do motorista pela página pública (VPS) -- só existe
     // pra rota já enviada, ver painel_agentes/planejamento_rotas.py
@@ -3737,7 +3747,7 @@
       <div id="badges-${rascunho.id}">${badgesHtml(rascunho.badges)}</div>
       <div class="situacao-stokki-rota"></div>
       <div id="status-${rascunho.id}">${statusHtml(rascunho)}</div>
-      <div id="confirmacao-${rascunho.id}">${confirmacaoMotoristaHtml(rascunho)}</div>
+      <div id="confirmacao-${rascunho.id}">${confirmacaoMotoristaHtml(rascunho)}${chegadaCarregamentoHtml(rascunho)}</div>
       <div id="oferta-${rascunho.id}">${ofertaHtml(rascunho)}</div>
       ${/* title também no contêiner: select desligado pode não mostrar o próprio */""}
       <div class="linha-motorista-veiculo" ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>
