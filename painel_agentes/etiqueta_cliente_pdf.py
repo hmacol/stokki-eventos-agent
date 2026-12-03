@@ -26,6 +26,9 @@ FAIXA_MIN = 0.008          # faixa em branco que separa blocos: fracao do lado d
 BLOCO_MIN = 0.20           # bloco menor que isso (fracao do lado) gruda no vizinho: titulo solto nao vira etiqueta
 MARGEM_PT = 4              # folga em volta do bloco recortado
 MAX_NIVEL = 4
+MAX_BYTES = 15 * 1024 * 1024   # o PDF vem de upload do cliente no portal: nao confiar no tamanho
+MAX_PAGINAS = 20
+MAX_LADO_PT = 1200             # ~42 cm: acima do A3, nao e etiqueta (e rasterizar isso estoura a memoria)
 
 
 def _cortes(tinta_1d, faixa_min: int, bloco_min: int):
@@ -91,16 +94,22 @@ def _imagem_do_bloco(pagina, caixa_pt):
 
 def etiquetas_10x15(conteudo: bytes) -> bytes:
     """PDF 10x15 com uma pagina por etiqueta achada no PDF do cliente. Levanta ValueError se nao for PDF legivel."""
+    if len(conteudo) > MAX_BYTES:
+        raise ValueError(f"PDF grande demais ({len(conteudo) // 1024 // 1024} MB, limite {MAX_BYTES // 1024 // 1024} MB)")
     try:
         leitor = PdfReader(io.BytesIO(conteudo))
         doc = pdfium.PdfDocument(conteudo)
         n = len(doc)
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"PDF ilegivel: {e}")
+    if n > MAX_PAGINAS:
+        raise ValueError(f"PDF com {n} paginas (limite {MAX_PAGINAS})")
     saida = PdfWriter()
     for i in range(n):
         pagina = doc[i]
         larg_pt, alt_pt = pagina.get_size()
+        if max(larg_pt, alt_pt) > MAX_LADO_PT:
+            raise ValueError(f"pagina {i + 1} grande demais ({larg_pt:.0f} x {alt_pt:.0f} pt, limite {MAX_LADO_PT})")
         if abs(larg_pt - LARG_PT) < 3 and abs(alt_pt - ALT_PT) < 3:
             saida.add_page(leitor.pages[i])             # ja e 10x15: fica como veio (vetorial)
             continue

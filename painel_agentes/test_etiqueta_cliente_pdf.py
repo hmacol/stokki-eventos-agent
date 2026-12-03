@@ -74,6 +74,21 @@ class TestEtiquetas10x15(unittest.TestCase):
         with self.assertRaises(ValueError):
             ecp.etiquetas_10x15(b"isto nao e pdf")
 
+    def test_limites_contra_pdf_abusivo(self):
+        gigante = pdf_de_quadros(2000, 2000, [(10, 10, 1900, 1900)])          # ~5670 pt de lado
+        with self.assertRaisesRegex(ValueError, "grande demais"):
+            ecp.etiquetas_10x15(gigante)
+        with self.assertRaisesRegex(ValueError, "grande demais"):
+            ecp.etiquetas_10x15(b"%PDF-1.4" + b"0" * ecp.MAX_BYTES)
+        from pypdf import PdfWriter
+        w = PdfWriter()
+        for _ in range(ecp.MAX_PAGINAS + 1):
+            w.add_blank_page(width=288, height=432)
+        buf = io.BytesIO()
+        w.write(buf)
+        with self.assertRaisesRegex(ValueError, "paginas"):
+            ecp.etiquetas_10x15(buf.getvalue())
+
     def test_saida_e_preto_e_branco_puro(self):
         saida = ecp.etiquetas_10x15(pdf_de_quadros(210, 297, [(10, 10, 200, 285)]))
         img = PdfReader(io.BytesIO(saida)).pages[0].images[0].image.convert("L")    # a imagem embutida, sem re-renderizar
