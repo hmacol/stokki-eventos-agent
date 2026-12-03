@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS expedicao_volumes_ignorados (   -- "zerar" a lista de
 
 PASTA_ANEXOS_PORTAL = Path(__file__).resolve().parent.parent / "dados" / "portal_envios" / "_anexos"
 TIPOS_ANEXO_FORA = ("Boleto", "Nota Fiscal", "XML da NF-e")   # mesmos que stokki/anexar_etiqueta_portal.py
+CNPJS_ETIQUETA_CLIENTE = ("49874051000131",)   # so a Fabenne (Hugo, 03/12): dos outros o "Outro" traz NOTA, CCE...
 
 STATUS_PRONTO_STOKKI = "Waiting for Carrier"   # "aguardando transportador" no retrato do pipeline
 
@@ -195,17 +196,19 @@ def _enfileirar(conn, codigo: str, caixas: list[dict], nome: str, reimpressao: b
 
 
 def etiquetas_do_cliente(conn, codigo: str) -> list[dict]:
-    """PDFs que o embarcador (principalmente a Fabenne) anexou no pedido pelo portal e que nao sao
+    """PDFs que o embarcador (so a Fabenne) anexou no pedido pelo portal e que nao sao
     boleto/NF/XML: a etiqueta propria dele, que sai junto com as nossas. So le o nosso banco."""
     n = int(codigo.split("-")[1])
     fora = ",".join("?" * len(TIPOS_ANEXO_FORA))
     linhas = _linhas(
-        conn, "SELECT a.id, a.nome_original, a.arquivo, e.codigo_pedido FROM portal_envios_anexos a "
+        conn, "SELECT a.id, a.nome_original, a.arquivo, e.codigo_pedido, e.cnpj_embarcador FROM portal_envios_anexos a "
               "JOIN portal_envios e ON e.id = a.envio_id "
               f"WHERE e.status = 'CRIADO' AND COALESCE(a.tipo, '') NOT IN ({fora}) AND e.codigo_pedido LIKE ? "
               "ORDER BY a.envio_id, a.id", (*TIPOS_ANEXO_FORA, f"%{n}%"))
     saida = []
     for r in linhas:
+        if re.sub(r"\D", "", str(r["cnpj_embarcador"] or "")) not in CNPJS_ETIQUETA_CLIENTE:
+            continue
         try:
             if codigo_base(r["codigo_pedido"]) != codigo:
                 continue

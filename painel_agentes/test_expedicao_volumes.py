@@ -312,15 +312,16 @@ class TestEtiquetaCliente(Base):
                           "arquivo TEXT, tipo TEXT)")
         self.conn.executemany("INSERT INTO portal_envios VALUES (?,?,?,?)",
                               [(1, "#PS-45352", "CRIADO", "49874051000131"), (2, "PS-45353", "CRIADO", "49874051000131"),
-                               (3, "PS-45352-R1", "ERRO", "49874051000131")])
+                               (3, "PS-45352-R1", "ERRO", "49874051000131"), (4, "PS-45354", "CRIADO", "12345678000199")])
         self.conn.executemany("INSERT INTO portal_envios_anexos VALUES (?,?,?,?,?)", [
             (10, 1, "etiqueta fabenne.pdf", "a.pdf", "Outro"), (11, 1, "boleto.pdf", "b.pdf", "Boleto"),
             (12, 1, "nota.xml", "c.pdf", "XML da NF-e"), (13, 2, "outra.pdf", "d.pdf", "Outro"),
-            (14, 3, "nao criado.pdf", "e.pdf", "Outro")])
+            (14, 3, "nao criado.pdf", "e.pdf", "Outro"), (15, 4, "NOTA outro embarcador.pdf", "f.pdf", "Outro")])
 
     def test_so_etiqueta_do_proprio_pedido(self):
         self.assertEqual([e["id"] for e in ev.etiquetas_do_cliente(self.conn, "PS-45352")], [10])
         self.assertEqual(ev.etiquetas_do_cliente(self.conn, "PS-99999"), [])
+        self.assertEqual(ev.etiquetas_do_cliente(self.conn, "PS-45354"), [])      # outro embarcador: so a Fabenne
         self.assertEqual(ev.situacao(self.conn, "45352")["etiquetas_cliente"], [{"id": 10, "nome": "etiqueta fabenne.pdf"}])
 
     def test_pdf_so_do_pedido(self):
