@@ -4501,8 +4501,9 @@
     atualizarFolhaMapa();
     const selectAdicionar = document.getElementById("select-adicionar-rota");
     if (selectAdicionar) {
-      const opcoes = RASCUNHOS.filter(r => r.status === "RASCUNHO")
-        .map(r => `<option value="${r.id}">${escaparHtml(r.nome)}</option>`).join("");
+      // rota ja enviada tambem recebe pedido do pool (um a um na Vuupt, ao fim da rota)
+      const opcoes = RASCUNHOS.filter(r => r.status === "RASCUNHO" || r.status === "ENVIADO")
+        .map(r => `<option value="${r.id}">${escaparHtml(r.nome)}${r.status === "ENVIADO" ? " (enviada)" : ""}</option>`).join("");
       selectAdicionar.innerHTML = `<option value="">Adicionar à rota…</option>${opcoes}`;
       selectAdicionar.disabled = SELECIONADOS.size === 0 || !opcoes;
     }
@@ -5142,7 +5143,7 @@
     const select = document.getElementById("select-adicionar-rota");
     select.disabled = true;
     try {
-      await postarNaRota(rascunhoId, ids, []);
+      avisarRecusas(await postarNaRota(rascunhoId, ids, []));
       location.reload();
     } catch (e) {
       alert(`Falha ao adicionar à rota: ${e.message}. Recarregue a página.`);
@@ -5169,14 +5170,28 @@
   // pool -> adicionar-parada (um por um, ao fim); paradas de outras rotas
   // -> mover-paradas (um POST só). Quem já está na rota de destino fica.
   async function postarNaRota(rascunhoId, idsPool, itensRota) {
+    // rota ENVIADA: cada pedido e aceito ou recusado pela Vuupt/Stokki na hora; uma recusa
+    // nao pode abortar os demais, entao junta os motivos e avisa no fim (devolve a lista)
+    const enviada = rascunhoEnviado(rascunhoId);
+    const recusas = [];
     for (const id of idsPool) {
       const parada = POOL_BY_ID[id];
       if (!parada) continue;
-      await postJSON("/api/planejamento/adicionar-parada", { rascunho_id: rascunhoId, parada, ordem: null });
+      try {
+        await postJSON("/api/planejamento/adicionar-parada", { rascunho_id: rascunhoId, parada, ordem: null });
+      } catch (e) {
+        if (!enviada) throw e;
+        recusas.push(`${parada.codigo || id}: ${e.message}`);
+      }
     }
     const mover = itensRota.filter(i => i.rascunho_origem_id !== rascunhoId)
       .map(({ service_id, rascunho_origem_id }) => ({ service_id, rascunho_origem_id }));
     if (mover.length) await postJSON("/api/planejamento/mover-paradas", { itens: mover, rascunho_destino_id: rascunhoId });
+    return recusas;
+  }
+
+  function avisarRecusas(recusas) {
+    if (recusas.length) alert(`${recusas.length} pedido(s) não entraram na rota:\n\n${recusas.join("\n")}\n\nOs demais entraram.`);
   }
 
   // ---- Folha de seleção da aba Mapa (celular, Hugo 27/09) ----
@@ -5327,7 +5342,7 @@
     botao.disabled = true;
     botao.textContent = "Salvando...";
     try {
-      await postarNaRota(destinoId, idsPool, itensRota);
+      avisarRecusas(await postarNaRota(destinoId, idsPool, itensRota));
       location.reload();
     } catch (e) {
       alert(`Falha ao levar pra rota: ${e.message}. Recarregue a página.`);
@@ -5435,7 +5450,8 @@
     if (!PODE_EDITAR) return;
 
     const pontosSel = pontosDoLi(todosLis);
-    const rotas = RASCUNHOS.filter(r => r.status === "RASCUNHO").map(r => {
+    // rota enviada so recebe pedido do pool (mover parada entre rotas nao vai pra Vuupt)
+    const rotas = RASCUNHOS.filter(r => r.status === "RASCUNHO" || (r.status === "ENVIADO" && !itensRota.length)).map(r => {
       const lis = Array.from(document.querySelectorAll(`#lista-parada-${r.id} .item-parada`));
       // distância até as paradas da rota que NÃO estão selecionadas (a
       // parada selecionada daria 0 km pra própria rota)
@@ -5445,7 +5461,8 @@
       const entra = selecaoParaRota(r.id, lisPool, itensRota);
       const caixas = lis.reduce((s, li) => s + Number(li.dataset.caixas || 1), 0) + entra.caixas;
       const paradas = lis.length + entra.n;
-      const nome = document.querySelector(`#card-rota-${r.id} .titulo-rota .nome`)?.textContent || r.nome;
+      const nome = (document.querySelector(`#card-rota-${r.id} .titulo-rota .nome`)?.textContent || r.nome)
+        + (r.status === "ENVIADO" ? " (enviada)" : "");
       const origem = itensRota.some(i => i.rascunho_origem_id === r.id);
       return { r, km, caixas, paradas, nome, origem };
     }).sort((a, b) => a.km - b.km);
