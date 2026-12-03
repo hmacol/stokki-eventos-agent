@@ -245,9 +245,9 @@ def carregar_documentos_por_pedido(codigos: set[str]) -> tuple[dict[str, list[di
 
 def carregar_embarcadores() -> tuple[dict[int, str], dict[int, float]]:
     """(sender_id -> nome curto, sender_id -> fator_ponderado), da
-    tabela interno. Na interno, o nome_remetente é o nome de fantasia
-    curto ('COGUMELADO', 'PADRÃO PURO') e o apelido costuma ser a razão
-    social comprida -- pra capa, o curto é o que cabe na coluna. O
+    tabela interno. O apelido é o nome curto ('COGUMELADO', 'PADRÃO
+    PURO'; desde 03/12 acertado no cadastro) -- pra capa, o curto é o
+    que cabe na coluna. O
     fator_ponderado serve pra DESFAZER a ponderação do dimension_3 do
     VUUPT (= qtd real x fator, ver pipeline.py) quando a DANFE não dá
     a quantidade real de volumes."""
@@ -260,7 +260,9 @@ def carregar_embarcadores() -> tuple[dict[int, str], dict[int, float]]:
                     "SELECT sender_id, apelido, nome_remetente, fator_ponderado "
                     "FROM interno WHERE sender_id IS NOT NULL"):
                 sid = int(r["sender_id"])
-                nomes[sid] = (r["nome_remetente"] or r["apelido"] or "").strip()
+                # apelido primeiro (Hugo, 03/12): e o nome curto; o
+                # cadastro foi acertado pra isso (ver apelidos em interno)
+                nomes[sid] = (r["apelido"] or r["nome_remetente"] or "").strip()
                 fatores[sid] = float(r["fator_ponderado"]) if r["fator_ponderado"] else 1.0
             return nomes, fatores
         finally:
