@@ -302,5 +302,38 @@ class TestPdfNaTela(Base):
         self.assertEqual(fila.obter(self.conn, piloto)["situacao"], "PENDENTE")
 
 
+class TestEtiquetaCliente(Base):
+    """PDF que o embarcador anexou no portal (Fabenne) aparece no pedido, sem boleto/NF/XML."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY, codigo_pedido TEXT, status TEXT, cnpj_embarcador TEXT)")
+        self.conn.execute("CREATE TABLE portal_envios_anexos (id INTEGER PRIMARY KEY, envio_id INTEGER, nome_original TEXT, "
+                          "arquivo TEXT, tipo TEXT)")
+        self.conn.executemany("INSERT INTO portal_envios VALUES (?,?,?,?)",
+                              [(1, "#PS-45352", "CRIADO", "49874051000131"), (2, "PS-45353", "CRIADO", "49874051000131"),
+                               (3, "PS-45352-R1", "ERRO", "49874051000131")])
+        self.conn.executemany("INSERT INTO portal_envios_anexos VALUES (?,?,?,?,?)", [
+            (10, 1, "etiqueta fabenne.pdf", "a.pdf", "Outro"), (11, 1, "boleto.pdf", "b.pdf", "Boleto"),
+            (12, 1, "nota.xml", "c.pdf", "XML da NF-e"), (13, 2, "outra.pdf", "d.pdf", "Outro"),
+            (14, 3, "nao criado.pdf", "e.pdf", "Outro")])
+
+    def test_so_etiqueta_do_proprio_pedido(self):
+        self.assertEqual([e["id"] for e in ev.etiquetas_do_cliente(self.conn, "PS-45352")], [10])
+        self.assertEqual(ev.etiquetas_do_cliente(self.conn, "PS-99999"), [])
+        self.assertEqual(ev.situacao(self.conn, "45352")["etiquetas_cliente"], [{"id": 10, "nome": "etiqueta fabenne.pdf"}])
+
+    def test_pdf_so_do_pedido(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            (Path(pasta) / "a.pdf").write_bytes(b"%PDF-x")
+            (Path(pasta) / "d.pdf").write_bytes(b"%PDF-y")
+            self.assertEqual(ev.pdf_etiqueta_cliente(self.conn, "PS-45352", 10, Path(pasta))[0], b"%PDF-x")
+            for anexo in (13, 11, 999):      # de outro pedido, boleto, inexistente
+                with self.assertRaises(wms.ErroWMS):
+                    ev.pdf_etiqueta_cliente(self.conn, "PS-45352", anexo, Path(pasta))
+            with self.assertRaises(wms.ErroWMS):   # anexo no banco sem o arquivo
+                ev.pdf_etiqueta_cliente(self.conn, "PS-45353", 13, Path(pasta) / "vazio")
+
+
 if __name__ == "__main__":
     unittest.main()

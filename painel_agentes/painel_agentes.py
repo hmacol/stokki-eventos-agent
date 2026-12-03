@@ -8343,6 +8343,21 @@ def api_wms_etiquetar_pdf(impressao_id):
                     headers={"Content-Disposition": f"inline; filename=etiquetas-{impressao_id}.pdf"})
 
 
+@app.route("/api/wms/etiquetar/etiqueta-cliente/<int:anexo_id>")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_etiqueta_cliente(anexo_id):
+    """PDF da etiqueta que o embarcador anexou no pedido pelo portal (?codigo=PS-n)."""
+    conn = wms_separacao.conectar()
+    try:
+        pdf, nome = expedicao_volumes.pdf_etiqueta_cliente(conn, request.args.get("codigo", ""), anexo_id)
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="etiqueta-cliente-{anexo_id}.pdf"'})
+
+
 @app.route("/api/wms/etiquetar/impresso", methods=["POST"])
 @requer_auth(niveis=_NIVEIS_WMS)
 @exige_mesma_origem

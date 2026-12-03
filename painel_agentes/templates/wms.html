@@ -2708,6 +2708,13 @@
     document.getElementById('btn-voltar').addEventListener('click', () => ir('inicio', {}, false));
     const campo = document.getElementById('etq-campo'), area = document.getElementById('etq-pedido');
     let atual = null;   // o pedido que está na tela (resposta de GET /etiquetar/pedido)
+    let clientePdfs = { codigo: '', lista: [] };   // etiquetas que o embarcador anexou no portal, do pedido aberto
+    // Botões pro PDF da etiqueta do cliente (Fabenne etc.): imprime junto com as caixas
+    function botoesCliente(codigo) {
+      if (clientePdfs.codigo !== codigo || !clientePdfs.lista.length) return '';
+      return `<div class="rotulo" style="margin-top:10px">Etiqueta do cliente (portal)</div>
+        <div class="botoes" style="margin:4px 0 0">${clientePdfs.lista.map((e) => `<a class="botao neutro" target="_blank" rel="noopener" href="${API}/etiquetar/etiqueta-cliente/${e.id}?codigo=${encodeURIComponent(codigo)}">Abrir ${esc(e.nome)}</a>`).join('')}</div>`;
+    }
     function limpar() { atual = null; area.innerHTML = ''; campo.value = ''; if (!('ontouchstart' in window)) campo.focus(); }
     async function etqPost(caminho, corpo) {
       if (!S.operador) { toast('Identifique o operador primeiro', true); ir('operador'); throw new Error('sem operador'); }
@@ -2721,6 +2728,7 @@
     }
     function mostrar(p) {
       atual = p;
+      clientePdfs = { codigo: p.codigo, lista: p.etiquetas_cliente || [] };
       const v = p.volumes;
       const quem = [p.embarcador, p.destinatario].filter(Boolean).map(esc).join(' → ');
       const lugar = [p.cidade, p.uf].filter(Boolean).map(esc).join(' - ') || esc(p.endereco || '');
@@ -2729,6 +2737,7 @@
           <div class="rotulo">Pedido</div>
           <div class="valor mono">${esc(p.codigo)}${p.cancelado ? ' <span class="badge badge-erro">cancelado no nosso sistema</span>' : ''}</div>
           <div class="sub">${p.conhecido ? (quem || 'sem destinatário no nosso sistema') + (lugar ? '<br>' + lugar : '') : 'Não achei esse pedido no nosso sistema: confira o número. Dá pra imprimir mesmo assim.'}</div>
+          ${botoesCliente(p.codigo)}
         </div>
         ${v ? `<div class="cartao">
           <div class="rotulo">Já etiquetado</div>
@@ -2797,6 +2806,7 @@
           <div class="valor mono">${esc(codigo)} · ${quantidade} ${quantidade === 1 ? 'etiqueta' : 'etiquetas'}</div>
           <div class="sub">O PDF abre em outra aba: mande pra impressora de etiquetas 10×15. Se não abriu, use o botão.${ids.length > 1 ? ' São ' + ids.length + ' arquivos (até 50 etiquetas cada): abra um de cada vez.' : ''}</div>
           <div class="botoes" style="margin:8px 0 0">${ids.map((id, i) => `<a class="botao${i ? ' secundario' : ''}" target="_blank" rel="noopener" data-pdf="${id}" href="${API}/etiquetar/pdf/${id}">Abrir PDF${ids.length > 1 ? ' ' + (i + 1) + ' de ' + ids.length : ''}</a>`).join('')}</div>
+          ${botoesCliente(codigo)}
         </div>`;
       area.querySelectorAll('[data-pdf]').forEach((a) => a.addEventListener('click', () => marcarImpresso(Number(a.dataset.pdf))));
       const aba = window.open(API + '/etiquetar/pdf/' + ids[0], '_blank');

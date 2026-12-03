@@ -17,6 +17,7 @@ import re
 from datetime import datetime
 import secrets
 import sqlite3
+from pathlib import Path
 
 import wms
 import wms_fila_impressao
@@ -54,6 +55,9 @@ CREATE TABLE IF NOT EXISTS expedicao_volumes_ignorados (   -- "zerar" a lista de
 )
 """,
 )
+
+PASTA_ANEXOS_PORTAL = Path(__file__).resolve().parent.parent / "dados" / "portal_envios" / "_anexos"
+TIPOS_ANEXO_FORA = ("Boleto", "Nota Fiscal", "XML da NF-e")   # mesmos que stokki/anexar_etiqueta_portal.py
 
 STATUS_PRONTO_STOKKI = "Waiting for Carrier"   # "aguardando transportador" no retrato do pipeline
 
@@ -190,10 +194,44 @@ def _enfileirar(conn, codigo: str, caixas: list[dict], nome: str, reimpressao: b
     return ids
 
 
+def etiquetas_do_cliente(conn, codigo: str) -> list[dict]:
+    """PDFs que o embarcador (principalmente a Fabenne) anexou no pedido pelo portal e que nao sao
+    boleto/NF/XML: a etiqueta propria dele, que sai junto com as nossas. So le o nosso banco."""
+    n = int(codigo.split("-")[1])
+    fora = ",".join("?" * len(TIPOS_ANEXO_FORA))
+    linhas = _linhas(
+        conn, "SELECT a.id, a.nome_original, a.arquivo, e.codigo_pedido FROM portal_envios_anexos a "
+              "JOIN portal_envios e ON e.id = a.envio_id "
+              f"WHERE e.status = 'CRIADO' AND COALESCE(a.tipo, '') NOT IN ({fora}) AND e.codigo_pedido LIKE ? "
+              "ORDER BY a.envio_id, a.id", (*TIPOS_ANEXO_FORA, f"%{n}%"))
+    saida = []
+    for r in linhas:
+        try:
+            if codigo_base(r["codigo_pedido"]) != codigo:
+                continue
+        except wms.ErroWMS:
+            continue
+        saida.append({"id": r["id"], "nome": r["nome_original"] or r["arquivo"], "arquivo": r["arquivo"]})
+    return saida
+
+
+def pdf_etiqueta_cliente(conn, texto, anexo_id, pasta: Path | None = None) -> tuple[bytes, str]:
+    """(bytes, nome) da etiqueta do cliente. So serve anexo que e deste pedido (nao abre arquivo por id solto)."""
+    codigo = codigo_base(texto)
+    for e in etiquetas_do_cliente(conn, codigo):
+        if str(e["id"]) == str(anexo_id):
+            arquivo = (pasta or PASTA_ANEXOS_PORTAL) / Path(e["arquivo"]).name
+            if not arquivo.is_file():
+                raise wms.ErroWMS(f"{codigo}: o arquivo da etiqueta do cliente nao esta mais no servidor.")
+            return arquivo.read_bytes(), e["nome"]
+    raise wms.ErroWMS(f"{codigo}: etiqueta do cliente nao encontrada.")
+
+
 def situacao(conn, texto) -> dict:
     """O que a tela mostra ao bipar o pedido: os dados dele e, se ja foi etiquetado, o conjunto ativo."""
     codigo = codigo_base(texto)
     d = dados_do_pedido(conn, codigo)
+    d["etiquetas_cliente"] = [{"id": e["id"], "nome": e["nome"]} for e in etiquetas_do_cliente(conn, codigo)]
     ativos = _ativos(conn, codigo)
     d["volumes"] = None
     if ativos:
