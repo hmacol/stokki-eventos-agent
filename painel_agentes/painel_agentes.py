@@ -90,7 +90,7 @@ from regras import veiculos as veiculos_regras
 from regras import corte_roteirizacao
 from avisar_motoristas_rotas import notificar_oferta_motoristas, push_ofertas_vps
 from motoristas import dados_pagina_motoristas, url_app_motorista, listar_agentes_vuupt_nao_cadastrados, cadastrar_motorista, editar_motorista, MotoristaNaoEncontrado
-from expedicao import listar_rotas_do_dia, gerar_romaneio_rota, excluir_pedido_da_rota, MOTIVOS_EXCLUSAO
+from expedicao import listar_rotas_do_dia, gerar_romaneio_rota, gerar_folha_separacao, excluir_pedido_da_rota, MOTIVOS_EXCLUSAO
 # Página pública do portal com regiões, dias de visita e calendário (Hugo, 14/10:
 # botão na Torre pra consulta interna). Mesma constante que a página usa.
 from portal_cliente.regioes_atendimento import URL_PUBLICA as URL_PAGINA_REGIOES
@@ -1031,6 +1031,23 @@ def api_expedicao_romaneio(rota_id):
     except Exception as e:
         logging.getLogger(__name__).exception(f"Falha ao gerar romaneio da rota {rota_id}")
         return f"Falha ao gerar romaneio: {e}", 500
+    return send_file(caminho, mimetype="application/pdf", download_name=caminho.name)
+
+
+@app.route("/api/expedicao/separacao/<int:rota_id>")
+@app.route("/api/expedicao/separacao", defaults={"rota_id": None})
+@requer_auth(niveis=("total", "operador", "leitura", "expedicao", "atendimento"))
+def api_expedicao_separacao(rota_id):
+    """Folha de separacao (PDF): de uma rota, ou de todas as rotas do dia num
+    PDF so (sem rota_id). Ver expedicao.py::gerar_folha_separacao."""
+    data_alvo = _parse_data_param()
+    try:
+        caminho = gerar_folha_separacao(data_alvo, rota_id)
+    except ValueError as e:
+        return str(e), 404
+    except Exception as e:
+        logging.getLogger(__name__).exception(f"Falha ao gerar folha de separacao (rota {rota_id})")
+        return f"Falha ao gerar folha de separação: {e}", 500
     return send_file(caminho, mimetype="application/pdf", download_name=caminho.name)
 
 

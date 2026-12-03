@@ -89,7 +89,7 @@
  Informativo mensal (dia 1, e-mail+WhatsApp) gerar_informativo_mensal.py (timer stokki-informativo-mensal)
  Rota fraca (juntar, segurar, avisar) ...... roteirizacao/rotas_fracas.py, pedidos_segurados.py
  PDF de romaneio ........................... roteirizacao/gerar_pdf_romaneios.py
- Folha de separacao por rota (PDF, galpao) ... roteirizacao/gerar_folha_separacao.py --data hoje|amanha [--rota ID] (manual; saida em romaneios/<data>/separacao/). Nome do embarcador = interno.apelido (curto)
+ Folha de separacao por rota (PDF, galpao) ... roteirizacao/gerar_folha_separacao.py --data hoje|amanha [--rota ID] (manual; saida em romaneios/<data>/separacao/) e botoes na tela /expedicao (uma rota ou todas: /api/expedicao/separacao[/<rota_id>], painel_agentes/expedicao.gerar_folha_separacao). Nome do embarcador = interno.apelido (curto)
  Expedição na Stokki ....................... expedir_pedidos.py (O DA RAIZ!)
  Expedir na Stokki pela tela /pedidos ...... painel_agentes/acoes_pedidos.py (expedir_stokki, andamento_expedicao;
                                              POST /api/pedidos/acao/expedir-stokki + GET .../andamento) põe na fila

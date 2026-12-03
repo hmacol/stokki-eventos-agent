@@ -137,7 +137,15 @@ def montar_itens(servicos: list[dict], embarcadores: dict, fatores: dict) -> lis
     return itens
 
 
-def main(modo_teste: bool, data_str: str, rota_id: int | None) -> int:
+def _numero_rota(rota: dict) -> str:
+    m = re.search(r"#(\d+)", rota.get("name") or "")
+    return m.group(1) if m else "X"
+
+
+def montar_folhas(data_alvo: date, rota_id: int | None = None) -> list[tuple[dict, list]]:
+    """[(rota, paginas Pillow)] das rotas da data (na ordem do numero da rota),
+    ou so da rota pedida. Rota sem servico fica de fora. Levanta ValueError se
+    rota_id nao existe na data (ou esta cancelada)."""
     config = rom._carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
     cfg_m = config.get("motoristas", {})
@@ -145,30 +153,43 @@ def main(modo_teste: bool, data_str: str, rota_id: int | None) -> int:
     nomes = {m.agent_id: m.nome for m in catalogo.motoristas}
     embarcadores, fatores = rom.carregar_embarcadores()
 
-    data_alvo = rom._parse_data(data_str)
     rotas = rom.buscar_rotas_do_dia(token, data_alvo)
     if rota_id is not None:
         rotas = [r for r in rotas if r.get("id") == rota_id]
         if not rotas:
-            logger.error(f"Rota {rota_id} nao encontrada em {data_alvo:%d/%m/%Y}.")
-            return 1
+            raise ValueError(f"Rota {rota_id} nao encontrada em {data_alvo:%d/%m/%Y} (ou esta cancelada).")
+    rotas.sort(key=lambda r: (int(_numero_rota(r)) if _numero_rota(r).isdigit() else 10**6, r.get("id") or 0))
 
-    pasta = rom.PASTA_ROMANEIOS / ("teste" if modo_teste else "") / data_alvo.isoformat() / "separacao"
-    pasta.mkdir(parents=True, exist_ok=True)
-    gerados = 0
+    folhas = []
     for rota in rotas:
         servicos = rom._extrair_servicos_da_rota(rota)
         if not servicos:
             logger.warning(f"Rota {rota.get('name')} (id {rota.get('id')}) sem servicos -- pulada.")
             continue
         motorista = nomes.get(rota.get("agent_id"), "(sem motorista)")
-        paginas = gerar_folha(rota, montar_itens(servicos, embarcadores, fatores), motorista, data_alvo)
-        m = re.search(r"#(\d+)", rota.get("name") or "")
-        arq = pasta / f"separacao_{data_alvo.isoformat()}_rota{m.group(1) if m else 'X'}_id{rota.get('id')}.pdf"
-        paginas[0].save(arq, format="PDF", save_all=True, append_images=paginas[1:], resolution=rom.DPI)
-        gerados += 1
-        logger.info(f"  {arq.name}: {len(servicos)} pedido(s), {len(paginas)} pagina(s)")
-    logger.info(f"{gerados} folha(s) em {pasta}")
+        folhas.append((rota, gerar_folha(rota, montar_itens(servicos, embarcadores, fatores),
+                                         motorista, data_alvo)))
+    return folhas
+
+
+def salvar_pdf(paginas: list, arquivo) -> None:
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    paginas[0].save(arquivo, format="PDF", save_all=True, append_images=paginas[1:], resolution=rom.DPI)
+
+
+def main(modo_teste: bool, data_str: str, rota_id: int | None) -> int:
+    data_alvo = rom._parse_data(data_str)
+    try:
+        folhas = montar_folhas(data_alvo, rota_id)
+    except ValueError as e:
+        logger.error(str(e))
+        return 1
+    pasta = rom.PASTA_ROMANEIOS / ("teste" if modo_teste else "") / data_alvo.isoformat() / "separacao"
+    for rota, paginas in folhas:
+        arq = pasta / f"separacao_{data_alvo.isoformat()}_rota{_numero_rota(rota)}_id{rota.get('id')}.pdf"
+        salvar_pdf(paginas, arq)
+        logger.info(f"  {arq.name}: {len(paginas)} pagina(s)")
+    logger.info(f"{len(folhas)} folha(s) em {pasta}")
     return 0
 
 
