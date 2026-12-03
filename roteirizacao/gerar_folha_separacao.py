@@ -14,6 +14,8 @@ import re
 import sys
 from datetime import date
 
+from PIL import ImageDraw
+
 import gerar_pdf_romaneios as rom
 from gerar_pdf_romaneios import (
     A4_PAISAGEM, CINZA_LINHA, CINZA_TXT, CINZA_ZEBRA, DIAS_SEMANA_PT, MARGEM, NAVY,
@@ -115,6 +117,10 @@ def gerar_folha(rota: dict, itens: list[dict], nome_motorista: str, data_alvo: d
                   "* quantidade ainda não conferida pelo galpão (número da nota fiscal ou estimativa).",
                   font=_fonte(18), fill=CINZA_TXT, anchor="lm")
     rom._rodape(img, draw)
+    # Contagem de folhas da rota ("1/2", "2/2"): so da pra saber o total no fim
+    for n, pagina in enumerate(paginas, start=1):
+        ImageDraw.Draw(pagina).text((A4_PAISAGEM[0] - MARGEM, A4_PAISAGEM[1] - 58), f"Folha {n}/{len(paginas)}",
+                                    font=_fonte(26, True), fill=NAVY, anchor="rm")
     return paginas
 
 
