@@ -19,6 +19,7 @@ import secrets
 import sqlite3
 from pathlib import Path
 
+import etiqueta_cliente_pdf
 import wms
 import wms_fila_impressao
 import wms_separacao
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS expedicao_volumes_ignorados (   -- "zerar" a lista de
 
 PASTA_ANEXOS_PORTAL = Path(__file__).resolve().parent.parent / "dados" / "portal_envios" / "_anexos"
 TIPOS_ANEXO_FORA = ("Boleto", "Nota Fiscal", "XML da NF-e")   # mesmos que stokki/anexar_etiqueta_portal.py
+NOMES_ETIQUETA_CLIENTE = ("FABENNE", "NONNA DISTRIBUICAO")   # pelo nome do embarcador, quando o pedido nao veio pelo portal
 CNPJS_ETIQUETA_CLIENTE = ("49874051000131",)   # so a Fabenne (Hugo, 03/12): dos outros o "Outro" traz NOTA, CCE...
 
 STATUS_PRONTO_STOKKI = "Waiting for Carrier"   # "aguardando transportador" no retrato do pipeline
@@ -230,11 +232,63 @@ def pdf_etiqueta_cliente(conn, texto, anexo_id, pasta: Path | None = None) -> tu
     raise wms.ErroWMS(f"{codigo}: etiqueta do cliente nao encontrada.")
 
 
+def espera_etiqueta_cliente(conn, codigo: str, embarcador: str = "") -> bool:
+    """O pedido e de um embarcador que anexa etiqueta no portal (Fabenne)? Serve pra tela avisar quando falta."""
+    if any(n in str(embarcador or "").upper() for n in NOMES_ETIQUETA_CLIENTE):
+        return True
+    n = int(codigo.split("-")[1])
+    for r in _linhas(conn, "SELECT codigo_pedido, cnpj_embarcador FROM portal_envios WHERE codigo_pedido LIKE ?",
+                     (f"%{n}%",)):
+        try:
+            if (codigo_base(r["codigo_pedido"]) == codigo
+                    and re.sub(r"\D", "", str(r["cnpj_embarcador"] or "")) in CNPJS_ETIQUETA_CLIENTE):
+                return True
+        except wms.ErroWMS:
+            continue
+    return False
+
+
+def pdf_completo(conn, texto, impressao_ids, pasta: Path | None = None) -> bytes:
+    """Um PDF so: as etiquetas das caixas (trabalhos `impressao_ids` deste pedido) e, depois, as etiquetas
+    do cliente de cada anexo, uma por pagina 10x15 (folha com varias etiquetas e separada: ver
+    etiqueta_cliente_pdf). Sem etiqueta do cliente, sai so o das caixas."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    codigo = codigo_base(texto)
+    try:
+        ids = [int(i) for i in str(impressao_ids).split(",") if i.strip()]
+    except ValueError:
+        ids = []
+    if not 1 <= len(ids) <= 10:
+        raise wms.ErroWMS("Informe os trabalhos de impressao do pedido.")
+    saida = PdfWriter()
+    for i in ids:
+        trabalho = _trabalho_da_tela(conn, i)
+        if not all(str(x).split("|")[1].strip().upper() == codigo for x in trabalho["itens"]):
+            raise wms.ErroWMS(f"O trabalho de impressao {i} nao e do pedido {codigo}.")
+        for pagina in PdfReader(io.BytesIO(pdf_do_trabalho(conn, i))).pages:
+            saida.add_page(pagina)
+    for e in etiquetas_do_cliente(conn, codigo):
+        conteudo, nome = pdf_etiqueta_cliente(conn, codigo, e["id"], pasta)
+        try:
+            paginas = PdfReader(io.BytesIO(etiqueta_cliente_pdf.etiquetas_10x15(conteudo))).pages
+        except Exception as err:  # noqa: BLE001 -- PDF do cliente corrompido: dizer qual
+            raise wms.ErroWMS(f"{codigo}: nao consegui ler a etiqueta do cliente ({nome}): {err}")
+        if not paginas:
+            raise wms.ErroWMS(f"{codigo}: a etiqueta do cliente ({nome}) esta em branco.")
+        for pagina in paginas:
+            saida.add_page(pagina)
+    buf = io.BytesIO()
+    saida.write(buf)
+    return buf.getvalue()
+
+
 def situacao(conn, texto) -> dict:
     """O que a tela mostra ao bipar o pedido: os dados dele e, se ja foi etiquetado, o conjunto ativo."""
     codigo = codigo_base(texto)
     d = dados_do_pedido(conn, codigo)
     d["etiquetas_cliente"] = [{"id": e["id"], "nome": e["nome"]} for e in etiquetas_do_cliente(conn, codigo)]
+    d["espera_etiqueta_cliente"] = bool(d["etiquetas_cliente"]) or espera_etiqueta_cliente(conn, codigo, d["embarcador"])
     ativos = _ativos(conn, codigo)
     d["volumes"] = None
     if ativos:

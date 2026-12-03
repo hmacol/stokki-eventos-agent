@@ -2709,10 +2709,16 @@
     const campo = document.getElementById('etq-campo'), area = document.getElementById('etq-pedido');
     let atual = null;   // o pedido que está na tela (resposta de GET /etiquetar/pedido)
     let clientePdfs = { codigo: '', lista: [] };   // etiquetas que o embarcador anexou no portal, do pedido aberto
-    // Botões pro PDF da etiqueta do cliente (Fabenne etc.): imprime junto com as caixas
+    // Etiqueta do cliente (Fabenne): selo ao bipar e, depois de imprimir, um PDF só com as caixas + a dela (10x15)
+    function seloCliente(p) {
+      const n = (p.etiquetas_cliente || []).length;
+      if (n) return `<div style="margin-top:8px"><span class="badge badge-ok">✓ Etiqueta do cliente anexada${n > 1 ? ' (' + n + ')' : ''}</span> <span class="sub">sai junto com as caixas</span></div>`;
+      if (p.espera_etiqueta_cliente) return `<div style="margin-top:8px"><span class="badge badge-atencao">Sem etiqueta do cliente no portal</span> <span class="sub">só as caixas serão impressas</span></div>`;
+      return '';
+    }
     function botoesCliente(codigo) {
       if (clientePdfs.codigo !== codigo || !clientePdfs.lista.length) return '';
-      return `<div class="rotulo" style="margin-top:10px">Etiqueta do cliente (portal)</div>
+      return `<div class="rotulo" style="margin-top:10px">Só a etiqueta do cliente (tamanho original)</div>
         <div class="botoes" style="margin:4px 0 0">${clientePdfs.lista.map((e) => `<a class="botao neutro" target="_blank" rel="noopener" href="${API}/etiquetar/etiqueta-cliente/${e.id}?codigo=${encodeURIComponent(codigo)}">Abrir ${esc(e.nome)}</a>`).join('')}</div>`;
     }
     function limpar() { atual = null; area.innerHTML = ''; campo.value = ''; if (!('ontouchstart' in window)) campo.focus(); }
@@ -2737,7 +2743,7 @@
           <div class="rotulo">Pedido</div>
           <div class="valor mono">${esc(p.codigo)}${p.cancelado ? ' <span class="badge badge-erro">cancelado no nosso sistema</span>' : ''}</div>
           <div class="sub">${p.conhecido ? (quem || 'sem destinatário no nosso sistema') + (lugar ? '<br>' + lugar : '') : 'Não achei esse pedido no nosso sistema: confira o número. Dá pra imprimir mesmo assim.'}</div>
-          ${botoesCliente(p.codigo)}
+          ${seloCliente(p)}
         </div>
         ${v ? `<div class="cartao">
           <div class="rotulo">Já etiquetado</div>
@@ -2791,26 +2797,37 @@
       try {
         const r = await etqPost('/etiquetar/reimprimir', numero ? { codigo: atual.codigo, numero: numero } : { codigo: atual.codigo });
         toast(r.quantidade + ' etiqueta(s) do ' + r.codigo + ' prontas'); bip(true);
-        mostrarProntas(r.codigo, r.quantidade, r.impressao_ids);
+        mostrarProntas(r.codigo, r.quantidade, r.impressao_ids, !numero);   // uma caixa só: sem a etiqueta do cliente
       } catch (e) { if (e.message !== 'sem operador') { toast(e.message, true); bip(false); } }
     }
     // A tela é usada no computador (Hugo, 28/11): o PDF abre direto em outra aba. Se o navegador
     // bloquear a aba, o botão "Abrir PDF" fica na tela. Abrir marca o trabalho como impresso, pra
     // ele sair da fila da estação e ninguém imprimir de novo; se a impressão falhar, é Reimprimir.
     function marcarImpresso(id) { etqPost('/etiquetar/impresso', { impressao_id: id }).catch(() => { /* fica pendente na fila da estação */ }); }
-    function mostrarProntas(codigo, quantidade, ids) {
+    function mostrarProntas(codigo, quantidade, ids, comCliente) {
+      const cliente = comCliente !== false && clientePdfs.codigo === codigo && clientePdfs.lista.length > 0;
+      const urlTudo = `${API}/etiquetar/pdf-completo?codigo=${encodeURIComponent(codigo)}&ids=${ids.join(',')}`;
       atual = null; campo.value = '';
-      area.innerHTML = `
+      area.innerHTML = cliente ? `
+        <div class="cartao ok">
+          <div class="rotulo">Etiquetas prontas</div>
+          <div class="valor mono">${esc(codigo)} · ${quantidade} ${quantidade === 1 ? 'etiqueta' : 'etiquetas'} + etiqueta do cliente</div>
+          <div class="sub">Um PDF só, tudo em 10×15: as caixas e depois a etiqueta do cliente (folha com várias etiquetas vem separada, uma por página). Abre em outra aba; se não abriu, use o botão.</div>
+          <div class="botoes" style="margin:8px 0 0"><a class="botao" target="_blank" rel="noopener" data-tudo="1" href="${urlTudo}">Abrir PDF completo</a></div>
+          <div class="rotulo" style="margin-top:10px">Separado</div>
+          <div class="botoes linha" style="margin:4px 0 0">${ids.map((id, i) => `<a class="botao neutro" target="_blank" rel="noopener" data-pdf="${id}" href="${API}/etiquetar/pdf/${id}">Só as caixas${ids.length > 1 ? ' ' + (i + 1) + ' de ' + ids.length : ''}</a>`).join('')}</div>
+          ${botoesCliente(codigo)}
+        </div>` : `
         <div class="cartao ok">
           <div class="rotulo">Etiquetas prontas</div>
           <div class="valor mono">${esc(codigo)} · ${quantidade} ${quantidade === 1 ? 'etiqueta' : 'etiquetas'}</div>
           <div class="sub">O PDF abre em outra aba: mande pra impressora de etiquetas 10×15. Se não abriu, use o botão.${ids.length > 1 ? ' São ' + ids.length + ' arquivos (até 50 etiquetas cada): abra um de cada vez.' : ''}</div>
           <div class="botoes" style="margin:8px 0 0">${ids.map((id, i) => `<a class="botao${i ? ' secundario' : ''}" target="_blank" rel="noopener" data-pdf="${id}" href="${API}/etiquetar/pdf/${id}">Abrir PDF${ids.length > 1 ? ' ' + (i + 1) + ' de ' + ids.length : ''}</a>`).join('')}</div>
-          ${botoesCliente(codigo)}
         </div>`;
       area.querySelectorAll('[data-pdf]').forEach((a) => a.addEventListener('click', () => marcarImpresso(Number(a.dataset.pdf))));
-      const aba = window.open(API + '/etiquetar/pdf/' + ids[0], '_blank');
-      if (aba) marcarImpresso(ids[0]);
+      area.querySelectorAll('[data-tudo]').forEach((a) => a.addEventListener('click', () => ids.forEach(marcarImpresso)));
+      const aba = window.open(cliente ? urlTudo : API + '/etiquetar/pdf/' + ids[0], '_blank');
+      if (aba) { if (cliente) ids.forEach(marcarImpresso); else marcarImpresso(ids[0]); }
       if (!('ontouchstart' in window)) campo.focus();
     }
     async function carregarProntos() {

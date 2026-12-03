@@ -238,6 +238,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Operadores do galpão (02/12): tela /operadores (operadores.html, /api/operadores,
                                              só total e operador) cadastra, desativa e reativa; a entrada no /wms é tocando
                                              no nome, sem PIN (wms.entrar_operador / wms.cadastrar_operador).
+                                             Etiqueta do cliente na tela Etiquetar (03/12): so a Fabenne (CNPJ em expedicao_volumes.CNPJS_ETIQUETA_CLIENTE).
+                                             O PDF anexado no portal (portal_envios_anexos, fora Boleto/NF/XML) aparece como selo ao bipar o PS e,
+                                             depois de imprimir, /api/wms/etiquetar/pdf-completo junta caixas + etiqueta do cliente num PDF 10x15.
+                                             painel_agentes/etiqueta_cliente_pdf.py separa folha A4 com varias etiquetas (corte por faixa em branco),
+                                             uma por pagina, 1 bit (usa pypdfium2/numpy/PIL do venv). Pagina ja 10x15 passa como veio.
                                              Etiqueta de volume 10x15: painel_agentes/wms_etiqueta_volume.py, sai
                                              Lote e validade (17/11): sem lote indicado pelo cliente a separação
                                              exige FEFO (recusa a caixa se outra disponível vence antes) e nunca

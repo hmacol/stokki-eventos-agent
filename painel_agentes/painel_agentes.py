@@ -8358,6 +8358,20 @@ def api_wms_etiquetar_etiqueta_cliente(anexo_id):
                     headers={"Content-Disposition": f'inline; filename="etiqueta-cliente-{anexo_id}.pdf"'})
 
 
+@app.route("/api/wms/etiquetar/pdf-completo")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_pdf_completo():
+    """Caixas + etiqueta do cliente num PDF so, tudo em 10x15 (?codigo=PS-n&ids=<trabalhos separados por virgula>)."""
+    conn = wms_separacao.conectar()
+    try:
+        pdf = expedicao_volumes.pdf_completo(conn, request.args.get("codigo", ""), request.args.get("ids", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": 'inline; filename="etiquetas-completo.pdf"'})
+
+
 @app.route("/api/wms/etiquetar/impresso", methods=["POST"])
 @requer_auth(niveis=_NIVEIS_WMS)
 @exige_mesma_origem
