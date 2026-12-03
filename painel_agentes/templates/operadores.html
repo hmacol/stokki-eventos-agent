@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block titulo %}Operadores{% endblock %}
+
+{% block estilo_extra %}
+<style>
+  main { max-width: 760px; }
+  .cabecalho-pagina { margin-bottom: 14px; }
+  .cabecalho-pagina h1 { font-size: 20px; margin: 0; }
+  .cabecalho-pagina p { margin: 4px 0 0; color: var(--texto-suave); font-size: 12.5px; max-width: 80ch; }
+  .bloco { background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+  .novo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .novo input { flex: 1; min-width: 200px; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo); color: var(--texto); font: inherit; font-size: 14px; }
+  .btn { padding: 8px 14px; border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo); color: var(--texto); font: inherit; font-size: 13px; cursor: pointer; }
+  .btn.primario { background: var(--acento); border-color: var(--acento); color: #fff; font-weight: 600; }
+  .btn.perigo { color: var(--erro-texto); }
+  .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+  .linha { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--borda); }
+  .linha:last-child { border-bottom: none; }
+  .linha .nome { flex: 1; font-size: 14px; font-weight: 600; }
+  .linha.inativo .nome { color: var(--texto-suave); font-weight: 400; }
+  .linha input.edita { flex: 1; min-width: 140px; padding: 6px 9px; border: 1px solid var(--acento); border-radius: 6px; background: var(--fundo); color: var(--texto); font: inherit; font-size: 14px; }
+  .selo { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--nunca-bg); color: var(--texto-suave); }
+  .selo.ok { background: var(--sucesso-bg); color: var(--acento-texto); }
+  .vazio { color: var(--texto-suave); font-size: 13px; padding: 10px 2px; }
+  #aviso { font-size: 13px; margin: 0 0 12px; min-height: 1.2em; }
+  #aviso.erro { color: var(--erro-texto); }
+  #aviso.ok { color: var(--acento-texto); }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<div class="cabecalho-pagina">
+  <h1>Operadores do galpão</h1>
+  <p>Quem aparece em "Quem está operando?" no /wms. O operador entra tocando no nome, sem PIN. Desativar tira o nome da lista sem apagar o histórico.</p>
+</div>
+<p id="aviso" role="alert"></p>
+
+<div class="bloco">
+  <form class="novo" id="form-novo">
+    <input type="text" id="nome" maxlength="60" placeholder="Nome do operador" autocomplete="off" required>
+    <button class="btn primario" type="submit" id="btn-add">Adicionar</button>
+  </form>
+</div>
+
+<div class="bloco" id="lista"><div class="vazio">Carregando…</div></div>
+
+<script>
+(function() {
+  const aviso = document.getElementById("aviso");
+  const URL_LISTA = "{{ url_for('api_operadores_lista') }}";
+  // Codifica tambem aspas: o texto entra em atributos (value, data-nome), nao so no corpo da tag.
+  function esc(t) {
+    return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function dizer(msg, tipo) { aviso.textContent = msg || ""; aviso.className = tipo || ""; }
+  async function chamar(url, corpo) {
+    const init = { credentials: "same-origin", headers: { "Accept": "application/json" } };
+    if (corpo !== undefined) { init.method = "POST"; init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(corpo); }
+    const r = await fetch(url, init);
+    const j = await r.json().catch(function() { return {}; });
+    if (!r.ok) throw new Error(j.erro || ("Erro " + r.status));
+    return j;
+  }
+  async function carregar() {
+    const el = document.getElementById("lista");
+    try {
+      const r = await chamar(URL_LISTA);
+      if (!r.operadores.length) { el.innerHTML = '<div class="vazio">Nenhum operador cadastrado.</div>'; return; }
+      el.innerHTML = r.operadores.map(function(o) {
+        return '<div class="linha' + (o.ativo ? "" : " inativo") + '"><span class="nome">' + esc(o.nome) + "</span>" +
+          '<span class="selo' + (o.ativo ? " ok" : "") + '">' + (o.ativo ? "ativo" : "inativo") + "</span>" +
+          '<button class="btn" data-editar="' + o.id + '" data-nome="' + esc(o.nome) + '">Editar</button>' +
+          '<button class="btn' + (o.ativo ? " perigo" : "") + '" data-id="' + o.id + '" data-ativo="' + (o.ativo ? 0 : 1) + '">' + (o.ativo ? "Desativar" : "Reativar") + "</button></div>";
+      }).join("");
+      el.querySelectorAll("button[data-editar]").forEach(function(b) {
+        b.addEventListener("click", function() { editar(b.closest(".linha"), b.dataset.editar, b.dataset.nome); });
+      });
+      el.querySelectorAll("button[data-id]").forEach(function(b) {
+        b.addEventListener("click", async function() {
+          b.disabled = true;
+          try { await chamar(URL_LISTA + "/" + b.dataset.id + "/ativo", { ativo: b.dataset.ativo === "1" }); dizer(""); await carregar(); }
+          catch (e) { dizer(e.message, "erro"); b.disabled = false; }
+        });
+      });
+    } catch (e) { el.innerHTML = '<div class="vazio">' + esc(e.message) + "</div>"; }
+  }
+  function editar(linha, id, nomeAtual) {
+    linha.innerHTML = '<input class="edita" type="text" maxlength="60" value="' + esc(nomeAtual) + '">' +
+      '<button class="btn primario" data-salvar>Salvar</button><button class="btn" data-cancelar>Cancelar</button>';
+    const campo = linha.querySelector("input");
+    campo.focus(); campo.select();
+    async function salvar() {
+      try {
+        const r = await chamar(URL_LISTA + "/" + id + "/nome", { nome: campo.value });
+        dizer("Nome alterado para " + r.operador.nome + ".", "ok"); await carregar();
+      } catch (e) { dizer(e.message, "erro"); }
+    }
+    linha.querySelector("[data-salvar]").addEventListener("click", salvar);
+    linha.querySelector("[data-cancelar]").addEventListener("click", function() { dizer(""); carregar(); });
+    campo.addEventListener("keydown", function(ev) {
+      if (ev.key === "Enter") salvar(); else if (ev.key === "Escape") { dizer(""); carregar(); }
+    });
+  }
+  document.getElementById("form-novo").addEventListener("submit", async function(ev) {
+    ev.preventDefault();
+    const campo = document.getElementById("nome"), btn = document.getElementById("btn-add");
+    btn.disabled = true;
+    try {
+      const r = await chamar(URL_LISTA, { nome: campo.value });
+      dizer(r.operador.nome + " " + (r.reativado ? "reativado(a)." : "adicionado(a)."), "ok");
+      campo.value = ""; await carregar();
+    } catch (e) { dizer(e.message, "erro"); }
+    btn.disabled = false; campo.focus();
+  });
+  carregar();
+})();
+</script>
+{% endblock %}

@@ -2961,6 +2961,17 @@ def api_pedidos_parados_dados():
         return jsonify({"erro": str(e)}), 500
 
 
+@app.route("/api/pedidos-parados/historico")
+@requer_auth(niveis=NIVEIS_PP_VER)
+def api_pedidos_parados_historico():
+    try:
+        return jsonify({"pedidos": pedidos_parados_triagem.listar_historico(
+            request.args.get("q", ""), request.args.get("de", ""), request.args.get("ate", ""))})
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao montar historico de pedidos parados")
+        return jsonify({"erro": str(e)}), 500
+
+
 @app.route("/api/pedidos-parados/classificar", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica", "atendimento"))
 @exige_mesma_origem
@@ -6984,7 +6995,7 @@ def api_wms_operador_entrar():
     body = request.get_json(force=True) or {}
     conn = wms.conectar()
     try:
-        op = wms.autenticar_operador(conn, int(body.get("operador_id") or 0), body.get("pin", ""))
+        op = wms.entrar_operador(conn, int(body.get("operador_id") or 0))
     except (wms.ErroWMS, ValueError) as e:
         return _wms_json_erro(e, 401)
     finally:
@@ -7404,7 +7415,8 @@ def api_wms_recebimentos():
             sql += " WHERE r.estado = ?"
             params.append(estado)
         sql += " ORDER BY r.id DESC LIMIT ?"
-        params.append(request.args.get("limite", 50, type=int))
+        # 200 (era 50): com os #PE de todos os embarcadores (02/12) os abertos passam de 50 e os mais antigos sumiam da tela
+        params.append(request.args.get("limite", 200, type=int))
         rows = conn.execute(sql, params).fetchall()
         wms_chegada.garantir_tabelas(conn)
         etapas = _wms_ids_etapas()   # uma leitura do config por requisicao, nao por linha
@@ -8351,6 +8363,65 @@ def api_wms_etiquetar_prontos():
 def _ondas_embarcadores() -> list:
     """Embarcadores que operam por caixa (wms.pilotos): só eles têm onda."""
     return [{"id": p["id"], "nome": p["nome"]} for p in wms_pilotos.pilotos(_carregar_config() or {}) if p["caixas"]]
+
+
+@app.route("/operadores")
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+def operadores():
+    return render_template("operadores.html")
+
+
+@app.route("/api/operadores")
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+def api_operadores_lista():
+    conn = wms.conectar()
+    try:
+        return jsonify({"operadores": wms.listar_operadores(conn, apenas_ativos=False)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/operadores", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_cadastrar():
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        r = wms.cadastrar_operador(conn, body.get("nome", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e, 400)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "operador": {"id": r["id"], "nome": r["nome"]}, "reativado": r["reativado"]})
+
+
+@app.route("/api/operadores/<int:operador_id>/nome", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_renomear(operador_id):
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        r = wms.renomear_operador(conn, operador_id, body.get("nome", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e, 400)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "operador": r})
+
+
+@app.route("/api/operadores/<int:operador_id>/ativo", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_ativo(operador_id):
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        wms.desativar_operador(conn, operador_id, bool(body.get("ativo")))
+    finally:
+        conn.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/ondas")

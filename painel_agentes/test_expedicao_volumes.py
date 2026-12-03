@@ -224,6 +224,19 @@ class TestProntos(Base):
         self.assertEqual(r["total"], 2)
         self.assertEqual(r["itens"], [{"codigo": "PS-4", "embarcador": "MARCHEF", "desde": "2026-11-28 13:00:00"}])
 
+    def test_zerar_tira_os_prontos_de_agora_e_so_os_novos_aparecem(self):
+        _vigia(self.conn)
+        self.conn.executemany("INSERT INTO vigia_stokki_abertos VALUES (?,?,?,?,?,?,?)", [
+            ("PS-1", 1, "FABENNE", "Waiting for Carrier", "aguardando_transportador", "2026-11-28 10:00:00", "x"),
+            ("PS-2", 2, "FABENNE", "Open", "prioritario", "2026-11-28 11:00:00", "x")])
+        self.assertEqual(ev.zerar_prontos(self.conn), 1)
+        self.assertEqual(ev.zerar_prontos(self.conn), 0)                       # repetir nao duplica
+        self.assertEqual(ev.prontos_sem_etiqueta(self.conn), {"total": 0, "itens": []})
+        # PS-2 fica pronto depois: aparece. PS-1 continua fora e continua podendo ser etiquetado.
+        self.conn.execute("UPDATE vigia_stokki_abertos SET status_stokki = 'Waiting for Carrier' WHERE codigo = 'PS-2'")
+        self.assertEqual([i["codigo"] for i in ev.prontos_sem_etiqueta(self.conn)["itens"]], ["PS-2"])
+        self.assertEqual(ev.etiquetar(self.conn, "PS-1", 1, ANA)["total"], 1)
+
 
 class TestPdf(Base):
     def test_dados_da_etiqueta(self):

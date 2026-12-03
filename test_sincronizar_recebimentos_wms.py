@@ -361,7 +361,10 @@ class TestRodar(BaseRotina):
         sem_recebida = _HTML_ITENS.replace("<td>4</td><td></td>\n    </tr>\n  </tbody>\n</table>\n\"\"\"", "") \
             .replace("<td>4</td><td></td>", "<td></td><td></td>")
         self.assertNotEqual(sem_recebida, _HTML_ITENS)
-        for situacao, gravados in (("Aguardando recebimento", 1), ("Em transito", 0), ("Recebimento iniciado", 0)):
+        # 02/12 (Hugo: "quero que aparecam todos os PEs"): em transito e recebimento iniciado tambem
+        # entram com a esperada; so o "Recebido" sem quantidade recebida continua de fora (nao veio).
+        for situacao, gravados in (("Aguardando recebimento", 1), ("Em transito", 1), ("Em trânsito", 1),
+                                   ("Recebimento iniciado", 1), ("Recebido", 0)):
             with self.subTest(situacao=situacao):
                 self.conn.execute("DELETE FROM wms_recebimento_itens")
                 self.conn.execute("DELETE FROM wms_recebimentos")
@@ -495,6 +498,136 @@ class TestRodar(BaseRotina):
         res = mod.rodar(self.conn, sess2, PILOTO_NOME, PILOTO_ID, limite=50, modo_teste=False)
         self.assertEqual(res["ja_fechados"], 1)
         self.assertFalse(any("/show/" in url for url, _ in sess2.chamadas))
+
+
+class TestTodosOsEmbarcadores(BaseRotina):
+    """02/12 (Hugo): com o Receber liberado pra todos, a rodada traz os #PE de todos os embarcadores
+    (os da Fabenne, stkkc 100, nao apareciam: a rotina so rodava os pilotos). piloto_id None = todos."""
+
+    PILOTOS = {"48", "22", "24"}
+
+    def _rodar(self, linhas, html=None, **kw):
+        sess = SessaoFalsa(linhas, html if html is not None else {str(i): _HTML_ITENS for i in range(2000, 3000)})
+        return mod.rodar(self.conn, sess, "TODOS OS EMBARCADORES", None, limite=50, modo_teste=kw.pop("modo_teste", False),
+                         ids_pilotos=self.PILOTOS), sess
+
+    def _estado(self, id_stokki):
+        r = self.conn.execute("SELECT estado, encerrado_por FROM wms_recebimentos WHERE id_stokki = ?", (id_stokki,)).fetchone()
+        return tuple(r) if r else None
+
+    def test_grava_o_recebimento_de_qualquer_embarcador_com_o_stkkc_dele(self):
+        res, sess = self._rodar([_linha(2675, "100", "NONNA DISTRIBUICAO ..."), _linha(2629, "48")])
+        self.assertEqual((res["lidos"], res["do_piloto"], res["gravados"], res["ignorados_outro_embarcador"]), (2, 2, 2, 0))
+        linhas = {r["id_stokki"]: r["stkkc_id"] for r in self.conn.execute("SELECT id_stokki, stkkc_id FROM wms_recebimentos")}
+        self.assertEqual(linhas, {2675: "100", 2629: "48"})
+        _, params = next(c for c in sess.chamadas if c[0].endswith("/table"))
+        self.assertEqual((params["client"], params["state"]), ("", ""))
+        self.assertLessEqual(params["length"], 100, "a Stokki recusa mais de 100 por pagina (422)")
+
+    def test_linha_sem_stkkc_continua_barrada(self):
+        sem = _linha(2676, "100")
+        sem["client"] = "SEM MARCACAO NENHUMA"
+        res, _ = self._rodar([sem])
+        self.assertEqual((res["gravados"], res["ignorados_outro_embarcador"]), (0, 1))
+
+    def test_listagem_com_mais_de_100_linhas_e_paginada(self):
+        paginas = {0: [_linha(2000 + i, "100") for i in range(100)], 1: [_linha(2100, "79")]}
+
+        class SessaoPaginada(SessaoFalsa):
+            def get(self, url, params=None, headers=None):
+                if url.endswith("/table"):
+                    self.linhas = paginas.get((params or {}).get("start", 0) // 100, [])
+                return super().get(url, params, headers)
+
+        sess = SessaoPaginada([], {})
+        res = mod.rodar(self.conn, sess, "TODOS", None, limite=50, modo_teste=True, ids_pilotos=self.PILOTOS)
+        self.assertEqual(res["lidos"], 101)
+        self.assertEqual([p["start"] for u, p in sess.chamadas if u.endswith("/table")], [0, 100])
+
+    def test_em_transito_que_continua_em_transito_nao_e_relido(self):
+        linhas = [_linha(2667, "100", situacao="Em trânsito")]
+        res, _ = self._rodar(linhas)
+        self.assertEqual(res["gravados"], 1)
+        res, sess = self._rodar(linhas)
+        self.assertEqual((res["sem_mudanca"], res["gravados"]), (1, 0))
+        self.assertFalse(any("/show/" in url for url, _ in sess.chamadas))
+        res, sess = self._rodar([_linha(2667, "100", situacao="Aguardando recebimento")])   # mudou: rele
+        self.assertEqual(res["gravados"], 1)
+        self.assertEqual(self.conn.execute("SELECT situacao FROM wms_recebimentos").fetchone()[0], "Aguardando recebimento")
+
+    def test_pe_de_nao_piloto_que_saiu_dos_abertos_da_stokki_fecha_sozinho(self):
+        self._rodar([_linha(2675, "100"), _linha(2629, "48"), _linha(2700, "79")])
+        res, _ = self._rodar([_linha(2700, "79")])   # 2675 (Fabenne) e 2629 (piloto) sairam da listagem
+        self.assertEqual(res["fechados_na_stokki"], 1)
+        self.assertEqual(self._estado(2675), ("ENDERECADO", "Stokki"))
+        self.assertEqual(self._estado(2629), ("ESPERADO", ""), "piloto fecha pelo nosso app, nunca sozinho")
+        self.assertEqual(self._estado(2700), ("ESPERADO", ""))
+        res, sess = self._rodar([_linha(2700, "79"), _linha(2675, "100")])   # fechado nao e relido nem reabre
+        self.assertEqual((res["ja_fechados"], self._estado(2675)), (1, ("ENDERECADO", "Stokki")))
+
+    def test_listagem_vazia_nao_fecha_nada(self):
+        self._rodar([_linha(2675, "100")])
+        res, _ = self._rodar([])
+        self.assertEqual((res["fechados_na_stokki"], self._estado(2675)), (0, ("ESPERADO", "")))
+
+    def test_nao_fecha_quem_tem_conferencia_ou_checklist_em_andamento(self):
+        self._rodar([_linha(2675, "100"), _linha(2676, "100"), _linha(2700, "79")])
+        ids = {r["id_stokki"]: r["id"] for r in self.conn.execute("SELECT id, id_stokki FROM wms_recebimentos")}
+        self.conn.execute("UPDATE wms_recebimento_itens SET qtd_enderecada = 1 WHERE recebimento_id = ?", (ids[2675],))
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS wms_chegadas (id INTEGER PRIMARY KEY, estado TEXT);
+            CREATE TABLE IF NOT EXISTS wms_chegada_recebimentos (chegada_id INTEGER, recebimento_id INTEGER);
+            DELETE FROM wms_chegada_recebimentos; DELETE FROM wms_chegadas;
+            INSERT INTO wms_chegadas (id, estado) VALUES (901, 'AGUARDANDO_ESCRITORIO');""")
+        self.conn.execute("INSERT INTO wms_chegada_recebimentos VALUES (901, ?)", (ids[2676],))
+        self.conn.commit()
+        res, _ = self._rodar([_linha(2700, "79")])
+        self.assertEqual(res["fechados_na_stokki"], 0)
+        self.assertEqual((self._estado(2675), self._estado(2676)), (("ESPERADO", ""), ("ESPERADO", "")))
+        self.conn.execute("UPDATE wms_chegadas SET estado = 'LIBERADA' WHERE id = 901")   # checklist concluido: fecha
+        self.conn.commit()
+        res, _ = self._rodar([_linha(2700, "79")])
+        self.assertEqual((res["fechados_na_stokki"], self._estado(2676)), (1, ("ENDERECADO", "Stokki")))
+
+    def test_modo_teste_nao_grava_nem_fecha(self):
+        self._rodar([_linha(2675, "100"), _linha(2700, "79")])
+        res, _ = self._rodar([_linha(2700, "79"), _linha(2701, "79")], modo_teste=True)
+        self.assertNotIn("fechados_na_stokki", res)
+        self.assertEqual(self._estado(2675), ("ESPERADO", ""))
+        self.assertIsNone(self._estado(2701))
+
+    def test_rodada_de_um_piloto_so_nao_fecha_ninguem(self):
+        self._rodar([_linha(2675, "100")])
+        sess = SessaoFalsa([_linha(2629, "48")], {"2629": _HTML_ITENS})
+        res = mod.rodar(self.conn, sess, PILOTO_NOME, PILOTO_ID, limite=50, modo_teste=False)
+        self.assertNotIn("fechados_na_stokki", res)
+        self.assertEqual(self._estado(2675), ("ESPERADO", ""))
+
+
+class TestAlvosDaRodada(unittest.TestCase):
+    """main(): com wms.receber_todos a rodada e uma so, de todos; sem a chave, um piloto por vez."""
+
+    PILOTOS = [{"id": 48, "nome": "Maria Dolores"}, {"id": 22, "nome": "Mombak"}]
+
+    def _alvos(self, wms_cfg, argv=()):
+        with mock.patch("stokki.sessao_uso.adquirir", return_value=True), mock.patch("stokki.sessao_uso.liberar"), \
+             mock.patch("sincronizar_recebimentos_wms._carregar_config", return_value={"wms": wms_cfg}), \
+             mock.patch("sincronizar_recebimentos_wms.wms_pedidos.conectar", return_value=mock.Mock()), \
+             mock.patch("sincronizar_recebimentos_wms.StokkiSession"), \
+             mock.patch("sincronizar_recebimentos_wms.rodar", return_value={}) as rodar_mock, \
+             mock.patch("sincronizar_recebimentos_wms._emails_da_chegada"):
+            self.assertEqual(mod.main(list(argv)), 0)
+        return [(c.args[3], c.kwargs.get("ids_pilotos")) for c in rodar_mock.call_args_list]
+
+    def test_receber_todos_ligado_roda_uma_passada_de_todos_levando_os_pilotos(self):
+        self.assertEqual(self._alvos({"pilotos": self.PILOTOS, "receber_todos": True}), [(None, {"48", "22"})])
+
+    def test_receber_todos_desligado_continua_um_piloto_por_vez(self):
+        self.assertEqual([a for a, _ in self._alvos({"pilotos": self.PILOTOS})], ["48", "22"])
+
+    def test_embarcador_id_na_linha_de_comando_vence_a_chave(self):
+        alvos = self._alvos({"pilotos": self.PILOTOS, "receber_todos": True}, ["--embarcador-id", "100"])
+        self.assertEqual([a for a, _ in alvos], ["100"])
 
 
 class TestTravaStokki(unittest.TestCase):
