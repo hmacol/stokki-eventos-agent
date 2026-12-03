@@ -350,8 +350,9 @@ def registrar_no_romaneio(conn: sqlite3.Connection, envio_id: int) -> int:
 # ── Leitura / remocao ─────────────────────────────────────────────────────────
 
 def pode_anexar(conn: sqlite3.Connection, envio: dict) -> bool:
-    """Ate a rota sair: envio vivo e pedido ainda ABERTO no nucleo (ou ainda
-    nem chegou la)."""
+    """Envio vivo e pedido ABERTO ou EM_ROTA no nucleo (ou ainda nem chegou la).
+    Em rota passou a valer a pedido do Hugo (03/12/2026); entregue, insucesso
+    e cancelado seguem barrados."""
     if envio.get("status") not in _STATUS_ACEITA:
         return False
     codigo = _codigo(envio.get("codigo_pedido"))
@@ -361,7 +362,7 @@ def pode_anexar(conn: sqlite3.Connection, envio: dict) -> bool:
         return True
     status = [r[0] for r in conn.execute(
         "SELECT status FROM nucleo_pedidos WHERE codigo = ? OR codigo LIKE ?", (codigo, codigo + "-%"))]
-    return not status or "ABERTO" in status
+    return not status or "ABERTO" in status or "EM_ROTA" in status
 
 
 def anotar(conn: sqlite3.Connection, linhas: list[dict]) -> None:

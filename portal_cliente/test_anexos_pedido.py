@@ -267,15 +267,17 @@ class Gravacao(Base):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM documentos_processados").fetchone()[0], 0)
         self.assertFalse(ax.caminho(anexo).exists())
 
-    def test_so_anexa_ate_a_rota_sair(self):
+    def test_anexa_aberto_e_em_rota_mas_nao_entregue(self):
         conn = self._conn()
         aberto = self._envio(conn, "1", codigo="PS-1", status="CRIADO")
         em_rota = self._envio(conn, "2", codigo="PS-2", status="CRIADO")
+        entregue = self._envio(conn, "6", codigo="PS-6", status="CRIADO")
         cancelado = self._envio(conn, "3", status="CANCELADO")
         reentrega = self._envio(conn, "4", codigo="PS-4", status="CRIADO")
         conn.executemany("INSERT INTO nucleo_pedidos VALUES (?, ?)",
-                         [("PS-1", "ABERTO"), ("PS-2", "EM_ROTA"), ("PS-4", "INSUCESSO"), ("PS-4-R1", "ABERTO")])
-        self.assertEqual([ax.pode_anexar(conn, e) for e in (aberto, em_rota, cancelado, reentrega)], [True, False, False, True])
+                         [("PS-1", "ABERTO"), ("PS-2", "EM_ROTA"), ("PS-6", "ENTREGUE"), ("PS-4", "INSUCESSO"), ("PS-4-R1", "ABERTO")])
+        self.assertEqual([ax.pode_anexar(conn, e) for e in (aberto, em_rota, entregue, cancelado, reentrega)],
+                         [True, True, False, False, True])
         self.assertTrue(ax.pode_anexar(conn, self._envio(conn, "5")))  # ainda sem PS
 
 
@@ -362,7 +364,7 @@ class Rotas(Base):
         self.assertEqual((baixado.status_code, baixado.mimetype), (200, "application/pdf"))
         baixado.close()
 
-        conn.execute("INSERT INTO nucleo_pedidos VALUES ('PS-77', 'EM_ROTA')")
+        conn.execute("INSERT INTO nucleo_pedidos VALUES ('PS-77', 'ENTREGUE')")
         conn.commit()
         self.assertEqual(self.tc.post(f"{url}/{anexo_id}/remover", json={}).status_code, 409)
         outro = self.tc.post("/api/envios/anexos/ler", data={"arquivos": [(io.BytesIO(_pdf(40)), "b.pdf")]},
