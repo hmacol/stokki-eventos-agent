@@ -246,7 +246,8 @@ def _expedir_pedidos_raiz():
 def duplicar_pedido_manual(service_id: int, codigo: str,
                            motorista: str | None = None, rota: str | None = None, *,
                            origem: str = "TORRE", texto: str | None = None,
-                           servico_original: dict | None = None, marcar_tratado: bool = True) -> dict:
+                           servico_original: dict | None = None, marcar_tratado: bool = True,
+                           no_nucleo: bool = False) -> dict:
     """
     Duplica manualmente um pedido com insucesso -- botão 'Duplicar
     pedido' da fila de ação (pedido do Hugo, 17/08: poder disparar a
@@ -259,7 +260,10 @@ def duplicar_pedido_manual(service_id: int, codigo: str,
 
     Tela /pedidos (10/11) reaproveita: origem="PEDIDOS", servico_original (já lido
     na Vuupt, não busca por code), texto com o marcador {novo} (vira o novo code)
-    e marcar_tratado=False (só insucesso sai da fila de ação).
+    e marcar_tratado=False (só insucesso sai da fila de ação). no_nucleo=True (pool direto da
+    Stokki, 01/12): a reentrega nasce só no núcleo, entra no pool sem serviço e a Vuupt recebe o
+    serviço ao enviar a rota (nucleo/materializar); original sem payload no núcleo cai no
+    caminho antigo, pela Vuupt.
     """
     import fingerprint_duplicacao_insucesso  # já no sys.path (insucesso_entrega/)
 
@@ -277,7 +281,23 @@ def duplicar_pedido_manual(service_id: int, codigo: str,
         return {"ok": False, "erro": f"Pedido {codigo} não encontrado no VUUPT."}
 
     modulo = _expedir_pedidos_raiz()
-    novo = modulo.duplicar_servico_por_insucesso(vuupt, servico_original)
+    novo = None
+    if no_nucleo:
+        from nucleo import banco as nucleo_banco, pedidos as nucleo_pedidos
+        conn = nucleo_banco.conectar()
+        try:
+            codigo_novo = nucleo_pedidos.criar_reentrega_sem_servico(
+                conn, service_id, existe_fora=lambda c: bool(vuupt.buscar_servico_por_code(c)))
+        except ValueError as e:
+            return {"ok": False, "no_pool": True, "erro": f"Não duplicado: {e}."}
+        finally:
+            conn.close()
+        if codigo_novo:
+            novo = {"code": f"#{codigo_novo}"}
+        else:
+            logger.warning(f"[torre] Reenvio de {codigo}: sem payload do pipeline no núcleo, criando pela Vuupt.")
+    if novo is None:
+        novo = modulo.duplicar_servico_por_insucesso(vuupt, servico_original)
     if not novo:
         no_pool = getattr(modulo, "servico_ja_no_pool", lambda *_: None)(vuupt, servico_original)
         if no_pool:
@@ -856,7 +876,7 @@ def _badges_insucessos(insucessos: list[dict]) -> None:
         i["badges"] = badges
 
 
-def _coletar_backlog(vuupt: VuuptClient, data_alvo: date) -> dict:
+def _coletar_backlog(vuupt: VuuptClient, data_alvo: date, config: dict | None = None) -> dict:
     """Classifica os not_assigned da conta: 'atrasados' (agendamento
     <= data_alvo e ainda sem rota -- deviam estar na rua, é o número
     acionável) vs pool normal (sem agendamento, aguardando a próxima
@@ -868,7 +888,11 @@ def _coletar_backlog(vuupt: VuuptClient, data_alvo: date) -> dict:
     criar_rotas_diarias das 18h continua 'not_assigned' na VUUPT até o
     rascunho ser enviado, então sem esse desconto ele aparecia como
     "sem rota" na Fila de ação mesmo já tendo rota, deixando o alerta
-    quase sempre superestimado entre a criação do rascunho e o envio)."""
+    quase sempre superestimado entre a criação do rascunho e o envio).
+
+    Fonte stokki (planejamento.fonte_pool): o pool vem do núcleo, com o
+    pedido ainda sem serviço na Vuupt (id sintético, o mesmo das paradas
+    do rascunho) -- a Vuupt não é lida."""
     try:
         rascunhos_ativos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
         ids_em_rascunho = {p["service_id"] for r in rascunhos_ativos for p in r["paradas"]}
@@ -876,8 +900,12 @@ def _coletar_backlog(vuupt: VuuptClient, data_alvo: date) -> dict:
         logger.warning(f"[torre] Falha ao ler rascunhos de {data_alvo} pro desconto do backlog: {e}")
         ids_em_rascunho = set()
 
-    filtro = [{"field": "status", "operator": "eq", "value": "not_assigned"}]
-    servicos = vuupt.listar_servicos(filtro, per_page=100)
+    from nucleo import pool as nucleo_pool
+    if nucleo_pool.fonte_pool(config) == nucleo_pool.FONTE_STOKKI:
+        servicos = nucleo_pool.listar_pool(incluir_sem_servico=True)
+    else:
+        filtro = [{"field": "status", "operator": "eq", "value": "not_assigned"}]
+        servicos = vuupt.listar_servicos(filtro, per_page=100)
 
     atrasados = []
     pool = futuros = 0
@@ -909,7 +937,7 @@ def contar_sem_rota(data_alvo: date | None = None) -> dict:
     config = _carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
     vuupt = VuuptClient(token)
-    backlog = _coletar_backlog(vuupt, data_alvo)
+    backlog = _coletar_backlog(vuupt, data_alvo, config)
     return {
         "qtd": len(backlog["atrasados"]),
         "exemplos": [p["codigo"] for p in backlog["atrasados"][:5]],
@@ -2154,7 +2182,7 @@ def buscar_dados_torre(data_alvo: date | None = None) -> dict:
 
     rotas, agregado, rotas_brutas_hoje = _coletar_rotas_abertas(
         token, data_alvo, nomes_motoristas, _buscar_encerradas())
-    backlog = _coletar_backlog(vuupt, data_alvo)
+    backlog = _coletar_backlog(vuupt, data_alvo, config)
     pedidos = _montar_pedidos_dia(agregado, backlog)
     _badges_insucessos(pedidos["insucessos"])
     etapas = montar_etapas_pipeline()

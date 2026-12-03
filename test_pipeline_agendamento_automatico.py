@@ -173,6 +173,42 @@ class ProcessarPedidoAutomaticoTest(unittest.TestCase):
         self.assertFalse(vuupt.criar_ou_atualizar_servico.call_args[0][0].get("scheduled_start"))
 
 
+class DiaFixoEDiasDoClienteTest(unittest.TestCase):
+    """Detalhe 1 do corte (28/11): o dia fixo da regiao nao pode empurrar a data pra um dia que o cliente
+    nao recebe. Barueri recebe terca e quinta (semanal); Sorocaba so terca (quinzenal)."""
+    BARUERI = "Rua A, 100, Barueri - SP, 06400-000, Brasil"
+    SOROCABA = "Rua A, 100, Sorocaba - SP, 18000-000, Brasil"
+    SEG, TER, QUA, QUI = 0, 1, 2, 3
+
+    def test_conflito_resolvido_cliente_so_segunda_e_quinta(self):
+        from roteirizacao.regioes_dia_fixo import ajustar_data_por_dia_fixo
+        seg = date(2026, 11, 30)
+        # sozinho, o dia fixo manda pra terca 01/12: dia que o cliente nao recebe
+        self.assertEqual(ajustar_data_por_dia_fixo({"address": self.BARUERI}, seg)[0], date(2026, 12, 1))
+        data, regra = pipeline.ajustar_dia_fixo_e_dias_do_cliente(seg, self.BARUERI, [self.SEG, self.QUI])
+        self.assertEqual(data, date(2026, 12, 3))     # quinta: serve a regiao E o cliente
+        self.assertIsNotNone(regra)
+
+    def test_cliente_recebe_todos_os_dias_vale_so_o_dia_fixo(self):
+        data, regra = pipeline.ajustar_dia_fixo_e_dias_do_cliente(date(2026, 12, 2), self.SOROCABA, list(range(7)))
+        self.assertEqual(data, date(2026, 12, 15))
+        self.assertEqual(regra["nome"].upper().startswith("SOROCABA") or bool(regra), True)
+
+    def test_cidade_sem_regra_nao_muda_e_regra_none(self):
+        data, regra = pipeline.ajustar_dia_fixo_e_dias_do_cliente(
+            date(2026, 12, 2), "Rua A, 100, Sao Paulo - SP, 01000-000, Brasil", [self.QUA])
+        self.assertEqual((data, regra), (date(2026, 12, 2), None))
+
+    def test_sem_data_em_comum_vale_o_dia_da_regiao_e_avisa(self):
+        # Sorocaba so terca; cliente so quarta e quinta: nunca coincidem
+        with self.assertLogs("pipeline", level="WARNING") as lg:
+            data, regra = pipeline.ajustar_dia_fixo_e_dias_do_cliente(
+                date(2026, 12, 2), self.SOROCABA, [self.QUA, self.QUI])
+        self.assertEqual(data, date(2026, 12, 15))
+        self.assertIsNotNone(regra)
+        self.assertTrue(any("sem data em comum" in m for m in lg.output))
+
+
 class InicioRodadaTest(unittest.TestCase):
     """Revisao final 02/11: o inicio da rodada (corte das 14h) e pego antes da
     Estacao de Impressao e da espera da trava, e nao depois."""

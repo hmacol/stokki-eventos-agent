@@ -154,6 +154,22 @@ export default function DetalheRota() {
     }
   };
 
+  // Chegada para carregamento (03/12): direto no servidor (precisa de sinal), vale
+  // pra rota do app e da ponte Vuupt. Longe do galpao so registra a distancia.
+  const informarChegada = async () => {
+    setOcupado(true);
+    try {
+      const pos = await gps.posicaoAtual();
+      const uuid = fila.novoUuid();
+      setRota(await api.informarChegadaCarregamento(rota.id, { ...pos, uuid, ocorrido_em: fila.agoraIso() }));
+      void carregar();
+    } catch (e) {
+      Alert.alert('Não deu', e instanceof api.ErroRede ? 'Sem conexão. Informe a chegada quando tiver sinal.' : (e as Error).message);
+    } finally {
+      setOcupado(false);
+    }
+  };
+
   const recusar = async () => {
     if (!motivoRecusa.trim()) return Alert.alert('Informe o motivo da recusa.');
     setOcupado(true);
@@ -409,7 +425,20 @@ export default function DetalheRota() {
             </View>
           </View>
         ) : null}
-        {rota.status === 'ACEITA' && rota.editavel && rota.carregamento?.exigido && !rota.carregamento.feito ? (
+        {rota.status === 'ACEITA' && !rota.chegada_carregamento ? (
+          <View style={{ marginTop: 14 }}>
+            <Deslizar titulo="Cheguei no galpão" icone="cube" onConfirmar={informarChegada} desabilitado={ocupado} />
+          </View>
+        ) : null}
+        {rota.status === 'ACEITA' && rota.chegada_carregamento ? (
+          <Text style={s.sub}>
+            Chegada para carregamento informada às {horaDe(rota.chegada_carregamento.em)}
+            {rota.chegada_carregamento.distancia_km != null && rota.chegada_carregamento.distancia_km > 1
+              ? ` (a ${rota.chegada_carregamento.distancia_km.toFixed(1)} km do galpão)` : ''}
+          </Text>
+        ) : null}
+        {rota.status === 'ACEITA' && rota.chegada_exigida && !rota.chegada_carregamento ? null
+        : rota.status === 'ACEITA' && rota.editavel && rota.carregamento?.exigido && !rota.carregamento.feito ? (
           // Checklist de carregamento: trava o "Iniciar rota" até o servidor registrar.
           <CarregamentoRota rota={rota} aoConfirmar={aoConfirmarCarregamento} />
         ) : rota.status === 'ACEITA' && rota.editavel ? (

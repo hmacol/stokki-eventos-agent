@@ -49,6 +49,7 @@ Idioma do projeto: português (código, comentários, commits, respostas). Comen
 
 - `py -3.11 -m py_compile <arquivos>` em tudo que editou (o hook faz isso automático em Edit/Write).
 - Testes existentes: `py -3.11 -m unittest <modulo>` (ex.: `roteirizacao/test_*.py`, `portal_cliente/test_*.py`, `regras/test_*.py`). Não há pytest configurado. Nunca misture `roteirizacao`/`nucleo` com `painel_agentes` no mesmo comando (o sys.path faz `painel_agentes.py` ganhar do pacote); testes de `painel_agentes` rodam de dentro de `painel_agentes/`.
+- As suítes antigas rodam com `CHAVES_SISTEMA_IGNORAR_TELA=1` (só o valor `1`; faz `chaves_sistema.ligado` pular a tela); os testes novos de chave tiram a variável sozinhos.
 - Scripts de lote aceitam `--modo-teste` (não escreve em Stokki/Vuupt, e-mails vão pra `forcar_destino`). Use antes de qualquer execução real.
 - Playwright/Stokki: use as funções prontas em `stokki/` (`StokkiSession`, `contar_pedidos`, `listar_transportadoras`...). Chamada manual ao DataTables da Stokki dá 500.
 - Vuupt: `created_at`/`start_at`/`scheduled_start`/`completed_at` vêm em UTC sem fuso: converter com `nucleo/normalizacao.vuupt_para_local`. Códigos de pedido variam (`#PS-1`, `PS-1`, `#PS-1-R2`): normalizar com `nucleo/normalizacao.normalizar_codigo` antes de comparar (mantém o `-R`/`-C`; o `normalizar_order_number` de `lovable/pedidos_parados.py` devolve só os dígitos e junta reentrega com o original).
@@ -67,6 +68,7 @@ O Hugo e outras sessões do Claude editam e commitam neste mesmo working tree e 
 
 - Commits: `Área: o que mudou e por quê`, em português (ex.: `Painel: menu lateral agrupado por momento do dia`).
 - Telas novas seguem `app.freshhub.com.br/<serviço>`: Caddy `handle_path` + `ProxyFix(x_prefix=1)` + `url_for()` (nunca caminho absoluto no template).
+- As chaves liga/desliga do catálogo (`chaves_sistema.py`) se ligam e desligam em `/liberacoes` (nível total). Depois de mexida na tela, o config deixa de valer para aquela chave até "Voltar a seguir o config".
 - Envio real pra clientes/motoristas fica desligado por padrão (`notificacoes_automaticas.ativo`, `forcar_destino=hugo@`). Ligar é decisão do Hugo.
 - Especificações por feature ficam em `DOC_EXECUCAO_CLAUDE_*.md` na raiz. Leia o do módulo antes de mexer em algo grande.
 - Decisões de negócio ambíguas (termos, cortes de horário, quem recebe e-mail): perguntar a fonte ao Hugo antes de implementar.

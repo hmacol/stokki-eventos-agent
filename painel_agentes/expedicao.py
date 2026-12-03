@@ -32,6 +32,7 @@ import yaml
 from avisar_motoristas_rotas import buscar_rotas_do_dia, _extrair_servicos_da_rota
 from regras.preferencias_motoristas import CatalogoMotoristas
 import gerar_pdf_romaneios as gpr
+import gerar_folha_separacao as gfs
 
 _PADRAO_NUMERO = re.compile(r"(\d+)")
 
@@ -377,6 +378,25 @@ def gerar_romaneio_rota(data_alvo: date, rota_id: int) -> Path:
     gpr.montar_pdf_rota(rota, servicos, docs_por_pedido, embarcadores, fatores,
                         nome_motorista, data_alvo, caminho_saida)
     return caminho_saida
+
+
+def gerar_folha_separacao(data_alvo: date, rota_id: int | None = None) -> Path:
+    """Folha de separacao (PDF) pro galpao: de UMA rota (rota_id) ou de TODAS as
+    rotas do dia num PDF so, uma depois da outra (Hugo, 03/12). Sempre fresca,
+    mesmo padrao de gerar_romaneio_rota. ValueError (404) se a rota nao existe
+    na data ou se nao ha rota com pedido."""
+    folhas = gfs.montar_folhas(data_alvo, rota_id)
+    if not folhas:
+        raise ValueError("Nenhuma rota com pedidos nessa data -- nada pra imprimir.")
+    pasta = gpr.PASTA_ROMANEIOS / data_alvo.isoformat() / "separacao"
+    if rota_id is not None:
+        rota = folhas[0][0]
+        nome = f"separacao_{data_alvo.isoformat()}_rota{gfs._numero_rota(rota)}_id{rota.get('id')}.pdf"
+    else:
+        nome = f"separacao_{data_alvo.isoformat()}_todas.pdf"
+    paginas = [p for _rota, pags in folhas for p in pags]
+    gfs.salvar_pdf(paginas, pasta / nome)
+    return pasta / nome
 
 
 def _motorista_nome_nucleo(vuupt_route_id: int) -> str | None:

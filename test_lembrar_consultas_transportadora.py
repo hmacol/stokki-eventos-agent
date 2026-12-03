@@ -72,6 +72,13 @@ class LembrarTest(unittest.TestCase):
         args, kw = self.alertas[0]
         self.assertIn("https://x.test/painel/transportadoras?aba=pendentes", args + tuple(kw.values()))
 
+    def test_sugestao_do_link_alerta_a_equipe_ja_e_nao_cobra_o_embarcador(self):
+        tid = self.conn.execute("SELECT transportadora_id FROM transportadora_consultas WHERE id=?", (self.cid,)).fetchone()[0]
+        lc.tc.registrar_sugestao(self.conn, tid, "Rua Y 5 - Rio/RJ", "Maria pelo link")
+        r = self._rodar(SEGUNDA)
+        self.assertEqual((r["lembretes"], r["alertas"]), (0, 1))
+        self.assertEqual(self.avisos, [])
+
     def test_alerta_imediato_sem_contato(self):
         self.sem_contato = True
         self.assertEqual(self._rodar(SEGUNDA)["alertas"], 1)

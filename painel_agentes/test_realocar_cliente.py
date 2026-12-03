@@ -51,6 +51,7 @@ class RealocarCliente(unittest.TestCase):
         patches = [
             mock.patch.object(pr, "carregar_ajustes_manuais", return_value=AJUSTES),
             mock.patch.object(pr, "_service_ids_pendentes_do_cliente", return_value=[1, 2, 3, 4, 5]),
+            mock.patch.object(pr, "_sem_servico_do_cliente", return_value=[]),
             mock.patch.object(pr, "_rascunhos_ativos_com", return_value=em_rota),
             mock.patch.object(pr, "_carregar_config", return_value={"vuupt_api": {"token": "t"}}),
             mock.patch.object(pr, "VuuptClient", return_value=self.vuupt),
@@ -88,6 +89,66 @@ class RealocarCliente(unittest.TestCase):
         self.assertEqual([x["codigo"] for x in r["realocados"]], ["#PS-1"])
         self.assertEqual(r["falhas"], [{"codigo": "#PS-2", "erro": "Rota encerrada"}])
         self.assertEqual([c[0][0] for c in self.vuupt.atualizar_servico.call_args_list], [1])
+
+
+class RealocarClienteSemServico(unittest.TestCase):
+    """Pool direto da Stokki: pedido que ainda não tem serviço na Vuupt (id sintético
+    negativo) também é realocado ao salvar os dias -- tudo local, nada na Vuupt."""
+    def setUp(self):
+        self.db = Path(tempfile.mkdtemp()) / "t.db"
+        self.vuupt = mock.Mock()
+        sab_utc = f"{SAB.isoformat()}T12:00:00"   # formato do pool (UTC sem fuso) = 09h local de sabado
+
+        def item(sid, agendado=None):
+            return {**servico(abs(sid), agendado), "id": sid, "code": f"#PS-{abs(sid)}",
+                    "customer": {"code": DOC}, "_sem_servico_vuupt": True}
+        self.itens = [item(-7),              # em rascunho de sabado
+                      item(-8, sab_utc),     # sem rascunho, data NOSSA (automatica) no sabado
+                      item(-9, sab_utc),     # sem rascunho, data do cliente no sabado
+                      item(-10)]             # sem data e fora de rota: a rodada cuida
+        self.remover_parada = mock.Mock()
+        self.editar = mock.Mock(return_value="PS-x")
+        from nucleo import pedidos as nucleo_pedidos
+        original = registro_dia_fixo.conectar
+        patches = [
+            mock.patch.object(pr, "carregar_ajustes_manuais", return_value=AJUSTES),
+            mock.patch.object(pr, "_service_ids_pendentes_do_cliente", return_value=[]),
+            mock.patch.object(pr, "_sem_servico_do_cliente", return_value=self.itens),
+            mock.patch.object(pr, "_rascunhos_ativos_com",
+                              return_value={-7: rascunho(40, rascunhos_rota.STATUS_RASCUNHO)}),
+            mock.patch.object(pr, "_carregar_config", return_value={"vuupt_api": {"token": "t"}}),
+            mock.patch.object(pr, "VuuptClient", return_value=self.vuupt),
+            mock.patch.object(pr, "_ressincronizar"),
+            mock.patch.object(rascunhos_rota, "remover_parada", self.remover_parada),
+            mock.patch.object(nucleo_pedidos, "editar_sem_servico", self.editar),
+            mock.patch.object(registro_dia_fixo, "conectar", side_effect=lambda db_path=None: original(self.db)),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        conn = original(self.db)
+        registro_dia_fixo.registrar_origem(conn, self.itens[1], SAB, registro_dia_fixo.ORIGEM_AUTOMATICO)
+        conn.close()
+
+    def test_realoca_local_sem_tocar_na_vuupt(self):
+        r = pr.realocar_pedidos_do_cliente(DOC, "hugo")
+        self.assertEqual(sorted(x["codigo"] for x in r["realocados"]), ["#PS-7", "#PS-8"])
+        self.assertTrue(all(x["para"] == SEG.isoformat() for x in r["realocados"]))
+        self.assertEqual(r["mantidos"], ["#PS-9"])
+        self.assertEqual(r["falhas"], [])
+        self.remover_parada.assert_called_once_with(40, -7)
+        self.assertEqual(sorted(c[0][0] for c in self.editar.call_args_list), [-8, -7])
+        self.assertTrue(all(c[0][1]["agendamento_inicio"].startswith(SEG.isoformat())
+                            for c in self.editar.call_args_list))
+        self.vuupt.atualizar_servico.assert_not_called()
+        self.vuupt.buscar_servico_por_id.assert_not_called()
+
+    def test_linha_ilegitima_fica_no_rascunho_com_o_motivo(self):
+        self.editar.side_effect = ValueError("nao e pedido sem servico legitimo")
+        r = pr.realocar_pedidos_do_cliente(DOC, "hugo")
+        self.assertEqual(r["realocados"], [])
+        self.assertEqual(sorted(f["codigo"] for f in r["falhas"]), ["#PS-7", "#PS-8"])
+        self.remover_parada.assert_not_called()
 
 
 class TirarDeRascunhosDaRodada(unittest.TestCase):

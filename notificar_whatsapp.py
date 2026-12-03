@@ -106,6 +106,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import chaves_sistema
 import integracao_openwa
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,7 @@ NOMES_DAS_TAREFAS = {
     "romaneios-manha": "Geração dos romaneios da manhã",
     "retornos-atrasados": "Retornos não recebidos",
     "sequencia-incremento": "Incremento das rotas das 18h",
+    "cross-incremento": "Rodada Cross das 19h40 (avanço na Stokki e incremento)",
     "sequencia-noite": "Rotina da noite",
     "sequencia-tarde": "Rotina da tarde",
     "sincronizar-confirmacoes": "Leitura das confirmações de rota dos motoristas",
@@ -709,7 +711,13 @@ def texto_informativo_mensal(titulo_mes: str, feriados: list, link: str, agora: 
 
 
 def _cfg(config: dict | None) -> dict:
-    return (config or {}).get("whatsapp_notificacoes") or {}
+    """Secao whatsapp_notificacoes com `ativo` ja decidido (tela > config > padrao).
+    Copia: nunca mexe no dicionario do chamador."""
+    # avisar_chamados NAO vem decidido nesta copia: quem precisar dele usa
+    # chaves_sistema.ligado(config, "whatsapp_notificacoes.avisar_chamados").
+    cfg = dict((config or {}).get("whatsapp_notificacoes") or {})
+    cfg["ativo"] = chaves_sistema.ligado(config, "whatsapp_notificacoes.ativo")
+    return cfg
 
 
 def _cfg_clientes(config: dict | None) -> dict:
@@ -1168,9 +1176,73 @@ def avisar_saida_sem_carregamento(rotas: list, config: dict, modo_teste: bool = 
         return "falhou"
 
 
+MAX_CODIGOS_CROSS = 15
+
+
+def texto_cross_incremento(cross: dict, incremento: dict | None, agora: datetime | None = None,
+                           modo_teste: bool = False) -> str:
+    """Rodada Cross das 19h40 (Hugo, 30/11/2026). `cross` = conferir_cross_diario.rodar (pode trazer
+    "erro" quando a Stokki nao respondeu); `incremento` = incrementar_rotas.main, ou None se nao rodou.
+    Devolve "" quando nao ha nada a dizer (nada avancou, nada falhou, nada entrou, nada pendente).
+    Excecao ao limite de 200 caracteres, como o insucesso: os codigos pendentes sao o que o Hugo usa."""
+    inc = incremento or {}
+    em_rota, em_rascunho = len(inc.get("em_rota") or []), len(inc.get("em_rascunho") or [])
+    pendentes = inc.get("pendentes") or []
+    if not (cross.get("erro") or cross.get("avancados") or cross.get("falhas") or inc.get("erro")
+            or em_rota or em_rascunho or pendentes):
+        return ""
+    agora = agora or datetime.now()
+    linhas = [f"{'[Teste] ' if modo_teste else ''}🚚 *Cross {agora:%H:%M}* · {agora:%d/%m}"]
+    if cross.get("erro"):
+        linhas.append(f"⚠️ Stokki: {_uma_linha(cross['erro'])}")
+    else:
+        linhas.append("Stokki: " + _plural(cross.get("avancados") or 0, "avançado", "avançados") + ", "
+                      + _plural(cross.get("falhas") or 0, "falha", "falhas"))
+    if incremento is None:
+        linhas.append("Incremento não rodou.")
+        return "\n".join(linhas)
+    if inc.get("erro"):
+        linhas.append(f"⚠️ Incremento falhou: {_uma_linha(inc['erro'])}")
+    else:
+        linhas.append("Rotas: " + _plural(em_rota + em_rascunho, "entrou", "entraram")
+                      + f" ({em_rota} em rota enviada, {em_rascunho} em rascunho)")
+    ja = len(inc.get("ja_em_rota") or [])
+    if ja:
+        linhas.append(_plural(ja, "já estava em rota", "já estavam em rota"))
+    if pendentes:
+        por_motivo: dict[str, int] = {}
+        for p in pendentes:
+            por_motivo[p["motivo"]] = por_motivo.get(p["motivo"], 0) + 1
+        linhas.append(_plural(len(pendentes), "pendente", "pendentes") + ": " + ", ".join(
+            f"{n} {motivo}" for motivo, n in sorted(por_motivo.items(), key=lambda kv: -kv[1])))
+        codigos = ", ".join(str(p["codigo"]).replace("#", "") for p in pendentes[:MAX_CODIGOS_CROSS])
+        resto = len(pendentes) - MAX_CODIGOS_CROSS
+        linhas.append(codigos + (f" e mais {resto}" if resto > 0 else ""))
+    return "\n".join(linhas)
+
+
+def avisar_cross_incremento(cross: dict, incremento: dict | None, config: dict, modo_teste: bool = False,
+                            **kw) -> str:
+    """Uma mensagem por rodada no grupo so do Hugo (whatsapp_notificacoes.grupo_resumo_email_id, o
+    mesmo do resumo do Gmail); sem o grupo, desligado. Sem assinatura: cada rodada e um aviso novo."""
+    try:
+        grupo = _cfg(config).get("grupo_resumo_email_id")
+        if not grupo:
+            return "desligado"
+        texto = texto_cross_incremento(cross, incremento, kw.get("agora"), modo_teste)
+        if not texto:
+            return "nao_relevante"
+        return despachar(config, "cross_incremento", "cross_incremento", texto, None, modo_teste=modo_teste,
+                         grupo_id=grupo, **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
+
+
 def chamados_ligado(config: dict) -> bool:
     cfg = _cfg(config)
-    return bool(cfg.get("ativo") and cfg.get("avisar_chamados", True) and cfg.get("grupo_atendimento_id"))
+    return bool(cfg.get("ativo") and chaves_sistema.ligado(config, "whatsapp_notificacoes.avisar_chamados")
+                and cfg.get("grupo_atendimento_id"))
 
 
 def clientes_ligado(config: dict) -> bool:

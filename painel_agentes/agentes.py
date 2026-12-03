@@ -79,6 +79,19 @@ AGENTES = [
         "categoria": "Pipeline principal",
     },
     {
+        "id": "importar_novos",
+        "nome": "Buscar Pedidos Novos",
+        "descricao": "Lista os pedidos abertos na Stokki, importa só os que ainda não entraram no planejamento "
+                     "e atualiza a situação dos demais. É o botão Atualizar do pool; roda sozinho a cada 5 min.",
+        "script": "pipeline.py",
+        "cwd": ".",
+        "suporta_teste": True,
+        "flag_teste": "--modo-teste",
+        "args_fixos": ["--so-novos"],
+        "timeout_minutos": 15,
+        "categoria": "Pipeline principal",
+    },
+    {
         "id": "somente_expedicao",
         "nome": "Somente Expedição",
         "descricao": "Só a etapa de expedição: entregues com canhoto validado expedem na Stokki, insucessos são tratados à parte.",
@@ -133,19 +146,8 @@ AGENTES = [
         "args_fixos": [],
         "categoria": "Agendamento",
     },
-    {
-        "id": "criar_rotas_diarias",
-        "nome": "Criar Rotas Diárias",
-        "descricao": "Cria as rotas do dia seguinte a partir dos pedidos not_assigned (job das 13h). "
-                    "Ainda cria direto na VUUPT -- é o que o agendamento automático (rodar_sequencial.ps1) "
-                    "usa; passa a rodar em modo rascunho quando a tela de planejamento (Fase 2/3) estiver pronta.",
-        "script": "roteirizacao/criar_rotas_diarias.py",
-        "cwd": "roteirizacao",
-        "suporta_teste": True,
-        "flag_teste": "--modo-teste",
-        "args_fixos": [],
-        "categoria": "Roteirização",
-    },
+    # 28/11 (Hugo): o agente "Criar Rotas Diárias" (sem --gerar-rascunho, criava a rota direto na
+    # VUUPT) saiu da tela. Rota so vai pra Vuupt pelo "Confirmar e enviar" do planejamento.
     {
         "id": "criar_rotas_diarias_rascunho",
         "nome": "Criar Rotas Diárias (Rascunho)",

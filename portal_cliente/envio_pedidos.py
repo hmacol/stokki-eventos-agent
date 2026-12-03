@@ -60,6 +60,7 @@ for _p in (_RAIZ, Path(__file__).parent):  # painel importa como portal_cliente.
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import chaves_sistema  # noqa: E402
 import endereco_entrega  # noqa: E402
 import transportadora_envio  # noqa: E402
 from nucleo.fluxo_embarcador import FLUXOS, ROTULOS as FLUXO_ROTULOS  # noqa: E402
@@ -1433,6 +1434,25 @@ def config_stokki_cliente(conn: sqlite3.Connection, cnpj_embarcador: str, config
     }
 
 
+def envio_bloqueado(conn: sqlite3.Connection, cnpj_embarcador: str, bloqueados_stokki: set[str] | None = None) -> bool:
+    """Cliente bloqueado: envio desativado em portal_clientes_envio (sem linha =
+    liberado) OU na lista de bloqueados lida AGORA da Stokki (bloqueados_stokki,
+    de stokki.clientes_situacao.bloqueados_ao_vivo; None = nao consultada)."""
+    r = conn.execute("SELECT envio_ativo FROM portal_clientes_envio WHERE cnpj = ?", (_so_digitos(cnpj_embarcador),)).fetchone()
+    if r and not r["envio_ativo"]:
+        return True
+    return _so_digitos(cnpj_embarcador) in (bloqueados_stokki or ())
+
+
+def exigir_cliente_liberado(conn: sqlite3.Connection, cnpjs: list[str], config: dict | None) -> None:
+    """Consulta a Stokki na hora e levanta ErroEnvio se algum dos CNPJs estiver bloqueado."""
+    from stokki import clientes_situacao
+    ao_vivo = clientes_situacao.bloqueados_ao_vivo(config)
+    for cnpj in cnpjs:
+        if envio_bloqueado(conn, cnpj, ao_vivo):
+            raise ErroEnvio(MSG_CLIENTE_BLOQUEADO)
+
+
 def definir_parametros_cliente(conn: sqlite3.Connection, cnpj: str, **campos) -> None:
     permitidos = {"regra_xml", "warehouse_id", "tipo_transporte", "embalagem", "envio_ativo", "carrier_id", "prioridade"}
     campos = {k: v for k, v in campos.items() if k in permitidos and v is not None}
@@ -1483,8 +1503,7 @@ def classificar_area_envio(nfe: dict, config: dict | None) -> str | None:
     Monta um serviço sintético no formato de endereço da Vuupt. Qualquer
     falha (sem chave, geocodificação) deixa passar: nunca segura pedido
     por falta de dado. Desliga com portal_cliente.envios.bloqueio_area_ativo."""
-    cfg = ((config or {}).get("portal_cliente", {}) or {}).get("envios", {}) or {}
-    if not cfg.get("bloqueio_area_ativo", True):
+    if not chaves_sistema.ligado(config, "portal_cliente.envios.bloqueio_area_ativo"):
         return None
     # Hugo 24/09 (caso PS-40084): transportadora do XML cadastrada como
     # redespacho ou retirada -> a importação troca o endereço pelo galpão
@@ -1562,6 +1581,8 @@ def avisos_fora_dia_fixo(itens: list[dict], config: dict | None = None) -> list[
 
 
 MSG_XD_AUSENTE = "Produto XD não encontrado no cadastro do embarcador na Stokki. A Fresh Log foi avisada."
+MSG_CLIENTE_BLOQUEADO = ("O envio de pedidos está bloqueado para a sua empresa e por isso não foi possível lançar o pedido. "
+                         "Entre em contato com o Atendimento da Fresh Log para saber os detalhes do bloqueio.")
 
 
 def fluxos_para_envio(conn: sqlite3.Connection, cnpj_embarcador: str) -> tuple[list[str], dict]:
@@ -1663,6 +1684,8 @@ def confirmar_envios(conn: sqlite3.Connection, cnpj_embarcador: str, itens: list
             raise ErroEnvio(f"O CNPJ emitente ({formatar_documento(cnpj)}) não é de uma empresa do seu acesso.")
         return ctx
 
+    from stokki import clientes_situacao
+    bloqueados_stokki = clientes_situacao.bloqueados_ao_vivo(config) if itens else None   # 1 consulta por confirmacao
     emb_padrao = _so_digitos(cnpj_embarcador)
     if por_empresa is None and fluxos_disponiveis is not None and not fluxos_disponiveis:
         raise ErroEnvio(MSG_XD_AUSENTE)  # só Cross e o XD falta (fluxos_para_envio)
@@ -1684,6 +1707,8 @@ def confirmar_envios(conn: sqlite3.Connection, cnpj_embarcador: str, itens: list
             nfe["origem"] = ORIGEM_XML
         emb = emb_padrao if por_empresa is None else _so_digitos(nfe.get("emitente_cnpj"))
         ctx = _contexto(emb)
+        if envio_bloqueado(conn, emb, bloqueados_stokki):
+            raise ErroEnvio(f"{rotulo_envio(nfe)}: {MSG_CLIENTE_BLOQUEADO}" if por_empresa else MSG_CLIENTE_BLOQUEADO)
         if ctx["fluxos"] is not None and not ctx["fluxos"]:
             raise ErroEnvio(f"{rotulo_envio(nfe)}: {MSG_XD_AUSENTE}")
         v = validar_item(conn, nfe, emb)

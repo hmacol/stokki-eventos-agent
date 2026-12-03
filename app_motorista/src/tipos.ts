@@ -136,6 +136,10 @@ export type Rota = {
   pedagios?: Pedagio[];
   /** Checklist de carregamento: exigido=true e feito=false trava o "Iniciar rota". */
   carregamento?: { exigido: boolean; feito: boolean };
+  /** "Cheguei para carregar" (depois do aceite): em = hora do aparelho; distancia_km ate o galpao (null sem GPS). */
+  chegada_carregamento?: { em: string; distancia_km: number | null } | null;
+  /** true = o "Iniciar rota" so libera depois do informe de chegada (chave da tela Liberacoes). */
+  chegada_exigida?: boolean;
 };
 
 // Checklist de carregamento (POST /rotas/<id>/carregamento, nucleo/carregamento.py).

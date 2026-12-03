@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-batimento-rota-prontidao.service as 03h35 (antes do volumes-conferidos 03h50 e do romaneio 04h)
+
+[Timer]
+OnCalendar=*-*-* 03:35:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

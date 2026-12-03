@@ -13,7 +13,7 @@
   @media (max-width: 1280px) { .env-grade { grid-template-columns: minmax(0, 1fr); } }
   /* Tabela de envios (19/11): colunas com largura pensada pra caber sem cortar "Ações" */
   /* Prévia do envio: título clicável ordena (A→Z, de novo Z→A); borda do título arrasta pra mudar a largura */
-  #previa-tabela th, #env-tabela th, #tabela th { position: relative; cursor: pointer; user-select: none; padding-right: 16px; }
+  #previa-tabela th, #env-tabela th, #tabela th { position: sticky; top: 0; z-index: 2; background: var(--superficie); cursor: pointer; user-select: none; padding-right: 16px; }
   #previa-tabela th select, #env-tabela th select, #tabela th select { cursor: default; }
   #previa-tabela th .seta, #env-tabela th .seta, #tabela th .seta { margin-left: 4px; font-size: 9px; }
   #previa-tabela th .grip, #env-tabela th .grip, #tabela th .grip { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; }
@@ -220,7 +220,7 @@
           <div><b style="color:var(--texto)">2.</b> A gente confere: NF-e precisa ser de saída da sua empresa e não pode ter sido enviada antes; na planilha, cada pedido precisa de destinatário, endereço completo e pelo menos um SKU com quantidade.</div>
           <div><b style="color:var(--texto)">3.</b> Na primeira vez que um destinatário aparece, você informa o horário em que ele recebe. Quem só recebe com agendamento pede a data (ou fica como <i>agendamento pendente</i>).</div>
           <div><b style="color:var(--texto)">4.</b> O pedido entra na fila e é criado na Stokki em instantes. Se der erro, aparece aqui e você recebe um e-mail.</div>
-          <div><b style="color:var(--texto)">5.</b> Boleto ou outro documento que precisa ir com a nota? Suba os PDFs junto com os pedidos, ou anexe depois em <i>Documentos</i>, na lista, enquanto o pedido não saiu pra entrega. O XML da nota também pode ser anexado, pelo botão do próprio pedido (não é impresso).</div>
+          <div><b style="color:var(--texto)">5.</b> Boleto ou outro documento que precisa ir com a nota? Suba os PDFs junto com os pedidos, ou anexe depois em <i>Documentos</i>, na lista, enquanto o pedido não foi entregue (pedido que já está em rota também aceita). O XML da nota também pode ser anexado, pelo botão do próprio pedido (não é impresso).</div>
         </div>
       </div>
       <div class="card">
@@ -297,18 +297,29 @@
     timer = setTimeout(carregar, ativo ? 20000 : 120000);
   }
 
+  // Card "Criados na Stokki": janela de 5/10/20 dias ou a do servidor (30), lembrada no navegador
+  function diasCriados(d) {
+    const n = Number(localStorage.getItem('envCriadosDias'));
+    return [5, 10, 20].includes(n) ? n : d.dias;
+  }
+  function criadosNoPeriodo(d) {
+    const corte = new Date(); corte.setHours(0, 0, 0, 0); corte.setDate(corte.getDate() - diasCriados(d));
+    const desde = `${corte.getFullYear()}-${String(corte.getMonth() + 1).padStart(2, '0')}-${String(corte.getDate()).padStart(2, '0')}`;
+    return d.envios.filter(x => x.status === 'CRIADO' && (x.criado_em || '') >= desde).length;
+  }
+
   function render() {
     const d = dados, k = d.resumo;
     $('env-regra').textContent = d.regra_xml && d.regra_xml !== 'nenhuma' ? `Regra aplicada ao XML: ${d.regra_xml_rotulo}` : '';
-    if (!d.envio_ativo) mensagem('O envio de pedidos está temporariamente desativado pra sua empresa. Fale com a Fresh Log.', 'info');
-    if (!PODE_ENVIAR) { $('card-enviar').classList.add('oculto'); }
+    if (!d.envio_ativo) mensagem('O envio de pedidos está bloqueado para a sua empresa. Entre em contato com o Atendimento da Fresh Log para saber os detalhes do bloqueio.', 'info');
+    if (!PODE_ENVIAR || !d.envio_ativo) { $('card-enviar').classList.add('oculto'); }
     const badge = k.erros + k.agendamento_pendente + k.em_espera;
     $('vistas-badge').textContent = badge; $('vistas-badge').classList.toggle('on', badge > 0);
 
     $('env-tiles').innerHTML = `
       <div class="tile" data-aba="todos"><span class="rotulo">Enviados hoje</span><span class="valor">${k.hoje}</span><span class="sub">${k.total} nos últimos ${d.dias} dias</span></div>
       <div class="tile rota" data-aba="fila"><span class="rotulo">Na fila</span><span class="valor">${k.na_fila}</span><span class="sub">${k.na_fila ? 'sendo criados na Stokki' : 'nada pendente'}</span></div>
-      <div class="tile bom" data-aba="criados"><span class="rotulo">Criados na Stokki</span><span class="valor">${k.criados}</span><span class="sub">últimos ${d.dias} dias</span></div>
+      <div class="tile bom" data-aba="criados"><span class="rotulo">Criados na Stokki</span><span class="valor">${criadosNoPeriodo(d)}</span><span class="sub">últimos <select id="criados-dias" aria-label="Período dos criados">${[5, 10, 20, d.dias].map(n => `<option value="${n}" ${n === diasCriados(d) ? 'selected' : ''}>${n}</option>`).join('')}</select> dias</span></div>
       <div class="tile ${k.erros ? 'ruim' : ''}" data-aba="erros"><span class="rotulo">Com erro</span><span class="valor">${k.erros}</span><span class="sub">${k.erros ? 'precisam de correção' : '—'}</span></div>
       <div class="tile" data-aba="pendencias"><span class="rotulo">Pendências</span><span class="valor">${k.agendamento_pendente + k.solicitacoes_pendentes + k.em_espera}</span><span class="sub">${k.agendamento_pendente ? k.agendamento_pendente + ' agendamento' + (k.agendamento_pendente > 1 ? 's' : '') + ' pendente' + (k.agendamento_pendente > 1 ? 's' : '') : (k.em_espera ? k.em_espera + ' em espera pra retomar' : (k.solicitacoes_pendentes ? 'com a Fresh Log' : '—'))}</span></div>`;
     const abas = [['todos', 'Todos', k.total], ['fila', 'Na fila', k.na_fila], ['criados', 'Criados', k.criados], ['erros', 'Com erro', k.erros], ['pendencias', 'Pendências', k.agendamento_pendente + k.solicitacoes_pendentes + k.em_espera]];
@@ -757,7 +768,7 @@
       <div class="anx-lista">${atuais.length ? atuais.map(a => `<div class="anx-solto"><a href="${BASE}/api/envios/${x.id}/anexos/${a.id}" target="_blank" rel="noopener" class="anx-nome">${esc(a.nome)}</a><span class="anx-info">${infoAnexo(a, x)}</span>${pode ? `<button type="button" class="anx-link" data-doc-remover="${a.id}">remover</button>` : ''}</div>`).join('') : '<div class="anx-info">Nenhum documento anexado ainda.</div>'}</div>
       ${docNovos.length ? `<div class="anx-lista"><b style="font-size:12.5px;">Pra anexar agora:</b>${docNovos.map(a => `<div class="anx ${diverge(a, x.numero_nf) ? 'diverge' : ''}"><span class="anx-nome">${esc(a.nome)}</span><span class="anx-info">${infoAnexo(a, x)}</span>${diverge(a, x.numero_nf) ? `<span class="anx-alerta">Atenção: o documento cita a NF ${esc(a.numero_nf)}, e este pedido é a NF ${esc(x.numero_nf)}.</span>` : ''}</div>`).join('')}
         <label class="anx-conf"><input type="checkbox" id="m-conf"> ${docNovos.length > 1 ? `Conferi os ${docNovos.length} documentos: são deste pedido.` : 'Conferi o documento: é deste pedido.'}</label></div>` : ''}
-      ${!pode && PODE_ENVIAR ? '<p>Este pedido já saiu pra entrega ou foi encerrado: não aceita mais documentos.</p>' : ''}
+      ${!pode && PODE_ENVIAR ? '<p>Este pedido já foi entregue ou encerrado: não aceita mais documentos.</p>' : ''}
       <div class="msg ${erro ? 'erro' : ''}" id="m-msg">${esc(erro)}</div>
       <div class="pe"><button type="button" class="botao-linha" data-fechar>Fechar</button>${pode ? `<button type="button" class="botao-linha" id="m-escolher">${docNovos.length ? 'Escolher mais arquivos' : 'Escolher PDF ou XML…'}</button>` : ''}${pode && docNovos.length ? `<button type="button" class="botao" id="m-ok">Anexar ${docNovos.length} documento${docNovos.length > 1 ? 's' : ''}</button>` : ''}</div>`);
     const falha = t => { const m = $('m-msg'); m.className = 'msg erro'; m.textContent = t; };
@@ -1209,7 +1220,11 @@
   });
   $('btn-limpar').addEventListener('click', () => { previa = null; $('previa').classList.remove('aberta'); mensagem('', ''); });
   $('env-abas').addEventListener('click', e => { const b = e.target.closest('[data-aba]'); if (!b) return; aba = b.dataset.aba; render(); });
-  $('env-tiles').addEventListener('click', e => { const t = e.target.closest('[data-aba]'); if (!t) return; aba = t.dataset.aba; render(); });
+  $('env-tiles').addEventListener('change', e => {
+    if (e.target.id !== 'criados-dias') return;
+    localStorage.setItem('envCriadosDias', e.target.value); render();
+  });
+  $('env-tiles').addEventListener('click', e => { if (e.target.closest('select')) return; const t = e.target.closest('[data-aba]'); if (!t) return; aba = t.dataset.aba; render(); });
   $('env-busca').addEventListener('input', e => { busca = e.target.value; renderTabela(); });
   $('env-atualizar').addEventListener('click', () => carregar());
   secao.addEventListener('click', e => {

@@ -58,6 +58,13 @@ class Parar(Exception):
     pass
 
 
+class NaoECross(Parar):
+    """Pedido de armazenagem (itens de verdade, nenhum SKU XD): nao e Cross, fica como esta."""
+
+
+SEM_XD = 2   # retorno de executar(): parou num pedido de armazenagem; nao e sucesso (0) nem falha (1)
+
+
 # texto "Quantidade embalada: k de N" da tela de conferencia ('' quando some)
 _JS_CONTADOR = "() => (document.body.innerText.match(/Quantidade embalada:\\s*\\d+\\s*de\\s*\\d+/) || [''])[0]"
 
@@ -97,7 +104,11 @@ def _abrir_conferencia(page, pid: int) -> None:
 def _checar_sku(page, pid: int) -> None:
     """Antes de iniciar a separacao: o pedido so pode ter o SKU XD do perfil (nenhum outro XD).
     Le a pagina do pedido que _situacao() acabou de abrir (nao recarrega)."""
-    xds = set(re.findall(r"XD[A-Z0-9\-]+", page.inner_text("body").upper()))
+    texto = page.inner_text("body").upper()
+    xds = set(re.findall(r"XD[A-Z0-9\-]+", texto))
+    # so e armazenagem se a tabela de itens carregou (#ITM-n); pagina sem itens segue parando com alarme
+    if not xds and "#ITM-" in texto:
+        raise NaoECross("pedido de armazenagem (itens na pagina, nenhum SKU XD): nao e Cross, fica como esta")
     if xds != {PERFIL["sku"]}:
         raise Parar(f"SKU XD na pagina do pedido {sorted(xds)} != {{{PERFIL['sku']}}}")
 
@@ -262,6 +273,9 @@ def executar(pids: list[int], confirmar: bool) -> int:
                         _fase3_conferir(page, pid)
                         situacao = _situacao(page, pid)
                         print(f"   apos fase 3: {situacao}")
+                except NaoECross as e:
+                    print(f"   PS-{pid}: {e}")
+                    return SEM_XD
                 except (Parar, PlaywrightTimeout) as e:
                     print(f"PARADO em PS-{pid}: {str(e)[:300]}")
                     print("print:", ac._print(page, f"{pid}_conferir_parado"))

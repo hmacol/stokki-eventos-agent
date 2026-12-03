@@ -39,6 +39,7 @@ TEMPERATURAS = ("AMBIENTE", "REFRIGERADO", "CONGELADO")
 TIPOS_AREA = {
     "CONTAINER": ("Container", "AMBIENTE"),
     "SECA": ("Seca", "AMBIENTE"),
+    "DOCA": ("Doca", "AMBIENTE"),
     "CAM_CONGELADA": ("Câmara congelada", "CONGELADO"),
     "CAM_REFRIGERADA": ("Câmara refrigerada", "REFRIGERADO"),
 }
@@ -179,6 +180,21 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
             # Corrida: outro processo (painel, timer) criou a coluna entre o PRAGMA e o ALTER.
             if "duplicate column" not in str(e).lower():
                 raise
+    # Migração aditiva: temperatura do produto ('' = não informada).
+    if "temperatura" not in cols:
+        try:
+            conn.execute("ALTER TABLE wms_produtos ADD COLUMN temperatura TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e).lower():
+                raise
+    # Migração aditiva: faixa própria de temperatura (nula = usa a faixa padrão da classe).
+    for coluna in ("temp_min", "temp_max"):
+        if coluna not in cols:
+            try:
+                conn.execute(f"ALTER TABLE wms_produtos ADD COLUMN {coluna} REAL")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wms_produtos_codigo_interno "
                  "ON wms_produtos(codigo_interno) WHERE codigo_interno IS NOT NULL")
     conn.commit()
@@ -431,9 +447,41 @@ def listar_operadores(conn, apenas_ativos: bool = True) -> list[dict]:
     return [dict(r) for r in conn.execute(f"SELECT id, nome, ativo FROM wms_operadores {where} ORDER BY nome").fetchall()]
 
 
+def cadastrar_operador(conn, nome: str) -> dict:
+    """Cadastro pela tela /operadores (sem PIN, Hugo 02/12): a coluna do PIN e NOT NULL, entao
+    grava um sorteado que ninguem usa. Nome ja existente e reativado. Devolve {id, nome, reativado}."""
+    nome = " ".join(str(nome or "").split())[:60]
+    existia = conn.execute("SELECT 1 FROM wms_operadores WHERE nome = ? COLLATE NOCASE", (nome,)).fetchone() is not None
+    op = criar_operador(conn, nome, f"{secrets.randbelow(10000):04d}")
+    return {"id": op["id"], "nome": op["nome"], "reativado": existia}
+
+
+def renomear_operador(conn, operador_id: int, nome: str) -> dict:
+    """Edita o nome (tela /operadores). Recusa vazio e nome ja usado por OUTRO operador; o id nao muda,
+    entao o historico (bipes, etiquetas) continua ligado a mesma pessoa."""
+    nome = " ".join(str(nome or "").split())[:60]
+    if not nome:
+        raise ErroWMS("Nome do operador é obrigatório.")
+    if not conn.execute("SELECT 1 FROM wms_operadores WHERE id = ?", (operador_id,)).fetchone():
+        raise ErroWMS("Operador não encontrado.")
+    if conn.execute("SELECT 1 FROM wms_operadores WHERE nome = ? COLLATE NOCASE AND id <> ?", (nome, operador_id)).fetchone():
+        raise ErroWMS(f"Já existe um operador chamado {nome}.")
+    conn.execute("UPDATE wms_operadores SET nome = ? WHERE id = ?", (nome, operador_id))
+    conn.commit()
+    return {"id": operador_id, "nome": nome}
+
+
 def desativar_operador(conn, operador_id: int, ativo: bool = False):
     conn.execute("UPDATE wms_operadores SET ativo = ? WHERE id = ?", (1 if ativo else 0, operador_id))
     conn.commit()
+
+
+def entrar_operador(conn, operador_id: int) -> dict:
+    """Entrada sem PIN (Hugo, 02/12): quem esta logado no galpao escolhe o proprio nome."""
+    row = conn.execute("SELECT id, nome FROM wms_operadores WHERE id = ? AND ativo = 1", (operador_id,)).fetchone()
+    if not row:
+        raise ErroWMS("Operador não encontrado.")
+    return {"id": row["id"], "nome": row["nome"]}
 
 
 def autenticar_operador(conn, operador_id: int, pin: str) -> dict:
@@ -538,6 +586,28 @@ def criar_produto_manual(conn, ean: str, descricao: str, embarcador: str = "", u
 def definir_controla_validade(conn, produto_id: int, controla: bool) -> dict:
     conn.execute("UPDATE wms_produtos SET controla_validade = ?, atualizado_em = ? WHERE id = ?",
                  (1 if controla else 0, agora(), produto_id))
+    conn.commit()
+    return obter_produto(conn, produto_id)
+
+
+def definir_temperatura_produto(conn, produto_id: int, temperatura: str,
+                                temp_min=None, temp_max=None) -> dict:
+    temperatura = str(temperatura or "").strip().upper()
+    if temperatura and temperatura not in TEMPERATURAS:
+        raise ErroWMS("Temperatura inválida: use " + ", ".join(TEMPERATURAS) + " ou deixe em branco.")
+    if temperatura not in ("REFRIGERADO", "CONGELADO"):
+        temp_min = temp_max = None  # faixa so faz sentido pra produto frio
+    if (temp_min is None) != (temp_max is None):
+        raise ErroWMS("Informe a temperatura mínima e a máxima, ou nenhuma das duas.")
+    if temp_min is not None:
+        try:
+            temp_min, temp_max = float(temp_min), float(temp_max)
+        except (TypeError, ValueError):
+            raise ErroWMS("Temperatura mínima e máxima precisam ser números.")
+        if temp_min > temp_max:
+            raise ErroWMS("A temperatura mínima não pode ser maior que a máxima.")
+    conn.execute("UPDATE wms_produtos SET temperatura = ?, temp_min = ?, temp_max = ?, atualizado_em = ? WHERE id = ?",
+                 (temperatura, temp_min, temp_max, agora(), produto_id))
     conn.commit()
     return obter_produto(conn, produto_id)
 

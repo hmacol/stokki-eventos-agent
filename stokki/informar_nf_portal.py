@@ -29,6 +29,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+import chaves_sistema
+
 logger = logging.getLogger(__name__)
 
 _RAIZ = Path(__file__).resolve().parent.parent
@@ -163,7 +165,7 @@ def informar_nfs_do_portal(config: dict, dry_run: bool = False, agora: datetime 
     resultado = {"candidatos": 0, "aguardando": 0, "informadas": [], "falhas": [], "desistidos": [],
                  "simulados": [], "motivo": ""}
     cfg = ((config or {}).get("estacao_impressao", {}) or {}).get("informar_nf_portal", {}) or {}
-    if not dry_run and not cfg.get("ativo"):
+    if not dry_run and not chaves_sistema.ligado(config, "estacao_impressao.informar_nf_portal.ativo"):
         resultado["motivo"] = "desligada (estacao_impressao.informar_nf_portal.ativo)"
         return resultado
     agora = agora or datetime.now()

@@ -43,6 +43,7 @@ _RAIZ = Path(__file__).parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
+import chaves_sistema
 from nucleo import banco
 
 logger = logging.getLogger("nucleo.ponte_vuupt")
@@ -96,10 +97,11 @@ def _config_projeto() -> dict:
 
 
 def config_ponte(config: dict | None = None) -> dict:
-    bruto = ((config if config is not None else _config_projeto()).get("api_motorista") or {}).get("ponte_vuupt") or {}
+    projeto = config if config is not None else _config_projeto()
+    bruto = (projeto.get("api_motorista") or {}).get("ponte_vuupt") or {}
     return {
-        "ativo": bool(bruto.get("ativo")),
-        "todos": bool(bruto.get("todos")),
+        "ativo": chaves_sistema.ligado(projeto, "api_motorista.ponte_vuupt.ativo"),
+        "todos": chaves_sistema.ligado(projeto, "api_motorista.ponte_vuupt.todos"),
         "agentes": {int(a) for a in (bruto.get("agentes") or [])},
         "espera_foto_min": int(bruto.get("espera_foto_min", 30)),
     }

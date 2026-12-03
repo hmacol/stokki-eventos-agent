@@ -16,10 +16,10 @@ import time
 import unicodedata
 from datetime import date, datetime, timedelta
 
+import chaves_sistema
 import integracao_openwa
 import notificar_whatsapp
 from nucleo import atualizacao_motorista as atu, banco
-from regras.preferencias_motoristas import _parse_bool
 
 logger = logging.getLogger("nucleo.grupos_motoristas")
 
@@ -220,7 +220,7 @@ def modo_renomear(config: dict) -> str:
     """'real' so com atualizacao_motoristas.renomear_grupos ligado, o canal do WhatsApp ligado
     (gateway_clientes_ok) e o envio real (forcar_destino_whatsapp presente e vazio). Com numero de
     teste = 'piloto' (so a previa); o resto = 'desligado'."""
-    if not _parse_bool(((config or {}).get("atualizacao_motoristas") or {}).get("renomear_grupos")):
+    if not chaves_sistema.ligado(config, "atualizacao_motoristas.renomear_grupos"):
         return "desligado"
     destino = notificar_whatsapp.destino_link_atualizacao(config)
     if destino is None or not notificar_whatsapp.gateway_clientes_ok(config):

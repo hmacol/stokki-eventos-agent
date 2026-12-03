@@ -61,6 +61,9 @@ def renderizar_html(ano: int, mes: int, hoje: date | None = None) -> tuple[str, 
     """HTML completo e autossuficiente (logo embutido, links absolutos)."""
     d = ra.montar(ano, mes, hoje)
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=select_autoescape(["html"]))
+    # regioes.html ganhou url_for('static', ...) do favicon em 14/10; fora do
+    # Flask isso nao existe e a rodada de 01/11 caiu (UndefinedError).
+    env.globals["url_for"] = lambda _endpoint, filename="", **_kw: f"{ra.URL_PORTAL}/static/{filename}"
     html = env.get_template("regioes.html").render(
         d=d, logo_src=logo_data_uri(),
         url_mes_anterior=f"{ra.URL_PUBLICA}?mes={d['mes_anterior']}",

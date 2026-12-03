@@ -122,7 +122,8 @@ def _paradas(conn, rota_id: int) -> list:
         (rota_id, banco.PARADA_CANCELADA))]
 
 
-def listar_rotas(conn, data_rota: str) -> list:
+def listar_rotas(conn, data_rota: str, agora: datetime | None = None) -> list:
+    agora = agora or datetime.now()
     rotas = conn.execute(
         "SELECT * FROM nucleo_rotas WHERE data_rota = ? AND status != ? ORDER BY motorista_nome, nome, id",
         (data_rota, banco.ROTA_CANCELADA)).fetchall()
@@ -142,6 +143,10 @@ def listar_rotas(conn, data_rota: str) -> list:
             "total_paradas": len(paradas), "concluidas": len(ciclos),
             "atraso_s": atraso, "semaforo": semaforo(atraso),
             "tem_gps": r["id"] in gps, "ultimo_gps_em": gps.get(r["id"]),
+            # mapa geral do dia: rota concluida nao tem carro na rua
+            "posicao": None if r["status"] == banco.ROTA_CONCLUIDA else _posicao(conn, r["id"], [
+                {"lat": p["latitude"], "lng": p["longitude"], "concluida_em": p["completed_at"]} for p in paradas
+            ], agora),
         })
     return saida
 

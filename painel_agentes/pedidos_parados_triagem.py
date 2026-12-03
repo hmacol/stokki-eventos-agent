@@ -978,6 +978,62 @@ def listar_com_classificacao() -> list[dict]:
     return resultado
 
 
+def listar_historico(busca: str = "", de: str = "", ate: str = "") -> list[dict]:
+    """Pedidos que JA sairam da Triagem (nao foram registrados de novo no dia
+    mais recente, ou foram entregues por fora), com a data do ultimo
+    preenchimento e todos os registros. Nada e apagado: a Triagem so deixa de
+    mostrar, aqui continua consultavel. `busca` casa pedido/NF; `de`/`ate`
+    (YYYY-MM-DD) filtram pelo dia do ultimo preenchimento."""
+    atuais = set(_base_externa_com_cache()["pedidos_do_dia"])
+    termo = (busca or "").strip().lower()
+    conn = _conectar()
+    try:
+        registros = [dict(r) for r in conn.execute(
+            "SELECT id, order_number, volumes, registrado_por, criado_em, foto "
+            "FROM pedidos_parados_registros ORDER BY criado_em DESC, id DESC")]
+        classes = {r["order_number"]: dict(r) for r in conn.execute(
+            "SELECT order_number, classificacao, classificado_por, classificado_em, acao_status "
+            "FROM pedidos_parados_classificacao")}
+    finally:
+        conn.close()
+
+    por_pedido: dict[str, list[dict]] = {}
+    for r in registros:
+        if r["order_number"] in atuais:
+            continue
+        por_pedido.setdefault(r["order_number"], []).append(r)
+
+    itens = []
+    for numero, regs in por_pedido.items():  # regs: do mais recente pro mais antigo
+        ultimo = regs[0]
+        dia = ultimo["criado_em"][:10]
+        if de and dia < de:
+            continue
+        if ate and dia > ate:
+            continue
+        cls = classes.get(numero, {})
+        itens.append({
+            "order_number": numero,
+            "ultimo_preenchimento": ultimo["criado_em"],
+            "primeiro_preenchimento": regs[-1]["criado_em"],
+            "vezes_registrado": len(regs),
+            "volumes": ultimo["volumes"],
+            "registrado_por": ultimo["registrado_por"],
+            "classificacao": cls.get("classificacao"),
+            "classificado_por": cls.get("classificado_por"),
+            "classificado_em": cls.get("classificado_em"),
+            "acao_status": cls.get("acao_status"),
+            "registros": [{"id": r["id"], "criado_em": r["criado_em"], "registrado_por": r["registrado_por"],
+                           "volumes": r["volumes"], "foto": bool(r["foto"])} for r in regs],
+        })
+    _anotar_nf(itens)
+    if termo:
+        itens = [i for i in itens
+                 if termo in str(i["order_number"]).lower() or termo in str(i.get("nf") or "").lower()]
+    itens.sort(key=lambda i: i["ultimo_preenchimento"], reverse=True)
+    return itens
+
+
 # ── Ações ──────────────────────────────────────────────────────────────────────
 
 def classificar(order_number: str, freshhub_id: str, classificacao: str, usuario: str) -> None:

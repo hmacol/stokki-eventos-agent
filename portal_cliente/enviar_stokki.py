@@ -67,6 +67,7 @@ import envio_pedidos as ep
 import pedidos_dedicados
 import retomada as rt
 import trocas_nf as tq
+from documentos_pedido import danfe_original
 from email_utils import enviar_email, envelope_html
 from stokki import sessao_uso
 from stokki.auth import StokkiSession
@@ -953,8 +954,9 @@ def processar_cancelamentos_do_ciclo(conn, config: dict, simular: bool = False) 
             return sessao_cache["s"]
 
         def cancelar_vuupt(service_id):
+            # id sintetico (pedido sem servico na Vuupt, fonte stokki): cancela no nucleo, sem Vuupt
             from roteirizacao.cancelar_servico import cancelar_servico_completo
-            return cancelar_servico_completo(token, service_id)
+            return cancelar_servico_completo(token, service_id, motivo_sem_servico="cancelado pelo cliente no portal")
 
         def cancelar_stokki(id_stokki, motivo):
             from stokki.cancelar import cancelar_pedido
@@ -1019,9 +1021,19 @@ def processar_retomadas_do_ciclo(conn, config: dict, simular: bool = False) -> d
     def proxima_data(servico):
         # dia fixo da região a partir de amanhã; sem regra = None (não mexe na Vuupt)
         from datetime import date
-        from vuupt_client import VuuptClient
+        from nucleo import pool
         from roteirizacao.regioes_dia_fixo import proxima_data_valida, regra_dia_fixo_do_servico
-        s = VuuptClient(token).buscar_servico_por_id(servico["vuupt_service_id"])
+        if pool.eh_sem_servico(servico["vuupt_service_id"]):
+            # pedido sem servico na Vuupt (fonte stokki): o endereco vem do nucleo, nunca da Vuupt
+            from nucleo import pedidos as nucleo_pedidos
+            linha = nucleo_pedidos.buscar_pedido(servico["codigo"])
+            if not linha or linha["vuupt_service_id"] is not None:
+                raise RuntimeError(f"pedido {servico['codigo']} sem servico nao encontrado no nucleo "
+                                   f"(ou ganhou servico agora): tente de novo")
+            s = pool.pedido_para_servico(linha)
+        else:
+            from vuupt_client import VuuptClient
+            s = VuuptClient(token).buscar_servico_por_id(servico["vuupt_service_id"])
         if not s:  # não achou/falhou: NÃO é "sem dia fixo" -- a retomada falha e volta pra espera
             raise RuntimeError(f"Vuupt não devolveu o serviço {servico['vuupt_service_id']}")
         regra = regra_dia_fixo_do_servico(s)
@@ -1146,6 +1158,36 @@ def processar_devolucoes_do_ciclo(conn, config: dict, simular: bool = False) -> 
                                    avisar_galpao=avisar_galpao, avisar_operacao=avisar_operacao)
 
 
+# ── DANFE do XML original ──────────────────────────────────────────────────────
+
+_DANFE_SEM_GERAR: set[str] = set()   # chaves em que a geracao falhou neste processo: nao insiste a cada 20 s
+
+
+def gerar_danfes_dos_envios(conn, horas: int = 48, por_ciclo: int = 10) -> int:
+    """PDF da NF original assim que o cliente lanca o XML (Hugo, 02/12/2026): os documentos do pedido
+    na /pedidos do painel ja o encontram pronto. Sempre do XML que o cliente mandou (xml_path), nunca do
+    convertido que vai pra Stokki. So envios recentes; os antigos nascem na primeira abertura da tela.
+    No maximo `por_ciclo` por passada (~0,5 s cada), pra um lote grande nao segurar a fila de envios."""
+    corte = (datetime.now() - timedelta(hours=horas)).strftime("%Y-%m-%d %H:%M:%S")
+    feitas = 0
+    for r in conn.execute(
+            "SELECT xml_path, chave_nfe FROM portal_envios WHERE criado_em >= ? AND lower(xml_path) LIKE '%.xml' "
+            "AND coalesce(chave_nfe, '') != '' AND chave_nfe NOT LIKE '99%' "
+            "AND coalesce(status, '') NOT IN ('CANCELADO', 'DUPLICADO') ORDER BY id DESC", (corte,)).fetchall():
+        chave = r["chave_nfe"]
+        if chave in _DANFE_SEM_GERAR or (danfe_original.PASTA / f"{chave}.pdf").is_file():
+            continue
+        if danfe_original.gerar(ep.caminho_xml(dict(r))):
+            feitas += 1
+        else:
+            _DANFE_SEM_GERAR.add(chave)
+        if feitas >= por_ciclo:
+            break
+    if feitas:
+        logger.info(f"DANFE do XML original gerada pra {feitas} envio(s).")
+    return feitas
+
+
 # ── Ciclo ──────────────────────────────────────────────────────────────────────
 
 def ciclo(config: dict, simular: bool = False, headless: bool = True) -> dict:
@@ -1155,6 +1197,10 @@ def ciclo(config: dict, simular: bool = False, headless: bool = True) -> dict:
         lote_max = int(_cfg_portal(config).get("lote_maximo") or 30)
         resetar_orfaos(conn, avisar=lambda e, m, err, acao="cancelamento": _avisar_operacao(conn, config, e, m, err, acao=acao))
         total = {"lotes": 0, "criados": 0, "duplicados": 0, "erros": 0, "adiados": 0}
+        try:   # antes da fila: o PDF existe em ate um ciclo depois do envio, com a Stokki ocupada ou nao
+            total["danfes"] = gerar_danfes_dos_envios(conn)
+        except Exception as e:  # noqa: BLE001 -- PDF a mais nunca derruba a fila de envios
+            logger.warning(f"DANFE do XML original falhou: {e}")
         try:
             total["cancelamentos"] = processar_cancelamentos_do_ciclo(conn, config, simular=simular)
         except Exception as e:  # noqa: BLE001 -- cancelamento não derruba a fila de envios

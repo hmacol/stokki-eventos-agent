@@ -23,6 +23,7 @@ _RAIZ = Path(__file__).parent
 for _p in (_RAIZ, _RAIZ / "roteirizacao"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+import chaves_sistema  # noqa: E402
 from nucleo.normalizacao import normalizar_codigo  # noqa: E402  (mantem -R/-C, ao contrario de pedidos_dedicados)
 import regioes_dia_fixo  # noqa: E402
 import pedidos_dedicados  # noqa: E402
@@ -110,13 +111,6 @@ def _hhmm(valor, padrao: time) -> time:
         return padrao
 
 
-def _ligado(valor) -> bool:
-    """So True (booleano) ou "true"/"sim"/"1": a string "false" do config nao liga."""
-    if isinstance(valor, str):
-        return valor.strip().lower() in ("true", "sim", "1")
-    return valor is True
-
-
 def _intervalo(valor, padrao: int = 4) -> int:
     try:
         horas = int(valor)
@@ -134,7 +128,7 @@ def cfg(config: dict | None) -> dict:
     janela = c.get("janela") or {}
     janela = janela if isinstance(janela, dict) else {}
     return {
-        "ativo": _ligado(c.get("ativo", False)),
+        "ativo": chaves_sistema.ligado(config, "ciencia_dedicado.ativo"),
         "intervalo_horas": _intervalo(c.get("intervalo_horas")),
         "janela": (_hhmm(janela.get("inicio"), time(8, 0)), _hhmm(janela.get("fim"), time(20, 0))),
         "forcar_destino": str(c.get("forcar_destino") or ""),

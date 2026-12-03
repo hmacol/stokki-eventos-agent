@@ -58,6 +58,14 @@ class RetiradaNaoSobeTest(unittest.TestCase):
         self._nada_criado(v)
         v.cancelar_servico_oficial.assert_called_once_with(9)
 
+    def test_virou_retirada_mas_esta_em_rota_enviada_nao_cancela(self):
+        """01/12: em rota enviada sem aceite o servico segue not_assigned; o reconciliar avisa a equipe."""
+        v = self._vuupt({"id": 9, "status": "not_assigned", "route_id": 900})
+        with mock.patch.object(pipeline, "_em_rota_enviada", return_value=True):
+            res = self._processar(v)
+        v.cancelar_servico_oficial.assert_not_called()
+        self.assertIn("em rota enviada", res["observacao"])
+
     def test_modo_teste_nao_cancela(self):
         v = self._vuupt({"id": 9, "status": "not_assigned"})
         self._processar(v, modo_teste=True)

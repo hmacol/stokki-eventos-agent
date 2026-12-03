@@ -51,10 +51,10 @@ def desenhar_etiqueta_volume(dados: dict):
     largura = W - 2 * MARGEM
 
     # faixa preta: PS em cima, "n / total" enorme embaixo
-    faixa_h = 560
+    faixa_h = 680
     draw.rectangle((0, 0, W, faixa_h), fill=0)
     ps = str(dados.get("codigo_ps") or "-")
-    f_ps = wms._ajustar_fonte(draw, ps, largura, 170, negrito=True, condensada=True)
+    f_ps = wms._ajustar_fonte(draw, ps, largura, 270, negrito=True, condensada=True)
     draw.text((W / 2, 50), ps, fill=255, font=f_ps, anchor="ma")
     contagem = f"{dados.get('numero') or '?'} / {dados.get('total') or '?'}"
     f_n = wms._ajustar_fonte(draw, contagem, largura, 300, negrito=True, condensada=True)

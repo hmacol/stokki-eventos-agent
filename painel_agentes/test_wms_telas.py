@@ -140,7 +140,9 @@ class TestCaixasNaTela(unittest.TestCase):
     """Task 8: caixa com serial na tela do galpao (inventario, receber, consultar)."""
 
     def test_aba_inventario_existe(self):
-        self.assertIn('data-aba="inventario"', _WMS)
+        # Inventário saiu do rodapé: fica na página Estoque (aba "estoque")
+        self.assertIn('data-aba="estoque"', _WMS)
+        self.assertIn('data-ir="inventario"', _WMS)
 
     def test_ativacao_chama_a_rota_da_caixa(self):
         self.assertIn("'/caixas/' + ", _WMS)
@@ -245,6 +247,15 @@ class TestTelaCarregar(unittest.TestCase):
         antes_do_catch = corpo[:corpo.index("} catch (e) {")]
         self.assertNotIn("desenhar()", antes_do_catch)
         self.assertIn("desenhar()", corpo)
+
+
+class TestSepararDuasVisoes(unittest.TestCase):
+    """Separar: Separar Onda (lista de embarcadores) e Separação Avulsa (pedidos), sem confirmar a avulsa."""
+
+    def test_marcadores(self):
+        for m in ("TELAS.separarOnda", "TELAS.separarAvulsa", "Separar Onda", "Separação Avulsa", "/ondas/embarcador/", "toque para montar a onda"):
+            self.assertIn(m, _WMS)
+        self.assertNotIn("Separar só este pedido agora?", _WMS)
 
 
 if __name__ == "__main__":

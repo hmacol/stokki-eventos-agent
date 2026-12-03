@@ -61,6 +61,7 @@ for _p in (_RAIZ, _RAIZ / "roteirizacao", _AQUI):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import chaves_sistema  # noqa: E402
 from email_utils import envelope_html, enviar_email  # noqa: E402
 
 logger = logging.getLogger("portal_cliente.cotacao")
@@ -141,6 +142,11 @@ def regras_de(config: dict) -> dict:
         d["peso_max_kg"] = float(d["peso_max_kg"])
         veiculos.append(d)
     regras["veiculos"] = sorted(veiculos, key=lambda v: (v["caixas_max"], v["peso_max_kg"]))
+    # as 3 chaves de liga/desliga: tela > config > padrao, decididas a cada chamada.
+    # Passa o proprio dict ja mesclado (None/"" no config ja valem o padrao, como sempre).
+    mesclado = {"portal_cliente": {"cotacao": regras}}
+    for campo in ("considerar_retorno", "abrir_chamado_no_aceite", "visivel_cliente"):
+        regras[campo] = chaves_sistema.ligado(mesclado, "portal_cliente.cotacao." + campo)
     return regras
 
 

@@ -105,6 +105,30 @@
 <div class="seg" role="tablist">
   <button type="button" id="aba-registrar" data-aba="registrar">Registrar</button>
   <button type="button" id="aba-triagem" data-aba="triagem">Triagem</button>
+  <button type="button" id="aba-historico" data-aba="historico">Histórico</button>
+</div>
+
+<div id="tela-historico" class="oculto">
+  <p class="subtitulo">
+    Pedidos que saíram da Triagem (não foram registrados de novo no dia mais
+    recente, ou foram entregues por fora). Nada é apagado: aqui ficam a data do
+    último preenchimento e todos os registros de cada pedido.
+  </p>
+  <div class="barra-utilidade">
+    <input type="text" id="hist-q" placeholder="Pedido ou NF…">
+    <label>Último preenchimento de <input type="date" id="hist-de"></label>
+    <label>até <input type="date" id="hist-ate"></label>
+    <span class="carimbo" id="hist-carimbo"></span>
+  </div>
+  <div class="tabela-wrap">
+  <table>
+    <thead><tr>
+      <th>Pedido</th><th>NF</th><th>Último preenchimento</th><th>Registrado por</th>
+      <th>Volumes</th><th>Vezes registrado</th><th>1º registro</th><th>Classificação</th><th>Registros</th>
+    </tr></thead>
+    <tbody id="hist-corpo"><tr><td colspan="9" class="carregando">Carregando histórico…</td></tr></tbody>
+  </table>
+  </div>
 </div>
 
 <div id="tela-registrar" class="oculto">
@@ -634,13 +658,47 @@ function exportarCsv() {
 let triagemCarregada = false;
 function mostrarAba(nome) {
   const registrar = nome === "registrar";
+  const historico = nome === "historico";
   document.getElementById("tela-registrar").classList.toggle("oculto", !registrar);
-  document.getElementById("tela-triagem").classList.toggle("oculto", registrar);
+  document.getElementById("tela-triagem").classList.toggle("oculto", registrar || historico);
+  document.getElementById("tela-historico").classList.toggle("oculto", !historico);
   document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("ativo", b.dataset.aba === nome));
   history.replaceState(null, "", "#" + nome);
   if (registrar) carregarRegistros();
+  else if (historico) carregarHistorico();
   else if (!triagemCarregada) { triagemCarregada = true; carregarDados(); }
 }
+
+// ── Aba Histórico: pedidos que saíram da Triagem, com data de preenchimento ──
+const URL_HISTORICO = "{{ url_for('api_pedidos_parados_historico') }}";
+function dataBr(s) { return s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)} ${s.slice(11, 16)}` : ""; }
+async function carregarHistorico() {
+  const q = document.getElementById("hist-q").value, de = document.getElementById("hist-de").value,
+        ate = document.getElementById("hist-ate").value;
+  const corpo = document.getElementById("hist-corpo");
+  try {
+    const r = await fetch(URL_HISTORICO + "?" + new URLSearchParams({ q, de, ate }));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro || r.status);
+    document.getElementById("hist-carimbo").textContent = d.pedidos.length + " pedido(s)";
+    if (!d.pedidos.length) { corpo.innerHTML = `<tr><td colspan="9" class="carregando">Nenhum pedido no histórico.</td></tr>`; return; }
+    corpo.innerHTML = d.pedidos.map(p => {
+      const regs = p.registros.map(x => `${dataBr(x.criado_em)} · ${esc(x.registrado_por)} · ${esc(x.volumes)} vol.` +
+        (x.foto ? ` · <a href="${URL_FOTO}${x.id}" target="_blank">foto</a>` : "")).join("<br>");
+      return `<tr><td>${esc(p.order_number)}</td><td>${esc(p.nf)}</td><td>${dataBr(p.ultimo_preenchimento)}</td>
+        <td>${esc(p.registrado_por)}</td><td>${esc(p.volumes)}</td><td>${p.vezes_registrado}</td>
+        <td>${dataBr(p.primeiro_preenchimento)}</td>
+        <td>${esc(p.classificacao || "—")}${p.classificado_em ? `<br><small>${esc(p.classificado_por)} · ${dataBr(p.classificado_em)}</small>` : ""}</td>
+        <td><details><summary>${p.registros.length}</summary>${regs}</details></td></tr>`;
+    }).join("");
+  } catch (e) {
+    corpo.innerHTML = `<tr><td colspan="9" class="carregando">Falha ao carregar: ${esc(e.message)}</td></tr>`;
+  }
+}
+let _histTimer = null;
+["hist-q", "hist-de", "hist-ate"].forEach(id => document.getElementById(id).addEventListener("input", () => {
+  clearTimeout(_histTimer); _histTimer = setTimeout(carregarHistorico, 400);
+}));
 document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => mostrarAba(b.dataset.aba)));
 
 // ── Aba Registrar (24/10) ─────────────────────────────────────────────────────
@@ -827,7 +885,7 @@ async function carregarDados() {
 
 document.getElementById("so-pendentes").addEventListener("change", renderTabela);
 
-const abaDaUrl = () => (location.hash === "#registrar" || location.hash === "#triagem") ? location.hash.slice(1) : null;
+const abaDaUrl = () => ["#registrar", "#triagem", "#historico"].includes(location.hash) ? location.hash.slice(1) : null;
 mostrarAba(abaDaUrl() || ABA_INICIAL);
 window.addEventListener("hashchange", () => { const a = abaDaUrl(); if (a) mostrarAba(a); });
 // A cada minuto: triagem (se já aberta) e, com a aba Registrar visível, as

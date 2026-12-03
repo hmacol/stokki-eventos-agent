@@ -14,9 +14,12 @@ O piloto do galpao (wms_volumes, QR de 4 campos) continua em wms_separacao.py.
 Spec: docs/superpowers/specs/2026-11-28-etiqueta-volume-pedidos-stokki-design.md
 """
 import re
+from datetime import datetime
 import secrets
 import sqlite3
+from pathlib import Path
 
+import etiqueta_cliente_pdf
 import wms
 import wms_fila_impressao
 import wms_separacao
@@ -46,7 +49,18 @@ CREATE TABLE IF NOT EXISTS expedicao_volumes (
 CREATE INDEX IF NOT EXISTS idx_expedicao_volumes_codigo
     ON expedicao_volumes (codigo, anulado_em)
 """,
+    """
+CREATE TABLE IF NOT EXISTS expedicao_volumes_ignorados (   -- "zerar" a lista de prontos sem etiqueta (02/12)
+    codigo TEXT PRIMARY KEY,
+    em     TEXT NOT NULL
 )
+""",
+)
+
+PASTA_ANEXOS_PORTAL = Path(__file__).resolve().parent.parent / "dados" / "portal_envios" / "_anexos"
+TIPOS_ANEXO_FORA = ("Boleto", "Nota Fiscal", "XML da NF-e")   # mesmos que stokki/anexar_etiqueta_portal.py
+NOMES_ETIQUETA_CLIENTE = ("FABENNE", "NONNA DISTRIBUICAO")   # pelo nome do embarcador, quando o pedido nao veio pelo portal
+CNPJS_ETIQUETA_CLIENTE = ("49874051000131",)   # so a Fabenne (Hugo, 03/12): dos outros o "Outro" traz NOTA, CCE...
 
 STATUS_PRONTO_STOKKI = "Waiting for Carrier"   # "aguardando transportador" no retrato do pipeline
 
@@ -183,10 +197,98 @@ def _enfileirar(conn, codigo: str, caixas: list[dict], nome: str, reimpressao: b
     return ids
 
 
+def etiquetas_do_cliente(conn, codigo: str) -> list[dict]:
+    """PDFs que o embarcador (so a Fabenne) anexou no pedido pelo portal e que nao sao
+    boleto/NF/XML: a etiqueta propria dele, que sai junto com as nossas. So le o nosso banco."""
+    n = int(codigo.split("-")[1])
+    fora = ",".join("?" * len(TIPOS_ANEXO_FORA))
+    linhas = _linhas(
+        conn, "SELECT a.id, a.nome_original, a.arquivo, e.codigo_pedido, e.cnpj_embarcador FROM portal_envios_anexos a "
+              "JOIN portal_envios e ON e.id = a.envio_id "
+              f"WHERE e.status = 'CRIADO' AND COALESCE(a.tipo, '') NOT IN ({fora}) AND e.codigo_pedido LIKE ? "
+              "ORDER BY a.envio_id, a.id", (*TIPOS_ANEXO_FORA, f"%{n}%"))
+    saida = []
+    for r in linhas:
+        if re.sub(r"\D", "", str(r["cnpj_embarcador"] or "")) not in CNPJS_ETIQUETA_CLIENTE:
+            continue
+        try:
+            if codigo_base(r["codigo_pedido"]) != codigo:
+                continue
+        except wms.ErroWMS:
+            continue
+        saida.append({"id": r["id"], "nome": r["nome_original"] or r["arquivo"], "arquivo": r["arquivo"]})
+    return saida
+
+
+def pdf_etiqueta_cliente(conn, texto, anexo_id, pasta: Path | None = None) -> tuple[bytes, str]:
+    """(bytes, nome) da etiqueta do cliente. So serve anexo que e deste pedido (nao abre arquivo por id solto)."""
+    codigo = codigo_base(texto)
+    for e in etiquetas_do_cliente(conn, codigo):
+        if str(e["id"]) == str(anexo_id):
+            arquivo = (pasta or PASTA_ANEXOS_PORTAL) / Path(e["arquivo"]).name
+            if not arquivo.is_file():
+                raise wms.ErroWMS(f"{codigo}: o arquivo da etiqueta do cliente nao esta mais no servidor.")
+            return arquivo.read_bytes(), e["nome"]
+    raise wms.ErroWMS(f"{codigo}: etiqueta do cliente nao encontrada.")
+
+
+def espera_etiqueta_cliente(conn, codigo: str, embarcador: str = "") -> bool:
+    """O pedido e de um embarcador que anexa etiqueta no portal (Fabenne)? Serve pra tela avisar quando falta."""
+    if any(n in str(embarcador or "").upper() for n in NOMES_ETIQUETA_CLIENTE):
+        return True
+    n = int(codigo.split("-")[1])
+    for r in _linhas(conn, "SELECT codigo_pedido, cnpj_embarcador FROM portal_envios WHERE codigo_pedido LIKE ?",
+                     (f"%{n}%",)):
+        try:
+            if (codigo_base(r["codigo_pedido"]) == codigo
+                    and re.sub(r"\D", "", str(r["cnpj_embarcador"] or "")) in CNPJS_ETIQUETA_CLIENTE):
+                return True
+        except wms.ErroWMS:
+            continue
+    return False
+
+
+def pdf_completo(conn, texto, impressao_ids, pasta: Path | None = None) -> bytes:
+    """Um PDF so: as etiquetas das caixas (trabalhos `impressao_ids` deste pedido) e, depois, as etiquetas
+    do cliente de cada anexo, uma por pagina 10x15 (folha com varias etiquetas e separada: ver
+    etiqueta_cliente_pdf). Sem etiqueta do cliente, sai so o das caixas."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    codigo = codigo_base(texto)
+    try:
+        ids = [int(i) for i in str(impressao_ids).split(",") if i.strip()]
+    except ValueError:
+        ids = []
+    if not 1 <= len(ids) <= 10:
+        raise wms.ErroWMS("Informe os trabalhos de impressao do pedido.")
+    saida = PdfWriter()
+    for i in ids:
+        trabalho = _trabalho_da_tela(conn, i)
+        if not all(str(x).split("|")[1].strip().upper() == codigo for x in trabalho["itens"]):
+            raise wms.ErroWMS(f"O trabalho de impressao {i} nao e do pedido {codigo}.")
+        for pagina in PdfReader(io.BytesIO(pdf_do_trabalho(conn, i))).pages:
+            saida.add_page(pagina)
+    for e in etiquetas_do_cliente(conn, codigo):
+        conteudo, nome = pdf_etiqueta_cliente(conn, codigo, e["id"], pasta)
+        try:
+            paginas = PdfReader(io.BytesIO(etiqueta_cliente_pdf.etiquetas_10x15(conteudo))).pages
+        except Exception as err:  # noqa: BLE001 -- PDF do cliente corrompido: dizer qual
+            raise wms.ErroWMS(f"{codigo}: nao consegui ler a etiqueta do cliente ({nome}): {err}")
+        if not paginas:
+            raise wms.ErroWMS(f"{codigo}: a etiqueta do cliente ({nome}) esta em branco.")
+        for pagina in paginas:
+            saida.add_page(pagina)
+    buf = io.BytesIO()
+    saida.write(buf)
+    return buf.getvalue()
+
+
 def situacao(conn, texto) -> dict:
     """O que a tela mostra ao bipar o pedido: os dados dele e, se ja foi etiquetado, o conjunto ativo."""
     codigo = codigo_base(texto)
     d = dados_do_pedido(conn, codigo)
+    d["etiquetas_cliente"] = [{"id": e["id"], "nome": e["nome"]} for e in etiquetas_do_cliente(conn, codigo)]
+    d["espera_etiqueta_cliente"] = bool(d["etiquetas_cliente"]) or espera_etiqueta_cliente(conn, codigo, d["embarcador"])
     ativos = _ativos(conn, codigo)
     d["volumes"] = None
     if ativos:
@@ -317,11 +419,30 @@ def marcar_impresso(conn, impressao_id, operador: dict | None) -> dict:
     return {"impressao_id": feito["id"], "situacao": feito["situacao"]}
 
 
+def zerar_prontos(conn) -> int:
+    """Tira da lista "prontos sem etiqueta" todo pedido que JA esta em aguardando transportador agora
+    (Hugo, 02/12: comecar do zero, so os que ficarem prontos dali pra frente). Nao bloqueia nada:
+    etiquetar um desses pedidos continua valendo. Devolve quantos entraram na lista de ignorados."""
+    garantir_tabela(conn)
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    novos = 0
+    for r in _linhas(conn, "SELECT codigo FROM vigia_stokki_abertos WHERE status_stokki = ?", (STATUS_PRONTO_STOKKI,)):
+        try:
+            codigo = codigo_base(r["codigo"])
+        except wms.ErroWMS:
+            continue
+        novos += conn.execute("INSERT OR IGNORE INTO expedicao_volumes_ignorados (codigo, em) VALUES (?, ?)",
+                              (codigo, agora)).rowcount
+    conn.commit()
+    return novos
+
+
 def prontos_sem_etiqueta(conn, limite: int = 50) -> dict:
     """Pedidos em aguardando transportador na Stokki (retrato do pipeline, atrasado ate a proxima
     rodada) que ainda nao tem etiqueta nossa: total e os `limite` mais novos. So cobranca."""
     com_etiqueta = {r["codigo"] for r in _linhas(
         conn, "SELECT DISTINCT codigo FROM expedicao_volumes WHERE anulado_em IS NULL")}
+    com_etiqueta |= {r["codigo"] for r in _linhas(conn, "SELECT codigo FROM expedicao_volumes_ignorados")}
     itens = []
     for r in _linhas(conn, "SELECT codigo, embarcador, primeira_vez_em FROM vigia_stokki_abertos "
                            "WHERE status_stokki = ? ORDER BY primeira_vez_em DESC, codigo", (STATUS_PRONTO_STOKKI,)):
@@ -332,3 +453,16 @@ def prontos_sem_etiqueta(conn, limite: int = 50) -> dict:
         if codigo not in com_etiqueta:
             itens.append({"codigo": codigo, "embarcador": r["embarcador"] or "", "desde": r["primeira_vez_em"] or ""})
     return {"total": len(itens), "itens": itens[:max(0, int(limite))]}
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["zerar-prontos"]:
+        _c = wms.conectar()
+        try:
+            print(f"{zerar_prontos(_c)} pedido(s) saiu(ram) da lista de prontos sem etiqueta")
+            print(f"agora na lista: {prontos_sem_etiqueta(_c)['total']}")
+        finally:
+            _c.close()
+    else:
+        print("uso: expedicao_volumes.py zerar-prontos")

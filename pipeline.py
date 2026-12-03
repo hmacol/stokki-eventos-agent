@@ -24,6 +24,7 @@ Modo de execução:
 import argparse
 import atexit
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -543,6 +544,35 @@ def _lancado_em_da_linha(linha) -> datetime | None:
         return None
 
 
+PRAZO_MAX_DESVIO_CLIENTE_DIAS = 14   # quanto a data pode passar do dia da regiao pra caber nos dias do cliente
+
+
+def ajustar_dia_fixo_e_dias_do_cliente(data: date, endereco: str, dias_cliente: list[int]):
+    """Dia fixo da regiao E dias da semana em que o cliente recebe, juntos. O dia fixo pode empurrar a
+    data pra um dia que o cliente nao recebe (e o ajuste dos dias do cliente, que vem antes, nao
+    reconfere): repete os dois ate a data servir aos dois. Sem data em comum em 10 voltas, vale o dia
+    da regiao (e o dia fisico da rota; o cliente fica pra equipe resolver) e vai pro log. A data comum so
+    vale ate PRAZO_MAX_DESVIO_CLIENTE_DIAS depois do dia da regiao.
+    Devolve (data_final, regra_do_dia_fixo ou None se a regiao nao mexeu)."""
+    from roteirizacao.regioes_dia_fixo import ajustar_data_por_dia_fixo
+    regra_usada = None
+    atual = data
+    so_regiao, regra_so_regiao = ajustar_data_por_dia_fixo({"address": endereco}, data)
+    for _ in range(10):
+        d1, regra = ajustar_data_por_dia_fixo({"address": endereco}, atual)
+        regra_usada = regra or regra_usada
+        if d1 > so_regiao + timedelta(days=PRAZO_MAX_DESVIO_CLIENTE_DIAS):
+            break   # a busca andou demais (ex.: Carnaval empurra a visita e a data cai meses depois)
+        d2 = proximo_dia_atendido(d1, dias_cliente, feriados.eh_dia_util)
+        if d2 == d1:
+            return d1, regra_usada
+        atual = d2
+    logger.warning(f"  dia fixo da regiao e dias do cliente sem data em comum (ate "
+                   f"{PRAZO_MAX_DESVIO_CLIENTE_DIAS} dias depois do dia da regiao) a partir de {data.isoformat()}: "
+                   f"vale o dia da regiao ({so_regiao.isoformat()}).")
+    return so_regiao, regra_so_regiao
+
+
 def agendamento_automatico(servico_existente, horario_mensagem, documento, data_saida,
                            inicio_rodada, mapa_horarios, ajustes_manuais, db_path=None,
                            lancado_em=None):
@@ -577,6 +607,97 @@ def registrar_data_automatica(servico: dict, scheduled_start: str, db_path=None)
     except Exception as e:
         logger.warning(f"  data automática não registrada ({e})")
         return 0
+
+
+# ── Pedido sem servico na Vuupt (planejamento.fonte_pool = stokki) ─────────────
+# Plano docs/superpowers/plans/2026-11-26-pool-direto-da-stokki.md (Task 4): com a chave ligada o
+# pedido nasce so no nucleo; o servico na Vuupt so e criado ao enviar a rota (materializacao).
+
+ACAO_NUCLEO_SEM_SERVICO = "nucleo_sem_servico"   # acao gravada no nucleo (dados_json)
+ACAO_GRAVADO_NUCLEO = "gravado_nucleo"           # acao do resultado da rodada
+
+# status do nucleo -> status no formato da Vuupt (o resto do processar_pedido le o da Vuupt)
+_STATUS_NUCLEO_PARA_VUUPT = {"ABERTO": "not_assigned", "CANCELADO": "canceled",
+                             "EM_ROTA": "assigned", "ENTREGUE": "done", "INSUCESSO": "done"}
+
+
+def _pedido_sem_servico(config_app: dict | None, codigo_ps: str):
+    """(sem_servico, servico_existente). sem_servico=True: fonte stokki e o pedido nao tem servico
+    na Vuupt segundo o nucleo (linha sem vuupt_service_id, ou pedido novo); servico_existente e a
+    linha do nucleo no formato de pool.pedido_para_servico (None = pedido novo). Pedido que ja tem
+    servico segue o caminho antigo (atualiza o servico existente). Nunca chama a Vuupt."""
+    from nucleo import pool
+    if pool.fonte_pool(config_app) != pool.FONTE_STOKKI:
+        return False, None
+    from nucleo.pedidos import buscar_pedido, nasceu_sem_servico
+    try:
+        linha = buscar_pedido(codigo_ps)
+    except Exception as e:
+        raise RuntimeError(f"nucleo indisponivel pra conferir o pedido (fonte stokki, nada enviado): {e}") from e
+    if linha is None:
+        return True, None
+    if linha["vuupt_service_id"] is not None:
+        return False, None
+    servico = pool.pedido_para_servico(linha)
+    servico["status"] = _STATUS_NUCLEO_PARA_VUUPT.get(linha["status"], str(linha["status"]).lower())
+    # linha sem id que nao nasceu sem servico (servico renomeado/apagado, pulado antigo): fica fora do pool
+    servico["_nasceu_sem_servico"] = nasceu_sem_servico(linha)
+    return True, servico
+
+
+def _em_rota_enviada(servico: dict | None) -> bool:
+    """O servico esta not_assigned na Vuupt mas ja esta em rota enviada (sem aceite do motorista)?
+    Pelo nosso banco (nucleo/em_rota.py), 01/12: o pipeline cancelava o servico de pedido em rota
+    sem tira-lo da rota. Nunca levanta; sem conseguir ler, vale o comportamento de sempre."""
+    from nucleo import em_rota
+    return em_rota.servico_em_rota_agora(servico)
+
+
+def _fechar_sem_servico(codigo_ps: str, id_sintetico: int, motivo: str, modo_teste: bool,
+                        resultado: dict) -> None:
+    """Cancelado na Stokki / virou retirada, pedido sem servico na Vuupt: CANCELADO no nucleo
+    (o equivalente ao cancelar_servico_oficial do caminho antigo) e fora dos rascunhos nao enviados
+    (mesmo helper do conferir_pool), senao o envio criaria servico de pedido fechado."""
+    if modo_teste:
+        logger.info(f"  [TESTE] {codigo_ps}: {motivo} -- fecharia (CANCELADO) no nucleo o pedido sem servico na Vuupt.")
+        return
+    try:
+        from nucleo.pedidos import cancelar_sem_servico
+        from nucleo import banco as nucleo_banco
+        if not cancelar_sem_servico(codigo_ps, motivo, nucleo_banco.ORIGEM_PIPELINE):
+            from nucleo.pedidos import buscar_pedido
+            agora = buscar_pedido(codigo_ps) or {}
+            resultado["requer_revisao"] = True
+            if agora.get("vuupt_service_id") is None and agora.get("status") == "ABERTO":
+                # linha orfa (servico renomeado/agrupado/apagado na Vuupt, pulado antigo): nunca fecha local
+                resultado["observacao"] += (" Linha sem servico na Vuupt que nao nasceu sem servico (servico "
+                                            "agrupado/renomeado/apagado na Vuupt ou pulado antigo): nao fechada no "
+                                            "nucleo -- conferir na Vuupt e cancelar pela operacao.")
+                logger.warning(f"  {codigo_ps}: {motivo}, mas a linha sem servico nao e legitima: nao fechada "
+                               f"local, pede revisao (operacao)")
+                return
+            # mudou entre a leitura e o cancelamento (ganhou servico num envio, ou saiu de ABERTO)
+            resultado["observacao"] += (f" Pedido mudou no nucleo antes de fechar (servico "
+                                        f"{agora.get('vuupt_service_id') or '-'}, status {agora.get('status') or '-'}): "
+                                        f"nao fechado -- conferir e cancelar a mao (na Vuupt, se tem servico).")
+            logger.warning(f"  {codigo_ps}: {motivo}, mas o pedido sem servico mudou antes de fechar no nucleo "
+                           f"(servico {agora.get('vuupt_service_id') or '-'}, status {agora.get('status') or '-'}): "
+                           f"pede revisao")
+            return
+        resultado["observacao"] += " Pedido sem servico na Vuupt fechado (CANCELADO) no nucleo."
+    except Exception as e:
+        resultado["requer_revisao"] = True
+        resultado["observacao"] += f" Falha ao fechar no nucleo o pedido sem servico ({e}) -- fechar a mao."
+        return
+    try:
+        from roteirizacao.conferir_pool import tirar_dos_rascunhos
+        rascunhos = tirar_dos_rascunhos(id_sintetico)
+        if rascunhos:
+            resultado["observacao"] += f" Tirado dos rascunhos {rascunhos}."
+    except Exception as e:
+        resultado["requer_revisao"] = True
+        resultado["observacao"] += (f" Falha ao tirar dos rascunhos a parada {id_sintetico} ({e}) "
+                                    f"-- remover a mao no Planejamento.")
 
 
 # ── Processamento de um pedido ─────────────────────────────────────────────────
@@ -664,6 +785,9 @@ def processar_pedido(
     """
     Processa um único pedido: detalhe → endereço → VUUPT.
     Retorna dict com resultado: acao, fonte_endereco, requer_revisao, erro.
+    Com planejamento.fonte_pool = stokki, pedido sem servico na Vuupt vai so pro nucleo
+    (acao gravado_nucleo, nenhuma chamada a Vuupt); a fila do freshhub cria o servico depois
+    (atender_fila_freshhub, `materializar`).
     """
     resultado = {
         "codigo_ps":      codigo_ps,
@@ -707,7 +831,11 @@ def processar_pedido(
         # venceu), confere rápido direto no VUUPT (1 consulta, sem
         # geocodificar nada) — se saiu de not_assigned, marca no
         # fingerprint e pula sem gastar mais nada.
-        servico_existente = vuupt.buscar_servico_por_code(codigo_ps)
+        # Fonte stokki: pedido sem servico na Vuupt le a memoria do NUCLEO (data automatica,
+        # dia fixo, status) em vez de consultar a Vuupt.
+        sem_servico, servico_existente = _pedido_sem_servico(config_app, codigo_ps)
+        if not sem_servico:
+            servico_existente = vuupt.buscar_servico_por_code(codigo_ps)
         status_vuupt = (servico_existente or {}).get("status", "")
         # Serviço CANCELADO com o pedido ainda aberto na Stokki (28/09): não
         # entra no cache e segue até o desvio de RETIRADA -- é o caso do
@@ -716,8 +844,11 @@ def processar_pedido(
         # revisão). Se for ENTREGA, para logo depois com ação própria.
         cancelado_na_vuupt = status_vuupt == "canceled"
         if servico_existente and status_vuupt != vuupt.STATUS_ATUALIZAVEL and not cancelado_na_vuupt:
-            marcar_atribuido(codigo_ps, status=status_vuupt)
             resultado["acao"] = "pulado_atribuido"
+            if sem_servico:
+                resultado["observacao"] = f"Status no nucleo: {status_vuupt} (pedido sem servico na Vuupt)."
+                return resultado
+            marcar_atribuido(codigo_ps, status=status_vuupt)
             resultado["observacao"] = f"Status no VUUPT: {status_vuupt} (não é mais not_assigned)."
             resultado["vuupt_service_id"] = servico_existente.get("id")
             resultado["servico_vuupt"] = servico_existente
@@ -734,7 +865,15 @@ def processar_pedido(
             resultado["acao"] = "ignorado_cancelado_stokki"
             resultado["observacao"] = f"Cancelado na Stokki ({detalhe['situacao']}) -- não sobe pra VUUPT."
             if status_vuupt == vuupt.STATUS_ATUALIZAVEL:
-                if modo_teste:
+                if sem_servico:
+                    _fechar_sem_servico(codigo_ps, servico_existente["id"],
+                                        f"cancelado na Stokki ({detalhe['situacao']})",
+                                        modo_teste, resultado)
+                elif _em_rota_enviada(servico_existente):
+                    # o cancelar_cancelados_stokki (15 min) avisa a equipe do "cancelado, mas em rota"
+                    resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
+                                                f"(sem aceite): não cancela sozinho.")
+                elif modo_teste:
                     logger.info(f"  [TESTE] {codigo_ps}: cancelado na Stokki -- cancelaria o serviço "
                                 f"{servico_existente['id']} (not_assigned) na VUUPT.")
                 else:
@@ -786,7 +925,15 @@ def processar_pedido(
             nome_transp = res_end.transportadora.get("nome") or "cliente"
             resultado["observacao"] = f"Retirada no galpão via {nome_transp} -- não sobe pra VUUPT."
             if status_vuupt == vuupt.STATUS_ATUALIZAVEL:
-                if modo_teste:
+                if sem_servico:
+                    _fechar_sem_servico(codigo_ps, servico_existente["id"],
+                                        f"virou retirada no galpao via {nome_transp}",
+                                        modo_teste, resultado)
+                elif _em_rota_enviada(servico_existente):
+                    # o reconciliar_pedidos_retirada (2 h) avisa a equipe do "retirada, mas em rota"
+                    resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
+                                                f"(sem aceite): não cancela sozinho.")
+                elif modo_teste:
                     logger.info(f"  [TESTE] {codigo_ps}: RETIRADA -- cancelaria o serviço "
                                 f"{servico_existente['id']} (not_assigned) na VUUPT.")
                 else:
@@ -808,6 +955,9 @@ def processar_pedido(
             resultado["requer_revisao"] = True
             resultado["observacao"] = ("Serviço CANCELADO na VUUPT, mas o pedido segue aberto na Stokki "
                                        "-- conferir se deve voltar pra rota ou ser cancelado na Stokki.")
+            if sem_servico:
+                resultado["observacao"] = ("Pedido CANCELADO no nucleo (sem servico na Vuupt), mas segue aberto "
+                                           "na Stokki -- conferir se deve voltar pra rota ou ser cancelado na Stokki.")
             return resultado
 
         # Local de Entrega fora da área atendida e sem redespacho conhecido
@@ -894,7 +1044,8 @@ def processar_pedido(
             cnpj_destino, mapa_niveis or {})
 
         nome_skill = f"{tipo_carga}-{nivel}"
-        skill_ids  = vuupt.skill_ids_por_nome(nome_skill) if not modo_teste else []
+        # sem servico (fonte stokki): os ids das skills ficam pra materializacao (nao chama a Vuupt)
+        skill_ids  = vuupt.skill_ids_por_nome(nome_skill) if not (modo_teste or sem_servico) else []
 
         resultado["skill_aplicada"]             = nome_skill
         resultado["fonte_tipo_carga"]           = "embarcador" if tipo_carga_encontrado else "padrao"
@@ -1038,10 +1189,13 @@ def processar_pedido(
         # só traz HORÁRIO (a data ali é calculada por nós).
         if payload.get("scheduled_start") and fonte_agendamento != "confirmado_email":
             try:
-                from roteirizacao.regioes_dia_fixo import ajustar_data_por_dia_fixo, descricao_dias
+                from roteirizacao.regioes_dia_fixo import descricao_dias
                 data_original = date.fromisoformat(payload["scheduled_start"][:10])
-                data_final, regra = ajustar_data_por_dia_fixo(
-                    {"address": payload.get("customer", {}).get("address", "")}, data_original)
+                # data automatica: o dia fixo nao pode cair num dia que o cliente nao recebe
+                dias_cliente = (dias_efetivos(cnpj_destino_bruto, ajustes_manuais or {})
+                                if fonte_agendamento == FONTE_PROXIMO_DIA_UTIL else list(range(7)))
+                data_final, regra = ajustar_dia_fixo_e_dias_do_cliente(
+                    data_original, payload.get("customer", {}).get("address", ""), dias_cliente)
                 if regra:
                     payload["scheduled_start"] = data_final.isoformat() + payload["scheduled_start"][10:]
                     if payload.get("scheduled_end"):
@@ -1094,6 +1248,33 @@ def processar_pedido(
             resultado["acao"] = "simulado"
             if fonte_agendamento == FONTE_PROXIMO_DIA_UTIL and payload.get("scheduled_start"):
                 logger.info(f"  {codigo_ps}: [TESTE] {_texto_agendado_automatico(payload)}")
+        elif sem_servico:
+            # Fonte stokki: grava so no nucleo (o servico na Vuupt nasce ao enviar a rota). Aqui o
+            # nucleo e o unico registro do pedido: falha vira erro do pedido (a rodada seguinte tenta).
+            payload["_skill_nome"] = nome_skill   # os ids das skills saem na materializacao
+            from nucleo.pedidos import registrar_importacao
+            try:
+                registrar_importacao(payload, None, ACAO_NUCLEO_SEM_SERVICO)
+            except Exception as e:
+                raise RuntimeError(f"nao gravado no nucleo (fonte stokki, sem servico na Vuupt): {e}") from e
+            resultado["acao"] = ACAO_GRAVADO_NUCLEO
+            logger.info(f"  {codigo_ps}: gravado no nucleo, sem servico na Vuupt (endereco via "
+                        f"{'cliente no portal' if resultado['endereco_cliente_portal'] else res_end.fonte})")
+            if servico_existente is not None and not servico_existente.get("_nasceu_sem_servico"):
+                # o pool e a materializacao recusam essa linha (criariam um 2o servico): sem revisao ela
+                # sumiria calada do planejamento
+                resultado["requer_revisao"] = True
+                resultado["observacao"] = ((resultado.get("observacao") or "") +
+                                           " Pedido ABERTO sem servico na Vuupt que nao nasceu sem servico (servico "
+                                           "renomeado/apagado na Vuupt ou pulado pelo pipeline antigo): fica fora do "
+                                           "pool -- conferir na Vuupt e criar/vincular o servico a mao.").strip()
+                logger.warning(f"  {codigo_ps}: {resultado['observacao']}")
+            # data automatica de pedido NOVO marcada AUTOMATICO (pelo codigo), senao vira data do
+            # cliente e o pedido vira dedicado; pedido que ja estava no nucleo repete a mesma data
+            if (servico_existente is None and fonte_agendamento == FONTE_PROXIMO_DIA_UTIL
+                    and payload.get("scheduled_start")):
+                registrar_data_automatica({"code": payload["code"]}, payload["scheduled_start"])
+                logger.info(f"  {codigo_ps}: {_texto_agendado_automatico(payload)}")
         else:
             resposta_vuupt, acao = vuupt.criar_ou_atualizar_servico(payload)
             resultado["acao"] = acao
@@ -1154,15 +1335,35 @@ def _espelho_para_freshhub(servico: dict | None) -> dict | None:
     return espelho
 
 
+class FalhaTransitoriaMaterializacao(Exception):
+    """Falha tecnica ao criar o servico pela fila (rede, 429, 5xx): nao e recusa do pedido."""
+
+
+def _materializar_para_fila(codigo: str, vuupt, config: dict) -> tuple[int | None, str]:
+    """Fonte stokki: o pedido so estava no nucleo e a fila exige o id -> o servico nasce agora.
+    (service_id, "") ou (None, motivo da recusa de regra); falha tecnica levanta
+    FalhaTransitoriaMaterializacao (atender_fila_freshhub nao devolve erro: o item volta em 1 h)."""
+    from nucleo import materializar
+    res = materializar.materializar_servicos([{"code": codigo}], vuupt, config)
+    sid = next(iter(res.ok.values()), None)
+    if sid:
+        return sid, ""
+    if res.transitorios:
+        raise FalhaTransitoriaMaterializacao(next(iter(res.transitorios.values())))
+    return None, next(iter(res.falhas.values()), "servico nao criado na Vuupt")
+
+
 def atender_fila_freshhub(cliente, processar, *, modo_teste: bool, limite: int = 50,
-                          buscar_servico=None) -> list[dict]:
+                          buscar_servico=None, materializar=None) -> list[dict]:
     """Pendentes de destino vuupt na fila de replica do sistema novo: pra cada um roda o MESMO
     processar_pedido do pipeline (`processar(id_stokki, codigo)`: payload, geocodificacao,
     criar_ou_atualizar_servico idempotente por code, registrar_importacao) e devolve o id do servico e o
     espelho; erro de um item vira resultado com erro e o lote segue. Servico que ja existia sem alteracao
     (pipeline normal chegou antes) volta sem id do processar: `buscar_servico(codigo)` (vuupt.
     buscar_servico_por_code) acha o existente e a fila devolve ok. Em modo teste simula e NAO devolve
-    (o item volta a pendente na API em 1 h). `cliente` None = freshhub_api sem configurar, nada a fazer."""
+    (o item volta a pendente na API em 1 h). `cliente` None = freshhub_api sem configurar, nada a fazer.
+    Fonte stokki: o processar so grava no nucleo (gravado_nucleo, sem id) e `materializar(codigo)` ->
+    (service_id | None, motivo) cria o servico na Vuupt (nucleo/materializar.py); falha volta com o motivo."""
     if cliente is None:
         return []
     try:
@@ -1198,6 +1399,27 @@ def atender_fila_freshhub(cliente, processar, *, modo_teste: bool, limite: int =
             res = {"acao": None, "erro": str(e), "vuupt_service_id": None, "servico_vuupt": None, "observacao": ""}
         sid = res.get("vuupt_service_id")
         servico = res.get("servico_vuupt")
+        if (sid is None and not res.get("erro") and materializar is not None
+                and res.get("acao") == ACAO_GRAVADO_NUCLEO):
+            try:
+                sid, motivo = materializar(codigo)
+            except FalhaTransitoriaMaterializacao as e:
+                # falha tecnica (rede, 429, 5xx) nao e erro do pedido: nada devolvido, o item fica
+                # 'enviado' e volta a pendente na API nova em 1 h (proxima rodada tenta de novo)
+                logger.warning(f"  fila freshhub {ident} ({codigo}): falha tecnica ao criar o servico na Vuupt "
+                               f"({e}); nada devolvido, volta na proxima rodada")
+                saida.append({"id": ident, "codigo": codigo, "ok": False, "vuupt_service_id": None,
+                              "acao": res.get("acao")})
+                continue
+            except Exception as e:  # noqa: BLE001 - o item falha sozinho
+                sid, motivo = None, str(e)
+            if sid is None:
+                res["erro"] = f"servico nao criado na Vuupt: {motivo}"
+            elif buscar_servico is not None:
+                try:
+                    servico = buscar_servico(codigo)   # espelho pro sistema novo (best-effort)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"  fila freshhub {ident} ({codigo}): espelho do servico {sid} nao lido ({e})")
         if sid is None and not res.get("erro") and buscar_servico is not None:
             # pulado_sem_alteracao / pulado pelo fingerprint: o servico existe, so nao foi tocado agora
             try:
@@ -1347,7 +1569,7 @@ def _registrar_retrato_vigia(linhas: list, resultados: list[dict], completa: boo
             })
         registrar_listagem_stokki(itens, completa, preservar_acao=preservar_acao)
         logger.info(f"Vigia: retrato de {len(itens)} pedido(s) aberto(s) gravado "
-                    f"({'completo' if completa else 'INCOMPLETO -- alguma fonte falhou'}).")
+                    f"({'completo' if completa else 'parcial -- ninguém sai do retrato'}).")
         return True
     except Exception as e:
         logger.warning(f"Vigia: retrato dos pedidos abertos não gravado: {e}")
@@ -1447,9 +1669,63 @@ def main_status(modo_teste: bool = False) -> None:
         sessao_uso.liberar(DONO_TRAVA_STATUS)
 
 
+DONO_TRAVA_NOVOS = "pipeline-novos"
+ESPERA_TRAVA_NOVOS_S = 4 * 60   # menos que os 5 min do timer: a rodada seguinte tenta de novo
+
+
+def filtrar_novos(linhas: list) -> list:
+    """Pedidos que a importação ainda não viu: fora do retrato da Stokki (vigia_stokki_abertos) e fora
+    do núcleo. Quem já passou por uma rodada (importado, ignorado ou com erro) fica pra rodada completa,
+    que é quem atualiza e tenta de novo."""
+    from nucleo.pedidos import buscar_pedido
+    from vigia import banco as vigia_banco
+    conn = vigia_banco.conectar()
+    try:
+        no_retrato = {r["codigo"] for r in conn.execute("SELECT codigo FROM vigia_stokki_abertos")}
+    finally:
+        conn.close()
+    novos = []
+    for linha in linhas:
+        codigo = stokki_pedidos.extrair_codigo_ps_da_linha(linha)
+        if codigo and vigia_banco.normalizar(codigo) not in no_retrato and buscar_pedido(codigo) is None:
+            novos.append(linha)
+    return novos
+
+
+def main_novos(modo_teste: bool = False) -> None:
+    """--so-novos (timer de 5 min e botão Atualizar do planejamento, Hugo 30/11: "os pedidos entram no
+    planejamento assim que forem lançados na Stokki"): lista os abertos (as 4 fontes da importação),
+    importa SÓ os que ainda não foram vistos e regrava a situação de todos no retrato, sem tirar
+    ninguém dele. Stokki ocupada por mais de 4 min: desiste, a próxima rodada tenta."""
+    from stokki import sessao_uso
+    dono = f"{DONO_TRAVA_NOVOS}:{os.getpid()}"   # por processo: timer e botão não dividem a mesma vez
+    if not sessao_uso.adquirir(dono, ttl_segundos=TTL_TRAVA_HORARIO_S, esperar_segundos=ESPERA_TRAVA_NOVOS_S):
+        logger.info(f"Busca de pedidos novos adiada: Stokki em uso ({sessao_uso.em_uso()}).")
+        return
+    try:
+        config = _carregar_config()
+        linhas, _ = coletar_abertos(StokkiSession(config), config)
+        novos = filtrar_novos(linhas)
+        logger.info(f"Pedidos novos: {len(novos)} de {len(linhas)} aberto(s) na Stokki"
+                    + (": " + ", ".join(str(stokki_pedidos.extrair_codigo_ps_da_linha(l)) for l in novos)
+                       if novos else "."))
+        resultados = main(modo_teste=modo_teste, dono_trava=dono, linhas_prontas=novos) if novos else []
+        if modo_teste:
+            logger.info("[MODO TESTE] retrato não gravado.")
+        else:
+            # completa=False de propósito: de 5 em 5 min, duas listagens seguidas com uma fonte vazia
+            # fechariam pedido que continua aberto (ver registrar_listagem_stokki)
+            _registrar_retrato_vigia(linhas, resultados or [], False, preservar_acao=True)
+    finally:
+        sessao_uso.liberar(dono)
+
+
 def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: str = "",
          filtro_statuses: list[str] | None = None, dono_trava: str | None = None,
-         fila_freshhub: bool = False, inicio_rodada: datetime | None = None):
+         fila_freshhub: bool = False, inicio_rodada: datetime | None = None,
+         linhas_prontas: list | None = None):
+    """linhas_prontas (--so-novos): linhas da listagem já coletadas e filtradas por quem chama; a
+    coleta e o retrato do vigia ficam com ele. Devolve os resultados por pedido."""
     # Início da rodada (corte das 14h da data automática). A rodada horária
     # passa o horário que o main_horario pegou logo depois da trava (antes da
     # Estação de Impressão); os outros chamadores usam o do 1º main(). A espera
@@ -1572,6 +1848,9 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
     # Fila de replica do sistema novo (plano 1.2): mesmo processar_pedido, mesma sessao da Stokki e mesma
     # trava da rodada; roda DEPOIS dos pedidos da Stokki (o pipeline normal pode ja ter criado o servico;
     # criar_ou_atualizar_servico e idempotente por code e a fila so devolve o id)
+    def _materializar_pela_fila(codigo: str):
+        return _materializar_para_fila(codigo, vuupt, config)
+
     def _atender_fila():
         if not fila_freshhub:
             return
@@ -1589,11 +1868,14 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
                 config_email=config.get("email", {}), config_app=config,
                 mapa_horarios=mapa_horarios, ajustes_manuais=ajustes_manuais, inicio_rodada=inicio_rodada,
                 conn_alteracoes=conn_alteracoes),
-            modo_teste=modo_teste, buscar_servico=vuupt.buscar_servico_por_code)
+            modo_teste=modo_teste, buscar_servico=vuupt.buscar_servico_por_code,
+            materializar=_materializar_pela_fila)
 
     # Lista pedidos
     # ── Coleta pedidos das fontes relevantes ──────────────────────────────────
-    if filtro_pedido:
+    if linhas_prontas is not None:
+        linhas = linhas_prontas
+    elif filtro_pedido:
         # Modo pedido único: extrai o ID numérico do código e vai direto
         # pro show/{id} — a busca por texto no endpoint de listagem não
         # funciona por código de pedido (confirmado via debug_busca.py).
@@ -1762,7 +2044,7 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
     # Auditoria da execução: JSONL + CSV por pedido + STATUS_IMPORTACAO.md
     registrar_execucao(
         modo_teste=modo_teste,
-        filtro=filtro_pedido or filtro_embarcador or "",
+        filtro=filtro_pedido or filtro_embarcador or ("pedidos novos" if linhas_prontas is not None else ""),
         resultados=resultados,
         duracao_seg=time.monotonic() - inicio_execucao,
     )
@@ -1770,10 +2052,11 @@ def main(modo_teste: bool = False, filtro_pedido: str = "", filtro_embarcador: s
     # Retrato pro vigia (Hugo, 28/09): quem está aberto na Stokki e o que o
     # pipeline fez com cada um. Só em rodada sem filtro e de verdade (o
     # modo teste gravaria acao 'simulado' como motivo).
-    if not (filtro_pedido or filtro_embarcador or modo_teste):
+    if not (filtro_pedido or filtro_embarcador or modo_teste or linhas_prontas is not None):
         _registrar_retrato_vigia(linhas, resultados, listagem_completa)
 
     _atender_fila()
+    return resultados
 
 
 if __name__ == "__main__":
@@ -1795,6 +2078,9 @@ if __name__ == "__main__":
     parser.add_argument("--so-status", action="store_true",
                         help="Só relê a situação dos pedidos abertos na Stokki e regrava o retrato "
                              "(vigia_stokki_abertos); não importa nada pra Vuupt.")
+    parser.add_argument("--so-novos", action="store_true",
+                        help="Importa só os pedidos que ainda não passaram pela importação e regrava a "
+                             "situação dos abertos (timer de 5 min e botão Atualizar do planejamento).")
     parser.add_argument("--fila-freshhub", action="store_true",
                         help="Depois dos pedidos da Stokki, atende a fila de replica do sistema novo "
                              "(destino vuupt): cria o serviço na Vuupt pelo id da Stokki e devolve o id. "
@@ -1803,6 +2089,8 @@ if __name__ == "__main__":
 
     if args.so_status:
         main_status(modo_teste=args.modo_teste)
+    elif args.so_novos:
+        main_novos(modo_teste=args.modo_teste)
     elif args.horario:
         main_horario(modo_teste=args.modo_teste, fila_freshhub=args.fila_freshhub)
     else:

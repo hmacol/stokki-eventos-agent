@@ -224,6 +224,19 @@ class TestProntos(Base):
         self.assertEqual(r["total"], 2)
         self.assertEqual(r["itens"], [{"codigo": "PS-4", "embarcador": "MARCHEF", "desde": "2026-11-28 13:00:00"}])
 
+    def test_zerar_tira_os_prontos_de_agora_e_so_os_novos_aparecem(self):
+        _vigia(self.conn)
+        self.conn.executemany("INSERT INTO vigia_stokki_abertos VALUES (?,?,?,?,?,?,?)", [
+            ("PS-1", 1, "FABENNE", "Waiting for Carrier", "aguardando_transportador", "2026-11-28 10:00:00", "x"),
+            ("PS-2", 2, "FABENNE", "Open", "prioritario", "2026-11-28 11:00:00", "x")])
+        self.assertEqual(ev.zerar_prontos(self.conn), 1)
+        self.assertEqual(ev.zerar_prontos(self.conn), 0)                       # repetir nao duplica
+        self.assertEqual(ev.prontos_sem_etiqueta(self.conn), {"total": 0, "itens": []})
+        # PS-2 fica pronto depois: aparece. PS-1 continua fora e continua podendo ser etiquetado.
+        self.conn.execute("UPDATE vigia_stokki_abertos SET status_stokki = 'Waiting for Carrier' WHERE codigo = 'PS-2'")
+        self.assertEqual([i["codigo"] for i in ev.prontos_sem_etiqueta(self.conn)["itens"]], ["PS-2"])
+        self.assertEqual(ev.etiquetar(self.conn, "PS-1", 1, ANA)["total"], 1)
+
 
 class TestPdf(Base):
     def test_dados_da_etiqueta(self):
@@ -287,6 +300,103 @@ class TestPdfNaTela(Base):
         with self.assertRaises(wms.ErroWMS):
             ev.marcar_impresso(self.conn, piloto, ANA)
         self.assertEqual(fila.obter(self.conn, piloto)["situacao"], "PENDENTE")
+
+
+class TestEtiquetaCliente(Base):
+    """PDF que o embarcador anexou no portal (Fabenne) aparece no pedido, sem boleto/NF/XML."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY, codigo_pedido TEXT, status TEXT, cnpj_embarcador TEXT)")
+        self.conn.execute("CREATE TABLE portal_envios_anexos (id INTEGER PRIMARY KEY, envio_id INTEGER, nome_original TEXT, "
+                          "arquivo TEXT, tipo TEXT)")
+        self.conn.executemany("INSERT INTO portal_envios VALUES (?,?,?,?)",
+                              [(1, "#PS-45352", "CRIADO", "49874051000131"), (2, "PS-45353", "CRIADO", "49874051000131"),
+                               (3, "PS-45352-R1", "ERRO", "49874051000131"), (4, "PS-45354", "CRIADO", "12345678000199")])
+        self.conn.executemany("INSERT INTO portal_envios_anexos VALUES (?,?,?,?,?)", [
+            (10, 1, "etiqueta fabenne.pdf", "a.pdf", "Outro"), (11, 1, "boleto.pdf", "b.pdf", "Boleto"),
+            (12, 1, "nota.xml", "c.pdf", "XML da NF-e"), (13, 2, "outra.pdf", "d.pdf", "Outro"),
+            (14, 3, "nao criado.pdf", "e.pdf", "Outro"), (15, 4, "NOTA outro embarcador.pdf", "f.pdf", "Outro")])
+
+    def test_so_etiqueta_do_proprio_pedido(self):
+        self.assertEqual([e["id"] for e in ev.etiquetas_do_cliente(self.conn, "PS-45352")], [10])
+        self.assertEqual(ev.etiquetas_do_cliente(self.conn, "PS-99999"), [])
+        self.assertEqual(ev.etiquetas_do_cliente(self.conn, "PS-45354"), [])      # outro embarcador: so a Fabenne
+        self.assertEqual(ev.situacao(self.conn, "45352")["etiquetas_cliente"], [{"id": 10, "nome": "etiqueta fabenne.pdf"}])
+
+    def test_pdf_so_do_pedido(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            (Path(pasta) / "a.pdf").write_bytes(b"%PDF-x")
+            (Path(pasta) / "d.pdf").write_bytes(b"%PDF-y")
+            self.assertEqual(ev.pdf_etiqueta_cliente(self.conn, "PS-45352", 10, Path(pasta))[0], b"%PDF-x")
+            for anexo in (13, 11, 999):      # de outro pedido, boleto, inexistente
+                with self.assertRaises(wms.ErroWMS):
+                    ev.pdf_etiqueta_cliente(self.conn, "PS-45352", anexo, Path(pasta))
+            with self.assertRaises(wms.ErroWMS):   # anexo no banco sem o arquivo
+                ev.pdf_etiqueta_cliente(self.conn, "PS-45353", 13, Path(pasta) / "vazio")
+
+
+class TestPdfCompleto(Base):
+    """Caixas + etiqueta do cliente num PDF so, tudo 10x15 (pagina maior encolhe, deitada gira)."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY, codigo_pedido TEXT, status TEXT, cnpj_embarcador TEXT)")
+        self.conn.execute("CREATE TABLE portal_envios_anexos (id INTEGER PRIMARY KEY, envio_id INTEGER, nome_original TEXT, "
+                          "arquivo TEXT, tipo TEXT)")
+        self.conn.execute("INSERT INTO portal_envios VALUES (1, 'PS-45352', 'CRIADO', '49874051000131')")
+        self.pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(self.pasta.cleanup)
+
+    def _anexo(self, aid, larg_mm, alt_mm, quadros):
+        from test_etiqueta_cliente_pdf import pdf_de_quadros
+        (Path(self.pasta.name) / f"{aid}.pdf").write_bytes(pdf_de_quadros(larg_mm, alt_mm, quadros))
+        self.conn.execute("INSERT INTO portal_envios_anexos VALUES (?,1,?,?, 'Outro')", (aid, f"cliente{aid}.pdf", f"{aid}.pdf"))
+
+    def _tamanhos(self, pdf):
+        import io
+        from pypdf import PdfReader
+        return [(round(float(p.mediabox.width) / 72 * 25.4), round(float(p.mediabox.height) / 72 * 25.4))
+                for p in PdfReader(io.BytesIO(pdf)).pages]
+
+    def test_tudo_em_10x15(self):
+        self._anexo(1, 210, 297, [(10, 10, 100, 140), (110, 10, 200, 140), (10, 155, 100, 285), (110, 155, 200, 285)])  # folha com 4
+        self._anexo(2, 297, 210, [(10, 10, 280, 200)])      # A4 deitada, 1 etiqueta
+        self._anexo(3, 100, 150, [(3, 3, 97, 147)])         # ja 10x15
+        r = ev.etiquetar(self.conn, "PS-45352", 2, ANA)
+        pdf = ev.pdf_completo(self.conn, "PS-45352", ",".join(map(str, r["impressao_ids"])), Path(self.pasta.name))
+        self.assertEqual(self._tamanhos(pdf), [(100, 150)] * 8)       # 2 caixas + 4 + 1 + 1
+
+    def test_sem_etiqueta_do_cliente_so_as_caixas(self):
+        r = ev.etiquetar(self.conn, "PS-45352", 2, ANA)
+        pdf = ev.pdf_completo(self.conn, "PS-45352", str(r["impressao_id"]), Path(self.pasta.name))
+        self.assertEqual(len(self._tamanhos(pdf)), 2)
+
+    def test_trabalho_de_outro_pedido_e_ids_ruins(self):
+        r = ev.etiquetar(self.conn, "PS-45353", 1, ANA)
+        for codigo, ids in (("PS-45352", str(r["impressao_id"])), ("PS-45352", ""), ("PS-45352", "abc"), ("PS-45352", "9999")):
+            with self.assertRaises(wms.ErroWMS):
+                ev.pdf_completo(self.conn, codigo, ids, Path(self.pasta.name))
+
+    def test_pdf_do_cliente_em_branco_diz_qual(self):
+        self._anexo(7, 210, 297, [])
+        r = ev.etiquetar(self.conn, "PS-45352", 1, ANA)
+        with self.assertRaisesRegex(wms.ErroWMS, "em branco"):
+            ev.pdf_completo(self.conn, "PS-45352", str(r["impressao_id"]), Path(self.pasta.name))
+
+    def test_pdf_do_cliente_corrompido_diz_qual(self):
+        (Path(self.pasta.name) / "9.pdf").write_bytes(b"isto nao e pdf")
+        self.conn.execute("INSERT INTO portal_envios_anexos VALUES (9,1,'quebrado.pdf','9.pdf','Outro')")
+        r = ev.etiquetar(self.conn, "PS-45352", 1, ANA)
+        with self.assertRaisesRegex(wms.ErroWMS, "quebrado.pdf"):
+            ev.pdf_completo(self.conn, "PS-45352", str(r["impressao_id"]), Path(self.pasta.name))
+
+    def test_espera_etiqueta_so_fabenne(self):
+        self.assertTrue(ev.espera_etiqueta_cliente(self.conn, "PS-45352", ""))                    # veio do portal da Fabenne
+        self.assertTrue(ev.espera_etiqueta_cliente(self.conn, "PS-1", "NONNA DISTRIBUICAO E COMERCIO LTDA"))
+        self.assertFalse(ev.espera_etiqueta_cliente(self.conn, "PS-2", "JERSEY VALE"))
+        s = ev.situacao(self.conn, "PS-45352")
+        self.assertEqual((s["etiquetas_cliente"], s["espera_etiqueta_cliente"]), ([], True))
 
 
 if __name__ == "__main__":

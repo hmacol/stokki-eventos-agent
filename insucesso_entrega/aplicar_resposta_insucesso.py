@@ -56,6 +56,11 @@ logger = logging.getLogger(__name__)
 _LOCK_PATH = _RAIZ / "dados" / "aplicar_resposta_insucesso.lock"
 _LOCK_IDADE_MAX_S = 60  # bem menor que o antigo job em lote -- isso aqui roda em segundos, não minutos
 
+_DB_PATH = _RAIZ / "dados" / "dados.db"
+# Aparece no app do motorista, na parada (linha "Motivo:"), e na tela /retornos.
+TEXTO_RETORNAR = "Entrega cancelada pelo embarcador. Não entregue: retorne com o pedido ao galpão."
+MOTIVO_RETORNANDO = "Embarcador pediu para não reenviar"
+
 
 def _adquirir_trava() -> bool:
     try:
@@ -95,21 +100,103 @@ def _email_do_remetente(sender_id) -> str:
     return emb["emails"][0] if emb and emb["emails"] else ""
 
 
-def _cancelar_reentrega(pendente: dict, vuupt: "VuuptClient") -> bool:
+def _rota_em_andamento(servico: dict, token: str) -> dict | None:
+    """A reentrega esta numa rota que JA COMECOU? Devolve {vuupt_route_id, agent_id,
+    motorista_nome} ou None. Tres sinais, qualquer um basta: o proprio servico em
+    andamento, a rota iniciada no nucleo (na hora, pra quem usa o nosso app) e a rota
+    iniciada na Vuupt ao vivo (quem usa o app dela: o nucleo so espelha a cada 15 min)."""
+    route_id = servico.get("route_id")
+    if not route_id:
+        return None
+    if str(_RAIZ / "roteirizacao") not in sys.path:
+        sys.path.insert(0, str(_RAIZ / "roteirizacao"))
+    import edicao_rota
+    from nucleo import banco
+
+    info = {"vuupt_route_id": route_id, "agent_id": servico.get("agent_id"), "motorista_nome": None,
+            "operada_app": False}
+    iniciada = servico.get("status") in ("on_route", "arrived")
+    try:
+        conn = banco.conectar(_DB_PATH)
+        try:
+            rota = conn.execute("SELECT agent_id, motorista_nome, status, iniciada_em, operada_app FROM nucleo_rotas "
+                                "WHERE vuupt_route_id = ? ORDER BY id DESC LIMIT 1", (route_id,)).fetchone()
+        finally:
+            conn.close()
+        if rota:
+            info["agent_id"] = rota["agent_id"] or info["agent_id"]
+            info["motorista_nome"] = rota["motorista_nome"]
+            info["operada_app"] = bool(rota["operada_app"])
+            iniciada = iniciada or bool(rota["iniciada_em"]) or rota["status"] in (banco.ROTA_EM_ROTA,
+                                                                                    banco.ROTA_CONCLUIDA)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"  Rota {route_id} nao lida no nucleo ({e}) -- segue so com a Vuupt.")
+    if not iniciada and token:
+        try:
+            iniciada = edicao_rota.rota_iniciada(edicao_rota.ler_rota(token, route_id))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"  Rota {route_id} nao lida na Vuupt ({e}) -- vale o que o nucleo sabe.")
+    return info if iniciada else None
+
+
+def _mandar_retornar(servico: dict, rota: dict) -> bool:
+    """Rota ja iniciada: o pedido esta no carro. Trava a parada no nucleo (o app nao deixa
+    iniciar nem finalizar parada CANCELADA e mostra o motivo ao motorista) e grava o
+    Retornando, que poe o pedido na /retornos ate o galpao receber. Nunca levanta."""
+    if str(_RAIZ / "roteirizacao") not in sys.path:
+        sys.path.insert(0, str(_RAIZ / "roteirizacao"))
+    import pedidos_retornando
+    from nucleo import banco
+    from nucleo.rotas import registrar_evento
+
+    service_id = servico["id"]
+    try:
+        conn = pedidos_retornando.conectar(_DB_PATH)
+        try:
+            parada = conn.execute(
+                "SELECT p.id, p.rota_id FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id "
+                "WHERE r.vuupt_route_id = ? AND p.service_id = ? ORDER BY p.id DESC LIMIT 1",
+                (rota["vuupt_route_id"], service_id)).fetchone()
+            if parada:
+                conn.execute("UPDATE nucleo_paradas SET situacao = ?, motivo_texto = ?, atualizado_em = ? WHERE id = ?",
+                             (banco.PARADA_CANCELADA, TEXTO_RETORNAR, banco.agora(), parada["id"]))
+                registrar_evento(conn, "PARADA_REMOVIDA", banco.ORIGEM_PAINEL, rota_id=parada["rota_id"],
+                                 parada_id=parada["id"], agent_id=rota.get("agent_id"),
+                                 dados={"service_id": service_id, "motivo": MOTIVO_RETORNANDO, "retornar": True})
+                conn.commit()
+            pedidos_retornando.marcar(
+                conn, service_id=service_id, codigo=servico.get("code") or "",
+                vuupt_route_id=rota["vuupt_route_id"], agent_id=rota.get("agent_id"),
+                motorista_nome=rota.get("motorista_nome"), motivo=MOTIVO_RETORNANDO,
+                observacao="Resposta do embarcador na página do insucesso", usuario="embarcador")
+        finally:
+            conn.close()
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"  Pedido {servico.get('code')} esta no carro mas NAO ficou como Retornando: {e}")
+        return False
+
+
+def _cancelar_reentrega(pendente: dict, vuupt: "VuuptClient", token: str = "") -> tuple[bool, str]:
     """
     Aplica a resposta "não reenviar" do remetente. O caso comum é o
     terceiro bloco abaixo -- nada existe ainda, só marca no fingerprint
     pra nunca ser duplicado. Os dois primeiros blocos cobrem pendências
-    antigas que já tinham algo duplicado/agendado (resquício do fluxo
-    anterior a 15/08, ou uma corrida rara entre dois cliques).
+    que já tinham algo duplicado/agendado.
 
-      - Se o serviço duplicado JÁ existe no VUUPT: DELETE nele
-        (cancelar_servico) e marca cancelado_em no fingerprint de
-        duplicação -- a linha fica lá, então ja_duplicado() continua
-        True e o insucesso nunca é duplicado/importado de novo.
+      - Se o serviço duplicado JÁ existe no VUUPT (regra do Hugo, 01/12):
+          * já concluído (entregue ou insucesso): fica, é histórico;
+          * no pool ou em rota NÃO iniciada: DELETE nele (cancelar_servico);
+          * em rota JÁ iniciada: DELETE nele, e o pedido que está no carro
+            vira Retornando -- parada travada no app com o aviso pro
+            motorista retornar com o pedido, até o galpão receber em /retornos.
+        Em todos marca cancelado_em no fingerprint de duplicação -- a linha
+        fica lá, então ja_duplicado() continua True e o insucesso nunca é
+        duplicado/importado de novo.
       - Se a duplicação estava só AGENDADA: cancela o agendamento.
 
-    Retorna True se cancelou algo (ou registrou a recusa).
+    Retorna (ok, detalhe): ok = cancelou algo ou registrou a recusa;
+    detalhe = o que o atendimento precisa saber ("" = nada além da recusa).
     """
     import fingerprint_duplicacao_insucesso
     import fingerprint_duplicacao_agendada
@@ -121,29 +208,50 @@ def _cancelar_reentrega(pendente: dict, vuupt: "VuuptClient") -> bool:
     if novo_code:
         try:
             duplicado = vuupt.buscar_servico_por_code(novo_code)
+            if duplicado and duplicado.get("status") == "done":
+                # Reentrega que ja saiu (entregue ou insucesso de novo) e historico:
+                # apagar tirava a tentativa da rota e o retorno da tela (PS-44985, 30/11).
+                fingerprint_duplicacao_insucesso.marcar_cancelado(service_id)
+                logger.info(f"  Reentrega {novo_code} de {code} ja foi feita -- mantida no VUUPT, "
+                            "recusa registrada no fingerprint.")
+                if duplicado.get("status_done") == "failed":
+                    return True, f"A reentrega {novo_code} já tinha saído e voltou com insucesso."
+                return True, f"ATENÇÃO: a reentrega {novo_code} já foi ENTREGUE antes desta resposta."
             if duplicado:
+                em_rota = _rota_em_andamento(duplicado, token)
                 vuupt.cancelar_servico(duplicado["id"])
                 fingerprint_duplicacao_insucesso.marcar_cancelado(service_id)
                 logger.info(f"  Reentrega de {code} cancelada no VUUPT ({novo_code}).")
-                return True
+                if not em_rota:
+                    return True, ""
+                motorista = em_rota.get("motorista_nome") or "motorista"
+                if _mandar_retornar(duplicado, em_rota):
+                    # So o nosso app mostra o aviso; no app da Vuupt o pedido apenas some da rota.
+                    aviso = ("motorista avisado no app para retornar com o pedido" if em_rota["operada_app"]
+                             else "ele usa o app da Vuupt, onde o pedido só some da rota -- AVISAR o motorista "
+                                  "para retornar com o pedido")
+                    return True, (f"A reentrega {novo_code} está no carro de {motorista} (rota em andamento): "
+                                  f"{aviso}; receber em Retornos.")
+                return True, (f"ATENÇÃO: a reentrega {novo_code} está no carro de {motorista} (rota em andamento) "
+                              "e o aviso de retorno NÃO foi gravado -- avisar o motorista e a logística.")
             fingerprint_duplicacao_insucesso.marcar_cancelado(service_id)
             logger.warning(f"  Reentrega {novo_code} de {code} não encontrada no VUUPT -- "
                            "marcada como cancelada no fingerprint.")
-            return True
+            return True, ""
         except Exception as e:
             logger.error(f"  Falha ao cancelar reentrega {novo_code} de {code}: {e}")
-            return False
+            return False, ""
 
     if fingerprint_duplicacao_agendada.cancelar_agendamento(service_id):
         fingerprint_duplicacao_insucesso.marcar_duplicado(service_id, "")
         fingerprint_duplicacao_insucesso.marcar_cancelado(service_id)
         logger.info(f"  Duplicação agendada de {code} cancelada antes de vencer.")
-        return True
+        return True, ""
 
     fingerprint_duplicacao_insucesso.marcar_duplicado(service_id, "")
     fingerprint_duplicacao_insucesso.marcar_cancelado(service_id)
     logger.info(f"  {code}: reenvio recusado -- registrado no fingerprint pra nunca ser duplicado.")
-    return True
+    return True, ""
 
 
 def _reagendar_reentrega(pendente: dict, nova_data: date, hora_pedida: str,
@@ -224,10 +332,11 @@ def _reagendar_reentrega(pendente: dict, nova_data: date, hora_pedida: str,
 
 
 def _notificar_atendimento_cancelamento(config_email: dict, motivo_texto: str,
-                                        itens: list[tuple[str, bool]],
+                                        itens: list[tuple[str, bool, str]],
                                         resumo: str, remetente_email: str) -> None:
     """Avisa o ATENDIMENTO que um embarcador respondeu que NÃO quer o
-    reenvio. `itens`: [(code, registrou_ok)]."""
+    reenvio. `itens`: [(code, registrou_ok, detalhe)] -- detalhe diz se a
+    reentrega já tinha saído ou se está no carro do motorista."""
     destino = (config_email.get("email_atendimento")
                or config_email.get("email_responsavel")
                or config_email.get("remetente"))
@@ -237,9 +346,11 @@ def _notificar_atendimento_cancelamento(config_email: dict, motivo_texto: str,
 
     import html as _html
     linhas = ""
-    for code, ok in itens:
+    for code, ok, detalhe in itens:
         status = ("Reenvio não será feito" if ok
                   else "FALHA ao registrar a recusa — verificar manualmente")
+        if detalhe:
+            status += f"<br><strong>{_html.escape(detalhe)}</strong>"
         cor = COR_TEXTO if ok else COR_ERRO
         linhas += f"""
     <tr>
@@ -266,7 +377,7 @@ def _notificar_atendimento_cancelamento(config_email: dict, motivo_texto: str,
 <th style="padding:8px 14px;text-align:left;font-size:11px;color:{COR_PRIMARIA};">Situação</th>
 </tr></thead><tbody>{linhas}</tbody></table>
 """
-    falhas = sum(1 for _, ok in itens if not ok)
+    falhas = sum(1 for _, ok, _ in itens if not ok)
     assunto = f"[Freshlog] Atendimento: reenvio recusado — {len(itens)} pedido(s)"
     if falhas:
         assunto += f" ({falhas} com FALHA)"
@@ -436,8 +547,8 @@ def _aplicar_decisao_travado(sender_id, failed_reason_id, acao: str, nova_data: 
             )
 
         if acao == "cancelar":
-            ok = _cancelar_reentrega(p, vuupt)
-            itens_cancelamento.append((code, ok))
+            ok, detalhe = _cancelar_reentrega(p, vuupt, vuupt_token)
+            itens_cancelamento.append((code, ok, detalhe))
             resultados.append({"code": code, "resultado": "cancelado" if ok else "falha", "data": None})
         elif acao == "reagendar":
             data_final = _reagendar_reentrega(p, nova_data, hora_pedida, vuupt)

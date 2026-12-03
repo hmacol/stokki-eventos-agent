@@ -37,6 +37,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
+import chaves_sistema
 from pagamentos_pontuais import _so_letras
 
 logger = logging.getLogger("painel.compras")
@@ -135,7 +136,8 @@ def _agora() -> str:
 
 def config_compras(config: dict | None) -> dict:
     cfg = (config or {}).get("compras") or {}
-    return {"ativo": bool(cfg.get("ativo")), "aprovacao_ativa": bool(cfg.get("aprovacao_ativa")),
+    return {"ativo": chaves_sistema.ligado(config, "compras.ativo"),
+            "aprovacao_ativa": chaves_sistema.ligado(config, "compras.aprovacao_ativa"),
             "grupo_id": str(cfg.get("grupo_id") or "").strip()}
 
 

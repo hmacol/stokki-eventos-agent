@@ -237,6 +237,34 @@ class TestReconciliarPool(_Base):
         self.assertEqual(self._pedido("PS-502")["status"], "ABERTO")
         self.assertNotIn("PEDIDO_SUMIU_DA_VUUPT", self._eventos())
 
+    def test_codigo_fora_do_padrao_nao_fica_aberto_pra_sempre(self):
+        """28/11: '42967' e 'PS-TESTE-...' nao casam com o padrao de codigo, o
+        sincronizar_servicos ignora e a linha ficava ABERTA (fantasma no pool)."""
+        for codigo, sid in [("42967", 5601), ("PS-TESTE-1011-1457-4", 5602)]:
+            pedidos.upsert_pedido(self.conn, codigo, {}, origem=banco.ORIGEM_PIPELINE,
+                                         status=banco.PEDIDO_ABERTO, vuupt_service_id=sid)
+        self.conn.commit()
+        na_vuupt = {5601: _servico(service_id=5601, code="#42967", status="canceled"),
+                    5602: _servico(service_id=5602, code="PS-TESTE-1011-1457-4", status="done")}
+        stats = sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: na_vuupt[sid])
+        self.assertEqual(stats["fechados_fora_do_padrao"], 2)
+        self.assertEqual(self._pedido("42967")["status"], "CANCELADO")
+        self.assertEqual(self._pedido("PS-TESTE-1011-1457-4")["status"], "ENTREGUE")
+        # 2a rodada: nao estao mais ABERTOS, nem sao conferidos
+        chamou = []
+        sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: chamou.append(sid))
+        self.assertEqual(chamou, [])
+
+    def test_codigo_fora_do_padrao_ainda_no_pool_ou_sem_resposta_fica_aberto(self):
+        pedidos.upsert_pedido(self.conn, "42968", {}, origem=banco.ORIGEM_PIPELINE,
+                                     status=banco.PEDIDO_ABERTO, vuupt_service_id=5603)
+        self.conn.commit()
+        sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: {"id": sid})          # falha de rede
+        self.assertEqual(self._pedido("42968")["status"], "ABERTO")
+        sinc.reconciliar_pool([], self.conn,
+                              buscar_por_id=lambda sid: _servico(service_id=5603, code="#42968"))  # not_assigned
+        self.assertEqual(self._pedido("42968")["status"], "ABERTO")
+
     def test_pedido_que_continua_no_pool_nem_e_conferido(self):
         self._abrir("#PS-503", 5503)
         chamou = []
@@ -366,6 +394,12 @@ class TestRessincronizarIds(_Base):
         with mock.patch.object(banco, "conectar", side_effect=AssertionError("não devia conectar")):
             self.assertEqual(sinc.ressincronizar_ids(object(), [], None), 0)
 
+    def test_id_sintetico_negativo_nunca_vai_na_vuupt(self):
+        # pedido sem servico (fonte stokki): dia fixo/data automatica gravaram no nucleo
+        vuupt = mock.Mock()
+        self.assertEqual(sinc.ressincronizar_ids(vuupt, [-3, -4], self.conn), 0)
+        self.assertEqual(vuupt.mock_calls, [])
+
 
 class TestMarcarEmRotaNoEnvio(_Base):
     def test_envio_da_rota_marca_os_pedidos_em_rota_sem_ir_na_vuupt(self):
@@ -417,6 +451,60 @@ class TestExecutar(_Base):
         resultado = sinc.executar(vuupt, self.conn, token="t", inicio="2026-09-16 00:00:00", sem_pool=True)
         self.assertIsNone(resultado["pool"])
         vuupt.listar_servicos.assert_called_once()
+
+
+class TestPoolDiretoDaStokki(_Base):
+    """Fonte stokki (Task 7): o pedido do pool que ainda nao tem servico na Vuupt nunca esteve la."""
+
+    def _sem_servico(self, codigo="#PS-800"):
+        pedidos.registrar_importacao({"code": codigo, "title": "t", "sender_id": 11}, None, "nucleo_sem_servico",
+                                     conn=self.conn)
+        self.conn.commit()
+
+    def test_sync_nao_marca_sumiu_pedido_sem_servico(self):
+        self._sem_servico()
+        chamou = []
+        stats = sinc.reconciliar_pool([], self.conn, buscar_por_id=lambda sid: chamou.append(sid))
+        self.assertEqual((stats["conferidos"], stats["sumidos"], chamou), (0, 0, []))
+        self.assertEqual(self._pedido("PS-800")["status"], "ABERTO")
+        self.assertNotIn("PEDIDO_SUMIU_DA_VUUPT", self._eventos())
+        # rodada inteira (pool da Vuupt vazio) tambem nao toca nele
+        vuupt = mock.Mock()
+        vuupt.listar_servicos.return_value = []
+        sinc.executar(vuupt, self.conn, token="t", inicio="2026-09-16 00:00:00", sem_servico_local=True)
+        self.assertEqual(self._pedido("PS-800")["status"], "ABERTO")
+        self.assertNotIn("PEDIDO_SUMIU_DA_VUUPT", self._eventos())
+
+    def test_fonte_stokki_nao_procura_na_vuupt_pedido_sem_servico(self):
+        self._sem_servico()
+        vuupt = mock.Mock()
+        vuupt.listar_servicos.return_value = []
+        resultado = sinc.executar(vuupt, self.conn, token="t", inicio="2026-09-16 00:00:00", sem_servico_local=True)
+        vuupt.buscar_servico_por_code.assert_not_called()
+        self.assertIn("pulado", resultado["vinculo"])
+        # o "pool do nucleo != pool da Vuupt" compara so quem tem servico (o sem servico nao esta la)
+        self.assertEqual(resultado["abertos"], 0)
+
+    def test_chave_desligada_igual_a_hoje(self):
+        self._sem_servico()
+        vuupt = mock.Mock()
+        vuupt.listar_servicos.return_value = []
+        vuupt.buscar_servico_por_code.return_value = None
+        resultado = sinc.executar(vuupt, self.conn, token="t", inicio="2026-09-16 00:00:00")
+        vuupt.buscar_servico_por_code.assert_called_once_with("PS-800")
+        self.assertEqual(resultado["vinculo"]["nao_achados"], 1)
+        self.assertEqual(resultado["abertos"], 1)
+
+    def test_main_liga_pela_chave(self):
+        for cfg, esperado in (({"vuupt_api": {"token": "t"}, "planejamento": {"fonte_pool": "stokki"}}, True),
+                              ({"vuupt_api": {"token": "t"}}, False)):
+            with self.subTest(esperado=esperado), \
+                    mock.patch.object(sinc, "_carregar_config", return_value=cfg), \
+                    mock.patch.object(sinc, "_cliente"), \
+                    mock.patch.object(sinc, "executar", return_value={}) as ex, \
+                    mock.patch.object(sinc.logging, "FileHandler", return_value=mock.Mock(level=0)):
+                sinc.main([])
+                self.assertIs(ex.call_args.kwargs["sem_servico_local"], esperado)
 
 
 if __name__ == "__main__":

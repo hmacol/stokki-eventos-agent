@@ -118,6 +118,8 @@ from rotas_client import listar_rotas, adicionar_atividades, atualizar_rota
 from documentacao_rota import agendar_varias as agendar_documentacao_varias, aguardar as aguardar_documentacao
 from nucleo.pool import listar_pool_not_assigned
 from nucleo import eventos_freshhub, prontidao_stokki  # plano 1.2 do sistema novo
+from nucleo.normalizacao import normalizar_codigo
+from nucleo import materializar, pool as nucleo_pool  # pool direto da Stokki: servico nasce no envio
 from criar_rotas_diarias import (
     ENDERECO_BASE, PREFIXO_NOME_ROTA, VOLUME_MAXIMO_ROTA, TAMANHO_MAXIMO_ROTA,
     DISTANCIA_MAXIMA_ROTA_KM, DISTANCIA_MAXIMA_VIAGEM_KM, KM_ACUMULADO_MAXIMO_ROTA_KM,
@@ -132,7 +134,7 @@ from notificar_agendamento_pendente import identificar_pendentes
 from regras.clientes_agendamento import carregar_clientes_agendamento, tem_agendamento
 from regras import feriados
 from agendamento_confirmacao import buscar_confirmacao
-from regioes_dia_fixo import aplicar_regioes_dia_fixo
+from regioes_dia_fixo import aplicar_regioes_dia_fixo, regra_dia_fixo_do_servico
 from notificar_agendamento_dia_fixo import notificar_agendamentos_dia_fixo
 from notificar_area_nao_atendida import (
     identificar_area_nao_atendida, notificar_remetentes as notificar_area_nao_atendida, EMAIL_TESTE,
@@ -424,8 +426,74 @@ def _registrar_roteirizado_incremento(config: dict, pedido: dict, rota: dict, da
         logger.warning(f"evento roteirizado de {pedido.get('code')} nao enviado ao freshhub: {e}")
 
 
-def main(modo_teste: bool = False):
+def _garantir_servico(pedido: dict, vuupt, config: dict) -> bool:
+    """Pedido de id sintetico (pool direto da Stokki) ganha o servico na Vuupt antes de entrar na
+    rota; o id real passa a valer no proprio dict. False (com o motivo no log) = fica fora desta rodada."""
+    res = materializar.materializar_servicos([pedido], vuupt, config)
+    real = next(iter(res.ok.values()), None)
+    if real:
+        pedido["id"] = real
+        return True
+    if res.transitorios or res.ocupados:
+        # falha tecnica (rede, 429, 5xx) ou outro envio criando: nao e recusa do pedido, so fica fora desta rodada
+        causa = next(iter(res.transitorios.values()), None) or next(iter(res.falhas.values()), "trava ocupada")
+        tipo = "falha tecnica ao criar o servico na Vuupt" if res.transitorios else "outro envio criando o servico"
+        logger.warning(f"  {pedido.get('code')}: {tipo} ({causa}); fica fora deste incremento e volta na "
+                       f"proxima rodada")
+        return False
+    motivo = next(iter(res.falhas.values()), "servico nao criado na Vuupt")
+    logger.error(f"  {pedido.get('code')}: sem servico na Vuupt, fica fora do incremento -- {motivo}")
+    return False
+
+
+# Destino de cada pedido da rodada, devolvido pelo main (rodada Cross das 19h40, Hugo 30/11).
+# Qualquer outro valor em `destinos` é o MOTIVO de o pedido ter ficado pendente.
+_EM_ROTA, _EM_RASCUNHO, _JA_EM_ROTA = "EM_ROTA", "EM_RASCUNHO", "JA_EM_ROTA"
+
+
+def _na_selecao(servico: dict, so_codigos: set[str]) -> bool:
+    """Código EXATO do serviço na seleção ('#PS-1' casa com 'PS-1'; reentrega 'PS-1-R1' não casa).
+    Código combinado ('#PS-1, #PS-2') entra se uma das partes estiver na seleção."""
+    normal = normalizar_codigo(servico.get("code")) or ""
+    return any(parte.strip() in so_codigos for parte in normal.split(","))
+
+
+def _marcar(destinos: dict, selecionados: dict, ids, motivo: str) -> None:
+    """Anota o destino/motivo dos ids acompanhados que ainda não têm um (o primeiro motivo vale)."""
+    for sid in ids:
+        if sid in selecionados:
+            destinos.setdefault(sid, motivo)
+
+
+def _marcar_sumidos(destinos: dict, selecionados: dict, servicos: list[dict], motivo: str) -> None:
+    """Quem estava no acompanhamento e saiu de `servicos` nesta etapa ficou pendente por `motivo`."""
+    restantes = {s["id"] for s in servicos}
+    _marcar(destinos, selecionados, [sid for sid in selecionados if sid not in restantes], motivo)
+
+
+def _montar_resultado(selecionados: dict, destinos: dict, erro: str | None) -> dict:
+    """{"selecionados", "em_rota", "em_rascunho", "ja_em_rota", "pendentes": [{codigo, motivo}], "erro"}."""
+    resultado = {"selecionados": len(selecionados), "em_rota": [], "em_rascunho": [], "ja_em_rota": [],
+                 "pendentes": [], "erro": erro}
+    chave = {_EM_ROTA: "em_rota", _EM_RASCUNHO: "em_rascunho", _JA_EM_ROTA: "ja_em_rota"}
+    for sid, codigo in selecionados.items():
+        destino = destinos.get(sid)
+        if destino in chave:
+            resultado[chave[destino]].append(codigo)
+        else:
+            resultado["pendentes"].append({"codigo": codigo, "motivo": destino or (
+                "incremento não concluído" if erro else "erro ao encaixar, fica pra próxima rodada")})
+    return resultado
+
+
+def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
+    """`so_codigos` (rodada Cross das 19h40): só os pedidos com esses códigos ('PS-123') passam pelo
+    incremento; o resto do pool não é tocado (nem dia fixo, nem área, nem realocação). Devolve o
+    destino de cada pedido acompanhado (ver _montar_resultado)."""
     inicio = time.time()
+    selecionados: dict[int, str] = {}   # service_id -> código, de quem entrou nesta rodada
+    destinos: dict[int, str] = {}
+    erro_incremento = None
     logger.info(f"{'[MODO TESTE] ' if modo_teste else ''}Incremento de rotas iniciado.")
 
     config = _carregar_config()
@@ -460,10 +528,18 @@ def main(modo_teste: bool = False):
         # continua vindo (CNPJ do destinatário resolve nível e horário).
         servicos = listar_pool_not_assigned(config, vuupt)
 
+        # Seleção (rodada Cross das 19h40, Hugo 30/11): antes de tudo, pra que dia fixo, área não
+        # atendida e realocação só olhem os pedidos da seleção.
+        if so_codigos is not None:
+            servicos = [s for s in servicos if _na_selecao(s, so_codigos)]
+            logger.info(f"Seleção de {len(so_codigos)} código(s): {len(servicos)} pedido(s) no pool.")
+        selecionados.update({s["id"]: s.get("code") or "" for s in servicos})
+
         # Em espera a pedido do cliente (27/10): pausado não é encaixado. Sai
         # ANTES do dia fixo (que gravaria data e avisaria o remetente).
         import pedidos_pausados_cliente
         servicos, _pausados = pedidos_pausados_cliente.separar_pausados(servicos)
+        _marcar_sumidos(destinos, selecionados, servicos, "em espera a pedido do cliente")
 
         # Data automática não é agendamento do cliente (marca; não anda a data aqui).
         from datas_automaticas import marcar_datas_automaticas
@@ -550,6 +626,7 @@ def main(modo_teste: bool = False):
         try:
             from dedicados import separar_dedicados
             servicos, _dedicados = separar_dedicados(servicos)
+            _marcar_sumidos(destinos, selecionados, servicos, "dedicado")
         except Exception as e:
             logger.error(f"Falha ao separar pedidos dedicados (seguem no incremento normal): {e}")
 
@@ -558,17 +635,20 @@ def main(modo_teste: bool = False):
         # decisão da roteirização. Só some do lote deste ciclo.
         from pedidos_segurados import separar_segurados
         servicos, _segurados = separar_segurados(servicos, data_alvo)
+        _marcar_sumidos(destinos, selecionados, servicos, "segurado pra outra data (rota fraca)")
 
         # Retornando (editar rota enviada, 10/11): pedido no carro do motorista
         # nao e encaixado ate o galpao receber em /retornos.
         from pedidos_retornando import separar_retornando
         servicos, _retornando = separar_retornando(servicos)
+        _marcar_sumidos(destinos, selecionados, servicos, "retornando no carro do motorista")
 
         # Dia da semana em que o cliente não recebe (Hugo, 27/11): realoca em vez de encaixar.
         try:
             from regras.complexidade_entrega import carregar_ajustes_manuais as _aj
             from realocar_dia_fechado import realocar_lote
             servicos, _realocacao = realocar_lote(servicos, data_alvo, _aj(), vuupt, modo_teste=modo_teste)
+            _marcar_sumidos(destinos, selecionados, servicos, "cliente não recebe nesse dia (realocado)")
         except Exception as e:
             logger.error(f"Falha ao realocar clientes que não recebem no dia (seguem no incremento): {e}")
 
@@ -606,7 +686,17 @@ def main(modo_teste: bool = False):
 
         # não_elegivel_data (agendamento com data futura) contado à parte
         # -- é o único filtro que ainda não tinha um "ids_..." próprio.
-        ids_nao_elegivel_data = {s["id"] for s in servicos if not elegivel_para_data(s, data_alvo)}
+        # Rodada Cross (Hugo, 30/11): na seleção, a data AUTOMÁTICA do sistema (pedido que chegou
+        # depois do corte das 14h ganha D+2) não segura o pedido -- ele entra na rota de data_alvo,
+        # como já entrava pelo botão "Incrementar". Data do cliente/equipe e dia fixo de região
+        # continuam valendo.
+        def _data_segura(s: dict) -> bool:
+            if elegivel_para_data(s, data_alvo):
+                return False
+            return not (so_codigos is not None and s.get("_data_automatica")
+                        and not regra_dia_fixo_do_servico(s))
+
+        ids_nao_elegivel_data = {s["id"] for s in servicos if _data_segura(s)}
 
         # Corte de 19h (pedido do Hugo, 10/09): pedido que chegou na VUUPT
         # depois de HORA_CORTE_PEDIDO do último dia útil anterior à data
@@ -630,7 +720,7 @@ def main(modo_teste: bool = False):
 
         novos = [
             s for s in servicos
-            if s["id"] not in ids_ja_em_alguma_rota and elegivel_para_data(s, data_alvo)
+            if s["id"] not in ids_ja_em_alguma_rota and s["id"] not in ids_nao_elegivel_data
             and s["id"] not in ids_pendentes_agendamento
             and s["id"] not in ids_area_nao_atendida
             and s["id"] not in ids_apos_corte
@@ -667,6 +757,16 @@ def main(modo_teste: bool = False):
             except Exception as e:  # noqa: BLE001 - sombra: nunca derruba o incremento
                 logger.warning(f"eventos nao_aprontou nao enviados ao freshhub: {e}")
 
+        # Destino/motivo de quem não é "novo" (o primeiro que casar vale): já em rota ou rascunho
+        # não é pendência; o resto fica pendente com a causa.
+        _marcar(destinos, selecionados, ids_ja_em_alguma_rota, _JA_EM_ROTA)
+        _marcar(destinos, selecionados, ids_em_rascunho, _JA_EM_ROTA)
+        _marcar(destinos, selecionados, ids_nao_elegivel_data, "agendado pra outra data")
+        _marcar(destinos, selecionados, ids_pendentes_agendamento, "aguardando confirmação de agendamento")
+        _marcar(destinos, selecionados, ids_area_nao_atendida, "área não atendida")
+        _marcar(destinos, selecionados, ids_apos_corte, f"chegou depois do corte das {HORA_CORTE_PEDIDO}h")
+        _marcar(destinos, selecionados, [p["id"] for p in nao_prontos], "em espera na Stokki")
+
         # Detalhamento completo do que aconteceu com CADA pedido not_assigned
         # (pedido do Hugo, 06/08: "só 36 de 76 foram roteirizados, quero
         # entender o motivo") -- antes só logava o total elegível, sem
@@ -693,7 +793,7 @@ def main(modo_teste: bool = False):
             if nao_prontos:
                 detalhe += f" {len(nao_prontos)} ainda em espera na Stokki (fora do incremento, voltam ao pool)."
             resumo_etapas["Incremento de rotas"] = {"status": "ok", "detalhe": detalhe}
-            return
+            return _montar_resultado(selecionados, destinos, None)
 
         prefixo_hoje = f"{PREFIXO_NOME_ROTA} - {data_alvo_br}"
 
@@ -967,6 +1067,10 @@ def main(modo_teste: bool = False):
                     alocado_em_existente = True
                     break
 
+                if nucleo_pool.eh_sem_servico(pedido["id"]) and not _garantir_servico(pedido, vuupt, config):
+                    pular_pedido = True
+                    break
+
                 try:
                     # position="optimize" EXIGE veículo atribuído na rota pra
                     # calcular a melhor posição (achado em produção, 06/08 --
@@ -1000,6 +1104,7 @@ def main(modo_teste: bool = False):
                 todos_servicos_por_id[pedido["id"]] = pedido
                 rotas_afetadas.add(rota_escolhida["id"])
                 alocados += 1
+                destinos[pedido["id"]] = _EM_ROTA
             elif pular_pedido:
                 continue  # erro desconhecido -- não tenta órfão, deixa not_assigned pra próxima rodada
             else:
@@ -1017,6 +1122,7 @@ def main(modo_teste: bool = False):
         # mesma lógica do botão "Incrementar" do pool -- rascunho mais
         # próximo que comporte, com as mesmas travas.
         alocados_rascunho = 0
+        orfaos_antes_do_rascunho = list(orfaos)
         if orfaos and tem_rascunho_aberto:
             from planejamento_rotas import incrementar_rascunhos_com_selecionados
             from mapa_util import carregar_remetentes_por_sender_id
@@ -1030,6 +1136,11 @@ def main(modo_teste: bool = False):
                 orfaos = [p for p in orfaos if p.get("code", "") in codigos_orfaos]
             except Exception as e:
                 logger.error(f"Falha ao encaixar pedidos nos rascunhos (ficam not_assigned): {e}")
+
+        ids_orfaos = {p["id"] for p in orfaos}
+        _marcar(destinos, selecionados, [p["id"] for p in orfaos_antes_do_rascunho if p["id"] not in ids_orfaos],
+                _EM_RASCUNHO)
+        _marcar(destinos, selecionados, ids_orfaos, "sem rota com espaço")
 
         if orfaos:
             logger.info(f"{len(orfaos)} pedido(s) sem correspondência em rota existente nem rascunho -- "
@@ -1089,6 +1200,7 @@ def main(modo_teste: bool = False):
     except Exception as e:
         logger.exception(f"Erro no incremento de rotas: {e}")
         resumo_etapas["Incremento de rotas"] = {"status": "erro", "detalhe": str(e)}
+        erro_incremento = str(e)
 
     aguardar_documentacao()
 
@@ -1099,11 +1211,15 @@ def main(modo_teste: bool = False):
         notificar_execucao(resumo_etapas, duracao, modo_teste, config)
     except Exception as e:
         logger.warning(f"Falha ao notificar execução (não afeta o resultado): {e}")
+    return _montar_resultado(selecionados, destinos, erro_incremento)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Aloca pedidos novos nas rotas do dia já criadas")
     parser.add_argument("--modo-teste", action="store_true",
                         help="Mostra o que seria alocado, sem chamar a API de verdade")
+    parser.add_argument("--codigos", nargs="+", metavar="PS-N",
+                        help="Só esses pedidos passam pelo incremento (o resto do pool não é tocado)")
     args = parser.parse_args()
-    main(modo_teste=args.modo_teste)
+    main(modo_teste=args.modo_teste,
+         so_codigos={normalizar_codigo(c) for c in args.codigos} if args.codigos else None)

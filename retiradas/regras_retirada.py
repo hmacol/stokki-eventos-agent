@@ -20,6 +20,8 @@ Fluxo antigo (Hugo, 28/08/2026 até 06/11):
 """
 import re
 
+import chaves_sistema
+
 PREFIXO_TITULO = "[RETIRADA]"
 STATUSES_ABERTOS = ("assigned", "accepted", "on_route", "arrived")
 
@@ -67,7 +69,7 @@ def config_retiradas(config: dict) -> dict:
     cfg = config.get("retiradas") or {}
     agent_id = cfg.get("agent_id")
     customer_id = cfg.get("customer_id")
-    ativo = bool(cfg.get("ativo", True)) and bool(agent_id) and bool(customer_id)
+    ativo = chaves_sistema.ligado(config, "retiradas.ativo") and bool(agent_id) and bool(customer_id)
     return {"ativo": ativo, "agent_id": int(agent_id) if agent_id else None,
             "customer_id": int(customer_id) if customer_id else None}
 

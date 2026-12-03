@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-batimento-rota-nf.service as 03h30 (antes do volumes-conferidos 03h50 e do romaneio 04h)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

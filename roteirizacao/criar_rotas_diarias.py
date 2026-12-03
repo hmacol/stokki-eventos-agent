@@ -43,6 +43,7 @@ COMO USAR:
 """
 import argparse
 import logging
+import re
 import sys
 import time
 from collections import Counter
@@ -99,8 +100,10 @@ from rotas_client import criar_rota_removendo_conflitos, listar_rotas
 from fingerprint_rotas import marcar_alocado
 from documentacao_rota import agendar as agendar_documentacao, aguardar as aguardar_documentacao
 sys.path.insert(0, str(_RAIZ_PROJETO / "painel_agentes"))
+import rascunhos_rota
 from rascunhos_rota import criar_lote_rascunhos
 from nucleo.pool import listar_pool_not_assigned
+from nucleo import materializar  # pool direto da Stokki: servico na Vuupt nasce ao criar a rota
 from notificar_agendamento_pendente import identificar_pendentes, notificar_remetentes
 from regras.clientes_agendamento import carregar_clientes_agendamento, tem_agendamento
 from regras import corte_roteirizacao
@@ -835,6 +838,59 @@ def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dic
     return rascunhos
 
 
+class RotaAdiada(Exception):
+    """A rota nao sai nesta rodada: falha tecnica ao criar o servico de algum pedido dela."""
+
+
+def _com_servico(sublote: list[dict], vuupt, config: dict, nome_rota: str) -> list[dict]:
+    """Criacao direta de rota: pedido de id sintetico (pool direto da Stokki) ganha o servico na
+    Vuupt aqui. A rota nunca vai com id negativo e NUNCA sai parcial por falha tecnica (Hugo, 27/11):
+    falha tecnica/trava ocupada em QUALQUER pedido do lote levanta RotaAdiada (nenhuma rota criada,
+    todos seguem no pool; quem ja materializou fica com o servico not_assigned). Recusa permanente
+    (regra ou 400/404/409/410/422 da Vuupt) tira so aquele pedido, com o motivo no log."""
+    prontos, falhas, pendentes = materializar.materializar_lote(sublote, vuupt, config)
+    if pendentes:
+        motivo = "; ".join(f"{c}: {m}" for c, m in pendentes.items())
+        logger.error(f"'{nome_rota}': rota NAO criada nesta rodada (nunca sai parcial): falha tecnica ao criar "
+                     f"servico na Vuupt -- {motivo}; todos os pedidos seguem no pool")
+        raise RotaAdiada(motivo)
+    for codigo, motivo in falhas.items():
+        logger.error(f"'{nome_rota}': {codigo} recusado, fica fora da rota (a rota sai com o resto) -- {motivo}")
+    return prontos
+
+
+def _frase_rotas_adiadas(rotas_adiadas: list[str]) -> str:
+    """Pro resumo da execucao (e-mail notificar_execucao)."""
+    if not rotas_adiadas:
+        return ""
+    return (f" [ALERTA_ROTA_NAO_CRIADA] {len(rotas_adiadas)} rota(s) NAO criada(s) por falha tecnica ao criar "
+            f"servico na Vuupt (os pedidos seguem no pool; rodar de novo ou montar pelo planejamento): "
+            + " | ".join(rotas_adiadas) + ".")
+
+
+_PADRAO_INDICE_ROTA = re.compile(r"#(\d+)\s*$")
+
+
+def continuar_do_planejado(existentes: list[dict]) -> tuple[int, dict[int, int]]:
+    """(próximo '#N', rotas por motorista) a partir dos rascunhos que a tela já mostra pra data:
+    a geração automática continua a numeração e o equilíbrio de motoristas do que já existe,
+    igual ao botão "Roteirizar" da tela (planejamento_rotas.roteirizar_selecionados)."""
+    indice, contagem = 1, {}
+    for r in existentes:
+        m = _PADRAO_INDICE_ROTA.search(r.get("nome") or "")
+        if m:
+            indice = max(indice, int(m.group(1)) + 1)
+        if r.get("agent_id"):
+            contagem[r["agent_id"]] = contagem.get(r["agent_id"], 0) + 1
+    return indice, contagem
+
+
+def tirar_ja_planejados(servicos: list[dict], ja_planejados: set) -> tuple[list[dict], list[dict]]:
+    """(livres, ja_planejados): pedido que já está em rascunho vivo ou rota enviada não é replanejado."""
+    livres = [s for s in servicos if s.get("id") not in ja_planejados]
+    return livres, [s for s in servicos if s.get("id") in ja_planejados]
+
+
 def main(modo_teste: bool = False, gerar_rascunho: bool = False):
     inicio = time.time()
     prefixo_log = "[MODO TESTE] " if modo_teste else ("[RASCUNHO] " if gerar_rascunho else "")
@@ -871,6 +927,17 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         # planejamento.fonte_pool -- ver nucleo/pool.py.
         servicos_brutos = listar_pool_not_assigned(config, vuupt)
         logger.info(f"{len(servicos_brutos)} serviço(s) 'not_assigned' encontrado(s).")
+
+        # Hugo, 01/12: a geração automática não substitui o que já foi planejado. Pedido que já
+        # está num rascunho que a tela mostra (ou em rota enviada) fica fora ANTES de qualquer regra
+        # -- não ganha data de dia fixo, não gera aviso e não é replanejado. O que sobrar entra como
+        # rota nova no MESMO lote (mais abaixo), sem esconder os rascunhos em edição.
+        if gerar_rascunho:
+            servicos_brutos, _ja_planejados = tirar_ja_planejados(
+                servicos_brutos, rascunhos_rota.service_ids_em_rascunho_vivo(agora_brasilia.date()))
+            if _ja_planejados:
+                logger.info(f"{len(_ja_planejados)} pedido(s) já planejado(s) (rascunho em edição ou rota "
+                            f"enviada) ficam fora desta geração; sobram {len(servicos_brutos)}.")
 
         # Em espera a pedido do cliente (27/10): pausado não entra em rota. Sai
         # ANTES do dia fixo -- senão ele grava data e avisa o remetente de um
@@ -1075,7 +1142,16 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         rotas_criadas = 0
         pedidos_alocados = 0
         indice_global = 1
+        lote_destino = None
+        if gerar_rascunho:
+            # continua o lote que a tela já mostra pra data: numeração '#N', equilíbrio de
+            # motoristas e o próprio lote (lote novo esconderia os rascunhos em edição)
+            lote_destino = rascunhos_rota.lote_ativo(data_alvo)
+            indice_global, _ja_alocados = continuar_do_planejado(rascunhos_rota.listar_rascunhos_do_dia(data_alvo))
+            for _agente, _qtd in _ja_alocados.items():
+                contagem_alocacoes_dia[_agente] = contagem_alocacoes_dia.get(_agente, 0) + _qtd
         rotas_tarde = pedidos_tarde = 0
+        rotas_adiadas: list[str] = []   # "nome (motivo)": rota nao criada por falha tecnica (nunca sai parcial)
         modelos_vencedores: dict[str, str] = {}
         rascunhos_acumulados: list[dict] = []
         historico = carregar_historico_justica(data_alvo, config)
@@ -1185,8 +1261,12 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                     continue
 
                 try:
+                    sublote_envio = _com_servico(sublote, vuupt, config, nome_rota)
+                    if not sublote_envio:
+                        logger.error(f"'{nome_rota}': nenhum pedido ganhou servico na Vuupt -- nenhuma rota criada.")
+                        continue
                     rota, sublote_criado, codigos_removidos = criar_rota_removendo_conflitos(
-                        token, nome_rota, start_at, sublote,
+                        token, nome_rota, start_at, sublote_envio,
                         start_location_base_id=BASE_LOCATION_ID, end_location_base_id=BASE_LOCATION_ID,
                         agent_id=agent_id, vehicle_id=vehicle_id,
                     )
@@ -1211,6 +1291,8 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                         contagem_alocacoes_dia[motorista.agent_id] = contagem_alocacoes_dia.get(motorista.agent_id, 0) + 1
                     else:
                         rotas_sem_motorista += 1
+                except RotaAdiada as e:
+                    rotas_adiadas.append(f"{nome_rota} ({e})")
                 except Exception as e:
                     logger.error(f"Falha ao criar rota '{nome_rota}': {e}")
 
@@ -1229,8 +1311,13 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                     logger.info(f"[TESTE] Criaria rota da tarde '{nome_rota}' sem motorista.")
                 else:
                     try:
+                        sublote_envio = _com_servico(sublote, vuupt, config, nome_rota)
+                        if not sublote_envio:
+                            logger.error(f"'{nome_rota}': nenhum pedido ganhou servico na Vuupt -- "
+                                         f"nenhuma rota da tarde criada.")
+                            continue
                         rota, sublote_criado, codigos_removidos = criar_rota_removendo_conflitos(
-                            token, nome_rota, start_at_na_hora(data_alvo, hora_saida), sublote,
+                            token, nome_rota, start_at_na_hora(data_alvo, hora_saida), sublote_envio,
                             start_location_base_id=BASE_LOCATION_ID, end_location_base_id=BASE_LOCATION_ID,
                             agent_id=None, vehicle_id=None,
                         )
@@ -1242,6 +1329,9 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                             marcar_alocado(s["id"], rota["id"])
                         agendar_documentacao(rota["id"], data_alvo, motivo=f"rota criada ({nome_rota})")
                         sublote = sublote_criado
+                    except RotaAdiada as e:
+                        rotas_adiadas.append(f"{nome_rota} ({e})")
+                        continue
                     except Exception as e:
                         logger.error(f"Falha ao criar rota da tarde '{nome_rota}': {e}")
                         continue
@@ -1266,7 +1356,8 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
             _rotear_tarde(plano.get("tarde") or [])
 
         if gerar_rascunho and rascunhos_acumulados:
-            lote_id = criar_lote_rascunhos(data_alvo, rascunhos_acumulados, modo_teste=modo_teste)
+            lote_id = criar_lote_rascunhos(data_alvo, rascunhos_acumulados, lote_id=lote_destino,
+                                           modo_teste=modo_teste)
             logger.info(f"Lote de rascunhos gravado: '{lote_id}' ({len(rascunhos_acumulados)} rascunho(s)) "
                        f"-- aguardando revisão no painel de planejamento.")
 
@@ -1277,8 +1368,9 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         else:
             detalhe_criacao = f"{prefixo_teste}{rotas_criadas} rota(s) criada(s), {pedidos_alocados} pedido(s) alocado(s)."
         resumo_etapas["Criação de rotas"] = {
-            "status": "ok",
+            "status": "erro" if rotas_adiadas else "ok",
             "detalhe": detalhe_criacao
+                      + _frase_rotas_adiadas(rotas_adiadas)
                       + _frase_rotas_fracas(resumo_fracas)
                       + (f" Rota(s) da tarde: {rotas_tarde} ({pedidos_tarde} pedido(s))." if rotas_tarde else "")
                       + (" Modelo do dia: " + "; ".join(f"{l}: {m}" for l, m in modelos_vencedores.items()) + "."

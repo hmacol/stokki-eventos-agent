@@ -71,6 +71,7 @@ from executor import (
 )
 from mapa_rotas import buscar_rotas_para_mapa
 import acompanhamento_rotas
+import chaves_sistema
 import cancelar_finalizacao
 from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
@@ -89,7 +90,7 @@ from regras import veiculos as veiculos_regras
 from regras import corte_roteirizacao
 from avisar_motoristas_rotas import notificar_oferta_motoristas, push_ofertas_vps
 from motoristas import dados_pagina_motoristas, url_app_motorista, listar_agentes_vuupt_nao_cadastrados, cadastrar_motorista, editar_motorista, MotoristaNaoEncontrado
-from expedicao import listar_rotas_do_dia, gerar_romaneio_rota, excluir_pedido_da_rota, MOTIVOS_EXCLUSAO
+from expedicao import listar_rotas_do_dia, gerar_romaneio_rota, gerar_folha_separacao, excluir_pedido_da_rota, MOTIVOS_EXCLUSAO
 # Página pública do portal com regiões, dias de visita e calendário (Hugo, 14/10:
 # botão na Torre pra consulta interna). Mesma constante que a página usa.
 from portal_cliente.regioes_atendimento import URL_PUBLICA as URL_PAGINA_REGIOES
@@ -115,6 +116,9 @@ import wms
 import wms_pedidos
 import wms_etiqueta_produto
 import wms_caixas
+import wms_conferencia
+import wms_doca
+import wms_leitura_etiqueta
 import wms_pilotos
 import wms_separacao
 import wms_lotes_planilha
@@ -123,6 +127,10 @@ import wms_fila_impressao
 import expedicao_volumes
 import expedicao_carregamento
 import wms_faltas_recebimento
+import wms_chegada
+import wms_chegada_avisos
+import wms_danfe
+import wms_chegada_pdf
 import acesso_telas
 import avisos_pendencias
 from galpao3d import banco as galpao3d_banco, estado as galpao3d_estado
@@ -1024,6 +1032,23 @@ def api_expedicao_romaneio(rota_id):
     except Exception as e:
         logging.getLogger(__name__).exception(f"Falha ao gerar romaneio da rota {rota_id}")
         return f"Falha ao gerar romaneio: {e}", 500
+    return send_file(caminho, mimetype="application/pdf", download_name=caminho.name)
+
+
+@app.route("/api/expedicao/separacao/<int:rota_id>")
+@app.route("/api/expedicao/separacao", defaults={"rota_id": None})
+@requer_auth(niveis=("total", "operador", "leitura", "expedicao", "atendimento"))
+def api_expedicao_separacao(rota_id):
+    """Folha de separacao (PDF): de uma rota, ou de todas as rotas do dia num
+    PDF so (sem rota_id). Ver expedicao.py::gerar_folha_separacao."""
+    data_alvo = _parse_data_param()
+    try:
+        caminho = gerar_folha_separacao(data_alvo, rota_id)
+    except ValueError as e:
+        return str(e), 404
+    except Exception as e:
+        logging.getLogger(__name__).exception(f"Falha ao gerar folha de separacao (rota {rota_id})")
+        return f"Falha ao gerar folha de separação: {e}", 500
     return send_file(caminho, mimetype="application/pdf", download_name=caminho.name)
 
 
@@ -2797,6 +2822,84 @@ def api_notificacoes_disparo():
     return jsonify({"id": disparo_id})
 
 
+# --- Liberacoes (30/11): liga/desliga as chaves do catalogo de chaves_sistema.
+# So nivel total (sem niveis=) e fora do catalogo de acesso_telas, como /notificacoes.
+# As regras (tela > config > padrao) moram em chaves_sistema; aqui so autenticacao,
+# validacao do corpo, confirmacao e resposta.
+
+@app.route("/liberacoes")
+@requer_auth
+def liberacoes():
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        itens = chaves_sistema.estado(conn, config)
+        historico = chaves_sistema.historico(conn)
+    finally:
+        conn.close()
+    grupos = [{"nome": nome, "itens": [i for i in itens if i["grupo"] == nome]} for nome in chaves_sistema.GRUPOS]
+    return render_template("liberacoes.html", grupos=grupos, consulta=chaves_sistema.consulta(config),
+                           historico=historico, total_ligadas=sum(1 for i in itens if i["ligado"]),
+                           total_desligadas=sum(1 for i in itens if not i["ligado"]))
+
+
+@app.route("/api/liberacoes/definir", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_liberacoes_definir():
+    """Liga ou desliga uma chave. Mudar o que a chave marca como sensivel responde
+    409 com o efeito ate vir `confirmado: true`; repetir o estado atual nao pede nada."""
+    corpo = _corpo_dict()
+    caminho, ligado = corpo.get("caminho"), corpo.get("ligado")
+    if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO or not isinstance(ligado, bool):
+        return jsonify({"erro": "Chave ou valor inválido."}), 400
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        item = next(i for i in chaves_sistema.estado(conn, config) if i["caminho"] == caminho)
+        pede = item["confirma_ligar"] if ligado else item["confirma_desligar"]
+        if item["ligado"] != ligado and pede and corpo.get("confirmado") is not True:
+            return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
+                            "efeito": item["efeito_externo"] if ligado else item["efeito_desligar"],
+                            "vai_ligar": ligado}), 409
+        chaves_sistema.definir(conn, caminho, ligado, _autor_notificacoes())
+    finally:
+        conn.close()
+    logging.getLogger(__name__).info("liberacoes.definir caminho=%s ligado=%s por=%s",
+                                     caminho, ligado, _autor_notificacoes())
+    return jsonify({"ok": True})
+
+
+@app.route("/api/liberacoes/seguir-config", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_liberacoes_seguir_config():
+    """Apaga o registro da tela: a chave volta a valer o que o config diz. Se isso MUDA o
+    estado e a chave pede confirmacao nesse sentido, responde 409 com o efeito ate vir
+    `confirmado: true` (mesma regra do definir)."""
+    corpo = _corpo_dict()
+    caminho = corpo.get("caminho")
+    if not isinstance(caminho, str) or caminho not in chaves_sistema.CATALOGO:
+        return jsonify({"erro": "Chave inválida."}), 400
+    config = _carregar_config()
+    conn = chaves_sistema.conectar()
+    try:
+        item = next(i for i in chaves_sistema.estado(conn, config) if i["caminho"] == caminho)
+        resultante = item["valor_config"]
+        if resultante is None:
+            resultante = chaves_sistema.CATALOGO[caminho]["padrao"]
+        pede = item["confirma_ligar"] if resultante else item["confirma_desligar"]
+        if item["origem"] == "tela" and item["ligado"] != resultante and pede and corpo.get("confirmado") is not True:
+            return jsonify({"erro": "Confirme para mudar.", "confirmar": True, "caminho": caminho,
+                            "efeito": item["efeito_externo"] if resultante else item["efeito_desligar"],
+                            "vai_ligar": resultante}), 409
+        chaves_sistema.seguir_config(conn, caminho, _autor_notificacoes())
+    finally:
+        conn.close()
+    logging.getLogger(__name__).info("liberacoes.seguir_config caminho=%s por=%s", caminho, _autor_notificacoes())
+    return jsonify({"ok": True})
+
+
 # Pedidos parados (24/10): galpao e expedicao entram pra REGISTRAR (aba
 # Registrar, no lugar do Fresh Hub do Lovable) e veem a triagem so leitura.
 NIVEIS_PP_VER = ("total", "operador", "logistica", "leitura", "atendimento", "galpao", "expedicao")
@@ -2873,6 +2976,17 @@ def api_pedidos_parados_dados():
         return jsonify({"pedidos": pedidos_parados_triagem.listar_com_classificacao()})
     except Exception as e:
         logging.getLogger(__name__).exception("Falha ao montar dados de pedidos parados")
+        return jsonify({"erro": str(e)}), 500
+
+
+@app.route("/api/pedidos-parados/historico")
+@requer_auth(niveis=NIVEIS_PP_VER)
+def api_pedidos_parados_historico():
+    try:
+        return jsonify({"pedidos": pedidos_parados_triagem.listar_historico(
+            request.args.get("q", ""), request.args.get("de", ""), request.args.get("ate", ""))})
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao montar historico de pedidos parados")
         return jsonify({"erro": str(e)}), 500
 
 
@@ -4104,7 +4218,7 @@ def api_ofertar_rota():
     Rotas FRESHLOG na rodada seguinte do timer, depois mensagem particular em etapas)."""
     def acao(ofertas, conn, rota, rascunho, config, usuario):
         if not ofertas.config_ofertas(config)["ativo"]:
-            raise ValueError("Divulgação de rotas desligada no config (api_motorista.rota_sem_aceite.ativo).")
+            raise ValueError("Divulgação de rotas desligada (api_motorista.rota_sem_aceite.ativo). Ligue na tela Liberações.")
         publicar_em = None
         hora = str((request.get_json(force=True) or {}).get("hora") or "").strip()
         if hora:        # "HH:MM", hoje, horario local do servidor (America/Sao_Paulo)
@@ -4518,7 +4632,7 @@ def _executar_cadastro_link(cadastro_id, acao, exige_ativo=False):
             return jsonify({"erro": "Cadastro não encontrado."}), 404
         config = _carregar_config()
         if exige_ativo and not link.link_ativo(config):
-            return jsonify({"erro": "Cadastro pelo link desligado no config."}), 409
+            return jsonify({"erro": "Cadastro pelo link desligado. Ligue na tela Liberações."}), 409
         return jsonify({"ok": True, "resultado": acao(conn, config)})
     except cad.CadastroInvalido as e:
         return jsonify({"erro": e.mensagem}), e.codigo
@@ -4983,10 +5097,11 @@ PASTA_REMESSAS_ITAU = _RAIZ / "dados" / "remessas_itau"
 def _config_itau() -> dict | None:
     """Secao itau_remessa do config.yaml quando `ativo`; None = recurso desligado (a tela nao mostra nada)."""
     try:
-        cfg = _carregar_config().get("itau_remessa") or {}
+        config = _carregar_config()
     except OSError:
         return None
-    return cfg if cfg.get("ativo") else None
+    cfg = config.get("itau_remessa") or {}
+    return cfg if chaves_sistema.ligado(config, "itau_remessa.ativo") else None
 
 
 def _conta_itau_ou_motivo(cfg: dict):
@@ -5727,9 +5842,13 @@ def pedidos_tabela():
         pagina = int(request.args.get("pagina") or 1)
     except ValueError:
         pagina = 1
+    from nucleo import pool as nucleo_pool
+    # pool direto da Stokki: pedido sem servico na Vuupt vai pras acoes com o id sintetico
+    id_sintetico = nucleo_pool.fonte_pool(_carregar_config()) == nucleo_pool.FONTE_STOKKI
     conn = nucleo_banco.conectar()
     try:
-        r = tabela_pedidos.listar(filtros, pagina=pagina, ordem=ordem, direcao=direcao, conn=conn)
+        r = tabela_pedidos.listar(filtros, pagina=pagina, ordem=ordem, direcao=direcao, conn=conn,
+                                  id_sintetico=id_sintetico)
         opcoes = tabela_pedidos.opcoes(conn=conn)
     finally:
         conn.close()
@@ -5891,8 +6010,7 @@ def _cfg_atualizacao(config):
 
 
 def _pagina_atualizacao_ligada(config) -> bool:
-    from regras.preferencias_motoristas import _parse_bool
-    return _parse_bool(_cfg_atualizacao(config).get("ativo"))
+    return chaves_sistema.ligado(config, "atualizacao_motoristas.ativo")
 
 
 def _validade_link_dias(config) -> int:
@@ -6049,14 +6167,13 @@ def api_motoristas_grupos_previa_renomear():
     """Nome atual -> novo de cada grupo confirmado; `ligado` = atualizacao_motoristas.renomear_grupos;
     `modo` = desligado | piloto (só a prévia) | real (o botão de aplicar só habilita em real)."""
     from nucleo import grupos_motoristas as grupos
-    from regras.preferencias_motoristas import _parse_bool
     config = _carregar_config()
     conn = _cadastro_conn()
     try:
         previa = grupos.previa_renomear(conn, config.get("whatsapp_notificacoes") or {})
     finally:
         conn.close()
-    return jsonify({"ligado": _parse_bool(_cfg_atualizacao(config).get("renomear_grupos")),
+    return jsonify({"ligado": chaves_sistema.ligado(config, "atualizacao_motoristas.renomear_grupos"),
                     "modo": grupos.modo_renomear(config), "previa": previa})
 
 
@@ -6696,10 +6813,126 @@ def _wms_ids_caixas() -> set:
     return wms_pilotos.ids_com_caixas(_carregar_config() or {})
 
 
+def _wms_ids_etapas() -> set:
+    """Embarcadores com recebimento por etapas (config wms.pilotos com etapas: true): a
+    conferência lança na doca (DOC1-P1) e a fila Guardar leva dali pra posição final."""
+    return wms_pilotos.ids_com_etapas(_carregar_config() or {})
+
+
+def _wms_receber_todos() -> bool:
+    """wms.receber_todos: o checklist da chegada (Receber) vale pra todo embarcador. Nao liga
+    conferencia na doca nem trava: so quem tem etapas (wms.pilotos) fica preso ao Receber."""
+    return wms_pilotos.receber_todos(_carregar_config() or {})
+
+
+_MSG_TRAVA_CHEGADA = "Faça o Receber (checklist da chegada) antes de conferir."
+
+
+def _wms_recebimento_usa_etapas(conn, recebimento_id, etapas=None) -> bool:
+    """Algum item do recebimento e de produto de embarcador com etapas. Sem etapas nunca ha trava.
+    `etapas` ja lido evita reler o config (a lista chama uma vez por linha)."""
+    etapas = _wms_ids_etapas() if etapas is None else etapas
+    if not etapas:
+        return False
+    for r in conn.execute(
+            "SELECT DISTINCT p.embarcador_id FROM wms_recebimento_itens i "
+            "JOIN wms_produtos p ON p.id = i.produto_id WHERE i.recebimento_id = ?", (int(recebimento_id),)):
+        if r["embarcador_id"] in etapas:
+            return True
+    return False
+
+
+def _wms_ja_em_conferencia(conn, recebimento_id) -> bool:
+    """Conferencia comecou no fluxo antigo (linha com qtd_enderecada > 0) e nunca teve chegada:
+    segue sem checklist. Recebimento novo nao cai aqui, porque conferir ja exige o Receber."""
+    rid = int(recebimento_id)
+    if conn.execute("SELECT 1 FROM wms_chegada_recebimentos WHERE recebimento_id = ?", (rid,)).fetchone():
+        return False
+    return conn.execute("SELECT 1 FROM wms_recebimento_itens WHERE recebimento_id = ? AND qtd_enderecada > 0",
+                        (rid,)).fetchone() is not None
+
+
+def _wms_trava_chegada(conn, recebimento_id):
+    """None se pode conferir; senao a resposta 400 (a conferencia exige o Receber liberado)."""
+    wms_chegada.garantir_tabelas(conn)
+    if (_wms_recebimento_usa_etapas(conn, recebimento_id) and not wms_chegada.pode_conferir(conn, recebimento_id)
+            and not _wms_ja_em_conferencia(conn, recebimento_id)):
+        return _wms_json_erro(_MSG_TRAVA_CHEGADA)
+    return None
+
+
+def _wms_marcar_chegada(conn, rec: dict, etapas=None, receber_todos=None) -> None:
+    """Acrescenta usa_etapas, chegada_estado e chegada_id ao recebimento (dict).
+    Sem embarcador com etapas e sem receber_todos nao consulta nada."""
+    etapas = _wms_ids_etapas() if etapas is None else etapas
+    receber_todos = _wms_receber_todos() if receber_todos is None else receber_todos
+    if not etapas and not receber_todos:
+        rec.update(usa_etapas=False, chegada_estado="SEM_CHEGADA", chegada_id=None)
+        return
+    rec["usa_etapas"] = _wms_recebimento_usa_etapas(conn, rec["id"], etapas)
+    rec["chegada_estado"] = wms_chegada.estado_do_recebimento(conn, rec["id"])
+    if rec["usa_etapas"] and rec["chegada_estado"] == "SEM_CHEGADA" and _wms_ja_em_conferencia(conn, rec["id"]):
+        rec["chegada_estado"] = "JA_EM_CONFERENCIA"   # vai para Conferir Recebimento, nao para o Receber
+    recusada = conn.execute(   # sem chegada viva, a ultima pode ter sido "nao recebida" (encerrar sem receber)
+        "SELECT c.nao_recebida_motivo FROM wms_chegada_recebimentos cr JOIN wms_chegadas c ON c.id = cr.chegada_id "
+        "WHERE cr.recebimento_id = ? AND c.estado = 'NAO_RECEBIDA' ORDER BY c.id DESC LIMIT 1",
+        (rec["id"],)).fetchone() if rec["chegada_estado"] == "SEM_CHEGADA" else None
+    rec["nao_recebida_motivo"] = recusada["nao_recebida_motivo"] if recusada else ""
+    viva = conn.execute(
+        "SELECT c.id FROM wms_chegada_recebimentos cr JOIN wms_chegadas c ON c.id = cr.chegada_id "
+        "WHERE cr.recebimento_id = ? AND c.estado != 'NAO_RECEBIDA' ORDER BY c.id DESC LIMIT 1",
+        (rec["id"],)).fetchone()
+    rec["chegada_id"] = viva["id"] if viva else None
+
+
+def _wms_exige_recebimento_liberado(conn, item: dict) -> None:
+    """ENTRADA na doca so pela conferencia de um recebimento ESPERADO que tem o produto e,
+    com etapas, chegada LIBERADA (a trava vale tambem para o saldo, nao so para a contagem)."""
+    rec_id = item.get("recebimento_id")
+    if rec_id in (None, ""):
+        raise wms.ErroWMS("Entrada na doca só pela conferência de um recebimento.")
+    rec_id = int(rec_id)
+    rec = conn.execute("SELECT estado FROM wms_recebimentos WHERE id = ?", (rec_id,)).fetchone()
+    if not rec:
+        raise wms.ErroWMS("Recebimento não encontrado.")
+    if rec["estado"] != "ESPERADO":
+        raise wms.ErroWMS("Esse recebimento já foi encerrado.")
+    if not conn.execute("SELECT 1 FROM wms_recebimento_itens WHERE recebimento_id = ? AND produto_id = ?",
+                        (rec_id, int(item.get("produto_id") or 0))).fetchone():
+        raise wms.ErroWMS("Esse produto não é deste recebimento.")
+    if _wms_trava_chegada(conn, rec_id):
+        raise wms.ErroWMS(_MSG_TRAVA_CHEGADA)
+
+
+def _wms_pasta_chegadas() -> Path:
+    """Fotos das chegadas ficam ao lado do banco do WMS (dados/chegadas/)."""
+    return Path(wms.DB_PATH).parent / "chegadas"
+
+
+def _wms_guarda_pendente(conn) -> int:
+    """Itens na fila Guardar. Sem a área DOCA, zero (nunca cria a área)."""
+    if not wms.obter_area(conn, wms_doca.DOCA_AREA):
+        return 0
+    conn = wms_doca.conectar()   # garante o esquema das caixas, que a fila consulta
+    try:
+        return wms_doca.contar_fila(conn)
+    finally:
+        conn.close()
+
+
 def _wms_bootstrap(conn) -> dict:
+    etapas = _wms_ids_etapas()
+    if etapas:
+        wms_doca.garantir_doca(conn)
     return {
         "caixas_embarcadores": sorted(_wms_ids_caixas()),
         "caixas_ativo": bool(_wms_ids_caixas()),
+        "etapas_embarcadores": sorted(etapas),
+        "etapas_ativo": bool(etapas),
+        "receber_todos": _wms_receber_todos(),
+        "leitura_etiqueta": wms_leitura_etiqueta.config_leitura(_carregar_config())["ativo"],
+        "doca": wms_doca.DOCA_POSICAO,
+        "guarda_pendente": _wms_guarda_pendente(conn),
         "operador": _wms_operador_atual(),
         "operadores": wms.listar_operadores(conn),
         "areas": wms.listar_areas(conn),
@@ -6782,7 +7015,7 @@ def api_wms_operador_entrar():
     body = request.get_json(force=True) or {}
     conn = wms.conectar()
     try:
-        op = wms.autenticar_operador(conn, int(body.get("operador_id") or 0), body.get("pin", ""))
+        op = wms.entrar_operador(conn, int(body.get("operador_id") or 0))
     except (wms.ErroWMS, ValueError) as e:
         return _wms_json_erro(e, 401)
     finally:
@@ -6864,6 +7097,31 @@ def api_wms_produto_controla_validade(produto_id):
         conn.close()
 
 
+@app.route("/api/wms/produtos/<int:produto_id>/temperatura", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_produto_temperatura(produto_id):
+    body = request.get_json(force=True) or {}
+    conn = wms.conectar()
+    try:
+        if not wms.obter_produto(conn, produto_id):
+            return _wms_json_erro("Produto não encontrado.", 404)
+
+        def _num(v):
+            return None if v is None or str(v).strip() == "" else str(v).strip().replace(",", ".")
+        if "temp_min" in body or "temp_max" in body:
+            faixa = {"temp_min": _num(body.get("temp_min")), "temp_max": _num(body.get("temp_max"))}
+        else:  # corpo sem a faixa: mantem a atual (se a temperatura continuar fria, o wms.py zera senao)
+            atual = wms.obter_produto(conn, produto_id)
+            faixa = {"temp_min": atual.get("temp_min"), "temp_max": atual.get("temp_max")}
+        return jsonify({"ok": True, "produto": wms.definir_temperatura_produto(
+            conn, produto_id, body.get("temperatura", ""), **faixa)})
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
 _UUID_APARELHO = re.compile(r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|x[0-9a-f]{8,40})", re.I)
 
 
@@ -6882,6 +7140,11 @@ def _wms_registrar(conn, item: dict, op: dict) -> dict:
     produto = wms.obter_produto(conn, int(item.get("produto_id") or 0))
     if produto and wms_caixas.produto_usa_caixas(produto, _wms_ids_caixas()):
         raise wms.ErroWMS("Produto controlado por caixa: use Inventario, Receber ou Mover caixa.")
+    if str(item.get("tipo", "")).upper() == "ENTRADA" and wms_doca.e_doca(item.get("destino")):
+        _wms_exige_recebimento_liberado(conn, item)
+    # A doca so esvazia pelo Guardar (que leva a reserva junto), pela separacao ou por Saida.
+    if str(item.get("tipo", "")).upper() == "TRANSFERENCIA" and wms_doca.e_doca(item.get("origem")):
+        raise wms.ErroWMS("Produto na doca: use Guardar.")
     return wms.registrar_movimento(
         conn, tipo=item.get("tipo", ""), produto_id=int(item.get("produto_id") or 0),
         quantidade=item.get("quantidade"), lote=item.get("lote", ""), validade=item.get("validade"),
@@ -7172,9 +7435,18 @@ def api_wms_recebimentos():
             sql += " WHERE r.estado = ?"
             params.append(estado)
         sql += " ORDER BY r.id DESC LIMIT ?"
-        params.append(request.args.get("limite", 50, type=int))
+        # 200 (era 50): com os #PE de todos os embarcadores (02/12) os abertos passam de 50 e os mais antigos sumiam da tela
+        params.append(request.args.get("limite", 200, type=int))
         rows = conn.execute(sql, params).fetchall()
-        return jsonify({"recebimentos": [dict(r) for r in rows]})
+        wms_chegada.garantir_tabelas(conn)
+        etapas = _wms_ids_etapas()   # uma leitura do config por requisicao, nao por linha
+        todos = _wms_receber_todos()
+        recebimentos = []
+        for r in rows:
+            d = dict(r)
+            _wms_marcar_chegada(conn, d, etapas, todos)
+            recebimentos.append(d)
+        return jsonify({"recebimentos": recebimentos})
     finally:
         conn.close()
 
@@ -7191,10 +7463,291 @@ def api_wms_recebimento(recebimento_id):
         # essa coluna -- a tela mostrava "undefined" no rótulo da quantidade).
         itens = wms_pedidos.itens_do_recebimento(conn, recebimento_id)
         com_caixas = _wms_ids_caixas()
+        com_etapas = _wms_ids_etapas()
         for it in itens:
             produto = wms.obter_produto(conn, int(it.get("produto_id") or 0))
             it["usa_caixas"] = bool(produto and wms_caixas.produto_usa_caixas(produto, com_caixas))
-        return jsonify({"recebimento": dict(rec), "itens": itens})
+            it["usa_etapas"] = bool(produto and produto.get("embarcador_id") in com_etapas)
+        rascunho = wms_conferencia.totais(conn, recebimento_id)   # conferido ainda nao lancado na DOCA
+        for it in itens:
+            it["registrado"] = rascunho.get(it["id"], {"quantidade": 0.0, "caixas": 0})
+        wms_chegada.garantir_tabelas(conn)
+        recebimento = dict(rec)
+        _wms_marcar_chegada(conn, recebimento, com_etapas, _wms_receber_todos())
+        return jsonify({"recebimento": recebimento, "itens": itens})
+    finally:
+        conn.close()
+
+
+# ── Receber: checklist da chegada do caminhao ──────────────────────────────
+# Regras em wms_chegada.py; avisos em wms_chegada_avisos.py. Aqui so HTTP.
+
+def _wms_chegada_conn():
+    conn = wms_caixas.conectar()
+    wms_chegada.garantir_tabelas(conn)
+    return conn
+
+
+def _wms_chegada_json(conn, chegada_id) -> dict:
+    c = wms_chegada.detalhe(conn, chegada_id)
+    ids = [r["id"] for r in c["recebimentos"]]
+    config = _carregar_config() or {}
+    classes = wms_chegada.classes_da_carga(conn, ids)
+    return {"chegada": c, "classes": classes,
+            "faixas": {k: list(wms_chegada.faixa_da_carga(conn, ids, k, config)) for k in classes}}
+
+
+def _wms_usuario() -> str:
+    return session.get("usuario") or g.nivel_acesso
+
+
+def _wms_tentar(log_nome: str, fn, *args):
+    """Aviso por e-mail nunca desfaz a decisao ja gravada: falha vira log e None."""
+    try:
+        return fn(*args)
+    except Exception:
+        logging.getLogger(__name__).exception("chegada: aviso %s falhou", log_nome)
+        return None
+
+
+# ── Receber: leitor de DANFE (NF tem Pedido de Entrada?) ────────────────────
+# Regras e avisos em wms_danfe.py. Aqui so HTTP.
+
+@app.route("/api/wms/danfe/ler", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_danfe_ler():
+    op = _wms_exige_operador()
+    body = request.get_json(force=True) or {}
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify(wms_danfe.ler(conn, body.get("chave"), op["nome"], _carregar_config() or {}))
+    except wms_danfe.ErroDanfe as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/danfe/seguradas")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_danfe_seguradas():
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify({"seguradas": wms_danfe.seguradas(conn)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/danfe/<int:leitura_id>/liberar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_danfe_liberar(leitura_id):
+    body = request.get_json(force=True) or {}
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify({"leitura": wms_danfe.liberar(conn, leitura_id, body.get("texto"), _wms_usuario())})
+    except wms_danfe.ErroDanfe as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/chegadas", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_chegada_abrir():
+    op = _wms_exige_operador()
+    body = request.get_json(force=True) or {}
+    conn = _wms_chegada_conn()
+    try:
+        c = wms_chegada.abrir(conn, uuid=str(body.get("uuid") or ""),
+                              recebimento_ids=body.get("recebimento_ids") or [], operador=op)
+        return jsonify(_wms_chegada_json(conn, c["id"]))
+    except (wms_chegada.ErroChegada, ValueError, TypeError) as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_chegada(chegada_id):
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify(_wms_chegada_json(conn, chegada_id))
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e, 404)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>", methods=["DELETE"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_chegada_descartar(chegada_id):
+    """Descarta o checklist em rascunho (o recebimento volta para o Receber)."""
+    op = _wms_exige_operador()
+    conn = _wms_chegada_conn()
+    try:
+        wms_chegada.descartar(conn, chegada_id, op, pasta=_wms_pasta_chegadas())
+        return jsonify({"ok": True})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>/fotos", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_chegada_foto_enviar(chegada_id):
+    _wms_exige_operador()
+    arquivo = request.files.get("foto")
+    conteudo = arquivo.read(wms_chegada.MAX_FOTO_BYTES + 1) if arquivo else b""
+    conn = _wms_chegada_conn()
+    try:
+        foto = wms_chegada.salvar_foto(conn, chegada_id, request.form.get("tipo", ""), conteudo,
+                                       pasta=_wms_pasta_chegadas())
+        return jsonify({"foto": foto})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/ler-etiqueta", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_ler_etiqueta():
+    """Conferir Recebimento: foto da etiqueta -> lote e validade para PREENCHER os campos.
+    Nao grava nada; o operador confere e corrige antes de registrar. Falha vira
+    {"ok": false, "motivo"} (200), nunca 500: a digitacao manual continua valendo."""
+    arquivo = request.files.get("foto")
+    conteudo = arquivo.read(wms_leitura_etiqueta.MAX_FOTO_BYTES + 1) if arquivo else b""
+    return jsonify(wms_leitura_etiqueta.ler_etiqueta(wms_leitura_etiqueta.config_leitura(_carregar_config()), conteudo))
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>/fotos/<int:foto_id>", methods=["DELETE"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_chegada_foto_remover(chegada_id, foto_id):
+    _wms_exige_operador()
+    conn = _wms_chegada_conn()
+    try:
+        wms_chegada.remover_foto(conn, chegada_id, foto_id, pasta=_wms_pasta_chegadas())
+        return jsonify({"ok": True})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/wms/chegadas/<int:chegada_id>/foto/<int:foto_id>")
+@requer_auth(niveis=_NIVEIS_WMS_CONSULTA)
+def wms_chegada_foto(chegada_id, foto_id):
+    conn = _wms_chegada_conn()
+    try:
+        caminho = wms_chegada.caminho_foto(conn, chegada_id, foto_id, pasta=_wms_pasta_chegadas())
+    except wms_chegada.ErroChegada:
+        abort(404)
+    finally:
+        conn.close()
+    if not caminho.is_file():
+        abort(404)
+    return send_file(caminho, mimetype="image/jpeg", max_age=3600)
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>/concluir", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_chegada_concluir(chegada_id):
+    op = _wms_exige_operador()
+    dados = request.get_json(force=True) or {}
+    config = _carregar_config() or {}
+    conn = _wms_chegada_conn()
+    try:
+        r = wms_chegada.concluir(conn, chegada_id, dados, config, op)
+        # a conclusao ja esta gravada: falha de e-mail so vira log
+        escritorio = {}
+        if r["fora_da_faixa"]:
+            escritorio["TEMPERATURA"] = _wms_tentar("TEMPERATURA", wms_chegada_avisos.avisar_escritorio,
+                                                    conn, chegada_id, config, "TEMPERATURA")
+        if r["avaria"]:
+            escritorio["AVARIA"] = _wms_tentar("AVARIA", wms_chegada_avisos.avisar_escritorio,
+                                               conn, chegada_id, config, "AVARIA")
+        cliente = None
+        if r["chegada"]["estado"] == "LIBERADA":
+            cliente = _wms_tentar("cliente", wms_chegada_avisos.avisar_cliente_chegada, conn, chegada_id, config)
+        return jsonify({**r, "avisos": {"escritorio": escritorio or None, "cliente": cliente}})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/wms/chegadas/<int:chegada_id>/relatorio.pdf")
+@requer_auth(niveis=_NIVEIS_WMS_CONSULTA)
+def wms_chegada_relatorio(chegada_id):
+    conn = _wms_chegada_conn()
+    try:
+        pdf = wms_chegada_pdf.do_banco(conn, chegada_id, pasta=_wms_pasta_chegadas())
+    except wms_chegada.ErroChegada:
+        abort(404)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="chegada-{chegada_id}.pdf"'})
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>/pedir-liberacao", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_chegada_pedir_liberacao(chegada_id):
+    from portal_cliente import chamados, link_liberacao
+    config = _carregar_config() or {}
+    segredo = (config.get("portal_cliente") or {}).get("secret_key")
+    conn = _wms_chegada_conn()
+    try:
+        if wms_chegada.detalhe(conn, chegada_id)["estado"] != "AGUARDANDO_ESCRITORIO":
+            raise wms_chegada.ErroChegada(wms_chegada.MSG_NAO_AGUARDA)
+        if not segredo:
+            return _wms_json_erro("Portal sem secret_key: não dá pra gerar o link de liberação.")
+        link = link_liberacao.url(chegada_id, segredo, chamados.url_base(config))
+        envio = wms_chegada_avisos.pedir_liberacao(conn, chegada_id, config, link)
+        return jsonify({"link": link, "envio": envio})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>/liberar-por-fora", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_chegada_liberar_por_fora(chegada_id):
+    body = request.get_json(force=True) or {}
+    config = _carregar_config() or {}
+    conn = _wms_chegada_conn()
+    try:
+        c = wms_chegada.liberar_por_fora(conn, chegada_id, body.get("texto"), _wms_usuario())
+        _wms_tentar("cliente", wms_chegada_avisos.avisar_cliente_chegada, conn, chegada_id, config)
+        return jsonify({"chegada": c})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/chegadas/<int:chegada_id>/nao-receber", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_chegada_nao_receber(chegada_id):
+    body = request.get_json(force=True) or {}
+    conn = _wms_chegada_conn()
+    try:
+        return jsonify({"chegada": wms_chegada.nao_receber(conn, chegada_id, body.get("motivo"), _wms_usuario())})
+    except wms_chegada.ErroChegada as e:
+        return _wms_json_erro(e)
     finally:
         conn.close()
 
@@ -7248,8 +7801,17 @@ def api_wms_caixa_ativar(serial):
     conn = wms_caixas.conectar()
     try:
         rec_id, item_id = body.get("recebimento_id"), body.get("item_id")
+        posicao = body.get("posicao", "")
+        if rec_id not in (None, ""):
+            barrado = _wms_trava_chegada(conn, int(rec_id))
+            if barrado:
+                return barrado
+            caixa = wms_caixas.obter_caixa(conn, serial)
+            produto = wms.obter_produto(conn, caixa["produto_id"]) if caixa else None
+            if produto and produto.get("embarcador_id") in _wms_ids_etapas():
+                posicao = wms_doca.garantir_doca(conn)   # etapas: a conferência lança na doca
         r = wms_caixas.ativar_caixa(
-            conn, serial, body.get("posicao", ""), operador=op,
+            conn, serial, posicao, operador=op,
             recebimento_id=int(rec_id) if rec_id not in (None, "") else None,
             item_id=int(item_id) if item_id not in (None, "") else None,
             dispositivo=(request.user_agent.string or "")[:80], criado_em=body.get("criado_em"),
@@ -7257,6 +7819,69 @@ def api_wms_caixa_ativar(serial):
         return jsonify({"caixa": r["caixa"], "duplicado": r["duplicado"]})
     except wms_caixas.SobraRecebimento as e:
         return jsonify({"erro": str(e), "sobra": e.dados}), 409
+    except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/guarda/fila")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_guarda_fila():
+    conn = wms_doca.conectar()
+    try:
+        return jsonify({"itens": wms_doca.fila_guarda(conn)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/guarda/item")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_guarda_item():
+    conn = wms_doca.conectar()
+    try:
+        try:
+            produto_id = int(request.args.get("produto_id") or 0)
+        except ValueError:
+            produto_id = 0
+        lote = " ".join((request.args.get("lote") or "").split()).upper()
+        validade = request.args.get("validade") or ""
+        item = next((i for i in wms_doca.fila_guarda(conn)
+                     if i["produto_id"] == produto_id and i["lote"] == lote and i["validade"] == validade), None)
+        if not item:
+            return _wms_json_erro("Item não está na fila de guarda.", 404)
+        marcas = ",".join("?" * len(wms_caixas.NO_SALDO))
+        caixas = [dict(r) for r in conn.execute(
+            f"SELECT serial, qtd_un, situacao FROM wms_caixas WHERE posicao = ? AND produto_id = ? "
+            f"AND lote = ? AND COALESCE(validade, '') = ? AND situacao IN ({marcas}) ORDER BY serial",
+            (wms_doca.DOCA_POSICAO, produto_id, lote, validade, *wms_caixas.NO_SALDO))]
+        return jsonify({"item": item, "caixas": caixas,
+                        "sugestoes": wms_doca.sugerir_posicoes(conn, produto_id, lote, validade)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/guarda/guardar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_guarda_guardar():
+    op = _wms_exige_operador()
+    body = request.get_json(force=True) or {}
+    conn = wms_doca.conectar()
+    try:
+        _wms_exige_uuid_do_aparelho(body.get("uuid"))
+        quantidade = body.get("quantidade")
+        r = wms_doca.guardar(
+            conn, produto_id=int(body.get("produto_id") or 0), lote=body.get("lote", ""),
+            validade=body.get("validade") or None, destino=body.get("destino", ""),
+            uuid=body.get("uuid") or "", operador=op,
+            quantidade=float(quantidade) if quantidade not in (None, "") else None,
+            seriais=body.get("seriais"), confirmar_temperatura=body.get("confirmar_temperatura") is True)
+        return jsonify(r)
+    except wms_doca.TemperaturaDiferente as e:
+        return jsonify({"erro": str(e), "temperatura": e.dados}), 409
+    except wms_doca.GuardaJaFeita as e:
+        return jsonify({"erro": str(e), "guarda_ja_feita": e.dados}), 409
     except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
         return _wms_json_erro(e)
     finally:
@@ -7272,6 +7897,9 @@ def api_wms_caixa_mover(serial):
     conn = wms_caixas.conectar()
     try:
         _wms_exige_uuid_do_aparelho(body.get("uuid"))
+        caixa = wms_caixas.obter_caixa(conn, serial)
+        if caixa and wms_doca.e_doca(caixa["posicao"]):   # sair da doca e pelo Guardar (leva a reserva)
+            return _wms_json_erro("Caixa na doca: use Guardar.")
         r = wms_caixas.mover_caixa(conn, serial, body.get("destino", ""), uuid=body.get("uuid") or "", operador=op)
         return jsonify({"ok": True, "caixa": r["caixa"], "duplicado": r["duplicado"]})
     except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
@@ -7317,6 +7945,9 @@ def api_wms_recebimento_enderecar_item(recebimento_id, item_id):
     body = request.get_json(force=True) or {}
     conn = wms_pedidos.conectar()
     try:
+        barrado = _wms_trava_chegada(conn, recebimento_id)
+        if barrado:
+            return barrado
         r = wms_pedidos.contabilizar_enderecamento(
             conn, recebimento_id, item_id, body.get("qtd") or 0, body.get("uuid") or "")
     except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
@@ -7327,13 +7958,57 @@ def api_wms_recebimento_enderecar_item(recebimento_id, item_id):
                     "duplicado": r["duplicado"]})
 
 
+def _wms_conferencia_chamar(recebimento_id, funcao):
+    """Conferencia cega: o rascunho nao mexe em estoque. Roda funcao(conn) e devolve JSON."""
+    _wms_exige_operador()
+    conn = wms_caixas.conectar()
+    try:
+        barrado = _wms_trava_chegada(conn, recebimento_id)
+        if barrado:
+            return barrado
+        return jsonify(dict(funcao(conn) or {}, ok=True))
+    except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_quantidade(recebimento_id, item_id):
+    body = request.get_json(force=True) or {}
+    _wms_exige_uuid_do_aparelho(body.get("uuid"))
+    return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.registrar_quantidade(
+        conn, recebimento_id, item_id, body.get("quantidade"), body.get("lote", ""),
+        body.get("validade"), body.get("uuid")))
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/caixa", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_caixa(recebimento_id, item_id):
+    body = request.get_json(force=True) or {}
+    return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.registrar_caixa(
+        conn, recebimento_id, item_id, str(body.get("serial") or "")))
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/limpar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_limpar(recebimento_id, item_id):
+    """Recontagem do item: apaga o registro da linha."""
+    return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.limpar_item(conn, recebimento_id, item_id))
+
+
 @app.route("/api/wms/recebimentos/<int:recebimento_id>/encerramento")
 @requer_auth(niveis=_NIVEIS_WMS)
 def api_wms_recebimento_encerramento(recebimento_id):
-    """Tabela da tela de encerramento: anunciado x recebido por linha."""
+    """Tabela da tela de encerramento: anunciado x recebido por linha (recebido inclui o conferido
+    ainda nao lancado na DOCA)."""
     conn = wms_pedidos.conectar()
     try:
-        return jsonify(wms_pedidos.resumo_encerramento(conn, recebimento_id))
+        return jsonify(wms_pedidos.resumo_encerramento(conn, recebimento_id, wms_conferencia.totais(conn, recebimento_id)))
     except wms.ErroWMS as e:
         return _wms_json_erro(e, 404)
     finally:
@@ -7372,8 +8047,15 @@ def api_wms_recebimento_encerrar_divergencia(recebimento_id):
     body = request.get_json(force=True) or {}
     conn = wms_pedidos.conectar()
     try:
+        barrado = _wms_trava_chegada(conn, recebimento_id)
+        # Carga que nao veio ou foi recusada (sem chegada viva): o escritorio encerra; o galpao nao.
+        if barrado and not (g.nivel_acesso in _NIVEIS_WMS_ADMIN
+                            and wms_chegada.estado_do_recebimento(conn, recebimento_id) == "SEM_CHEGADA"):
+            return barrado
         ja_encerrado = False
         try:
+            # conferencia cega: so agora o contado entra na DOCA (idempotente; sem rascunho nao faz nada)
+            wms_conferencia.aplicar(conn, recebimento_id, operador=op, dispositivo=(request.user_agent.string or "")[:80])
             r = wms_pedidos.encerrar_recebimento(
                 conn, recebimento_id, body.get("observacao") or "", operador=op)
         except (wms.ErroWMS, ValueError) as e:
@@ -7483,7 +8165,15 @@ def api_wms_separacao_painel():
         soltos = []
         for emb in sorted(com_caixas):
             soltos += wms_separacao.pedidos_para_onda(conn, emb)
-        return {"ondas": wms_separacao.ondas_vivas(conn, com_caixas), "pedidos_soltos": soltos,
+        ondas = wms_separacao.ondas_vivas(conn, com_caixas)
+        embarcadores = []   # onda automatica: um item por embarcador que opera por caixa
+        for e in _ondas_embarcadores():
+            prontos = len(wms_separacao.pedidos_prontos_para_onda(conn, e["id"]))
+            vivas = [{"id": o["id"], "situacao": o["situacao"], "pedidos": len(o["pedidos"])}
+                     for o in ondas if o["embarcador_id"] == e["id"]]
+            if prontos or vivas:
+                embarcadores.append({"id": e["id"], "nome": e["nome"], "prontos": prontos, "ondas": vivas})
+        return {"ondas": ondas, "embarcadores": embarcadores, "pedidos_soltos": soltos,
                 "conferir": wms_separacao.pedidos_para_conferir(conn, com_caixas),
                 "volumes": wms_separacao.pedidos_para_volumes(conn, com_caixas)}
     return _sep_chamar(_f)
@@ -7495,6 +8185,17 @@ def api_wms_separacao_painel():
 def api_wms_separacao_onda_de_um_pedido(pedido_id):
     op = _wms_exige_operador()
     return _sep_chamar(lambda conn: {"onda_id": wms_separacao.onda_de_um_pedido(conn, pedido_id, op)})
+
+
+@app.route("/api/wms/separacao/ondas/embarcador/<int:embarcador_id>", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_separacao_onda_do_embarcador(embarcador_id):
+    """Onda automatica: reune os pedidos lancados do embarcador e comeca (ou abre a onda viva dele)."""
+    op = _wms_exige_operador()
+    if embarcador_id not in {e["id"] for e in _ondas_embarcadores()}:
+        return _wms_json_erro("Esse embarcador nao opera por caixa.")
+    return _sep_chamar(lambda conn: wms_separacao.onda_do_embarcador(conn, embarcador_id, op))
 
 
 @app.route("/api/wms/separacao/ondas/<int:onda_id>")
@@ -7662,6 +8363,35 @@ def api_wms_etiquetar_pdf(impressao_id):
                     headers={"Content-Disposition": f"inline; filename=etiquetas-{impressao_id}.pdf"})
 
 
+@app.route("/api/wms/etiquetar/etiqueta-cliente/<int:anexo_id>")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_etiqueta_cliente(anexo_id):
+    """PDF da etiqueta que o embarcador anexou no pedido pelo portal (?codigo=PS-n)."""
+    conn = wms_separacao.conectar()
+    try:
+        pdf, nome = expedicao_volumes.pdf_etiqueta_cliente(conn, request.args.get("codigo", ""), anexo_id)
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="etiqueta-cliente-{anexo_id}.pdf"'})
+
+
+@app.route("/api/wms/etiquetar/pdf-completo")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_etiquetar_pdf_completo():
+    """Caixas + etiqueta do cliente num PDF so, tudo em 10x15 (?codigo=PS-n&ids=<trabalhos separados por virgula>)."""
+    conn = wms_separacao.conectar()
+    try:
+        pdf = expedicao_volumes.pdf_completo(conn, request.args.get("codigo", ""), request.args.get("ids", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": 'inline; filename="etiquetas-completo.pdf"'})
+
+
 @app.route("/api/wms/etiquetar/impresso", methods=["POST"])
 @requer_auth(niveis=_NIVEIS_WMS)
 @exige_mesma_origem
@@ -7816,6 +8546,65 @@ def api_wms_carregar_sem_etiqueta():
 def _ondas_embarcadores() -> list:
     """Embarcadores que operam por caixa (wms.pilotos): só eles têm onda."""
     return [{"id": p["id"], "nome": p["nome"]} for p in wms_pilotos.pilotos(_carregar_config() or {}) if p["caixas"]]
+
+
+@app.route("/operadores")
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+def operadores():
+    return render_template("operadores.html")
+
+
+@app.route("/api/operadores")
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+def api_operadores_lista():
+    conn = wms.conectar()
+    try:
+        return jsonify({"operadores": wms.listar_operadores(conn, apenas_ativos=False)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/operadores", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_cadastrar():
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        r = wms.cadastrar_operador(conn, body.get("nome", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e, 400)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "operador": {"id": r["id"], "nome": r["nome"]}, "reativado": r["reativado"]})
+
+
+@app.route("/api/operadores/<int:operador_id>/nome", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_renomear(operador_id):
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        r = wms.renomear_operador(conn, operador_id, body.get("nome", ""))
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e, 400)
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "operador": r})
+
+
+@app.route("/api/operadores/<int:operador_id>/ativo", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_operadores_ativo(operador_id):
+    body = request.get_json(silent=True) or {}
+    conn = wms.conectar()
+    try:
+        wms.desativar_operador(conn, operador_id, bool(body.get("ativo")))
+    finally:
+        conn.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/ondas")

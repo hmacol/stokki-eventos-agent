@@ -396,6 +396,30 @@ def onda_de_um_pedido(conn, pedido_id: int, operador: dict | None = None) -> int
     return onda_id
 
 
+def pedidos_prontos_para_onda(conn, embarcador_id: int) -> list[int]:
+    """Ids dos pedidos do embarcador que ainda nao estao em onda e tem ao menos um item com produto
+    cadastrado (os que montar_onda aceitaria). E o que a onda automatica leva, sem filtro de data."""
+    return [p["id"] for p in pedidos_para_onda(conn, embarcador_id) if necessidade_do_pedido(conn, p["id"])]
+
+
+def onda_do_embarcador(conn, embarcador_id: int, operador: dict | None = None) -> dict:
+    """Onda automatica: o separador escolhe o EMBARCADOR e o sistema reune tudo o que esta lancado agora
+    e ainda nao esta em onda, e ja comeca. Se o embarcador ja tem onda viva, abre ela (nao cria outra);
+    pedido que entrou depois fica fora dela, para a proxima onda."""
+    viva = conn.execute(
+        "SELECT id FROM wms_ondas WHERE embarcador_id = ? AND situacao IN ('ABERTA', 'EM_SEPARACAO') ORDER BY id",
+        (int(embarcador_id),)).fetchone()
+    if viva:
+        iniciar_onda(conn, viva["id"], operador)
+        return {"onda_id": viva["id"], "pedidos": len(_pedidos_da_onda(conn, viva["id"])), "nova": False}
+    ids = pedidos_prontos_para_onda(conn, embarcador_id)
+    if not ids:
+        raise ErroWMS("Nenhum pedido pronto para separar deste embarcador.")
+    onda_id = montar_onda(conn, embarcador_id, ids, _op(operador)[1])
+    iniciar_onda(conn, onda_id, operador)
+    return {"onda_id": onda_id, "pedidos": len(ids), "nova": True}
+
+
 def cancelar_onda(conn, onda_id: int, por: str = "") -> None:
     with _tx(conn):
         onda = _onda(conn, onda_id)

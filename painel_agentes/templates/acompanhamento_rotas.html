@@ -175,7 +175,7 @@
   const URL_DOCS_CONFERIR = {{ url_for('api_pedidos_documentos_conferir')|tojson }};
   const URL_DOCS_ENVIAR = {{ url_for('api_pedidos_documentos_enviar')|tojson }};
   const CODIGO_PS = /^#?PS-\d+(-[RC]\d+)?$/i;   // o mesmo formato que a tela Pedidos aceita
-  let rotaAtual = null, enquadrar = false, mapa = null, marcas = [], detalheAtual = null;
+  let rotaAtual = null, enquadrar = false, mapa = null, marcas = [], detalheAtual = null, rotasLista = [];
 
   function dur(s) {
     if (s == null) return "—";
@@ -210,6 +210,8 @@
     try { d = await buscar(URL_LISTA + "?data=" + encodeURIComponent(dia)); }
     catch (e) { el("ac-atualizado").textContent = "Não consegui atualizar agora."; return; }
     if (dia !== el("ac-data").value) return;   // trocou o dia enquanto carregava
+    rotasLista = d.rotas;
+    if (!rotaAtual) desenharGeral();
     el("ac-atualizado").textContent = "Atualizado às " + d.atualizado_em;
     const n = { verde: 0, amarelo: 0, vermelho: 0, cinza: 0 };
     d.rotas.forEach((r) => n[r.semaforo]++);
@@ -227,6 +229,7 @@
 
   function limparDetalhe() {
     el("ac-mapa-topo").innerHTML = '<span style="color:var(--texto-suave)">Escolha uma rota na lista.</span>';
+    el("ac-lista").querySelectorAll(".ac-rota.ativa").forEach((x) => x.classList.remove("ativa"));
     el("ac-paradas").innerHTML = '<div class="ac-vazio">Escolha uma rota na lista.</div>';
     el("ac-ocorrencias").innerHTML = '<div class="ac-vazio">—</div>';
     el("ac-caixa-despesas").style.display = "none";
@@ -255,7 +258,8 @@
     el("ac-mapa-topo").innerHTML = '<span class="ac-bola ' + r.semaforo + '"></span><strong>' + esc(r.motorista || "Sem motorista") +
       "</strong><span>" + esc(r.tipo_veiculo || "") + "</span><span>" + r.concluidas + " de " + r.total_paradas + " paradas · " + atraso(r) +
       (r.iniciada_em ? " · saiu às " + hora(r.iniciada_em) : "") + '</span><span style="margin-left:auto">' + seloPosicao(d.posicao) + "</span>" +
-      (comDocs ? '<button type="button" class="ac-botao" data-docs="rota">Documentos da rota</button>' : "");
+      (comDocs ? '<button type="button" class="ac-botao" data-docs="rota">Documentos da rota</button>' : "") +
+      '<button type="button" class="ac-botao" data-geral="1">Ver todos os motoristas</button>';
 
     el("ac-paradas").innerHTML = d.paradas.length ? d.paradas.map((p) => {
       let tempos = "";
@@ -319,7 +323,7 @@
     if (!mapa) return;
     marcas.forEach((m) => m.setMap(null));
     marcas = [];
-    if (!d) return;
+    if (!d) { desenharGeral(); return; }
     const limites = new google.maps.LatLngBounds();
     d.paradas.forEach((p) => {
       if (p.lat == null || p.lng == null) return;
@@ -345,19 +349,56 @@
     if (enquadrar && !limites.isEmpty()) { mapa.fitBounds(limites, 40); enquadrar = false; }
   }
 
+  // Visao geral do dia: um pino por motorista com carro na rua, na cor do semaforo de atraso.
+  const COR_SEMAFORO = { verde: "#2e9e5b", amarelo: "#c98a00", vermelho: "#d64545", cinza: "#7a8591" };
+  function desenharGeral() {
+    if (rotaAtual) return;
+    const naRua = rotasLista.filter((r) => r.posicao && r.posicao.lat != null && r.posicao.lng != null);
+    const semPos = rotasLista.filter((r) => r.status !== "CONCLUIDA").length - naRua.length;
+    el("ac-mapa-topo").innerHTML = naRua.length
+      ? "<strong>Todos os motoristas</strong><span>" + naRua.length + " no mapa" + (semPos > 0 ? " · " + semPos + " sem posição ainda" : "") +
+        '</span><span style="color:var(--texto-suave)">Clique num pino para abrir a rota.</span>'
+      : '<span style="color:var(--texto-suave)">Nenhum motorista com posição neste dia. Escolha uma rota na lista.</span>';
+    if (!mapa) return;
+    marcas.forEach((m) => m.setMap(null));
+    marcas = [];
+    const limites = new google.maps.LatLngBounds();
+    naRua.forEach((r) => {
+      const pos = { lat: r.posicao.lat, lng: r.posicao.lng }, gps = r.posicao.fonte === "GPS";
+      const m = new google.maps.Marker({
+        map: mapa, position: pos,
+        title: (r.motorista || "Sem motorista") + " · " + r.concluidas + " de " + r.total_paradas + " paradas · " + atraso(r) +
+               (gps ? (r.posicao.ao_vivo ? " · GPS ao vivo" : " · GPS há " + dur(r.posicao.ha_s)) : " · sem GPS: na última parada concluída"),
+        label: { text: (r.motorista || "?").trim().charAt(0).toUpperCase(), color: "#fff", fontSize: "12px", fontWeight: "700" },
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 13, fillColor: COR_SEMAFORO[r.semaforo] || "#7a8591",
+                fillOpacity: r.posicao.ao_vivo ? 1 : 0.55, strokeColor: "#fff", strokeWeight: 2 },
+      });
+      m.addListener("click", () => selecionar(r.rota_id));
+      marcas.push(m);
+      limites.extend(pos);
+    });
+    if (enquadrar && !limites.isEmpty()) { mapa.fitBounds(limites, 40); enquadrar = false; }
+  }
+
   window.iniciarMapaAcompanhamento = function () {
     mapa = new google.maps.Map(el("ac-mapa"), { center: { lat: -23.55, lng: -46.63 }, zoom: 10, mapTypeControl: false, streetViewControl: false });
     enquadrar = true;
-    carregarRota();
+    rotaAtual ? carregarRota() : desenharGeral();
   };
 
+  function selecionar(id) {
+    rotaAtual = id;
+    enquadrar = true;
+    el("ac-lista").querySelectorAll(".ac-rota").forEach((x) => x.classList.toggle("ativa", Number(x.dataset.id) === id));
+    carregarRota();
+  }
   el("ac-lista").addEventListener("click", (e) => {
     const b = e.target.closest(".ac-rota");
-    if (!b) return;
-    rotaAtual = Number(b.dataset.id);
-    enquadrar = true;
-    el("ac-lista").querySelectorAll(".ac-rota").forEach((x) => x.classList.toggle("ativa", x === b));
-    carregarRota();
+    if (b) selecionar(Number(b.dataset.id));
+  });
+  el("ac-mapa-topo").addEventListener("click", (e) => {
+    if (!e.target.closest("[data-geral]")) return;
+    rotaAtual = null; enquadrar = true; limparDetalhe();
   });
   // ── Documentos por e-mail: as mesmas rotas e a mesma escolha da tela Pedidos ──
   if (PODE_DOCS) {

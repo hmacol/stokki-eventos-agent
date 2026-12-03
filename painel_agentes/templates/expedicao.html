@@ -37,6 +37,13 @@
     font-size: 14px; font-weight: 700; padding: 13px 20px; border-radius: 9px;
     white-space: nowrap;
   }
+  .botoes-rota { display: flex; gap: 8px; flex-wrap: wrap; flex: none; }
+  /* Folha de separacao (galpao): botao secundario, ao lado do Imprimir documentos */
+  a.botao-imprimir.secundario {
+    background: var(--superficie); color: var(--acento); border: 2px solid var(--acento);
+    padding: 11px 18px;
+  }
+  .barra-todas { display: flex; justify-content: flex-end; margin: 0 0 12px; }
   a.botao-imprimir:hover { opacity: 0.88; }
   a.botao-imprimir:active { opacity: 0.75; }
 
@@ -145,6 +152,11 @@
 {% elif not rotas %}
 <div class="vazio">Nenhuma rota criada pra esse dia ainda.</div>
 {% else %}
+  <div class="barra-todas">
+    <a class="botao-imprimir secundario" href="{{ url_for('api_expedicao_separacao', data=data_alvo_input) }}" target="_blank" rel="noopener">
+      📋 Imprimir todas as folhas de separação
+    </a>
+  </div>
   {% for r in rotas %}
   <div class="cartao-rota{% if r.cancelada %} cancelada{% endif %}">
     <div class="linha-topo">
@@ -163,9 +175,14 @@
         </div>
       </div>
       {% if not r.cancelada %}
-      <a class="botao-imprimir" href="{{ url_for('api_expedicao_romaneio', rota_id=r.id, data=data_alvo_input) }}" target="_blank" rel="noopener">
-        🖨️ Imprimir documentos
-      </a>
+      <div class="botoes-rota">
+        <a class="botao-imprimir secundario" href="{{ url_for('api_expedicao_separacao', rota_id=r.id, data=data_alvo_input) }}" target="_blank" rel="noopener">
+          📋 Folha de separação
+        </a>
+        <a class="botao-imprimir" href="{{ url_for('api_expedicao_romaneio', rota_id=r.id, data=data_alvo_input) }}" target="_blank" rel="noopener">
+          🖨️ Imprimir documentos
+        </a>
+      </div>
       {% endif %}
     </div>
     {% if r.pedidos_chip %}
