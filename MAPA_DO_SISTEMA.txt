@@ -268,7 +268,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              o destinatário e a TRANSPORTADORA na Stokki (completar_pelo_stokki, conta da
                                              fila sessao_uso) quando faltam em nucleo/wms_pedidos, ao bipar e ao gerar o
                                              PDF; guarda em expedicao_pedido_stokki; Stokki fora = etiqueta sai com o que
-                                             há. O campo TRANSPORTADORA é sempre reservado na arte). O operador bipa/digita o PS no app do galpão (tela Etiquetar do
+                                             há. TRANSPORTADORA sai em faixa preta na arte; vazia = FRESHLOG). O operador bipa/digita o PS no app do galpão (tela Etiquetar do
                                              wms.html), informa as caixas e as etiquetas 10x15 saem pela fila (tipo
                                              VOLUME). Vale pra qualquer pedido finalizado na Stokki, cross incluído;
                                              o piloto (wms_volumes, QR FV|PS|n|total) segue em wms_separacao.py.

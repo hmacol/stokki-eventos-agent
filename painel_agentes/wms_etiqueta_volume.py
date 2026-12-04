@@ -12,6 +12,7 @@ import wms
 LARGURA_PX, ALTURA_PX = 1181, 1772   # 10 x 15 cm a 300 dpi, em pe
 MARGEM = 50
 BANDA_H = 170   # altura da faixa da transportadora
+TRANSPORTADORA_PADRAO = "FRESHLOG"   # pedido sem transportadora = entrega nossa (Hugo, 04/12)
 
 
 def _quebrar(draw, texto: str, fonte, largura: int, max_linhas: int) -> list[str]:
@@ -44,7 +45,7 @@ def _quebrar(draw, texto: str, fonte, largura: int, max_linhas: int) -> list[str
 
 def desenhar_etiqueta_volume(dados: dict):
     """Imagem PIL (modo L) da etiqueta. dados: codigo_ps, numero, total, qr, destinatario,
-    endereco, cidade, uf, embarcador, nf, transportadora. Campo vazio sai em branco, nunca impede imprimir."""
+    endereco, cidade, uf, embarcador, nf, transportadora (vazia = FRESHLOG). Campo vazio sai em branco, nunca impede imprimir."""
     from PIL import Image, ImageDraw
     W, H = LARGURA_PX, ALTURA_PX
     img = Image.new("L", (W, H), 255)
@@ -88,18 +89,14 @@ def desenhar_etiqueta_volume(dados: dict):
     y_qr = H - MARGEM - lado
     img.paste(qr, (W - MARGEM - lado, y_qr))
     larg_esq = largura - lado - 40
-    # TRANSPORTADORA em destaque (04/12, Hugo): faixa preta de ponta a ponta, texto branco. O campo e sempre
-    # reservado: sem o dado vira uma caixa so com o contorno e o rotulo, pra escrever a mao.
+    # TRANSPORTADORA em destaque (04/12, Hugo): faixa preta de ponta a ponta, texto branco. Sem transportadora
+    # no pedido, a entrega e nossa: FRESHLOG.
     banda_y = y_qr - 20 - BANDA_H
-    transp = str(dados.get("transportadora") or "").strip().upper()
-    if transp:
-        draw.rectangle((0, banda_y, W, banda_y + BANDA_H), fill=0)
-        draw.text((MARGEM, banda_y + 16), "TRANSPORTADORA", fill=255, font=f_rot)
-        draw.text((MARGEM, banda_y + BANDA_H - 24), transp, fill=255, anchor="ls",
-                  font=wms._ajustar_fonte(draw, transp, largura, 100, negrito=True, condensada=True))
-    else:
-        draw.rectangle((MARGEM, banda_y, W - MARGEM, banda_y + BANDA_H), outline=0, width=6)
-        draw.text((MARGEM + 20, banda_y + 16), "TRANSPORTADORA", fill=0, font=f_rot)
+    transp = str(dados.get("transportadora") or "").strip().upper() or TRANSPORTADORA_PADRAO
+    draw.rectangle((0, banda_y, W, banda_y + BANDA_H), fill=0)
+    draw.text((MARGEM, banda_y + 16), "TRANSPORTADORA", fill=255, font=f_rot)
+    draw.text((MARGEM, banda_y + BANDA_H - 24), transp, fill=255, anchor="ls",
+              font=wms._ajustar_fonte(draw, transp, largura, 100, negrito=True, condensada=True))
     y = y_qr
     nf = str(dados.get("nf") or "").strip()
     if nf:

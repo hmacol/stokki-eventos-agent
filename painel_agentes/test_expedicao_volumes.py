@@ -488,14 +488,18 @@ class TestArteTransportadora(unittest.TestCase):
         y = vol.ALTURA_PX - vol.MARGEM - 420 - 20 - vol.BANDA_H
         return img.crop((0, y, vol.LARGURA_PX, y + vol.BANDA_H)), y
 
-    def test_transportadora_vira_faixa_preta_e_sem_dado_fica_caixa_vazia(self):
+    def test_transportadora_vira_faixa_preta_e_vazia_vira_freshlog(self):
         com, y = self._banda(vol.desenhar_etiqueta_volume({**self.BASE, "transportadora": "CLIENTE RETIRA"}))
-        sem, _ = self._banda(vol.desenhar_etiqueta_volume({**self.BASE, "transportadora": ""}))
+        vazia, _ = self._banda(vol.desenhar_etiqueta_volume({**self.BASE, "transportadora": ""}))
+        freshlog, _ = self._banda(vol.desenhar_etiqueta_volume({**self.BASE, "transportadora": "freshlog"}))
         self.assertLess(com.getpixel((5, 5)), 10)        # faixa preta de ponta a ponta
         self.assertLess(com.getpixel((vol.LARGURA_PX - 5, vol.BANDA_H - 5)), 10)
-        self.assertGreater(sem.getpixel((vol.LARGURA_PX // 2, vol.BANDA_H - 20)), 245)   # caixa so com contorno
-        self.assertLess(min(sem.getdata()), 128)          # mas o rotulo e o contorno existem
-        self.assertNotEqual(com.tobytes(), sem.tobytes())
+        self.assertLess(vazia.getpixel((5, 5)), 10)      # vazia tambem e faixa preta, nao caixa vazia
+        self.assertNotEqual(com.tobytes(), vazia.tobytes())
+        self.assertEqual(vazia.tobytes(), freshlog.tobytes())   # vazia = FRESHLOG
+        espacos = {"transportadora": "   "}
+        sem_espaco, _ = self._banda(vol.desenhar_etiqueta_volume({**self.BASE, **espacos}))
+        self.assertEqual(vazia.tobytes(), sem_espaco.tobytes())
 
     def test_pior_caso_cabe_sem_passar_do_rodape(self):
         img = vol.desenhar_etiqueta_volume({**self.BASE, "transportadora": "TRANSPORTADORA MUITO LONGA DO BRASIL LTDA ME",
