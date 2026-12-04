@@ -215,6 +215,40 @@ class TestTelaEtiquetar(unittest.TestCase):
         self.assertIn("{ codigo: codigo, total: total, confirmado: true }", _WMS)
 
 
+class TestTelaCarregar(unittest.TestCase):
+    def test_telas_e_ligacoes(self):
+        for trecho in ("TELAS.carregar =", "TELAS.carregarRota =", 'data-ir="carregar"', "BOOT.carregar_ativo",
+                       "/carregar/rotas", "/bipe", "/caixa", "/sem-etiqueta", "/nao-carregado", "/fechar", "/reabrir",
+                       "/carregar/sem-etiqueta", "BOOT.motivos_nao_carregado"):
+            self.assertIn(trecho, _WMS, trecho)
+
+    def test_bipe_sem_foco_fica_na_tela_da_rota(self):
+        self.assertIn("S.tela === 'carregarRota'", _WMS)
+
+    def test_fechar_avisa_quando_a_rota_vai_ser_cancelada(self):
+        self.assertIn("todas_nao_carregadas", _WMS)
+
+    def test_fechar_confirma_os_pedidos_que_saem_da_rota_e_trava_os_botoes(self):
+        """Revisao final (I1): o Fechar tira pedido da rota na Vuupt, entao pergunta quais antes; e Fechar/Reabrir
+        ficam desabilitados durante a requisicao (toque duplo)."""
+        ini = _WMS.index("async function fechar()")
+        corpo = _WMS[ini:_WMS.index("campo.addEventListener('keydown'", ini)]
+        for trecho in ("saem da rota e voltam ao pool", "sai da rota e volta ao pool", "Fechar o carregamento?",
+                       "NAO_CARREGADA", "travarBotoes(true)", "travarBotoes(false)", "finally"):
+            self.assertIn(trecho, corpo, trecho)
+        self.assertIn("function travarBotoes", _WMS)
+        self.assertEqual(corpo.count("confirm("), 2)         # cancelar a rota OU lista dos pedidos: um confirm so por vez
+
+    def test_erro_ao_redesenhar_nao_vira_sem_conexao(self):
+        """Revisao: o redesenho dentro do try de carPost fazia um erro de tela depois de um 200
+        aparecer como 'nada foi contado', com a gravacao ja feita no servidor."""
+        ini = _WMS.index("async function carPost")
+        corpo = _WMS[ini:_WMS.index("// recusa do servidor", ini)]
+        antes_do_catch = corpo[:corpo.index("} catch (e) {")]
+        self.assertNotIn("desenhar()", antes_do_catch)
+        self.assertIn("desenhar()", corpo)
+
+
 class TestSepararDuasVisoes(unittest.TestCase):
     """Separar: Separar Onda (lista de embarcadores) e Separação Avulsa (pedidos), sem confirmar a avulsa."""
 

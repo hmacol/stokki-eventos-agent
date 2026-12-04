@@ -1057,6 +1057,66 @@ class TestAvisarRotasSemBaixa(_ComBanco):
             self.assertEqual(nw.avisar_rotas_sem_baixa([_rota_sem_baixa()], _config()), "falhou")
 
 
+ROTAS_SAIDA = [{"rota_id": 7, "nome": "Rota João", "motorista": "João Silva", "placa": "ABC1D23", "estado": "CARREGANDO",
+                "caixas_bipadas": 12, "caixas_esperadas": 31},
+               {"rota_id": 9, "nome": "Rota Bruno", "motorista": "Bruno", "placa": None, "estado": "SEM_CONFERENCIA",
+                "caixas_bipadas": 0, "caixas_esperadas": 4}]
+
+
+class TestTextoSaidaSemCarregamento(unittest.TestCase):
+    def test_uma_linha_por_rota(self):
+        t = nw.texto_saida_sem_carregamento(ROTAS_SAIDA, AGORA)
+        self.assertIn("Saíram sem carregamento conferido", t)
+        self.assertIn("16/09 22:05", t)
+        self.assertIn("• João Silva (ABC1D23) · Rota João: 12 de 31 caixas bipadas", t)
+        self.assertIn("• Bruno (sem placa) · Rota Bruno: sem conferência nenhuma", t)
+
+    def test_pendente(self):
+        t = nw.texto_saida_sem_carregamento([dict(ROTAS_SAIDA[0], estado="PENDENTE")], AGORA)
+        self.assertIn("• João Silva (ABC1D23) · Rota João: carregamento fechado, mas falta pedido", t)
+
+    def test_corta_em_15_rotas(self):
+        muitas = [dict(ROTAS_SAIDA[1], rota_id=i, motorista=f"M{i}") for i in range(20)]
+        t = nw.texto_saida_sem_carregamento(muitas, AGORA)
+        self.assertEqual(t.count("• "), 15)
+        self.assertIn("… e mais 5", t)
+
+
+class TestAvisarSaidaSemCarregamento(_ComBanco):
+    def avisar(self, config, rotas=None, **kw):
+        return nw.avisar_saida_sem_carregamento(ROTAS_SAIDA if rotas is None else rotas, config,
+                                                conn=self.conn, agora=AGORA, dormir=self.dormir, **kw)
+
+    def test_vai_pro_grupo_da_logistica(self):
+        self.assertEqual(self.avisar(_config(grupo_logistica_id="3@g.us")), "enviado")
+        self.assertEqual(self.enviar.call_args[0][1], "3@g.us")
+        self.assertEqual(self.conn.execute("SELECT origem, tipo, assinatura FROM notificacoes_whatsapp").fetchone(),
+                         ("aviso_carregamento", "saida_sem_carregamento", "saida_sem_carregamento:7-9"))
+
+    def test_assinatura_so_com_as_rotas_listadas_no_texto(self):
+        vinte = [dict(ROTAS_SAIDA[0], rota_id=i) for i in range(1, 21)]
+        self.assertEqual(self.avisar(_config(), rotas=vinte), "enviado")
+        self.assertEqual(self.conn.execute("SELECT assinatura FROM notificacoes_whatsapp").fetchone()[0],
+                         "saida_sem_carregamento:" + "-".join(str(i) for i in range(1, 16)))
+        self.assertIn("… e mais 5", self.enviar.call_args[0][2])
+
+    def test_sem_grupo_da_logistica_cai_no_grupo_de_alertas(self):
+        self.assertEqual(self.avisar(_config()), "enviado")
+        self.assertEqual(self.enviar.call_args[0][1], "1@g.us")
+
+    def test_lista_vazia_nao_envia(self):
+        self.assertEqual(self.avisar(_config(grupo_logistica_id="3@g.us"), rotas=[]), "nao_relevante")
+        self.enviar.assert_not_called()
+
+    def test_modo_teste_nao_envia(self):
+        self.assertEqual(self.avisar(_config(grupo_logistica_id="3@g.us"), modo_teste=True), "modo_teste")
+        self.enviar.assert_not_called()
+
+    def test_nunca_levanta(self):
+        with patch.object(nw, "despachar", side_effect=RuntimeError("bug")):
+            self.assertEqual(nw.avisar_saida_sem_carregamento(ROTAS_SAIDA, _config()), "falhou")
+
+
 class TestTetoPagamentoPontual(_ComBanco):
     """Pedido de pagamento pontual (painel_agentes/pagamentos_pontuais.py, 18/11): balde
     proprio (pagamentos_pontuais.teto_diario), separado do teto interno dos alertas."""

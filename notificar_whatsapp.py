@@ -207,6 +207,7 @@ CARA_DE_ERRO_TECNICO = r"Error|Exception|Traceback|[<>{}\[\]]|0x|\w\.\w+\("
 # Chave = nome da unit sem "stokki-" e sem ".service" (infra/*.service).
 NOMES_DAS_TAREFAS = {
     "acompanhar-retiradas": "Acompanhamento das retiradas no galpão",
+    "aviso-carregamento": "Aviso das rotas que saíram sem carregamento conferido",
     "avisar-cliente-sem-resposta": "WhatsApp ao cliente que não respondeu o chamado",
     "backup-gcs": "Cópia de segurança diária dos dados",
     "batimento-pedidos": "Batimento diário dos pedidos",
@@ -233,6 +234,7 @@ NOMES_DAS_TAREFAS = {
     "notificar-transportadoras": "Aviso às transportadoras",
     "nucleo-sincronizar-servicos": "Atualização dos pedidos fora de rota",
     "nucleo-sincronizar-vuupt": "Atualização das rotas no app dos motoristas",
+    "volumes-prontos": "Volumes conferidos dos pedidos prontos",
     "avisos-app-whatsapp": "Avisos de rota e chat por WhatsApp ao motorista do iPhone",
     "ofertar-rotas-sem-aceite": "Oferta aos motoristas da rota que ficou sem aceite",
     "pipeline-horario": "Importação de pedidos de hora em hora",
@@ -424,6 +426,30 @@ def texto_rotas_sem_baixa(rotas: list, agora: datetime | None = None) -> str:
     if resto > 0:
         linhas.append(f"e mais {resto}")
     linhas.append("Nenhum volta pro pool sozinho: dê baixa ou cancele na Torre.")
+    return "\n".join(linhas)
+
+
+MAX_SAIDA_SEM_CARREGAMENTO = 15
+
+
+def texto_saida_sem_carregamento(rotas: list, agora: datetime | None = None) -> str:
+    """Cada item: {"motorista", "placa", "nome", "estado", "caixas_bipadas", "caixas_esperadas"}
+    (expedicao_carregamento.rotas_que_sairam_sem_conferencia). Excecao ao limite de 200
+    caracteres, como as rotas sem baixa: a lista e o que torna o aviso util."""
+    quando = (agora or datetime.now()).strftime("%d/%m %H:%M")
+    linhas = [f"🚚 *Saíram sem carregamento conferido* · {quando}"]
+    for item in rotas[:MAX_SAIDA_SEM_CARREGAMENTO]:
+        if item.get("estado") == "PENDENTE":
+            situacao = "carregamento fechado, mas falta pedido"
+        elif item.get("estado") == "CARREGANDO":
+            situacao = f"{item.get('caixas_bipadas') or 0} de {item.get('caixas_esperadas') or 0} caixas bipadas"
+        else:
+            situacao = "sem conferência nenhuma"
+        linhas.append(f"• {_uma_linha(item.get('motorista'), 40) or 'sem motorista'} "
+                      f"({_uma_linha(item.get('placa'), 10) or 'sem placa'}) · {_uma_linha(item.get('nome'), 40)}: {situacao}")
+    resto = len(rotas) - MAX_SAIDA_SEM_CARREGAMENTO
+    if resto > 0:
+        linhas.append(f"… e mais {resto}")
     return "\n".join(linhas)
 
 
@@ -1129,6 +1155,21 @@ def avisar_rotas_sem_baixa(rotas: list, config: dict, modo_teste: bool = False, 
         agora = kw.get("agora") or datetime.now()
         return despachar(config, "cancelar_rotas_sem_motorista", "rotas_sem_baixa",
                          texto_rotas_sem_baixa(rotas, agora), f"rotas_sem_baixa:{agora.date().isoformat()}",
+                         modo_teste=modo_teste, grupo_id=_cfg(config).get("grupo_logistica_id"), **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
+
+
+def avisar_saida_sem_carregamento(rotas: list, config: dict, modo_teste: bool = False, **kw) -> str:
+    """Rota que saiu sem o carregamento conferido (aviso_saida_sem_carregamento.py, a cada 10 min).
+    Vai pro grupo whatsapp_notificacoes.grupo_logistica_id; sem ele, cai no grupo dos alertas."""
+    try:
+        if not rotas:
+            return "nao_relevante"
+        texto = texto_saida_sem_carregamento(rotas, kw.get("agora"))
+        assinatura = "saida_sem_carregamento:" + "-".join(str(r["rota_id"]) for r in rotas[:MAX_SAIDA_SEM_CARREGAMENTO])
+        return despachar(config, "aviso_carregamento", "saida_sem_carregamento", texto, assinatura,
                          modo_teste=modo_teste, grupo_id=_cfg(config).get("grupo_logistica_id"), **kw)
     except Exception as exc:
         logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")

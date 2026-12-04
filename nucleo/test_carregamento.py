@@ -1161,5 +1161,80 @@ class TestNaoCarregadosRecentes(unittest.TestCase):
         self.assertEqual(carregamento.nao_carregados_recentes(self.conn, [1]), {})
 
 
+class TestTirarParadaNaoCarregada(TestConfirmar):
+    def setUp(self):
+        super().setUp()
+        raiz = str(Path(carregamento.__file__).resolve().parent.parent / "roteirizacao")
+        if raiz not in sys.path:
+            sys.path.insert(0, raiz)
+
+    def _tirar(self, parada, tirar=None, motivo="Não coube", obs=None):
+        return carregamento.tirar_parada_nao_carregada(self.conn, self.rota, parada, motivo, obs,
+                                                       usuario="galpao:Ana", tirar=tirar or _TirarFalso())
+
+    def test_tira_grava_e_devolve_o_pedido_ao_pool(self):
+        p = self._paradas()[1]
+        r = self._tirar(p, motivo="Outros", obs="caixa molhada")
+        self.assertTrue(r["ok"])
+        self.assertEqual(self.conn.execute("SELECT situacao FROM nucleo_paradas WHERE id=?", (p["id"],)).fetchone()[0],
+                         banco.PARADA_CANCELADA)
+        self.assertEqual(self.conn.execute("SELECT status FROM nucleo_pedidos WHERE codigo=?", (p["codigo"],)).fetchone()[0],
+                         banco.PEDIDO_ABERTO)
+        item = self.conn.execute("SELECT * FROM nucleo_carregamento_itens").fetchone()
+        self.assertEqual((item["service_id"], item["motivo"], item["observacao"]), (p["service_id"], "Outros", "caixa molhada"))
+        self.assertIsNotNone(item["removido_em"])
+        self.assertIsNone(item["carregamento_id"])
+        self.assertEqual(self.conn.execute("SELECT total_paradas FROM nucleo_rotas WHERE id=?", (self.rota["id"],)).fetchone()[0], 2)
+
+    def test_repetir_nao_chama_de_novo(self):
+        p, tirar = self._paradas()[0], _TirarFalso()
+        self._tirar(p, tirar)
+        p = self.conn.execute("SELECT * FROM nucleo_paradas WHERE id=?", (p["id"],)).fetchone()
+        r = self._tirar(p, tirar)
+        self.assertEqual((r["ok"], r["ja_removida"], tirar.chamadas), (True, True, [p["id"]]))
+
+    def test_falha_nao_grava_nada(self):
+        p = self._paradas()[0]
+        r = self._tirar(p, _TirarFalso(falhas={p["id"]: "Vuupt ocupada"}))
+        self.assertEqual((r["ok"], r["erro"]), (False, "Vuupt ocupada"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM nucleo_carregamento_itens").fetchone()[0], 0)
+        self.assertEqual(self._paradas()[0]["situacao"], banco.PARADA_PENDENTE)
+
+    def test_excecao_no_tirar_vira_erro(self):
+        def quebra(*a, **k):
+            raise RuntimeError("boom")
+        r = self._tirar(self._paradas()[0], quebra)
+        self.assertEqual((r["ok"], "boom" in r["erro"]), (False, True))
+
+    def test_ultima_parada_de_rota_do_app_cancela_a_rota(self):
+        for p in self._paradas():
+            r = self._tirar(p)
+        self.assertTrue(r["rota_cancelada"])
+        self.assertEqual(self.conn.execute("SELECT status FROM nucleo_rotas WHERE id=?", (self.rota["id"],)).fetchone()[0],
+                         banco.ROTA_CANCELADA)
+
+    def test_padrao_nao_confere_o_motorista_e_audita_com_o_usuario(self):
+        rota = self._rota(provedor=banco.PROVEDOR_VUUPT, vuupt_route_id=777)
+        p = self._paradas(rota)[0]
+        visto = {}
+        def tirar_pedido(token, route_id, service_id, agent_id_esperado=None, interativo=False, tempo_esgotado=None):
+            visto.update(agent=agent_id_esperado, interativo=interativo)
+            return {"ok": True, "rota_cancelada": False, "rota_iniciada": False, "servico": {"code": p["codigo"]}}
+        with mock.patch("edicao_rota.tirar_pedido", tirar_pedido, create=True),                 mock.patch.object(carregamento, "_efeitos_no_painel") as efeitos:
+            r = carregamento.tirar_parada_nao_carregada(self.conn, rota, p, "Não coube", None, usuario="galpao:Ana")
+        self.assertTrue(r["ok"])
+        self.assertEqual(visto, {"agent": None, "interativo": True})
+        self.assertEqual(efeitos.call_args.kwargs.get("usuario") or efeitos.call_args.args[-1], "galpao:Ana")
+
+    def test_homologacao_simula_sem_chamar_a_vuupt(self):
+        rota = self._rota(provedor=banco.PROVEDOR_VUUPT, vuupt_route_id=778)
+        p = self._paradas(rota)[0]
+        with mock.patch("homologacao.ambiente.homolog_ativo", return_value=True),                 mock.patch("homologacao.registro.registrar_envio") as registro,                 mock.patch("edicao_rota.tirar_pedido", side_effect=AssertionError("nao era pra chamar"), create=True):
+            r = carregamento.tirar_parada_nao_carregada(self.conn, rota, p, "Não coube", None, usuario="galpao:Ana")
+        self.assertTrue(r["ok"])
+        self.assertEqual(registro.call_count, 1)
+        self.assertEqual(self._paradas(rota)[0]["situacao"], banco.PARADA_CANCELADA)
+
+
 if __name__ == "__main__":
     unittest.main()

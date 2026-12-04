@@ -1,0 +1,9 @@
+[Unit]
+Description=Stokki Eventos - Aviso no grupo das rotas que saíram sem carregamento conferido (aviso_saida_sem_carregamento.py)
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/aviso_saida_sem_carregamento.py

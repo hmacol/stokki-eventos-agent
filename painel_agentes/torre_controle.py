@@ -2135,6 +2135,26 @@ def _anotar_nf_torre(rotas: list, excecoes: list) -> None:
             x.get("descricao") or "")
 
 
+def _anotar_carregamento_torre(rotas: list, config: dict | None = None) -> None:
+    """Selo do carregamento bipado em cada card (`carregamento` = selo ou None). Chave desligada: nem abre
+    conexao. Conexao PROPRIA (a leitura pode gravar a heranca e commita). Nunca derruba a Torre."""
+    for r in rotas:
+        r["carregamento"] = None
+    try:
+        import expedicao_carregamento as ec
+        if not ec.config_bipagem(config if config is not None else _carregar_config())["ativo"]:
+            return
+        conn = ec.conectar()
+        try:
+            selos = ec.selos_por_vuupt_route_id(conn, [r.get("id") for r in rotas])
+        finally:
+            conn.close()
+        for r in rotas:
+            r["carregamento"] = selos.get(r.get("id"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[torre] Selo do carregamento nao carregado: {e}")
+
+
 def buscar_dados_torre(data_alvo: date | None = None) -> dict:
     """Tudo que a torre mostra, menos o funil Stokki (endpoint próprio,
     com cache e trava de sessão) -- 1 fetch de serviços + 1 de rotas +
@@ -2174,6 +2194,7 @@ def buscar_dados_torre(data_alvo: date | None = None) -> dict:
         _anotar_nf_torre(rotas, excecoes)
     except Exception:  # noqa: BLE001  (a NF e informativa: nunca derruba a Torre)
         logger.exception("[torre] Falha ao anotar a NF")
+    _anotar_carregamento_torre(rotas, config)
 
     # Base do mini mapa (mesmo endereço/geocache do mapa_rotas.py).
     base = None

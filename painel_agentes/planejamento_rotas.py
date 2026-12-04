@@ -493,6 +493,30 @@ def _ofertas_das_rotas_enviadas(rascunhos: list[dict]) -> None:
         logger.warning(f"Ofertas das rotas enviadas nao carregadas: {e}")
 
 
+def _carregamento_das_rotas_enviadas(rascunhos: list[dict], config: dict | None = None) -> None:
+    """Card da rota enviada: `carregamento` = selo da bipagem ou None (expedicao_carregamento). Chave
+    desligada: nem abre conexao. Conexao PROPRIA (a leitura pode gravar a heranca e commita). Falha
+    aqui nunca derruba a tela."""
+    for r in rascunhos:
+        r["carregamento"] = None
+    enviados = [r for r in rascunhos if r["status"] == rascunhos_rota.STATUS_ENVIADO]
+    if not enviados:
+        return
+    try:
+        import expedicao_carregamento as ec
+        if not ec.config_bipagem(config if config is not None else _carregar_config())["ativo"]:
+            return
+        conn = ec.conectar()
+        try:
+            selos = ec.selos_por_vuupt_route_id(conn, [r.get("vuupt_route_id") for r in enviados])
+        finally:
+            conn.close()
+        for r in enviados:
+            r["carregamento"] = selos.get(r.get("vuupt_route_id"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Selo do carregamento das rotas enviadas nao carregado: {e}")
+
+
 def _badges_trava(rascunho: dict) -> list[str]:
     """Avisos visuais (não bloqueiam) quando o rascunho, do jeito que
     está AGORA, estouraria alguma trava de roteirizacao_dados.py::
@@ -1279,6 +1303,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
     confirmacoes_dia = listar_confirmacoes_do_dia(data_alvo)
     chegadas = carregar_chegadas_carregamento([r["id"] for r in rascunhos])
     _ofertas_das_rotas_enviadas(rascunhos)
+    _carregamento_das_rotas_enviadas(rascunhos, config)
     for r in rascunhos:
         r["badges"] = _badges_trava(r)
         r["chegada_carregamento"] = chegadas.get(r["id"])

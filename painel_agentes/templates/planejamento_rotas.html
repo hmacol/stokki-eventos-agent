@@ -732,6 +732,20 @@
     border-radius: 100px;
     margin-left: 6px;
   }
+  /* Selo do carregamento bipado (rota enviada): cores dos badges ja usados na tela */
+  .selo-carregamento {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 100px;
+    margin-left: 6px;
+    background: var(--fundo);
+    border: 1px solid var(--borda);
+    color: var(--texto-suave);
+  }
+  .selo-carregamento.verde { background: var(--sucesso-bg); border-color: transparent; color: var(--sucesso); }
+  .selo-carregamento.amarelo { background: var(--rodando-bg); border-color: transparent; color: var(--rodando-texto); }
+  .selo-carregamento.vermelho { background: rgba(255,92,80,0.18); border-color: transparent; color: var(--erro-texto); }
   .badge-trava {
     display: inline-block;
     background: rgba(255,92,80,0.18);
@@ -3738,6 +3752,7 @@
           ${(bloqueada || !PODE_EDITAR) ? "" : `<button type="button" class="botao-editar-nome" data-rascunho-id="${rascunho.id}" title="Renomear rota">✎</button>`}
           ${rascunho.tipo_veiculo && TRAVAS.tipos_veiculo[rascunho.tipo_veiculo] ? `<span class="badge-trava" title="Classificada como veículo grande pelo volume/nº de endereços do lote (ver regras/tipo_veiculo.py)">${escaparHtml(TRAVAS.tipos_veiculo[rascunho.tipo_veiculo].nome)}</span>` : ""}
           ${rascunho.selo_tarde ? `<span class="selo-tarde" title="Rota da tarde: sai da base neste horário, perto da janela tardia">${escaparHtml(rascunho.selo_tarde)}</span>` : ""}
+          ${rascunho.carregamento ? `<span class="selo-carregamento ${escaparHtml(rascunho.carregamento.cor)}" title="${escaparHtml((rascunho.carregamento.detalhes || []).join(" · "))}">${escaparHtml(rascunho.carregamento.texto)}</span>` : ""}
           <span id="sem-carro-${rascunho.id}">${seloSemCarroHtml(rascunho)}</span>
         </span>
         <button type="button" class="botao-colapsar">${colapsada ? "▸" : "▾"}</button>
