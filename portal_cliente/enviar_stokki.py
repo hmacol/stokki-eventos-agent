@@ -1083,12 +1083,14 @@ def _avisar_devolucao_galpao(conn, config: dict, id_stokki: int, cliente_id, ite
         situacao = "falhou"   # grupo configurado, mas o WhatsApp está desligado no geral: ninguém avisou o galpão
     onde = "; ".join(f"{i.get('sku')} {i.get('movido')} -> {i.get('destino')}" for i in itens)
     logger.warning(f"devolução PS-{id_stokki} ({embarcador}): aviso ao galpão {situacao}; guardar a caixa em: {onde}")
-    if situacao in ("falhou", "nao_enviado"):
+    if situacao in ("falhou", "nao_enviado", "desligado"):
         # devolução FEITA não avisa a operação e o status é final: a equipe recebe a lista pra avisar o galpão
+        # (sem o id do grupo, "desligado" também cai aqui: só o log não chega a ninguém, PS-45266 em 01/12)
         trechos = [f"{i.get('sku')} {i.get('nome') or ''}: {_qtd_log(i.get('movido'))} -> {i.get('destino')}" for i in itens]
         _avisar_devolucao_operacao(config, id_stokki, embarcador,
                                    " | ".join([f"aviso ao galpao nao saiu ({situacao}): avisar a equipe para guardar"] + trechos))
-        raise RuntimeError(f"aviso ao galpão {situacao}")
+        if situacao != "desligado":   # sem grupo configurado não há o que reenviar: não levanta
+            raise RuntimeError(f"aviso ao galpão {situacao}")
     return True
 
 
