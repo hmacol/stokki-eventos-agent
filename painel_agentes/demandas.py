@@ -44,7 +44,8 @@ logger = logging.getLogger("painel.demandas")
 DB_PATH = Path(__file__).parent.parent / "dados" / "dados.db"
 PASTA_ANEXOS = Path(__file__).parent.parent / "dados" / "demandas"   # dados/demandas/<demanda_id>/
 MAX_ANEXO_BYTES = 10 * 1024 * 1024
-ORIGENS = {"pedidos_parados": "Veio de Pedidos Parados"}   # texto da linha do tempo de demanda criada por outra tela
+ORIGENS = {"pedidos_parados": "Veio de Pedidos Parados",
+           "devolucao_estoque": "Veio da devolução de estoque de pedido cancelado"}   # texto da linha do tempo de demanda criada por outra tela
 
 STATUS = {"ABERTA": "Aberta", "EM_ANDAMENTO": "Em andamento", "CONCLUIDA": "Concluída", "CANCELADA": "Cancelada"}
 ABERTOS = ("ABERTA", "EM_ANDAMENTO")

@@ -15,6 +15,8 @@ for _p in (_RAIZ, _AQUI):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+sys.path.append(str(_RAIZ / "painel_agentes"))   # demandas (no fim: nao deixa painel_agentes.py ganhar do pacote)
+
 import enviar_stokki as es  # noqa: E402
 
 ITENS = [{"sku": "FABMLT", "nome": "Fabenne Merlot", "movido": 4.0, "destino": "FABENNE-1"}]
@@ -140,6 +142,51 @@ class AvisoOperacao(unittest.TestCase):
         with mock.patch.object(es, "enviar_email"), \
                 mock.patch("notificar_whatsapp.avisar_devolucao_pendente", side_effect=RuntimeError("x")):
             es._avisar_devolucao_operacao(CONFIG, 1, "E", "m")
+
+
+class DemandaDevolucao(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._dir = tempfile.TemporaryDirectory()
+        self.db = Path(self._dir.name) / "d.db"
+        self.addCleanup(self._dir.cleanup)
+        # o aviso no grupo gravaria no dados.db de verdade: aqui nao
+        self._p = mock.patch("demandas._avisar_grupo")
+        self._p.start()
+        self.addCleanup(self._p.stop)
+
+    def _demandas(self):
+        c = sqlite3.connect(self.db)
+        c.row_factory = sqlite3.Row
+        try:
+            return c.execute("SELECT d.titulo, d.descricao, d.origem, d.pedido_codigo, d.prioridade, q.nome AS equipe "
+                             "FROM demandas d JOIN demandas_equipes q ON q.id = d.equipe_id").fetchall()
+        finally:
+            c.close()
+
+    def test_cria_pro_estoque_com_pedido_e_enderecos(self):
+        es._criar_demanda_devolucao(45266, "BURIN", ITENS, caminho=self.db)
+        (d,) = self._demandas()
+        self.assertEqual(d["equipe"], "Estoque")
+        self.assertEqual(d["origem"], "devolucao_estoque")
+        self.assertEqual(d["pedido_codigo"], "PS-45266")
+        self.assertIn("PS-45266", d["titulo"])
+        self.assertIn("FABMLT", d["descricao"])
+        self.assertIn("FABENNE-1", d["descricao"])
+
+    def test_mesmo_aviso_nao_duplica_e_item_novo_gera_outra(self):
+        es._criar_demanda_devolucao(45266, "BURIN", ITENS, caminho=self.db)
+        es._criar_demanda_devolucao(45266, "BURIN", ITENS, caminho=self.db)
+        self.assertEqual(len(self._demandas()), 1)
+        mais = ITENS + [{"sku": "FABMO1", "nome": "Moscato", "movido": 2.0, "destino": "FABENNE-2"}]
+        es._criar_demanda_devolucao(45266, "BURIN", mais, caminho=self.db)
+        self.assertEqual(len(self._demandas()), 2)
+
+    def test_erro_nao_levanta(self):
+        with mock.patch("demandas.conectar", side_effect=RuntimeError("banco travado")):
+            with self.assertLogs("portal_envios", level="WARNING") as lg:
+                es._criar_demanda_devolucao(45266, "BURIN", ITENS, caminho=self.db)
+        self.assertIn("demanda pro Estoque não criada", lg.output[0])
 
 
 if __name__ == "__main__":

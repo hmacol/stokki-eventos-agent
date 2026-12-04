@@ -40,6 +40,7 @@ COMO RODAR:
     py -3 portal_cliente/enviar_stokki.py --uma-vez --visivel   # navegador na tela
 """
 import argparse
+import hashlib
 import html as html_mod
 import json
 import logging
@@ -1068,6 +1069,38 @@ def _qtd_log(v) -> str:
         return str(v)
 
 
+EQUIPE_DEVOLUCAO = "Estoque"   # quem guarda a caixa devolvida (não há equipe "Galpão" no login)
+
+
+def _criar_demanda_devolucao(id_stokki: int, embarcador: str, itens: list, caminho=None) -> None:
+    """Demanda pra equipe do Estoque guardar a caixa que a devolução tirou do Virtual (Hugo, 04/12).
+    Idempotente por pedido + itens (a retomada do mesmo aviso não duplica; itens novos de uma parcial geram
+    outra). Best-effort: nunca levanta, a devolução e o aviso seguem."""
+    try:
+        pasta = str(_RAIZ / "painel_agentes")
+        if pasta not in sys.path:
+            sys.path.append(pasta)   # no fim: não deixa painel_agentes.py ganhar do pacote
+        import demandas
+        chave = "|".join(sorted(f"{i.get('sku')}@{i.get('destino')}={i.get('movido')}" for i in itens))
+        ref = f"{id_stokki}:{hashlib.sha1(chave.encode('utf-8')).hexdigest()[:8]}"
+        linhas = [f"{i.get('sku')} {i.get('nome') or ''}: {_qtd_log(i.get('movido'))} -> {i.get('destino')}" for i in itens]
+        conn = demandas.conectar(caminho)
+        try:
+            equipe = conn.execute("SELECT id FROM demandas_equipes WHERE lower(nome) = lower(?)",
+                                  (EQUIPE_DEVOLUCAO,)).fetchone()
+            if not equipe:
+                raise RuntimeError(f"equipe {EQUIPE_DEVOLUCAO} não existe em demandas_equipes")
+            demandas.criar_de_sistema(
+                conn, titulo=f"Guardar caixa devolvida — PS-{id_stokki} · {embarcador}"[:demandas.TITULO_MAX],
+                equipe_id=equipe["id"], origem="devolucao_estoque", origem_ref=ref, usuario="sistema",
+                autor="Devolução de estoque", pedido_codigo=f"PS-{id_stokki}",
+                descricao="Pedido cancelado: o saldo saiu do Virtual. Guardar de volta em:\n" + "\n".join(linhas))
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001 -- a demanda não derruba a devolução
+        logger.warning(f"devolução PS-{id_stokki}: demanda pro Estoque não criada: {e}")
+
+
 def _avisar_devolucao_galpao(conn, config: dict, id_stokki: int, cliente_id, itens: list) -> bool:
     """Aviso ao grupo PEDIDOS CANCELADOS: onde guardar a caixa devolvida. Sem o grupo no config, ou com o
     teto/janela do WhatsApp barrando, a devolucao ja aconteceu: o PS e os enderecos vao pro log pra equipe
@@ -1151,6 +1184,7 @@ def processar_devolucoes_do_ciclo(conn, config: dict, simular: bool = False) -> 
             sessao_uso.liberar(DONO_TRAVA)
 
     def avisar_galpao(id_stokki, cliente_id, itens):
+        _criar_demanda_devolucao(id_stokki, _nome_embarcador_stokki(conn, cliente_id), itens)
         return _avisar_devolucao_galpao(conn, config, id_stokki, cliente_id, itens)
 
     def avisar_operacao(id_stokki, cliente_id, motivo):
