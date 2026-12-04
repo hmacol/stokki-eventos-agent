@@ -45,6 +45,7 @@ class Base(unittest.TestCase):
         p = mock.patch.object(ev, "_ler_detalhe_stokki", lambda codigo: None)
         p.start()
         self.addCleanup(p.stop)
+        ev._falhas_leitura.clear()
 
 
 class TestCodigo(Base):
@@ -456,6 +457,32 @@ class TestCompletarPelaStokki(Base):
             raise RuntimeError("401")
         self.assertFalse(ev.completar_pelo_stokki(self.conn, "PS-45964", quebra))
         self.assertEqual(ev.etiquetar(self.conn, "PS-45964", 1, ANA)["total"], 1)
+
+    def test_falha_nao_insiste_por_5_minutos(self):
+        self._so_vigia()
+        n = []
+        falha = lambda codigo: n.append(1)   # devolve None: Stokki ocupada
+        for _ in range(3):
+            ev.completar_pelo_stokki(self.conn, "PS-45964", falha)
+        self.assertEqual(len(n), 1)
+        ev._falhas_leitura["PS-45964"] -= ev.ESPERAR_APOS_FALHA_S + 1
+        ev.completar_pelo_stokki(self.conn, "PS-45964", falha)
+        self.assertEqual(len(n), 2)
+
+    def test_pedido_desconhecido_nao_abre_sessao_na_stokki(self):
+        def nunca(codigo):
+            raise AssertionError("pedido que nao existe aqui nao deve ir pra Stokki")
+        self.assertFalse(ev.completar_pelo_stokki(self.conn, "PS-999999", nunca))
+
+    def test_geracao_do_pdf_nao_le_a_stokki(self):
+        self._so_vigia()
+        r = ev.etiquetar(self.conn, "PS-45964", 2, ANA)
+        itens = fila.obter(self.conn, r["impressao_id"])["itens"]
+        def nunca(codigo):
+            raise AssertionError("PDF/fila da estacao nao le a Stokki")
+        with mock.patch.object(ev, "_ler_detalhe_stokki", nunca):
+            for item in itens:
+                ev.dados_da_etiqueta(self.conn, item)
 
     def test_detalhe_sem_destino_usa_local_de_entrega(self):
         c = ev._campos_do_detalhe({"destino": None, "transportadora": None,

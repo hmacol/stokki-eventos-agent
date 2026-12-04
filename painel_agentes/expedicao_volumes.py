@@ -18,6 +18,7 @@ import re
 from datetime import datetime
 import secrets
 import sqlite3
+import time
 from pathlib import Path
 
 import etiqueta_cliente_pdf
@@ -168,6 +169,8 @@ def dados_do_pedido(conn, codigo: str) -> dict:
 # ---------------------------------------------------------------------------
 
 REPETIR_LEITURA_APOS_MIN = 30   # pedido que a Stokki devolveu incompleto: nao reler a cada clique
+ESPERAR_APOS_FALHA_S = 300      # Stokki ocupada/fora: nao insistir por pedido (revisao de seguranca, 04/12)
+_falhas_leitura: dict[str, float] = {}   # codigo -> time.monotonic() da ultima leitura que falhou
 
 
 def _ler_detalhe_stokki(codigo: str) -> dict | None:
@@ -204,10 +207,15 @@ def _campos_do_detalhe(detalhe: dict) -> dict:
 def completar_pelo_stokki(conn, codigo: str, leitor=None) -> bool:
     """Se faltar destinatario ou transportadora, le o pedido na Stokki e guarda em
     expedicao_pedido_stokki (dados_do_pedido passa a usar). True se leu agora. Nunca levanta:
-    sem Stokki a etiqueta sai com o que ha. `leitor(codigo)` devolve o detalhe (o teste injeta)."""
+    sem Stokki a etiqueta sai com o que ha. So pedido que ja existe aqui (vigia/nucleo/galpao): numero
+    digitado a esmo nao abre sessao na Stokki. Falha vale 5 min sem nova tentativa. So bipar/etiquetar
+    chamam isto, nunca a geracao do PDF (a fila da estacao traz ate 50 itens por lote).
+    `leitor(codigo)` devolve o detalhe (o teste injeta)."""
     try:
         d = dados_do_pedido(conn, codigo)
-        if d["destinatario"] and d["transportadora"]:
+        if not d["conhecido"] or (d["destinatario"] and d["transportadora"]):
+            return False
+        if time.monotonic() - _falhas_leitura.get(codigo, -1e9) < ESPERAR_APOS_FALHA_S:
             return False
         antigo = _ler(conn, "SELECT lido_em FROM expedicao_pedido_stokki WHERE codigo = ?", (codigo,))
         if antigo:
@@ -216,6 +224,7 @@ def completar_pelo_stokki(conn, codigo: str, leitor=None) -> bool:
                 return False
         detalhe = (leitor or _ler_detalhe_stokki)(codigo)
         if not detalhe:
+            _falhas_leitura[codigo] = time.monotonic()
             return False
         c = _campos_do_detalhe(detalhe)
         garantir_tabela(conn)
@@ -229,6 +238,7 @@ def completar_pelo_stokki(conn, codigo: str, leitor=None) -> bool:
         conn.commit()
         return True
     except Exception as e:
+        _falhas_leitura[codigo] = time.monotonic()
         logger.warning(f"[expedicao_volumes] completar {codigo} pela Stokki: {e}")
         return False
 
@@ -397,6 +407,7 @@ def etiquetar(conn, texto, total, operador: dict | None, *, confirmado: bool = F
     codigo = codigo_base(texto)
     total = _validar_total(total)
     nome = wms_separacao._op(operador)[1]
+    completar_pelo_stokki(conn, codigo)   # fora da transacao: a Stokki pode demorar
     with wms_separacao._tx(conn):   # le dentro da transacao: toque duplo nao cria duas levas
         dados = dados_do_pedido(conn, codigo)
         ativos = _ativos(conn, codigo)
@@ -473,7 +484,6 @@ def dados_da_etiqueta(conn, conteudo: str) -> dict | None:
         return None
     if caixa["anulado_em"]:
         raise wms.ErroWMS(f"{caixa['codigo']}: etiqueta anulada (o total de caixas mudou). Imprima o trabalho novo.")
-    completar_pelo_stokki(conn, caixa["codigo"])
     p = dados_do_pedido(conn, caixa["codigo"])
     return {"codigo_ps": caixa["codigo"], "numero": caixa["numero"], "total": caixa["total"],
             "qr": conteudo_qr(caixa["codigo"], caixa["numero"], caixa["total"], caixa["id_caixa"]),
