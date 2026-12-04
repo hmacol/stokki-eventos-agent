@@ -19,6 +19,7 @@ import wms_separacao as sep  # noqa: E402
 import expedicao_volumes as ev  # noqa: E402
 
 ANA = {"id": "1", "nome": "Ana"}
+_LEITOR_REAL = ev._ler_detalhe_stokki   # o Base troca por um stub: guarda a original pro teste da espera
 
 
 def _nucleo(conn):
@@ -483,6 +484,17 @@ class TestCompletarPelaStokki(Base):
         with mock.patch.object(ev, "_ler_detalhe_stokki", nunca):
             for item in itens:
                 ev.dados_da_etiqueta(self.conn, item)
+
+    def test_conta_da_stokki_ocupada_so_espera_o_tempo_curto(self):
+        from stokki import sessao_uso
+        visto = {}
+        def adquirir(dono, **kw):
+            visto.update(kw)
+            return False   # ocupada
+        with mock.patch.object(sessao_uso, "adquirir", adquirir):
+            self.assertIsNone(_LEITOR_REAL("PS-45275"))
+        self.assertEqual(visto["esperar_segundos"], 2)
+        self.assertLessEqual(visto["ttl_segundos"], 120)
 
     def test_detalhe_sem_destino_usa_local_de_entrega(self):
         c = ev._campos_do_detalhe({"destino": None, "transportadora": None,
