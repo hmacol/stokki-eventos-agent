@@ -298,7 +298,7 @@
   filtros em tela cheia. Mesma rota e mesmos dados da tabela; só aparece com
   html.modo-mobile. As ações reaproveitam o menu, o lote e os modais de baixo.
 #}
-{% set abas_m = [("", "Todos"), ("IMPORTADO", "Importados"), ("COLETADO", "Coletados"), ("ABERTO", "Abertos"), ("EM_ROTA", "Em rota"), ("ENTREGUE", "Entregues"), ("INSUCESSO", "Insucesso"), ("CANCELADO", "Cancelados")] %}
+{% set abas_m = [("", "Todos"), ("IMPORTADO", "Importados"), ("COLETADO", "Coletados"), ("ABERTO", "Abertos"), ("EM_ROTA", "Em rota"), ("ENTREGUE", "Entregues"), ("INSUCESSO", "Insucesso"), ("CANCELADO", "Cancelados"), ("RETIRADA", "Retirada")] %}
 {% set opcoes_canhoto = [('com', 'Com canhoto'), ('sem', 'Sem canhoto')] %}
 {% set n_filtros_m = [filtros.sender_id, filtros.agent_id, filtros.zona, filtros.fluxo, filtros.canhoto, request.args.get('de') or request.args.get('ate'), filtros.data_tipo != 'referencia']|select|list|length %}
 <div class="so-m" id="pm">
@@ -893,7 +893,7 @@
 (function () {
   const URLS = {{ urls_acao|tojson }};
   const ROTULO_STATUS = {{ rotulos_status|tojson }};
-  const FINAIS = ["ENTREGUE", "INSUCESSO", "CANCELADO"];
+  const FINAIS = ["ENTREGUE", "INSUCESSO", "CANCELADO", "RETIRADA"];
   const VIVOS = ["ABERTO", "EM_ROTA"];
   const NOTA_SINC = "O status atualiza na próxima sincronização (até 15 min).";
   const ACOES = {

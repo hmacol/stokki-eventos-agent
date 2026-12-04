@@ -187,8 +187,8 @@ def sincronizar_servicos(servicos: list[dict], conn: sqlite3.Connection) -> dict
         if not codigo or not _RE_CODIGO_PEDIDO.match(codigo):
             stats["ignorados_sem_codigo"] += 1
             continue
-        anterior = conn.execute("SELECT codigo, status, fluxo FROM nucleo_pedidos WHERE codigo = ?",
-                                (codigo,)).fetchone()
+        anterior = conn.execute("SELECT codigo, status, fluxo, vuupt_service_id, reaberto_de_retirada_em "
+                                "FROM nucleo_pedidos WHERE codigo = ?", (codigo,)).fetchone()
         campos = _campos(s)
         if campos["reentrega_de_service_id"]:
             origem = _codigo_por_service_id(conn, campos["reentrega_de_service_id"])
@@ -197,6 +197,22 @@ def sincronizar_servicos(servicos: list[dict], conn: sqlite3.Connection) -> dict
             # Stokki). Apontar o pedido pra ele mesmo não diz nada.
             campos["reentrega_de_codigo"] = origem if origem and origem != codigo else None
         status = status_no_nucleo(s, conn)
+        # O nucleo manda (Hugo, 04/12): pedido que o nucleo fechou como RETIRADA nao e reaberto nem vira
+        # CANCELADO pelo espelho (o servico cancelado/ainda not_assigned na Vuupt e so consequencia da
+        # decisao). Fato de execucao (em rota, entregue, insucesso) continua entrando.
+        status_pedido = status
+        if (anterior is not None and anterior["status"] == banco.PEDIDO_RETIRADA
+                and status in (banco.PEDIDO_ABERTO, banco.PEDIDO_CANCELADO)):
+            status_pedido = None
+        # Pedido que o nucleo REABRIU de retirada: o servico antigo, cancelado na Vuupt, nao religa na linha (que
+        # esta sem servico ate o envio, ou ja tem o servico NOVO) nem a fecha de novo. So o historico anda.
+        if (anterior is not None and anterior["reaberto_de_retirada_em"] and status == banco.PEDIDO_CANCELADO
+                and anterior["vuupt_service_id"] != s.get("id")):
+            nucleo_pedidos.registrar_servico(conn, s.get("id"), codigo,
+                                             {**campos, "concluido_em": vuupt_para_local(s.get("completed_at")),
+                                              "failed_reason_id": s.get("failed_reason_id")},
+                                             status=status, completo=True)
+            continue
         # Revisão 24/09: serviço editado na Vuupt pra agrupar outro pedido
         # ("PS-10" virou "PS-10, PS-20") deixava a linha antiga ABERTA com o
         # mesmo id -- fantasma no pool, pra sempre. O id é de UMA linha só.
@@ -207,7 +223,7 @@ def sincronizar_servicos(servicos: list[dict], conn: sqlite3.Connection) -> dict
                              (banco.agora(), outra["codigo"]))
                 logger.info(f"serviço {s['id']} agora é '{codigo}': a linha '{outra['codigo']}' perdeu o vínculo.")
         nucleo_pedidos.upsert_pedido(conn, codigo, campos, origem=banco.ORIGEM_VUUPT_SYNC,
-                                     status=status, vuupt_service_id=s.get("id"))
+                                     status=status_pedido, vuupt_service_id=s.get("id"))
         # Revisão 24/09: o upsert nunca apaga campo (COALESCE) -- certo pra
         # fonte parcial, errado aqui, onde o serviço vem INTEIRO de GET
         # /services. Campo que a Vuupt esvaziou (agendamento removido, saiu da
@@ -235,7 +251,7 @@ def sincronizar_servicos(servicos: list[dict], conn: sqlite3.Connection) -> dict
                 stats["eventos"] += 1
         if campos["fluxo"] == banco.FLUXO_RETIRADA:
             stats["retiradas"] += 1
-        if status == banco.PEDIDO_CANCELADO and (anterior is None or anterior["status"] != banco.PEDIDO_CANCELADO):
+        if status_pedido == banco.PEDIDO_CANCELADO and (anterior is None or anterior["status"] != banco.PEDIDO_CANCELADO):
             stats["cancelados"] += 1
             registrar_evento(conn, "PEDIDO_CANCELADO", banco.ORIGEM_VUUPT_SYNC,
                              dados={"codigo": codigo, "status_vuupt": s.get("status"),
@@ -364,9 +380,11 @@ def ressincronizar_ids(vuupt, service_ids, conn: sqlite3.Connection | None = Non
             if servico is None:
                 codigo = _codigo_por_service_id(conn, sid)
                 if codigo:
-                    conn.execute("""UPDATE nucleo_pedidos SET status = ?, excluido_em = COALESCE(excluido_em, ?),
-                                           atualizado_em = ? WHERE codigo = ?""",
-                                 (banco.PEDIDO_CANCELADO, banco.agora(), banco.agora(), codigo))
+                    # RETIRADA e decisao do nucleo: o servico apagado na Vuupt nao troca o status (04/12)
+                    conn.execute("""UPDATE nucleo_pedidos
+                                    SET status = CASE WHEN status = ? THEN status ELSE ? END,
+                                        excluido_em = COALESCE(excluido_em, ?), atualizado_em = ? WHERE codigo = ?""",
+                                 (banco.PEDIDO_RETIRADA, banco.PEDIDO_CANCELADO, banco.agora(), banco.agora(), codigo))
                     registrar_evento(conn, "PEDIDO_SUMIU_DA_VUUPT", banco.ORIGEM_VUUPT_SYNC,
                                      dados={"codigo": codigo, "service_id": sid})
                     aplicados += 1

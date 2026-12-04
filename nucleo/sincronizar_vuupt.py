@@ -344,6 +344,15 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
 
         # Espelho do pedido (parcial: só o que a rota traz).
         if s.get("code"):
+            status_pedido = None if rota_cancelada else _SITUACAO_PARA_PEDIDO.get(situacao)
+            # O nucleo manda (04/12): pedido que o nucleo fechou como RETIRADA e ainda aparece na rota (a saida
+            # falhou e a proxima rodada tenta de novo) nao volta a EM_ROTA nem vira CANCELADO por aqui.
+            # Resultado da rua (entregue, insucesso) continua valendo.
+            if status_pedido in (banco.PEDIDO_EM_ROTA, banco.PEDIDO_CANCELADO):
+                atual = conn.execute("SELECT status FROM nucleo_pedidos WHERE codigo = ?",
+                                     (normalizar_codigo(s["code"]),)).fetchone()
+                if atual is not None and atual[0] == banco.PEDIDO_RETIRADA:
+                    status_pedido = None
             nucleo_pedidos.upsert_pedido(
                 conn, s["code"],
                 {"titulo": s.get("title"), "endereco": s.get("address"), "latitude": s.get("latitude"),
@@ -354,7 +363,7 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
                 origem=banco.ORIGEM_VUUPT_SYNC, dados_json={"service": s},
                 # Rota cancelada não diz nada sobre o pedido (ele segue em
                 # outra rota): status None = COALESCE mantém o que já havia.
-                status=None if rota_cancelada else _SITUACAO_PARA_PEDIDO.get(situacao),
+                status=status_pedido,
                 vuupt_service_id=service_id,
             )
             # Serviço por serviço (18/11): sobrevive à recriação com o mesmo código.

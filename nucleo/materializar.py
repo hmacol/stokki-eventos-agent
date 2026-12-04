@@ -324,6 +324,10 @@ def _conferir_historico(conn: sqlite3.Connection, linha, codigo: str) -> None:
     servico de verdade e criaria um SEGUNDO. Conservador: recusa e o operador confere a mao."""
     anterior = conn.execute("SELECT vuupt_service_id, status FROM nucleo_servicos WHERE codigo = ? "
                             "ORDER BY vuupt_service_id DESC LIMIT 1", (codigo,)).fetchone()
+    # Unica excecao (Hugo, 04/12): pedido que o nucleo reabriu de RETIRADA e cujo ultimo servico esta
+    # CANCELADO ganha servico novo (o antigo foi cancelado por consequencia da retirada).
+    if anterior is not None and pedidos.reaberto_de_retirada(linha) and anterior[1] == banco.PEDIDO_CANCELADO:
+        anterior = None
     if anterior is not None:
         raise _Recusa(f"pedido {codigo} ja teve servico na Vuupt (servico {anterior[0]}, {anterior[1]} no "
                       f"historico): nao crio outro; conferir o pedido na Vuupt a mao")
@@ -412,6 +416,11 @@ def _criar_ou_adotar(conn: sqlite3.Connection, codigo: str, linha, vuupt, passo=
     code = f"#{codigo}"
     passo()
     existente = vuupt.buscar_servico_por_code(code)
+    recriar = False
+    if existente and existente.get("status") == "canceled" and pedidos.reaberto_de_retirada(linha):
+        # o servico cancelado e o antigo, da retirada: o pedido reaberto ganha outro com o mesmo codigo
+        logger.info(f"materializar {codigo}: servico {existente.get('id')} cancelado (era retirada); cria um novo")
+        existente, recriar = None, True
     if existente:
         status = existente.get("status")
         if status != STATUS_LIVRE_VUUPT or existente.get("id") is None:
@@ -435,7 +444,10 @@ def _criar_ou_adotar(conn: sqlite3.Connection, codigo: str, linha, vuupt, passo=
         raise _RecusaDadoLocal(f"pedido {codigo} com dado invalido no nucleo ({e}): servico nao criado; corrigir "
                                f"o pedido (data/endereco) e montar de novo", type(e).__name__) from e
     passo()
-    resposta, acao = vuupt.criar_ou_atualizar_servico(payload)
+    if recriar:
+        resposta, acao = vuupt.criar_ou_atualizar_servico(payload, ignorar_cancelado=True)
+    else:
+        resposta, acao = vuupt.criar_ou_atualizar_servico(payload)
     servico = pedidos.servico_da_resposta(resposta)
     if acao == "pulado_atribuido":
         raise _Recusa(f"a Vuupt ja tem servico de {codigo} fora de 'nao atribuido' (pulado_atribuido): "

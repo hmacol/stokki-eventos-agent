@@ -59,6 +59,12 @@ PEDIDO_EM_ROTA = "EM_ROTA"
 PEDIDO_ENTREGUE = "ENTREGUE"
 PEDIDO_INSUCESSO = "INSUCESSO"
 PEDIDO_CANCELADO = "CANCELADO"
+# Retirada no galpao (Hugo, 04/12): o pedido virou "cliente retira"/coleta de terceiro na Stokki. E decisao
+# do NUCLEO (pipeline / reconciliar_pedidos_retirada): fora do pool e dos rascunhos; o servico na Vuupt,
+# se existir, e cancelado por consequencia e o espelho da Vuupt nao desfaz o status.
+PEDIDO_RETIRADA = "RETIRADA"
+# fechamentos que o nucleo decide sozinho (nao vem do resultado de uma rota)
+PEDIDOS_FECHADOS_PELO_NUCLEO = (PEDIDO_CANCELADO, PEDIDO_RETIRADA)
 
 # nucleo_pedagios.status (Hugo, 11/09: pedágio reembolsado à parte,
 # informado com foto no app e aprovado no painel antes de entrar no extrato)
@@ -749,8 +755,11 @@ def garantir_esquema(conn: sqlite3.Connection):
     # edicao_local_json: {campo: quando} editado no Planejamento em pedido sem servico (o pipeline nao regrava)
     # nasceu_sem_servico: 1 = a linha NASCEU pelo caminho sem servico do pipeline (fonte stokki) e nunca teve
     # servico; sai (NULL) quando ganha servico. So linha marcada vira pedido sem servico no pool/materializacao
+    # reaberto_de_retirada_em (04/12): quando o nucleo reabriu um pedido que estava RETIRADA (voltou a ser
+    # entrega). So linha marcada e sem servico pode ganhar servico NOVO com o antigo cancelado (materializar).
     _migrar_colunas(conn, "nucleo_pedidos", [("id_pool", "INTEGER"), ("edicao_local_json", "TEXT"),
-                                             ("nasceu_sem_servico", "INTEGER")])
+                                             ("nasceu_sem_servico", "INTEGER"),
+                                             ("reaberto_de_retirada_em", "TEXT")])
     _garantir_id_pool(conn)
     _migrar_colunas(conn, "nucleo_paradas", _COLUNAS_PARADAS_NOVAS)
     _migrar_colunas(conn, "nucleo_rotas", _COLUNAS_ROTAS_NOVAS)

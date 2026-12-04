@@ -172,6 +172,12 @@ def classificar(p: dict, hoje: date) -> tuple[str, str] | None:
     """
     status = p.get("status_nucleo")
 
+    if status == "RETIRADA":
+        # decisao do nucleo (04/12): virou retirada no galpao; so vigia enquanto a Stokki nao fecha
+        if not p.get("aberto_stokki"):
+            return None
+        return AGUARDANDO_RETIRADA, p.get("obs_pipeline") or "retirada no galpão"
+
     if status is None or status == "CANCELADO":
         if not p.get("aberto_stokki"):
             return None

@@ -48,8 +48,11 @@ def id_stokki_do_codigo(codigo) -> int | None:
 
 
 def _vivos(servicos: list[dict]) -> list[dict]:
+    # RETIRADA (04/12): o nucleo fecha antes de cancelar na Vuupt. So deixa de contar quando nao ha servico la
+    # (pedido sem servico) -- se o cancelamento la falhou, o servico segue vivo e o portal tem de cancela-lo.
     return [s for s in servicos if not s.get("excluido_em")
-            and s.get("status") != "CANCELADO" and s.get("status_provedor") != "canceled"]
+            and s.get("status") != "CANCELADO" and s.get("status_provedor") != "canceled"
+            and not (s.get("status") == "RETIRADA" and not s.get("vuupt_service_id"))]
 
 
 def decidir(servicos: list[dict], rotas: dict[int, dict], agent_lalamove: int = 0) -> tuple[str, str]:

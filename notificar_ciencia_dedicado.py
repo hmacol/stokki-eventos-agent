@@ -452,7 +452,7 @@ def estado_do_pedido(conn_nucleo, codigo, service_id=None, aberta_em: str | None
         SELECT 1 FROM nucleo_paradas pa JOIN nucleo_rotas r ON r.id = pa.rota_id
         WHERE {campo} = ? AND pa.situacao <> ? AND r.status IN (?, ?) LIMIT 1
     """, (chave, nb.PARADA_CANCELADA, nb.ROTA_EM_ROTA, nb.ROTA_CONCLUIDA)).fetchone() is not None
-    return {"cancelado": row[0] == nb.PEDIDO_CANCELADO,
+    return {"cancelado": row[0] in nb.PEDIDOS_FECHADOS_PELO_NUCLEO,   # RETIRADA (04/12) tambem encerra
             "finalizado": row[0] in (nb.PEDIDO_ENTREGUE, nb.PEDIDO_INSUCESSO),
             "rota_iniciada": iniciada, "data": _dia(row[1])}
 

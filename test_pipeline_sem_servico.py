@@ -322,14 +322,14 @@ class FecharSemServicoTest(_Base):
         self.detalhe = _detalhe("Cancelado")
         real = pedidos.cancelar_sem_servico
 
-        def ganhou_servico_antes(codigo, motivo, origem, conn=None):
+        def ganhou_servico_antes(codigo, motivo, origem, conn=None, **kw):
             c = banco.conectar()
             try:
                 c.execute("UPDATE nucleo_pedidos SET vuupt_service_id = 77 WHERE codigo = 'PS-1'")
                 c.commit()
             finally:
                 c.close()
-            return real(codigo, motivo, origem, conn=conn)
+            return real(codigo, motivo, origem, conn=conn, **kw)
         with mock.patch("nucleo.pedidos.cancelar_sem_servico", side_effect=ganhou_servico_antes), \
                 self.assertLogs(pipeline.logger, "WARNING") as logs:
             res = self._processar(self._vuupt())
@@ -359,7 +359,7 @@ class FecharSemServicoTest(_Base):
         vuupt = self._vuupt()
         res = self._processar(vuupt)
         self.assertEqual(res["acao"], "ignorado_retirada")
-        self.assertEqual(self._linha()["status"], banco.PEDIDO_CANCELADO)
+        self.assertEqual(self._linha()["status"], banco.PEDIDO_RETIRADA)
         self.assertEqual(vuupt.mock_calls, [])
         self.assertEqual(pool.listar_pool(incluir_sem_servico=True), [])
 
@@ -419,7 +419,7 @@ class FecharSemServicoTest(_Base):
         rr, neg, _ = self._parada_em_rascunhos()
         self.res_end = _res_end("RETIRADA")
         self._processar(self._vuupt())
-        self.assertEqual(self._linha()["status"], banco.PEDIDO_CANCELADO)
+        self.assertEqual(self._linha()["status"], banco.PEDIDO_RETIRADA)
         self.assertEqual(self._paradas(rr, neg), {rr.STATUS_OFERTADA})
 
     def test_modo_teste_nao_tira_do_rascunho(self):

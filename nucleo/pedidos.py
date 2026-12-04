@@ -341,10 +341,100 @@ def registrar_importacao(payload: dict, resposta, acao: str, conn: sqlite3.Conne
             conn.close()
 
 
-def cancelar_sem_servico(codigo: str, motivo: str, origem: str, conn: sqlite3.Connection | None = None) -> bool:
-    """Fecha LOCAL (CANCELADO) pedido ABERTO que ainda nao tem servico na Vuupt (fonte stokki):
-    cancelado na Stokki, virou retirada, ja entregue. Pedido com servico nunca e tocado aqui (fecha
-    pela Vuupt). Registra o evento PEDIDO_CANCELADO com o motivo. Devolve True se mudou."""
+def _evento_do_fechamento(status: str) -> str:
+    if status not in banco.PEDIDOS_FECHADOS_PELO_NUCLEO:
+        raise ValueError(f"status {status!r} nao e fechamento decidido pelo nucleo "
+                         f"({', '.join(banco.PEDIDOS_FECHADOS_PELO_NUCLEO)})")
+    return "PEDIDO_RETIRADA" if status == banco.PEDIDO_RETIRADA else "PEDIDO_CANCELADO"
+
+
+def fechar_com_servico(codigo: str, service_id, status: str, motivo: str, origem: str,
+                       conn: sqlite3.Connection | None = None, de: tuple = (banco.PEDIDO_ABERTO,)) -> bool:
+    """O NUCLEO fecha (RETIRADA ou CANCELADO) pedido ABERTO que ja tem servico na Vuupt: virou retirada
+    ou foi cancelado na Stokki (Hugo, 04/12, PS-45879: antes so a Vuupt era cancelada e o nucleo descobria
+    depois pelo espelho, com a parada ainda no rascunho). Quem chama tira dos rascunhos e so entao cancela o
+    servico na Vuupt. So fecha a linha ABERTA que aponta pra ESTE servico (em rota, entregue ou servico
+    recriado ficam como estao); `de` troca os status de onde pode sair (tirar de rota enviada passa
+    ABERTO e EM_ROTA). Registra o evento com o motivo. Devolve True se mudou."""
+    evento = _evento_do_fechamento(status)
+    fechar = conn is None
+    conn = conn or banco.conectar()
+    try:
+        codigo = normalizacao.normalizar_codigo(codigo)
+        cur = conn.execute(f"""UPDATE nucleo_pedidos SET status = ?, atualizado_em = ?
+                               WHERE codigo = ? AND vuupt_service_id = ?
+                                 AND status IN ({",".join("?" * len(de))})""",
+                           (status, banco.agora(), codigo, int(service_id), *de))
+        mudou = cur.rowcount > 0
+        if mudou:
+            from nucleo.rotas import registrar_evento
+            registrar_evento(conn, evento, origem,
+                             dados={"codigo": codigo, "motivo": motivo, "service_id": int(service_id)})
+        conn.commit()
+        return mudou
+    finally:
+        if fechar:
+            conn.close()
+
+
+def reabrir_retirada(codigo: str, motivo: str, origem: str, conn: sqlite3.Connection | None = None,
+                     desvincular_servico: bool = False) -> bool:
+    """O NUCLEO reabre (RETIRADA -> ABERTO) o pedido que voltou a ser entrega na Stokki (Hugo, 04/12).
+    `desvincular_servico`: o servico antigo foi cancelado na Vuupt, entao a linha volta SEM servico (id
+    sintetico no pool, como pedido que nasceu sem servico) e sem os restos do servico antigo; o servico novo
+    nasce no envio (materializar aceita por causa de reaberto_de_retirada_em). Sem ele, o servico que a
+    linha tem (ou a falta dele) fica como esta. Registra PEDIDO_REABERTO. Devolve True se mudou."""
+    fechar = conn is None
+    conn = conn or banco.conectar()
+    try:
+        codigo = normalizacao.normalizar_codigo(codigo)
+        agora = banco.agora()
+        if desvincular_servico:
+            anterior = conn.execute("SELECT vuupt_service_id, id_pool FROM nucleo_pedidos WHERE codigo = ? "
+                                    "AND status = ?", (codigo, banco.PEDIDO_RETIRADA)).fetchone()
+            if anterior is None:
+                return False
+            id_pool = anterior[1] if anterior[1] is not None else _proximo_id_pool(conn)
+            cur = conn.execute("""UPDATE nucleo_pedidos
+                                  SET status = ?, vuupt_service_id = NULL, nasceu_sem_servico = 1, id_pool = ?,
+                                      status_provedor = NULL, status_done_provedor = NULL, vuupt_route_id = NULL,
+                                      driver_id = NULL, excluido_em = NULL, reaberto_de_retirada_em = ?,
+                                      atualizado_em = ?
+                                  WHERE codigo = ? AND status = ?""",
+                               (banco.PEDIDO_ABERTO, id_pool, agora, agora, codigo, banco.PEDIDO_RETIRADA))
+            servico_antigo = anterior[0]
+        else:
+            cur = conn.execute("""UPDATE nucleo_pedidos SET status = ?, reaberto_de_retirada_em = ?, atualizado_em = ?
+                                  WHERE codigo = ? AND status = ?""",
+                               (banco.PEDIDO_ABERTO, agora, agora, codigo, banco.PEDIDO_RETIRADA))
+            servico_antigo = None
+        mudou = cur.rowcount > 0
+        if mudou:
+            from nucleo.rotas import registrar_evento
+            registrar_evento(conn, "PEDIDO_REABERTO", origem,
+                             dados={"codigo": codigo, "motivo": motivo, "servico_cancelado": servico_antigo})
+        conn.commit()
+        return mudou
+    finally:
+        if fechar:
+            conn.close()
+
+
+def reaberto_de_retirada(pedido) -> bool:
+    """Linha que o nucleo reabriu de RETIRADA (reabrir_retirada). Coluna ausente = False."""
+    try:
+        return bool(pedido["reaberto_de_retirada_em"])
+    except (IndexError, KeyError):
+        return False
+
+
+def cancelar_sem_servico(codigo: str, motivo: str, origem: str, conn: sqlite3.Connection | None = None,
+                         status: str = banco.PEDIDO_CANCELADO) -> bool:
+    """Fecha LOCAL (CANCELADO; `status` RETIRADA quando virou retirada) pedido ABERTO que ainda nao tem
+    servico na Vuupt (fonte stokki): cancelado na Stokki, virou retirada, ja entregue. Pedido com servico
+    fecha por fechar_com_servico. Registra o evento PEDIDO_CANCELADO / PEDIDO_RETIRADA com o motivo.
+    Devolve True se mudou."""
+    evento = _evento_do_fechamento(status)
     fechar = conn is None
     conn = conn or banco.conectar()
     try:
@@ -353,11 +443,11 @@ def cancelar_sem_servico(codigo: str, motivo: str, origem: str, conn: sqlite3.Co
             return False   # linha orfa (agrupada/renomeada/pulada): fecha pela operacao/Vuupt, nunca local
         cur = conn.execute("""UPDATE nucleo_pedidos SET status = ?, atualizado_em = ?
                               WHERE codigo = ? AND vuupt_service_id IS NULL AND status = ?""",
-                           (banco.PEDIDO_CANCELADO, banco.agora(), codigo, banco.PEDIDO_ABERTO))
+                           (status, banco.agora(), codigo, banco.PEDIDO_ABERTO))
         mudou = cur.rowcount > 0
         if mudou:
             from nucleo.rotas import registrar_evento
-            registrar_evento(conn, "PEDIDO_CANCELADO", origem,
+            registrar_evento(conn, evento, origem,
                              dados={"codigo": codigo, "motivo": motivo, "sem_servico_vuupt": True})
         conn.commit()
         return mudou
