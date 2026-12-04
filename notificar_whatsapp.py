@@ -1176,6 +1176,42 @@ def avisar_saida_sem_carregamento(rotas: list, config: dict, modo_teste: bool = 
         return "falhou"
 
 
+def texto_retirada(evento: dict, agora: datetime | None = None) -> str:
+    """Retirada decidida pelo nucleo (Hugo, 04/12, PS-45879). `evento["tipo"]`:
+    TIRADO_DA_ROTA (o sistema tirou o pedido de rota enviada), NAO_SAIU_DA_ROTA (nao conseguiu: `erro`
+    diz por que, alguem tira a mao) e REABERTO (voltou a ser entrega e esta de novo no planejamento)."""
+    quando = (agora or datetime.now()).strftime("%d/%m %H:%M")
+    codigo = str(evento.get("codigo") or "").replace("#", "")
+    transp = _uma_linha(evento.get("transportadora"), 40) or "retirada"
+    rota = _uma_linha(evento.get("rota"), 50) or "rota enviada"
+    motorista = _uma_linha(evento.get("motorista"), 40) or "sem motorista"
+    tipo = evento.get("tipo")
+    if tipo == "REABERTO":
+        return (f"↩️ *Voltou a ser entrega* · {quando}\n{codigo}: deixou de ser retirada na Stokki "
+                f"(transportadora agora: {transp}) e voltou ao planejamento.")
+    if tipo == "NAO_SAIU_DA_ROTA":
+        return (f"⚠️ *Retirada em rota* · {quando}\n{codigo} virou retirada no galpão ({transp}), mas NÃO saiu "
+                f"da rota {rota} ({motorista}): {_uma_linha(evento.get('erro'), 120) or 'motivo não informado'}. "
+                f"Tirar à mão.")
+    fim = " A rota foi cancelada: era o único pedido." if evento.get("rota_cancelada") else ""
+    return (f"📦 *Retirada no galpão* · {quando}\n{codigo} virou retirada ({transp}) e saiu da rota {rota} "
+            f"({motorista}).{fim}")
+
+
+def avisar_retirada(evento: dict, config: dict, modo_teste: bool = False, **kw) -> str:
+    """Aviso da retirada decidida pelo nucleo (pipeline e reconciliar_pedidos_retirada). Vai pro grupo
+    whatsapp_notificacoes.grupo_logistica_id; sem ele, cai no grupo dos alertas. Um aviso por tipo e pedido
+    dentro da janela de repeticao."""
+    try:
+        codigo = str(evento.get("codigo") or "").replace("#", "")
+        return despachar(config, "retirada_nucleo", "retirada", texto_retirada(evento, kw.get("agora")),
+                         f"retirada:{evento.get('tipo')}:{codigo}", modo_teste=modo_teste,
+                         grupo_id=_cfg(config).get("grupo_logistica_id"), **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
+
+
 MAX_CODIGOS_CROSS = 15
 
 

@@ -1117,6 +1117,60 @@ class TestAvisarSaidaSemCarregamento(_ComBanco):
             self.assertEqual(nw.avisar_saida_sem_carregamento(ROTAS_SAIDA, _config()), "falhou")
 
 
+class TestAvisarRetirada(_ComBanco):
+    """Hugo, 04/12: retirada decidida pelo nucleo avisa o grupo da logistica quando o sistema tira o
+    pedido de rota enviada, quando nao consegue, e quando o pedido volta a ser entrega."""
+
+    TIRADO = {"tipo": "TIRADO_DA_ROTA", "codigo": "#PS-45879", "transportadora": "CLIENTE RETIRA",
+              "rota": "Planejamento - 04/12/2026 - #4", "motorista": "Clayson Martins"}
+
+    def avisar(self, evento, config=None, **kw):
+        return nw.avisar_retirada(evento, config or _config(grupo_logistica_id="3@g.us"),
+                                  conn=self.conn, agora=AGORA, dormir=self.dormir, **kw)
+
+    def test_tirado_da_rota_vai_pro_grupo_da_logistica(self):
+        self.assertEqual(self.avisar(self.TIRADO), "enviado")
+        self.assertEqual(self.enviar.call_args[0][1], "3@g.us")
+        texto = self.enviar.call_args[0][2]
+        for trecho in ("PS-45879", "CLIENTE RETIRA", "saiu da rota", "#4", "Clayson Martins"):
+            self.assertIn(trecho, texto)
+        self.assertEqual(self.conn.execute("SELECT origem, tipo, assinatura FROM notificacoes_whatsapp").fetchone(),
+                         ("retirada_nucleo", "retirada", "retirada:TIRADO_DA_ROTA:PS-45879"))
+
+    def test_rota_cancelada_quando_era_o_unico_pedido(self):
+        self.avisar(dict(self.TIRADO, rota_cancelada=True))
+        self.assertIn("rota foi cancelada", self.enviar.call_args[0][2])
+
+    def test_nao_saiu_da_rota_diz_o_motivo_e_pede_acao(self):
+        self.avisar({"tipo": "NAO_SAIU_DA_ROTA", "codigo": "PS-1", "transportadora": "CLIENTE RETIRA",
+                     "rota": "Rota 7", "motorista": "Bruno", "erro": "rota ja iniciada"})
+        texto = self.enviar.call_args[0][2]
+        for trecho in ("PS-1", "NÃO saiu", "Rota 7", "rota ja iniciada", "à mão"):
+            self.assertIn(trecho, texto)
+
+    def test_reaberto_avisa_que_voltou_ao_pool(self):
+        self.avisar({"tipo": "REABERTO", "codigo": "PS-45879", "transportadora": "FRESHLOG"})
+        texto = self.enviar.call_args[0][2]
+        for trecho in ("PS-45879", "Voltou a ser entrega", "voltou ao planejamento"):
+            self.assertIn(trecho, texto)
+
+    def test_mesmo_aviso_nao_repete_dentro_da_janela(self):
+        self.assertEqual(self.avisar(self.TIRADO), "enviado")
+        self.assertEqual(self.avisar(self.TIRADO), "nao_enviado")
+
+    def test_sem_grupo_da_logistica_cai_no_grupo_de_alertas(self):
+        self.assertEqual(self.avisar(self.TIRADO, _config()), "enviado")
+        self.assertEqual(self.enviar.call_args[0][1], "1@g.us")
+
+    def test_modo_teste_nao_envia(self):
+        self.assertEqual(self.avisar(self.TIRADO, modo_teste=True), "modo_teste")
+        self.enviar.assert_not_called()
+
+    def test_nunca_levanta(self):
+        with patch.object(nw, "despachar", side_effect=RuntimeError("bug")):
+            self.assertEqual(nw.avisar_retirada(self.TIRADO, _config()), "falhou")
+
+
 class TestTetoPagamentoPontual(_ComBanco):
     """Pedido de pagamento pontual (painel_agentes/pagamentos_pontuais.py, 18/11): balde
     proprio (pagamentos_pontuais.teto_diario), separado do teto interno dos alertas."""

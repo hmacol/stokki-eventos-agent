@@ -945,7 +945,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  geocodificacao.py       Google Geocoding com cache (tabela geocache).
  telefone_origem.py      Telefone certo lido do XML da NF-e.
  verificar_pedidos_duplicados_vuupt.py  Audita/cancela duplicados.
- reconciliar_pedidos_retirada.py  Cancela serviço que virou RETIRADA.
+ reconciliar_pedidos_retirada.py  Serviço que virou RETIRADA: fecha no núcleo (status RETIRADA,
+                         roteirizacao/fechar_pedido.py), tira do rascunho e só então cancela na Vuupt.
  atualizar_agendamentos_confirmados.py  Aplica data confirmada no serviço
                          (roda nas sequências 16h/18h). Data informada
                          vence o dia fixo da região.
@@ -1525,6 +1526,17 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  cancelar_servico.py       Cancela 1 serviço na Vuupt onde estiver (pool, rascunho,
                            rota enviada) fora do painel; sempre PUT /cancel. Usado
                            pelo portal. O Planejamento NÃO usa (escopo B, 06/10).
+ fechar_pedido.py          O NÚCLEO fecha, a Vuupt é consequência (04/12, PS-45879): fechar_pelo_nucleo()
+                           grava RETIRADA/CANCELADO em nucleo_pedidos (pedido COM serviço) e tira a parada
+                           dos rascunhos não enviados; quem chama (pipeline, reconciliar_pedidos_retirada)
+                           só depois cancela o serviço. Status RETIRADA = nucleo/banco.PEDIDO_RETIRADA; o
+                           espelho da Vuupt não desfaz (sincronizar_servicos_vuupt) e o Confirmar e enviar
+                           tira do rascunho pedido fechado no núcleo (rascunhos_rota._fechados_no_nucleo).
+                           retirar_de_rota_enviada(): pedido em rota ENVIADA (não iniciada) que virou retirada
+                           sai sozinho da rota e avisa o grupo da logística (notificar_whatsapp.avisar_retirada).
+                           Retirada que volta a ser entrega: pipeline._reabrir_se_era_retirada -> nucleo/pedidos
+                           .reabrir_retirada (coluna reaberto_de_retirada_em); com o serviço antigo cancelado o
+                           pedido volta SEM serviço e o novo nasce no envio (materializar, ignorar_cancelado).
  cancelar_cancelados_stokki.py  Timer 15 min (07-22h): pedido Cancelado em galpao_pedidos com
                            serviço vivo no núcleo (inclui -R/-C). Lê o status AGORA na Vuupt:
                            not_assigned fora de rascunho ENVIADO/OFERTADA -> cancelar_servico

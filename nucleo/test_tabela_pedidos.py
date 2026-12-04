@@ -440,7 +440,7 @@ class TestListar(_Base):
         self._pedido("PS-3", status="ENTREGUE", sender_id=20, remetente="OUTRO")
         self._pedido("PS-4", status="CANCELADO", criado_provedor=f"{_dia(-30)} 08:00:00")   # fora do período
         c = tp.contar_por_status({"status": "ENTREGUE"}, conn=self.conn)
-        self.assertEqual(c, {"IMPORTADO": 0, "COLETADO": 0, "ABERTO": 1, "EM_ROTA": 0, "ENTREGUE": 2, "INSUCESSO": 0, "CANCELADO": 0,
+        self.assertEqual(c, {"IMPORTADO": 0, "COLETADO": 0, "ABERTO": 1, "EM_ROTA": 0, "ENTREGUE": 2, "INSUCESSO": 0, "CANCELADO": 0, "RETIRADA": 0,
                              "total": 3})
         self.assertEqual(tp.contar_por_status({"sender_id": "20"}, conn=self.conn)["total"], 1)
 

@@ -49,7 +49,7 @@ def id_stokki_do_codigo(codigo) -> int | None:
 
 def _vivos(servicos: list[dict]) -> list[dict]:
     return [s for s in servicos if not s.get("excluido_em")
-            and s.get("status") != "CANCELADO" and s.get("status_provedor") != "canceled"]
+            and s.get("status") not in ("CANCELADO", "RETIRADA") and s.get("status_provedor") != "canceled"]
 
 
 def decidir(servicos: list[dict], rotas: dict[int, dict], agent_lalamove: int = 0) -> tuple[str, str]:

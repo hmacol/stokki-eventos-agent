@@ -25,11 +25,17 @@ class RetiradaNaoSobeTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        # o nucleo fecha antes da Vuupt (04/12); aqui so a ordem e o que e passado (regra em test_fechar_pedido)
+        self.chamadas = mock.Mock()
+        self.nucleo = mock.patch("roteirizacao.fechar_pedido.fechar_pelo_nucleo", return_value={"fechou": True, "ja_estava": False, "status_nucleo": "RETIRADA", "rascunhos": [3225]}).start()
+        self.addCleanup(mock.patch.stopall)
+        self.chamadas.attach_mock(self.nucleo, "nucleo")
 
     def _vuupt(self, existente=None):
         v = mock.Mock()
         v.STATUS_ATUALIZAVEL = "not_assigned"
         v.buscar_servico_por_code.return_value = existente
+        self.chamadas.attach_mock(v.cancelar_servico_oficial, "vuupt_cancelar")
         return v
 
     def _processar(self, vuupt, modo_teste=False):
@@ -57,6 +63,38 @@ class RetiradaNaoSobeTest(unittest.TestCase):
         self._processar(v)
         self._nada_criado(v)
         v.cancelar_servico_oficial.assert_called_once_with(9)
+
+    def test_nucleo_fecha_como_retirada_antes_de_a_vuupt_ser_cancelada(self):
+        """Hugo, 04/12 (PS-45879): o nucleo manda. Primeiro o status RETIRADA e a parada fora do rascunho,
+        so depois o servico cancelado na Vuupt."""
+        v = self._vuupt({"id": 9, "status": "not_assigned"})
+        res = self._processar(v)
+        self.assertEqual([c[0] for c in self.chamadas.mock_calls], ["nucleo", "vuupt_cancelar"])
+        args = self.nucleo.call_args.args
+        self.assertEqual((args[0], args[1], args[2]), ("PS-1", 9, "RETIRADA"))
+        self.assertIn("CLIENTE RETIRA", args[3])
+        self.assertIn("RETIRADA no nucleo", res["observacao"])
+        self.assertIn("3225", res["observacao"])               # diz de qual rascunho a parada saiu
+
+    def test_nucleo_fora_do_ar_nao_cancela_na_vuupt(self):
+        """Sem o nucleo decidir, a Vuupt nao e tocada: a proxima rodada tenta de novo."""
+        self.nucleo.side_effect = RuntimeError("database is locked")
+        v = self._vuupt({"id": 9, "status": "not_assigned"})
+        res = self._processar(v)
+        v.cancelar_servico_oficial.assert_not_called()
+        self.assertTrue(res["requer_revisao"])
+        self.assertIn("database is locked", res["observacao"])
+
+    def test_em_rota_enviada_o_nucleo_tambem_nao_e_mexido(self):
+        v = self._vuupt({"id": 9, "status": "not_assigned", "route_id": 900})
+        with mock.patch.object(pipeline, "_em_rota_enviada", return_value=True):
+            self._processar(v)
+        self.nucleo.assert_not_called()
+
+    def test_modo_teste_nao_mexe_no_nucleo(self):
+        v = self._vuupt({"id": 9, "status": "not_assigned"})
+        self._processar(v, modo_teste=True)
+        self.nucleo.assert_not_called()
 
     def test_virou_retirada_mas_esta_em_rota_enviada_nao_cancela(self):
         """01/12: em rota enviada sem aceite o servico segue not_assigned; o reconciliar avisa a equipe."""

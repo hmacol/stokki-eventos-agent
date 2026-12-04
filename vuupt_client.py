@@ -580,7 +580,7 @@ class VuuptClient:
         if code:
             salvar_fingerprint(code, payload, customer_id=customer_id, sender_id=sender_id)
 
-    def criar_ou_atualizar_servico(self, payload: dict) -> tuple[dict | None, str]:
+    def criar_ou_atualizar_servico(self, payload: dict, ignorar_cancelado: bool = False) -> tuple[dict | None, str]:
         """
         Verifica se já existe um serviço com o mesmo 'code':
 
@@ -614,6 +614,10 @@ class VuuptClient:
         customer_code = customer_info.get("code", "")
 
         existente = self.buscar_servico_por_code(code) if code else None
+        # `ignorar_cancelado` (04/12, pedido reaberto de retirada pelo nucleo): o servico cancelado de mesmo
+        # code e o antigo; cria outro em vez de devolver 'pulado_atribuido'. So nucleo/materializar passa.
+        if ignorar_cancelado and existente and existente.get("status") == "canceled":
+            existente = None
 
         # Casos de "pular" (nada muda no VUUPT) são resolvidos ANTES de
         # chamar resolver_customer_id -- essa chamada faz 2 requisições

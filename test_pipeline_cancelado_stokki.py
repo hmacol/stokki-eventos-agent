@@ -25,11 +25,17 @@ class CanceladoNaStokkiNaoSobeTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        # o nucleo fecha antes da Vuupt (04/12); a regra em si esta em roteirizacao/test_fechar_pedido
+        self.chamadas = mock.Mock()
+        self.nucleo = mock.patch("roteirizacao.fechar_pedido.fechar_pelo_nucleo", return_value={"fechou": True, "ja_estava": False, "status_nucleo": "CANCELADO", "rascunhos": [3225]}).start()
+        self.addCleanup(mock.patch.stopall)
+        self.chamadas.attach_mock(self.nucleo, "nucleo")
 
     def _vuupt(self, existente=None):
         v = mock.Mock()
         v.STATUS_ATUALIZAVEL = "not_assigned"
         v.buscar_servico_por_code.return_value = existente
+        self.chamadas.attach_mock(v.cancelar_servico_oficial, "vuupt_cancelar")
         return v
 
     def _processar(self, vuupt, modo_teste=False):
@@ -58,6 +64,23 @@ class CanceladoNaStokkiNaoSobeTest(unittest.TestCase):
         self._processar(v)
         self._nada_criado(v)
         v.cancelar_servico_oficial.assert_called_once_with(55112055)
+
+    def test_nucleo_fecha_como_cancelado_antes_de_a_vuupt_ser_cancelada(self):
+        """Hugo, 04/12: mesma ordem da retirada. Sem isso a parada ficava no rascunho com o servico ja
+        cancelado e a Vuupt recusava a rota inteira no envio."""
+        v = self._vuupt({"id": 55112055, "status": "not_assigned"})
+        res = self._processar(v)
+        self.assertEqual([c[0] for c in self.chamadas.mock_calls], ["nucleo", "vuupt_cancelar"])
+        args = self.nucleo.call_args.args
+        self.assertEqual((args[0], args[1], args[2]), ("PS-44507", 55112055, "CANCELADO"))
+        self.assertIn("CANCELADO no nucleo", res["observacao"])
+
+    def test_nucleo_fora_do_ar_nao_cancela_na_vuupt(self):
+        self.nucleo.side_effect = RuntimeError("database is locked")
+        v = self._vuupt({"id": 55112055, "status": "not_assigned"})
+        res = self._processar(v)
+        v.cancelar_servico_oficial.assert_not_called()
+        self.assertTrue(res["requer_revisao"])
 
     def test_servico_em_rota_enviada_sem_aceite_nao_e_cancelado(self):
         """01/12: not_assigned tambem e o status de quem esta em rota enviada sem aceite; cancelar
