@@ -138,6 +138,17 @@ class Decidir(unittest.TestCase):
         self.assertEqual(cm.decidir([_serv("PS-1", "ENTREGUE", "done")], {})[0], cm.OPERACAO)
         self.assertEqual(cm.decidir([_serv("PS-1", "INSUCESSO", "done")], {})[0], cm.OPERACAO)
 
+    def test_retirada_conta_so_enquanto_o_servico_esta_vivo_na_vuupt(self):
+        """Revisao de seguranca 04/12: o nucleo fecha RETIRADA ANTES de cancelar na Vuupt. Se o cancelamento
+        la falhou (ou a saida da rota), o servico segue vivo: o cancelamento pelo portal tem de cancela-lo,
+        senao o pedido sai cancelado na Stokki com o servico ainda na rota do motorista."""
+        vivo = _serv("PS-1", "RETIRADA", "not_assigned", sid=7)
+        self.assertEqual(cm._vivos([vivo]), [vivo])
+        self.assertEqual(cm._vivos([_serv("PS-1", "RETIRADA", "canceled", sid=7)]), [])   # cancelado la
+        self.assertEqual(cm._vivos([_serv("PS-1", "RETIRADA", None, sid=None)]), [])     # nunca teve servico
+        self.assertEqual(cm._vivos([_serv("PS-1", "RETIRADA", "not_assigned", sid=7,
+                                         excluido="2026-12-04 10:00:00")]), [])
+
     def test_servico_cancelado_ou_excluido_nao_conta(self):
         self.assertEqual(cm.decidir([_serv("PS-1", "CANCELADO", "canceled"), _serv("PS-1-R1", "ABERTO", sid=2)], {})[0], cm.SOZINHO)
         self.assertEqual(cm.decidir([_serv("PS-1", "ENTREGUE", "done", excluido="2026-10-01 00:00:00")], {})[0], cm.SOZINHO)
