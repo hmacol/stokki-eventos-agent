@@ -89,6 +89,16 @@ class TestClassificar(unittest.TestCase):
         self.assertEqual(est, r.AGUARDANDO_RETIRADA)
         self.assertIn("J3 FLEX", motivo)
 
+    def test_status_retirada_do_nucleo_e_aguardando_retirada(self):
+        """04/12: a retirada virou status do nucleo; nunca cai em 'aguardando roteirizacao'."""
+        est, motivo = r.classificar({"status_nucleo": "RETIRADA", "aberto_stokki": True,
+                                     "obs_pipeline": "Retirada no galpão via CLIENTE RETIRA"}, HOJE)
+        self.assertEqual(est, r.AGUARDANDO_RETIRADA)
+        self.assertIn("CLIENTE RETIRA", motivo)
+        self.assertEqual(r.classificar({"status_nucleo": "RETIRADA", "aberto_stokki": True}, HOJE)[0],
+                         r.AGUARDANDO_RETIRADA)
+        self.assertIsNone(r.classificar({"status_nucleo": "RETIRADA", "aberto_stokki": False}, HOJE))
+
     def test_pool_rascunho_agendamento(self):
         base = {"status_nucleo": "ABERTO"}
         self.assertEqual(r.classificar(base, HOJE)[0], r.NO_POOL)

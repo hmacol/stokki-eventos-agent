@@ -132,9 +132,36 @@ def main(modo_teste: bool = True, cancelar: bool = False, dias: int = 10):
         # 01/12: not_assigned também é o status de quem está em rota enviada sem aceite do
         # motorista. Cancelar ali deixava a parada fantasma na rota, sem avisar ninguém.
         if em_rota.servico_em_rota_agora(s):
-            logger.warning(f"  [EM ROTA] {code}: já está em rota enviada -- não cancela sozinho.")
-            avisos.append(f"{code}: virou RETIRADA ('{nome_transp}') mas JÁ ESTÁ EM ROTA enviada -- "
-                          f"tirar da rota e cancelar à mão")
+            # Hugo, 04/12 (decisao 2): o sistema tira sozinho da rota enviada e avisa a logistica.
+            if modo_teste or not cancelar:
+                logger.warning(f"  [EM ROTA] {code}: já está em rota enviada -- sairia da rota (nada feito).")
+                avisos.append(f"{code}: virou RETIRADA ('{nome_transp}') e está em rota enviada -- "
+                              f"sairia da rota (modo teste / sem --cancelar)")
+                continue
+            evento = {"codigo": code, "transportadora": nome_transp}
+            try:
+                from nucleo import banco as nucleo_banco
+                from roteirizacao import fechar_pedido
+                r = fechar_pedido.retirar_de_rota_enviada(
+                    token, code, s, f"virou retirada no galpao via {nome_transp}",
+                    nucleo_banco.ORIGEM_PIPELINE, client)
+            except Exception as e:
+                r = {"ok": False, "erro": str(e), "rota": None, "motorista": None, "rota_cancelada": False}
+            evento.update(rota=r.get("rota"), motorista=r.get("motorista"))
+            if r["ok"]:
+                logger.info(f"  [TIRADO DA ROTA] {code}: saiu da rota {r.get('rota')}.")
+                cancelados.append(code)
+                evento.update(tipo="TIRADO_DA_ROTA", rota_cancelada=bool(r.get("rota_cancelada")))
+            else:
+                logger.warning(f"  [EM ROTA] {code}: não saiu da rota sozinho -- {r['erro']}")
+                avisos.append(f"{code}: virou RETIRADA ('{nome_transp}') mas NÃO saiu da rota enviada "
+                              f"({r['erro']}) -- tirar da rota e cancelar à mão")
+                evento.update(tipo="NAO_SAIU_DA_ROTA", erro=r["erro"])
+            try:
+                import notificar_whatsapp
+                notificar_whatsapp.avisar_retirada(evento, config)
+            except Exception as e:  # noqa: BLE001 -- o aviso nunca derruba a rotina
+                logger.warning(f"  {code}: aviso de retirada nao enviado: {e}")
             continue
 
         if modo_teste:
@@ -145,6 +172,22 @@ def main(modo_teste: bool = True, cancelar: bool = False, dias: int = 10):
         if not cancelar:
             logger.info(f"  [NÃO CANCELADO] rode com --cancelar para efetivar.")
             avisos.append(f"{code}: pendente de cancelamento manual -- transportadora agora é '{nome_transp}'")
+            continue
+
+        # O nucleo manda (Hugo, 04/12, PS-45879): o pedido fecha como RETIRADA no nucleo e sai dos
+        # rascunhos nao enviados ANTES de o servico ser cancelado na Vuupt. Sem o nucleo, nao cancela.
+        try:
+            from nucleo import banco as nucleo_banco
+            from roteirizacao import fechar_pedido
+            fechamento = fechar_pedido.fechar_pelo_nucleo(
+                code, s["id"], nucleo_banco.PEDIDO_RETIRADA,
+                f"virou retirada no galpao via {nome_transp}", nucleo_banco.ORIGEM_PIPELINE)
+            logger.info(f"  [NUCLEO] {code}: {fechamento['status_nucleo'] or 'fora do nucleo'}; "
+                        f"rascunhos mexidos: {fechamento['rascunhos']}")
+        except Exception as e:
+            logger.error(f"  [ERRO NO NUCLEO] {code}: {e} -- serviço NÃO cancelado na Vuupt")
+            avisos.append(f"{code}: virou RETIRADA ('{nome_transp}') mas o nucleo nao fechou o pedido ({e}) "
+                          f"-- nada cancelado, tenta de novo na proxima rodada")
             continue
 
         try:

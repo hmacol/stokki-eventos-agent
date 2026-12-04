@@ -40,7 +40,7 @@ IMPORTADO = "IMPORTADO"
 # "Aguardando Transportador" da Stokki.
 COLETADO = "COLETADO"
 STATUS = [IMPORTADO, COLETADO, banco.PEDIDO_ABERTO, banco.PEDIDO_EM_ROTA, banco.PEDIDO_ENTREGUE,
-          banco.PEDIDO_INSUCESSO, banco.PEDIDO_CANCELADO]
+          banco.PEDIDO_INSUCESSO, banco.PEDIDO_CANCELADO, banco.PEDIDO_RETIRADA]
 FLUXOS = [banco.FLUXO_ENTREGA, banco.FLUXO_RETIRADA]
 
 # Qual data o filtro de período usa. "referencia" é a mesma ideia da
@@ -618,7 +618,7 @@ def tentativas(chaves: list[tuple[int | None, str]], conn: sqlite3.Connection) -
                    CASE WHEN br.status = 'EM_ROTA' THEN br.rota_id END,
                    CASE WHEN br.status = 'EM_ROTA' THEN br.motorista END, NULL
             FROM base_raw br JOIN alvo ON alvo.sid = COALESCE(br.sender_id, -1) AND alvo.pb = br.pedido_base
-            WHERE br.status IN ('IMPORTADO', 'ABERTO', 'EM_ROTA', 'CANCELADO')""", params).fetchall()
+            WHERE br.status IN ('IMPORTADO', 'ABERTO', 'EM_ROTA', 'CANCELADO', 'RETIRADA')""", params).fetchall()
         vistos = set()
         for r in rows:
             item = {k: r[k] for k in ("data", "codigo", "situacao", "motivo", "rota", "rota_id",

@@ -675,7 +675,7 @@ def _fatos_do_banco(service_ids: list[int]) -> tuple[set[str] | None, set[int]]:
                 marcas = ",".join("?" * len(service_ids))
                 recriados = {r[0] for r in conn.execute(
                     f"SELECT reentrega_de_service_id FROM nucleo_pedidos "
-                    f"WHERE reentrega_de_service_id IN ({marcas}) AND status != 'CANCELADO'",
+                    f"WHERE reentrega_de_service_id IN ({marcas}) AND status NOT IN ('CANCELADO', 'RETIRADA')",
                     list(service_ids))}
             except sqlite3.OperationalError:
                 pass

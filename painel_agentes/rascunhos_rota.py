@@ -1545,6 +1545,37 @@ def _envio_perdido(rascunho_id: int, marca: str | None) -> str | None:
     return None
 
 
+# nucleo_pedidos.status que o NUCLEO decide sozinho (nucleo/banco.PEDIDOS_FECHADOS_PELO_NUCLEO) -> texto da tela
+_FECHADO_NO_NUCLEO = {"RETIRADA": "virou retirada no galpão", "CANCELADO": "cancelado"}
+
+
+def _fechados_no_nucleo(paradas: list[dict]) -> dict:
+    """{service_id: status} das paradas cujo pedido o nucleo fechou (RETIRADA / CANCELADO). O nucleo manda
+    (Hugo, 04/12, PS-45879): essas saem do rascunho antes do envio, em vez de a Vuupt recusar a rota
+    inteira. Id negativo e o sintetico do pedido sem servico (-id_pool). Nucleo ilegivel nao barra o envio:
+    so avisa no log."""
+    reais = [int(p["service_id"]) for p in paradas if p.get("service_id") and int(p["service_id"]) > 0]
+    sinteticos = [-int(p["service_id"]) for p in paradas if p.get("service_id") and int(p["service_id"]) < 0]
+    if not reais and not sinteticos:
+        return {}
+    status = tuple(_FECHADO_NO_NUCLEO)
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            linhas = conn.execute(
+                f"SELECT vuupt_service_id, id_pool, status FROM nucleo_pedidos "
+                f"WHERE status IN ({','.join('?' * len(status))}) AND ("
+                f"vuupt_service_id IN ({','.join('?' * len(reais)) or 'NULL'}) "
+                f"OR (vuupt_service_id IS NULL AND id_pool IN ({','.join('?' * len(sinteticos)) or 'NULL'})))",
+                (*status, *reais, *sinteticos)).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning(f"Pedidos fechados no nucleo nao conferidos antes do envio ({e}); seguindo sem a guarda")
+        return {}
+    return {(sid if sid is not None else -id_pool): st for sid, id_pool, st in linhas}
+
+
 def enviar_rascunho(rascunho_id: int, token: str) -> dict:
     """Um envio por rascunho de cada vez: o 2o clique concorrente (ou outro processo) e
     recusado sem tocar no rascunho, no nucleo nem na Vuupt. O trabalho e _enviar_rascunho,
@@ -1615,6 +1646,23 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
         _avisar_freshhub("nao_aprontou", lambda: eventos_freshhub.nao_aprontaram(
             config, nao_prontas, contexto={"rascunho_id": rascunho_id, "rota_nome": rascunho["nome"],
                                            "origem": "envio"}))
+    # O nucleo manda (Hugo, 04/12, PS-45879): pedido que o nucleo fechou (virou retirada, cancelado) sai do
+    # rascunho aqui, com o motivo na tela. Sem isto o servico ja cancelado derrubava a rota inteira na Vuupt.
+    fechados = _fechados_no_nucleo(paradas)
+    fechadas = [p for p in paradas if p["service_id"] in fechados]
+    saiu["codigos_fechados"] = {p["codigo"]: fechados[p["service_id"]] for p in fechadas}
+    if fechadas:
+        for p in fechadas:
+            remover_parada(rascunho_id, p["service_id"])
+        paradas = [p for p in paradas if p["service_id"] not in fechados]
+        logger.info(f"Rascunho {rascunho_id}: {len(fechadas)} parada(s) de pedido fechado no nucleo sairam antes "
+                    f"do envio: " + ", ".join(f"{p['codigo']} ({fechados[p['service_id']]})" for p in fechadas))
+    if not paradas and fechadas:
+        mensagem = ("Nada enviado: " + "; ".join(
+            f"{p['codigo']} {_FECHADO_NO_NUCLEO[fechados[p['service_id']]]}" for p in fechadas)
+            + (f"; {len(nao_prontas)} em espera na Stokki voltaram ao pool" if nao_prontas else "") + ".")
+        marcar_erro_envio(rascunho_id, mensagem)
+        return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
     if not paradas:
         mensagem = (f"Todas as paradas estao em espera na Stokki ({len(nao_prontas)}) -- nada enviado; "
                     f"os pedidos voltaram ao pool.")

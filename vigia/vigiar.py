@@ -124,7 +124,8 @@ def coletar_fatos(conn: sqlite3.Connection, hoje: date) -> list[dict]:
     # Serviço recriado a partir de outro (nosso fingerprint OU recriação à
     # mão na Vuupt, que só aparece no espelho via recreated_order_origin_id).
     recriados = {s["reentrega_de_service_id"] for s in servicos
-                 if s["reentrega_de_service_id"] and s["status"] != "CANCELADO" and not s["excluido_em"]}
+                 if s["reentrega_de_service_id"] and s["status"] not in ("CANCELADO", "RETIRADA")
+                 and not s["excluido_em"]}
 
     # Bases (PS-X) que têm algum serviço vivo na Vuupt, de QUALQUER fluxo (a
     # retirada usa o mesmo código) -- quem está aberto na Stokki e não tem
@@ -132,7 +133,8 @@ def coletar_fatos(conn: sqlite3.Connection, hoje: date) -> list[dict]:
     bases_com_servico: set[str] = set()
     ativos = []
     for s in servicos:
-        vivo = s["status"] != "CANCELADO" and not s["excluido_em"]
+        # RETIRADA (04/12) e fechamento decidido pelo nucleo: como o CANCELADO, nao e servico vivo
+        vivo = s["status"] not in ("CANCELADO", "RETIRADA") and not s["excluido_em"]
         partes = _partes(s["codigo"])
         combinado_reentregue = (s["status"] == "INSUCESSO" and len(partes) > 1
                                 and (s["vuupt_service_id"] in duplicados or s["vuupt_service_id"] in recriados))

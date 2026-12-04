@@ -617,7 +617,7 @@ ACAO_NUCLEO_SEM_SERVICO = "nucleo_sem_servico"   # acao gravada no nucleo (dados
 ACAO_GRAVADO_NUCLEO = "gravado_nucleo"           # acao do resultado da rodada
 
 # status do nucleo -> status no formato da Vuupt (o resto do processar_pedido le o da Vuupt)
-_STATUS_NUCLEO_PARA_VUUPT = {"ABERTO": "not_assigned", "CANCELADO": "canceled",
+_STATUS_NUCLEO_PARA_VUUPT = {"ABERTO": "not_assigned", "CANCELADO": "canceled", "RETIRADA": "canceled",
                              "EM_ROTA": "assigned", "ENTREGUE": "done", "INSUCESSO": "done"}
 
 
@@ -653,18 +653,129 @@ def _em_rota_enviada(servico: dict | None) -> bool:
     return em_rota.servico_em_rota_agora(servico)
 
 
-def _fechar_sem_servico(codigo_ps: str, id_sintetico: int, motivo: str, modo_teste: bool,
+def _avisar_retirada(config_app: dict | None, evento: dict) -> None:
+    """WhatsApp do grupo da logistica (Hugo, 04/12). Nunca levanta: o aviso nao pode derrubar a rodada."""
+    try:
+        import notificar_whatsapp
+        notificar_whatsapp.avisar_retirada(evento, config_app or {})
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"  {evento.get('codigo')}: aviso de retirada ({evento.get('tipo')}) nao enviado: {e}")
+
+
+def _retirar_da_rota_enviada(vuupt, config_app: dict | None, codigo_ps: str, servico: dict, nome_transp: str,
+                             resultado: dict) -> None:
+    """Virou retirada com o pedido em rota ja enviada (sem aceite do motorista): o sistema tira sozinho e
+    avisa a logistica (Hugo, 04/12, decisao 2). O nucleo fecha como RETIRADA, o pedido sai da rota e o
+    servico e cancelado (roteirizacao/fechar_pedido.retirar_de_rota_enviada). Nao saiu (rota iniciada,
+    Vuupt recusou...) = pede revisao e o aviso leva o motivo."""
+    evento = {"codigo": codigo_ps, "transportadora": nome_transp}
+    try:
+        token = ((config_app or {}).get("vuupt_api") or {}).get("token")
+        if not token:
+            raise RuntimeError("token da Vuupt ausente no config")
+        from nucleo import banco as nucleo_banco
+        from roteirizacao import fechar_pedido
+        r = fechar_pedido.retirar_de_rota_enviada(token, codigo_ps, servico,
+                                                  f"virou retirada no galpao via {nome_transp}",
+                                                  nucleo_banco.ORIGEM_PIPELINE, vuupt)
+    except Exception as e:
+        r = {"ok": False, "erro": str(e), "rota": None, "motorista": None, "rota_cancelada": False, "aviso": ""}
+    evento.update(rota=r.get("rota"), motorista=r.get("motorista"))
+    if r["ok"]:
+        resultado["observacao"] += (f" Pedido fechado: RETIRADA no nucleo; saiu da rota {r.get('rota')}"
+                                    + (" (rota cancelada: era o único pedido)" if r.get("rota_cancelada") else "")
+                                    + "." + (f" {r['aviso']}." if r.get("aviso") else ""))
+        _avisar_retirada(config_app, {**evento, "tipo": "TIRADO_DA_ROTA",
+                                      "rota_cancelada": bool(r.get("rota_cancelada"))})
+        return
+    resultado["requer_revisao"] = True
+    resultado["observacao"] += (f" Serviço {servico['id']} está em rota enviada e NÃO saiu sozinho "
+                                f"({r['erro']}) -- tirar da rota à mão.")
+    _avisar_retirada(config_app, {**evento, "tipo": "NAO_SAIU_DA_ROTA", "erro": r["erro"]})
+
+
+def _reabrir_se_era_retirada(config_app: dict | None, codigo_ps: str, sem_servico: bool, status_vuupt: str,
+                             status_livre: str, nome_transp: str, modo_teste: bool, resultado: dict) -> str | None:
+    """Retirada que voltou a ser entrega na Stokki: o nucleo reabre sozinho e avisa a logistica (Hugo,
+    04/12, decisao 3). Devolve:
+      - None: o pedido nao estava RETIRADA no nucleo (ou nada foi feito);
+      - "segue": reaberto; o fluxo normal da rodada continua (pedido sem servico, ou servico ainda vivo);
+      - "sem_servico": o servico antigo esta cancelado na Vuupt; a linha voltou SEM servico (id sintetico no
+        pool) e o servico novo nasce no envio. So com fonte stokki: com fonte vuupt nao ha onde o pedido
+        sem servico aparecer, entao fica a revisao de sempre (pulado_cancelado_vuupt)."""
+    try:
+        from nucleo import banco as nucleo_banco, pool
+        from nucleo.pedidos import buscar_pedido, reabrir_retirada
+        linha = buscar_pedido(codigo_ps)
+        if linha is None or linha["status"] != nucleo_banco.PEDIDO_RETIRADA:
+            return None
+        servico_cancelado = not sem_servico and status_vuupt == "canceled"
+        if not sem_servico and status_vuupt not in ("canceled", status_livre):
+            return None
+        if servico_cancelado and pool.fonte_pool(config_app) != pool.FONTE_STOKKI:
+            return None
+        if modo_teste:
+            logger.info(f"  [TESTE] {codigo_ps}: voltou a ser entrega -- reabriria no nucleo o pedido que estava RETIRADA.")
+            return None
+        if not reabrir_retirada(codigo_ps, f"voltou a ser entrega na Stokki (transportadora: {nome_transp})",
+                                nucleo_banco.ORIGEM_PIPELINE, desvincular_servico=servico_cancelado):
+            return None
+    except Exception as e:
+        resultado["requer_revisao"] = True
+        resultado["observacao"] += f" Pedido estava RETIRADA e voltou a ser entrega, mas o nucleo nao reabriu ({e})."
+        return None
+    resultado["observacao"] += (" Estava RETIRADA e voltou a ser entrega: reaberto no nucleo"
+                                + (" sem servico (o servico novo nasce no envio da rota)." if servico_cancelado
+                                   else "."))
+    logger.info(f"  {codigo_ps}: estava RETIRADA e voltou a ser entrega ({nome_transp}): reaberto no nucleo")
+    _avisar_retirada(config_app, {"tipo": "REABERTO", "codigo": codigo_ps, "transportadora": nome_transp})
+    return "sem_servico" if servico_cancelado else "segue"
+
+
+def _fechar_com_servico(vuupt, codigo_ps: str, service_id: int, status: str, motivo: str,
                         resultado: dict) -> None:
-    """Cancelado na Stokki / virou retirada, pedido sem servico na Vuupt: CANCELADO no nucleo
+    """Cancelado na Stokki / virou retirada, pedido COM servico not_assigned na Vuupt e fora de rota
+    enviada. O nucleo manda (Hugo, 04/12, PS-45879): primeiro o pedido fecha no nucleo (`status`
+    CANCELADO ou RETIRADA) e a parada sai dos rascunhos nao enviados; so depois o servico e cancelado na
+    Vuupt. Antes so a Vuupt era cancelada: o rascunho ficava com a parada e a rota inteira era recusada
+    no envio. Nucleo indisponivel = Vuupt intocada (a proxima rodada tenta de novo)."""
+    try:
+        from nucleo import banco as nucleo_banco
+        from roteirizacao import fechar_pedido
+        r = fechar_pedido.fechar_pelo_nucleo(codigo_ps, service_id, status, motivo, nucleo_banco.ORIGEM_PIPELINE)
+    except Exception as e:
+        resultado["requer_revisao"] = True
+        resultado["observacao"] += (f" Falha ao fechar o pedido no nucleo ({e}): serviço {service_id} NÃO foi "
+                                    f"cancelado na VUUPT -- a próxima rodada tenta de novo.")
+        return
+    if r["fechou"] or r["ja_estava"]:
+        resultado["observacao"] += f" Pedido fechado: {status} no nucleo."
+    else:
+        resultado["observacao"] += (f" Nucleo nao fechou o pedido (linha {r['status_nucleo'] or 'inexistente'} "
+                                    f"pra este servico).")
+    if r["rascunhos"]:
+        resultado["observacao"] += f" Tirado dos rascunhos {r['rascunhos']}."
+    try:
+        vuupt.cancelar_servico_oficial(service_id)
+        resultado["observacao"] += f" Serviço {service_id} cancelado na VUUPT."
+    except Exception as e:
+        resultado["requer_revisao"] = True
+        resultado["observacao"] += (f" Falha ao cancelar o serviço {service_id} "
+                                    f"na VUUPT ({e}) -- cancelar à mão.")
+
+
+def _fechar_sem_servico(codigo_ps: str, id_sintetico: int, motivo: str, modo_teste: bool,
+                        resultado: dict, status: str = "CANCELADO") -> None:
+    """Cancelado na Stokki / virou retirada, pedido sem servico na Vuupt: CANCELADO (ou RETIRADA) no nucleo
     (o equivalente ao cancelar_servico_oficial do caminho antigo) e fora dos rascunhos nao enviados
     (mesmo helper do conferir_pool), senao o envio criaria servico de pedido fechado."""
     if modo_teste:
-        logger.info(f"  [TESTE] {codigo_ps}: {motivo} -- fecharia (CANCELADO) no nucleo o pedido sem servico na Vuupt.")
+        logger.info(f"  [TESTE] {codigo_ps}: {motivo} -- fecharia ({status}) no nucleo o pedido sem servico na Vuupt.")
         return
     try:
         from nucleo.pedidos import cancelar_sem_servico
         from nucleo import banco as nucleo_banco
-        if not cancelar_sem_servico(codigo_ps, motivo, nucleo_banco.ORIGEM_PIPELINE):
+        if not cancelar_sem_servico(codigo_ps, motivo, nucleo_banco.ORIGEM_PIPELINE, status=status):
             from nucleo.pedidos import buscar_pedido
             agora = buscar_pedido(codigo_ps) or {}
             resultado["requer_revisao"] = True
@@ -684,7 +795,7 @@ def _fechar_sem_servico(codigo_ps: str, id_sintetico: int, motivo: str, modo_tes
                            f"(servico {agora.get('vuupt_service_id') or '-'}, status {agora.get('status') or '-'}): "
                            f"pede revisao")
             return
-        resultado["observacao"] += " Pedido sem servico na Vuupt fechado (CANCELADO) no nucleo."
+        resultado["observacao"] += f" Pedido sem servico na Vuupt fechado ({status}) no nucleo."
     except Exception as e:
         resultado["requer_revisao"] = True
         resultado["observacao"] += f" Falha ao fechar no nucleo o pedido sem servico ({e}) -- fechar a mao."
@@ -874,16 +985,11 @@ def processar_pedido(
                     resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
                                                 f"(sem aceite): não cancela sozinho.")
                 elif modo_teste:
-                    logger.info(f"  [TESTE] {codigo_ps}: cancelado na Stokki -- cancelaria o serviço "
-                                f"{servico_existente['id']} (not_assigned) na VUUPT.")
+                    logger.info(f"  [TESTE] {codigo_ps}: cancelado na Stokki -- fecharia no nucleo e cancelaria "
+                                f"o serviço {servico_existente['id']} (not_assigned) na VUUPT.")
                 else:
-                    try:
-                        vuupt.cancelar_servico_oficial(servico_existente["id"])
-                        resultado["observacao"] += f" Serviço {servico_existente['id']} cancelado na VUUPT."
-                    except Exception as e:
-                        resultado["requer_revisao"] = True
-                        resultado["observacao"] += (f" Falha ao cancelar o serviço {servico_existente['id']} "
-                                                    f"na VUUPT ({e}) -- cancelar à mão.")
+                    _fechar_com_servico(vuupt, codigo_ps, servico_existente["id"], "CANCELADO",
+                                        f"cancelado na Stokki ({detalhe['situacao']})", resultado)
             logger.info(f"  {codigo_ps}: {resultado['observacao']}")
             return resultado
 
@@ -928,24 +1034,37 @@ def processar_pedido(
                 if sem_servico:
                     _fechar_sem_servico(codigo_ps, servico_existente["id"],
                                         f"virou retirada no galpao via {nome_transp}",
-                                        modo_teste, resultado)
+                                        modo_teste, resultado, status="RETIRADA")
                 elif _em_rota_enviada(servico_existente):
-                    # o reconciliar_pedidos_retirada (2 h) avisa a equipe do "retirada, mas em rota"
-                    resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
-                                                f"(sem aceite): não cancela sozinho.")
+                    if modo_teste:
+                        logger.info(f"  [TESTE] {codigo_ps}: RETIRADA em rota enviada -- tiraria o serviço "
+                                    f"{servico_existente['id']} da rota e avisaria a logistica.")
+                        resultado["observacao"] += (f" Serviço {servico_existente['id']} está em rota enviada "
+                                                    f"(sem aceite): sairia da rota.")
+                    else:
+                        _retirar_da_rota_enviada(vuupt, config_app, codigo_ps, servico_existente, nome_transp,
+                                                 resultado)
                 elif modo_teste:
-                    logger.info(f"  [TESTE] {codigo_ps}: RETIRADA -- cancelaria o serviço "
+                    logger.info(f"  [TESTE] {codigo_ps}: RETIRADA -- fecharia no nucleo e cancelaria o serviço "
                                 f"{servico_existente['id']} (not_assigned) na VUUPT.")
                 else:
-                    try:
-                        vuupt.cancelar_servico_oficial(servico_existente["id"])
-                        resultado["observacao"] += f" Serviço {servico_existente['id']} cancelado na VUUPT."
-                    except Exception as e:
-                        resultado["requer_revisao"] = True
-                        resultado["observacao"] += (f" Falha ao cancelar o serviço {servico_existente['id']} "
-                                                    f"na VUUPT ({e}) -- cancelar à mão.")
+                    _fechar_com_servico(vuupt, codigo_ps, servico_existente["id"], "RETIRADA",
+                                        f"virou retirada no galpao via {nome_transp}", resultado)
             logger.info(f"  {codigo_ps}: RETIRADA ({nome_transp}) -- ignorado. {resultado['observacao']}")
             return resultado
+
+        # Nao e (mais) retirada. Se o nucleo tinha fechado o pedido como RETIRADA, ele reabre aqui.
+        reaberto = _reabrir_se_era_retirada(
+            config_app, codigo_ps, sem_servico, status_vuupt, vuupt.STATUS_ATUALIZAVEL,
+            res_end.transportadora.get("nome") or "entrega", modo_teste, resultado)
+        if reaberto == "sem_servico":
+            resultado["acao"] = "reaberto_retirada"
+            return resultado
+        if reaberto == "segue" and cancelado_na_vuupt:
+            # pedido sem servico: o "canceled" era so o RETIRADA do nucleo traduzido; agora esta ABERTO
+            cancelado_na_vuupt = False
+            status_vuupt = vuupt.STATUS_ATUALIZAVEL
+            servico_existente["status"] = status_vuupt
 
         if cancelado_na_vuupt:
             # ENTREGA com serviço cancelado: não recria sozinho (o

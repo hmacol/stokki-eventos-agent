@@ -6451,6 +6451,12 @@
     const avisoNaoProntos = naoProntos.length
       ? ` -- ${naoProntos.length} pedido(s) em espera na Stokki (retrato de ${resultado.retrato_stokki_em || "?"}) voltaram pro pool, NÃO foram enviados: ${naoProntos.join(", ")}`
       : "";
+    // o núcleo manda (04/12): pedido que o núcleo fechou (virou retirada, cancelado) sai do rascunho antes do envio
+    const MOTIVO_FECHADO = {RETIRADA: "virou retirada no galpão", CANCELADO: "cancelado"};
+    const fechados = Object.entries(resultado.codigos_fechados || {});
+    const avisoFechados = fechados.length
+      ? ` -- ${fechados.length} pedido(s) saíram da rota, NÃO foram enviados: ${fechados.map(([c, s]) => `${c} (${MOTIVO_FECHADO[s] || s})`).join("; ")}`
+      : "";
     // pool direto da Stokki: o serviço na VUUPT nasce no envio; quem foi RECUSADO voltou pro pool com o motivo,
     // quem teve falha técnica (ou outro envio criando) FICOU no rascunho
     // na falha, o erro do envio ja pode listar os pedidos com o motivo: o card nao repete quem ja esta nele
@@ -6467,10 +6473,10 @@
       if (resultado.codigos_removidos && resultado.codigos_removidos.length) {
         msg += ` -- ${resultado.codigos_removidos.length} pedido(s) já estavam em outra rota e voltaram pro pool: ${resultado.codigos_removidos.join(", ")}`;
       }
-      msg += avisoNaoProntos + avisoSemServico;
+      msg += avisoNaoProntos + avisoFechados + avisoSemServico;
       if (statusEl) statusEl.innerHTML = `<div class="status-envio ok">${escaparHtml(msg)}</div>`;
     } else if (statusEl) {
-      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + avisoSemServico)}</div>`;
+      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
     }
   }
 
@@ -6562,6 +6568,12 @@
           const nome = (RASCUNHOS.find(x => x.id === r.rascunho_id) || {}).nome || `rota ${r.rascunho_id}`;
           return Object.entries(r[chave]).map(([c, m]) => `• ${nome}: ${c} -- ${m}`);
         });
+      // idem pros pedidos que o núcleo fechou (virou retirada, cancelado): saíram da rota antes do envio
+      const MOTIVO_FECHADO_TODAS = {RETIRADA: "virou retirada no galpão", CANCELADO: "cancelado"};
+      const fechadosTodas = linhasSemServico("codigos_fechados").map(l => l.replace(/ -- (\w+)$/, (_, s) => ` -- ${MOTIVO_FECHADO_TODAS[s] || s}`));
+      if (fechadosTodas.length) {
+        alert(`Atenção: ${fechadosTodas.length} pedido(s) saíram da rota e NÃO foram enviados:\n${fechadosTodas.join("\n")}`);
+      }
       const recusados = linhasSemServico("codigos_sem_servico");
       if (recusados.length) {
         alert(`Atenção: ${recusados.length} pedido(s) recusado(s) não ganharam serviço na VUUPT e voltaram pro pool, NÃO foram enviados:\n${recusados.join("\n")}`);

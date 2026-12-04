@@ -303,10 +303,10 @@ def ler_banco(conn: sqlite3.Connection, bases: set[str], agent_lalamove: int) ->
         if e is None:
             continue
         e["servico_ja_existiu"] = True
-        vivo = r["status"] != "CANCELADO" and not r["excluido_em"]
+        vivo = r["status"] not in ("CANCELADO", "RETIRADA") and not r["excluido_em"]   # RETIRADA: nucleo fechou (04/12)
         e["servico_vivo"] = e.get("servico_vivo", False) or vivo
         # o status "mais recente" vale: a reentrega (-R1) manda sobre o original
-        ordem = {"EM_ROTA": 4, "ABERTO": 3, "INSUCESSO": 2, "ENTREGUE": 5, "CANCELADO": 1}
+        ordem = {"EM_ROTA": 4, "ABERTO": 3, "INSUCESSO": 2, "ENTREGUE": 5, "CANCELADO": 1, "RETIRADA": 1}
         if "nucleo_status" not in e or (vivo and ordem.get(r["status"], 0) >= ordem.get(e["nucleo_status"], 0)):
             e["nucleo_status"] = r["status"]
         if r["status"] == "ENTREGUE":
