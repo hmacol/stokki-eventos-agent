@@ -266,7 +266,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Spec: docs/superpowers/specs/2026-11-01-galpao-separacao-conferencia-etiquetagem-design.md
  Etiqueta de volume de todo pedido da Stokki  painel_agentes/expedicao_volumes.py (28/11; sem Flask. Desde 04/12 lê
                                              o destinatário e a TRANSPORTADORA na Stokki (completar_pelo_stokki, conta da
-                                             fila sessao_uso) quando faltam em nucleo/wms_pedidos, só ao bipar e ao etiquetar
+                                             fila sessao_uso, espera de só 2 s pela conta) quando faltam em nucleo/wms_pedidos, só ao bipar e ao etiquetar
                                              (nunca ao gerar o PDF) e só de pedido já conhecido aqui; guarda em
                                              expedicao_pedido_stokki; Stokki fora = sem nova tentativa por 5 min e a
                                              etiqueta sai com o que há. TRANSPORTADORA sai em faixa preta na arte; vazia = FRESHLOG). O operador bipa/digita o PS no app do galpão (tela Etiquetar do

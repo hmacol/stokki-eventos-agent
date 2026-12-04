@@ -169,6 +169,7 @@ def dados_do_pedido(conn, codigo: str) -> dict:
 # ---------------------------------------------------------------------------
 
 REPETIR_LEITURA_APOS_MIN = 30   # pedido que a Stokki devolveu incompleto: nao reler a cada clique
+ESPERAR_CONTA_STOKKI_S = 2      # espera curta pela conta: Stokki ocupada = segue sem o dado (04/12, a tela travava 30 s)
 ESPERAR_APOS_FALHA_S = 300      # Stokki ocupada/fora: nao insistir por pedido (revisao de seguranca, 04/12)
 _falhas_leitura: dict[str, float] = {}   # codigo -> time.monotonic() da ultima leitura que falhou
 
@@ -179,7 +180,7 @@ def _ler_detalhe_stokki(codigo: str) -> dict | None:
     import uuid
     from stokki import sessao_uso
     dono = f"painel-etiqueta-volume-{uuid.uuid4().hex[:8]}"
-    conta = sessao_uso.adquirir(dono, ttl_segundos=300, esperar_segundos=30, alternativa=True)
+    conta = sessao_uso.adquirir(dono, ttl_segundos=120, esperar_segundos=ESPERAR_CONTA_STOKKI_S, alternativa=True)
     if not conta:
         return None
     try:
