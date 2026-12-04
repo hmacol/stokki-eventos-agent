@@ -11,6 +11,7 @@ import wms
 
 LARGURA_PX, ALTURA_PX = 1181, 1772   # 10 x 15 cm a 300 dpi, em pe
 MARGEM = 50
+BANDA_H = 170   # altura da faixa da transportadora
 
 
 def _quebrar(draw, texto: str, fonte, largura: int, max_linhas: int) -> list[str]:
@@ -43,7 +44,7 @@ def _quebrar(draw, texto: str, fonte, largura: int, max_linhas: int) -> list[str
 
 def desenhar_etiqueta_volume(dados: dict):
     """Imagem PIL (modo L) da etiqueta. dados: codigo_ps, numero, total, qr, destinatario,
-    endereco, cidade, uf, embarcador, nf. Campo vazio sai em branco, nunca impede imprimir."""
+    endereco, cidade, uf, embarcador, nf, transportadora. Campo vazio sai em branco, nunca impede imprimir."""
     from PIL import Image, ImageDraw
     W, H = LARGURA_PX, ALTURA_PX
     img = Image.new("L", (W, H), 255)
@@ -51,13 +52,13 @@ def desenhar_etiqueta_volume(dados: dict):
     largura = W - 2 * MARGEM
 
     # faixa preta: PS em cima, "n / total" enorme embaixo
-    faixa_h = 680
+    faixa_h = 600   # era 680: o "n / total" menor abre espaco pra faixa da transportadora (04/12)
     draw.rectangle((0, 0, W, faixa_h), fill=0)
     ps = str(dados.get("codigo_ps") or "-")
     f_ps = wms._ajustar_fonte(draw, ps, largura, 270, negrito=True, condensada=True)
     draw.text((W / 2, 50), ps, fill=255, font=f_ps, anchor="ma")
     contagem = f"{dados.get('numero') or '?'} / {dados.get('total') or '?'}"
-    f_n = wms._ajustar_fonte(draw, contagem, largura, 300, negrito=True, condensada=True)
+    f_n = wms._ajustar_fonte(draw, contagem, largura, 240, negrito=True, condensada=True)
     draw.text((W / 2, faixa_h - 40), contagem, fill=255, font=f_n, anchor="mb")
     f_vol = wms._fonte(44, negrito=True, condensada=True)
     draw.text((MARGEM, faixa_h - 60), "VOLUME", fill=255, font=f_vol)
@@ -67,7 +68,7 @@ def desenhar_etiqueta_volume(dados: dict):
     draw.text((MARGEM, y), "DESTINATÁRIO", fill=0, font=f_rot)
     y += 48
     f_dest = wms._fonte(78, negrito=True, condensada=True)
-    for linha in _quebrar(draw, str(dados.get("destinatario") or "").upper(), f_dest, largura, 3):
+    for linha in _quebrar(draw, str(dados.get("destinatario") or "").upper(), f_dest, largura, 2):
         draw.text((MARGEM, y), linha, fill=0, font=f_dest)
         y += 88
     y += 14
@@ -86,18 +87,30 @@ def desenhar_etiqueta_volume(dados: dict):
     qr = wms._qr_imagem(str(dados.get("qr") or ""), lado)
     y_qr = H - MARGEM - lado
     img.paste(qr, (W - MARGEM - lado, y_qr))
-    draw.line((MARGEM, y_qr - 30, W - MARGEM, y_qr - 30), fill=0, width=4)
     larg_esq = largura - lado - 40
+    # TRANSPORTADORA em destaque (04/12, Hugo): faixa preta de ponta a ponta, texto branco. O campo e sempre
+    # reservado: sem o dado vira uma caixa so com o contorno e o rotulo, pra escrever a mao.
+    banda_y = y_qr - 20 - BANDA_H
+    transp = str(dados.get("transportadora") or "").strip().upper()
+    if transp:
+        draw.rectangle((0, banda_y, W, banda_y + BANDA_H), fill=0)
+        draw.text((MARGEM, banda_y + 16), "TRANSPORTADORA", fill=255, font=f_rot)
+        draw.text((MARGEM, banda_y + BANDA_H - 24), transp, fill=255, anchor="ls",
+                  font=wms._ajustar_fonte(draw, transp, largura, 100, negrito=True, condensada=True))
+    else:
+        draw.rectangle((MARGEM, banda_y, W - MARGEM, banda_y + BANDA_H), outline=0, width=6)
+        draw.text((MARGEM + 20, banda_y + 16), "TRANSPORTADORA", fill=0, font=f_rot)
     y = y_qr
     nf = str(dados.get("nf") or "").strip()
     if nf:
         draw.text((MARGEM, y), "NF", fill=0, font=f_rot)
-        draw.text((MARGEM, y + 40), nf, fill=0, font=wms._ajustar_fonte(draw, nf, larg_esq, 80, negrito=True, condensada=True))
-        y += 150
+        draw.text((MARGEM + 70, y - 14), nf, fill=0,
+                  font=wms._ajustar_fonte(draw, nf, larg_esq - 70, 56, negrito=True, condensada=True))
+        y += 70
     draw.text((MARGEM, y), "EMBARCADOR", fill=0, font=f_rot)
     y += 46
     f_emb = wms._fonte(46, negrito=True, condensada=True)
-    for linha in _quebrar(draw, str(dados.get("embarcador") or "").upper(), f_emb, larg_esq, 3):
+    for linha in _quebrar(draw, str(dados.get("embarcador") or "").upper(), f_emb, larg_esq, 2):
         draw.text((MARGEM, y), linha, fill=0, font=f_emb)
         y += 54
     draw.text((MARGEM, H - MARGEM - 40), "Freshlog", fill=0, font=wms._fonte(36, negrito=True))
