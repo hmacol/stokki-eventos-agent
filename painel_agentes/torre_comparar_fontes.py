@@ -80,8 +80,7 @@ def comparar(hoje: date, dias: int) -> list[str]:
 
     # A Vuupt conta o dia em UTC (21h-21h aqui); a Torre pelo núcleo conta o dia local. Pra comparar
     # o dado e não o fuso, o lado do núcleo é recontado na mesma janela da Vuupt.
-    cliente = tc.VuuptClient(token)
-    tend_v = tc._coletar_tendencia(cliente, hoje)
+    tend_v = tc._coletar_tendencia(tc.VuuptClient(token), hoje)
     dias_tend = [date.fromisoformat(v["data"]) for v in tend_v]
     tend_n = rotas_torre.concluidos_por_dia(dias_tend, deslocamento_horas=3)
     detalhe_n = rotas_torre.concluidos(dias_tend, deslocamento_horas=3)
@@ -91,13 +90,12 @@ def comparar(hoje: date, dias: int) -> list[str]:
             continue
         achados.append(f"tendencia {v['rotulo']} (dia UTC): Vuupt {v['total']} ({v['falha']} falha) x "
                        f"nucleo {total} ({falha} falha)")
-        # pedido a pedido: quem conta de um lado e não do outro (mesmo filtro da contagem da Vuupt)
-        d = date.fromisoformat(v["data"])
-        servicos = cliente.listar_servicos([
-            {"field": "completed_at", "operator": "gte", "value": d.strftime("%Y-%m-%d")},
-            {"field": "completed_at", "operator": "lt", "value": (d + timedelta(days=1)).strftime("%Y-%m-%d")}],
-            per_page=20)   # pagina de 100 com esse filtro passa dos 30 s na Vuupt (05/12)
-        lado_v = {s.get("id"): (s.get("status_done") == "failed", s.get("code")) for s in servicos}
+        # pedido a pedido: quem conta de um lado e não do outro. A Vuupt sai das rotas já baixadas
+        # acima (listar /services por completed_at passa dos 30 s); baixa fora de rota aparece como
+        # "so no nucleo".
+        lado_v = {s.get("id"): (s.get("status_done") == "failed", s.get("code"))
+                  for r in vuupt for s in extrair_servicos_da_rota(r)
+                  if s.get("status") == "done" and str(s.get("completed_at") or "")[:10] == v["data"]}
         lado_n = {k: (f, c) for k, (dia, f, c) in detalhe_n.items() if dia == v["data"]}
         for sid in sorted(set(lado_v) - set(lado_n), key=str):
             achados.append(f"    {lado_v[sid][1]} (servico {sid}) conta so na Vuupt"
