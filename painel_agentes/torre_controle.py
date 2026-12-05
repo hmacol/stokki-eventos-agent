@@ -877,6 +877,36 @@ def _badges_insucessos(insucessos: list[dict]) -> None:
         i["badges"] = badges
 
 
+def _service_ids_duplicados(ids: list) -> set:
+    """service_ids (do serviço ORIGINAL) que já tiveram a reentrega criada
+    por qualquer caminho (Torre, /pedidos, triagem, fluxo automático).
+    Hugo, 05/12: duplicado em qualquer lugar conta como tratado."""
+    ids = [i for i in ids if i]
+    db = _RAIZ / "dados" / "dados.db"
+    if not ids or not db.exists():
+        return set()
+    marcas = ",".join("?" * len(ids))
+    achados = set()
+    try:
+        conn = sqlite3.connect(db)
+        try:
+            for sql in (
+                f"SELECT service_id_original FROM insucessos_duplicados "
+                f"WHERE cancelado_em IS NULL AND service_id_original IN ({marcas})",
+                f"SELECT service_id FROM duplicacoes_agendadas "
+                f"WHERE status = 'EXECUTADO' AND service_id IN ({marcas})",
+            ):
+                try:
+                    achados.update(r[0] for r in conn.execute(sql, ids))
+                except sqlite3.OperationalError:
+                    pass  # tabela ainda não existe
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"[torre] Falha ao ler duplicados: {e}")
+    return achados
+
+
 def _coletar_backlog(vuupt: VuuptClient, data_alvo: date, config: dict | None = None) -> dict:
     """Classifica os not_assigned da conta: 'atrasados' (agendamento
     <= data_alvo e ainda sem rota -- deviam estar na rua, é o número
@@ -1340,6 +1370,15 @@ def _coletar_rotas_abertas(token: str, hoje: date, nomes_motoristas: dict[int, s
         for p in card["pedidos"] if p.get("situacao") == "insucesso"
     })
     ids_tratadas = set(_buscar_tratadas(ids_insucesso))
+    # Insucesso já duplicado (reentrega criada) conta como tratado.
+    dup_sids = _service_ids_duplicados([
+        p.get("service_id") for card, _ in candidatas
+        for p in card["pedidos"] if p.get("situacao") == "insucesso"])
+    ids_tratadas |= {
+        f"insucesso:{p.get('codigo')}" for card, _ in candidatas
+        for p in card["pedidos"]
+        if p.get("situacao") == "insucesso" and p.get("service_id") in dup_sids
+    }
 
     rotas = []
     agregado = _contrib_vazia()
@@ -2014,8 +2053,12 @@ def _montar_excecoes(pedidos: dict, rotas: list[dict], etapas: list[dict],
     for x in excecoes:
         epoch = x.pop("_epoch")
         registro = tratadas_por_id.get(x["id"])
+        dup = next((b for b in x.get("badges", []) if b.get("tipo") == "duplicado"), None)
         if registro:
             tratadas.append({**x, "motivo": registro["motivo"], "tratado_em": registro["tratado_em"]})
+        elif dup and x.get("tipo") == "Insucesso":
+            # Duplicado em qualquer lugar = tratado (Hugo, 05/12).
+            tratadas.append({**x, "motivo": dup["texto"], "tratado_em": ""})
         else:
             ativas.append((x, epoch))
 
