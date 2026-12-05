@@ -136,14 +136,47 @@ class TestConcluidosPorDia(_Base):
         self.assertEqual(rt.concluidos_por_dia([date(2026, 12, 3), DIA, date(2026, 12, 5)], self.conn),
                          {"2026-12-03": (1, 0), "2026-12-04": (3, 1), "2026-12-05": (0, 0)})
 
-    def test_rota_cancelada_nao_conta_e_servico_repetido_conta_uma_vez(self):
+    def test_entrega_em_rota_cancelada_depois_conta_e_parada_cancelada_nao(self):
+        """03/12: rotas #8 e #10 canceladas às 13h22 já com as baixas feitas; a Vuupt conta as baixas."""
         cancelada = self._rota(vuupt_route_id=1, status=banco.ROTA_CANCELADA)
         self._parada(cancelada, 1, 1, banco.PARADA_ENTREGUE, "2026-12-04 08:00:00")
+        self._parada(cancelada, 2, 2, banco.PARADA_CANCELADA, "2026-12-04 08:10:00")
+        self.assertEqual(rt.concluidos_por_dia([DIA], self.conn), {"2026-12-04": (1, 0)})
+
+    def test_servico_repetido_conta_uma_vez(self):
         a = self._rota(vuupt_route_id=2)
         b = self._rota(vuupt_route_id=3)
         self._parada(a, 2, 1, banco.PARADA_ENTREGUE, "2026-12-04 08:00:00")
         self._parada(b, 2, 1, banco.PARADA_ENTREGUE, "2026-12-04 08:05:00")
         self.assertEqual(rt.concluidos_por_dia([DIA], self.conn), {"2026-12-04": (1, 0)})
+
+    def _servico(self, sid, status, concluido_em, excluido_em=None):
+        self.conn.execute("INSERT INTO nucleo_servicos (vuupt_service_id, codigo, status, concluido_em, excluido_em) "
+                          "VALUES (?, ?, ?, ?, ?)", (sid, f"PS-{sid}", status, concluido_em, excluido_em))
+        self.conn.commit()
+
+    def test_baixa_fora_de_rota_vem_do_espelho_de_servicos(self):
+        """30/11: PS-44705 baixado sem rota nenhuma; a Vuupt conta."""
+        self._servico(70, banco.PEDIDO_ENTREGUE, "2026-12-04 12:57:33")
+        self._servico(71, banco.PEDIDO_INSUCESSO, "2026-12-04 13:00:00")
+        self._servico(72, banco.PEDIDO_ENTREGUE, "2026-12-04 13:00:00", excluido_em="2026-12-04 14:00:00")
+        self.assertEqual(rt.concluidos_por_dia([DIA], self.conn), {"2026-12-04": (2, 1)})
+
+    def test_espelho_nao_duplica_servico_com_parada_concluida_em_outro_dia(self):
+        """O horário da Vuupt chega até 30 min depois do app: 23h50 no app, 00h15 no espelho."""
+        rid = self._rota()
+        self._parada(rid, 5, 1, banco.PARADA_ENTREGUE, "2026-12-03 23:50:00")
+        self._servico(5, banco.PEDIDO_ENTREGUE, "2026-12-04 00:15:00")
+        self.assertEqual(rt.concluidos_por_dia([date(2026, 12, 3), DIA], self.conn),
+                         {"2026-12-03": (1, 0), "2026-12-04": (0, 0)})
+
+    def test_dia_em_utc_pra_sombra(self):
+        """A Vuupt conta o dia em UTC: 22h30 local do dia 4 é dia 5 lá."""
+        rid = self._rota()
+        self._parada(rid, 1, 1, banco.PARADA_ENTREGUE, "2026-12-04 22:30:00")
+        self._parada(rid, 2, 2, banco.PARADA_ENTREGUE, "2026-12-04 10:00:00")
+        self.assertEqual(rt.concluidos_por_dia([DIA, date(2026, 12, 5)], self.conn, deslocamento_horas=3),
+                         {"2026-12-04": (1, 0), "2026-12-05": (1, 0)})
 
 
 class TestContagensERota(_Base):

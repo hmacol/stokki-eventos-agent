@@ -23,7 +23,7 @@ painel_agentes/torre_comparar_fontes.py.
 """
 import logging
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from nucleo import banco
 from nucleo.normalizacao import local_para_vuupt
@@ -170,26 +170,55 @@ def contar_rotas_dia(dia: date, conn: sqlite3.Connection | None = None) -> int:
             conn.close()
 
 
-def concluidos_por_dia(dias: list[date], conn: sqlite3.Connection | None = None) -> dict[str, tuple[int, int]]:
-    """{data_iso: (finalizados, insucessos)} pelo dia LOCAL da conclusão -- a tendência da Torre. Um
-    serviço conta uma vez (mesmo que tenha passado por 2 rotas); rota cancelada não conta."""
+def concluidos(dias: list[date], conn: sqlite3.Connection | None = None,
+               deslocamento_horas: int = 0) -> dict:
+    """{chave do serviço: (data_iso, falha, código)} de quem foi concluído nos `dias` -- base de
+    concluidos_por_dia e da sombra (que compara pedido a pedido com a Vuupt).
+    Igual à contagem da Vuupt por completed_at: todo serviço concluído conta uma vez, MESMO em rota
+    cancelada depois da entrega (03/12: rotas #8 e #10 canceladas às 13h22 com 8 baixas feitas), e a
+    baixa sem parada concluída (feita fora de rota) vem do espelho de serviços. O espelho só entra
+    sem parada concluída: o horário dele chega até 30 min depois do app e poderia cair noutro dia.
+
+    deslocamento_horas desloca o dia pra trás (3 = o dia em UTC, como a Vuupt conta); só a sombra usa."""
     if not dias:
         return {}
+    inicio = datetime.combine(min(dias), time()) - timedelta(hours=deslocamento_horas)
+    fim = datetime.combine(max(dias) + timedelta(days=1), time()) - timedelta(hours=deslocamento_horas)
+    faixa = (inicio.strftime("%Y-%m-%d %H:%M:%S"), fim.strftime("%Y-%m-%d %H:%M:%S"))
     marcas = ",".join("?" * len(_CONCLUIDAS))
     fechar = conn is None
     conn = conn or banco.conectar()
     try:
-        linhas = conn.execute(
-            f"SELECT substr(p.completed_at, 1, 10) AS dia, "
-            f"       count(DISTINCT coalesce(p.service_id, -p.id)) AS total, "
-            f"       count(DISTINCT CASE WHEN p.situacao = ? THEN coalesce(p.service_id, -p.id) END) AS falha "
-            f"  FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id "
-            f" WHERE p.situacao IN ({marcas}) AND r.status <> ? "
-            f"   AND p.completed_at >= ? AND p.completed_at < ? GROUP BY 1",
-            (banco.PARADA_INSUCESSO, *_CONCLUIDAS, banco.ROTA_CANCELADA,
-             min(dias).isoformat(), (max(dias) + timedelta(days=1)).isoformat())).fetchall()
+        paradas = conn.execute(
+            f"SELECT coalesce(service_id, -id) AS chave, codigo, completed_at AS quando, situacao = ? AS falha "
+            f"  FROM nucleo_paradas WHERE situacao IN ({marcas}) AND completed_at >= ? AND completed_at < ? "
+            f" ORDER BY completed_at", (banco.PARADA_INSUCESSO, *_CONCLUIDAS, *faixa)).fetchall()
+        fora_de_rota = conn.execute(
+            f"SELECT s.vuupt_service_id AS chave, s.codigo, s.concluido_em AS quando, s.status = ? AS falha "
+            f"  FROM nucleo_servicos s WHERE s.status IN (?, ?) AND s.excluido_em IS NULL "
+            f"   AND s.concluido_em >= ? AND s.concluido_em < ? "
+            f"   AND NOT EXISTS (SELECT 1 FROM nucleo_paradas p WHERE p.service_id = s.vuupt_service_id "
+            f"                    AND p.situacao IN ({marcas}))",
+            (banco.PEDIDO_INSUCESSO, banco.PEDIDO_ENTREGUE, banco.PEDIDO_INSUCESSO, *faixa, *_CONCLUIDAS)).fetchall()
     finally:
         if fechar:
             conn.close()
-    por_dia = {l["dia"]: (l["total"], l["falha"]) for l in linhas}
-    return {d.isoformat(): por_dia.get(d.isoformat(), (0, 0)) for d in dias}
+    saida: dict = {}
+    for linha in list(paradas) + list(fora_de_rota):
+        if linha["chave"] in saida:
+            continue
+        dia = (datetime.fromisoformat(str(linha["quando"])[:19]) + timedelta(hours=deslocamento_horas)).date()
+        saida[linha["chave"]] = (dia.isoformat(), bool(linha["falha"]), linha["codigo"])
+    return saida
+
+
+def concluidos_por_dia(dias: list[date], conn: sqlite3.Connection | None = None,
+                       deslocamento_horas: int = 0) -> dict[str, tuple[int, int]]:
+    """{data_iso: (finalizados, insucessos)} pelo dia LOCAL da conclusão -- a tendência da Torre
+    (regras em `concluidos`)."""
+    por_dia = {d.isoformat(): [0, 0] for d in dias}
+    for dia, falha, _ in concluidos(dias, conn, deslocamento_horas).values():
+        if dia in por_dia:
+            por_dia[dia][0] += 1
+            por_dia[dia][1] += int(falha)
+    return {d: (v[0], v[1]) for d, v in por_dia.items()}

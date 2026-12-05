@@ -78,12 +78,36 @@ def comparar(hoje: date, dias: int) -> list[str]:
         elif a != b:
             achados.append(f"{a[1]} (servico {sid}): Vuupt {a[2]} na rota {a[0]} x nucleo {b[2]} na rota {b[0]}")
 
-    tend_v = tc._coletar_tendencia(tc.VuuptClient(token), hoje)
-    tend_n = tc._tendencia_nucleo(hoje)
-    for v, n in zip(tend_v, tend_n):
-        if (v["total"], v["falha"]) != (n["total"], n["falha"]):
-            achados.append(f"tendencia {v['rotulo']}: Vuupt {v['total']} ({v['falha']} falha) x "
-                           f"nucleo {n['total']} ({n['falha']} falha)")
+    # A Vuupt conta o dia em UTC (21h-21h aqui); a Torre pelo núcleo conta o dia local. Pra comparar
+    # o dado e não o fuso, o lado do núcleo é recontado na mesma janela da Vuupt.
+    cliente = tc.VuuptClient(token)
+    tend_v = tc._coletar_tendencia(cliente, hoje)
+    dias_tend = [date.fromisoformat(v["data"]) for v in tend_v]
+    tend_n = rotas_torre.concluidos_por_dia(dias_tend, deslocamento_horas=3)
+    detalhe_n = rotas_torre.concluidos(dias_tend, deslocamento_horas=3)
+    for v in tend_v:
+        total, falha = tend_n[v["data"]]
+        if (v["total"], v["falha"]) == (total, falha):
+            continue
+        achados.append(f"tendencia {v['rotulo']} (dia UTC): Vuupt {v['total']} ({v['falha']} falha) x "
+                       f"nucleo {total} ({falha} falha)")
+        # pedido a pedido: quem conta de um lado e não do outro (mesmo filtro da contagem da Vuupt)
+        d = date.fromisoformat(v["data"])
+        servicos = cliente.listar_servicos([
+            {"field": "completed_at", "operator": "gte", "value": d.strftime("%Y-%m-%d")},
+            {"field": "completed_at", "operator": "lt", "value": (d + timedelta(days=1)).strftime("%Y-%m-%d")}])
+        lado_v = {s.get("id"): (s.get("status_done") == "failed", s.get("code")) for s in servicos}
+        lado_n = {k: (f, c) for k, (dia, f, c) in detalhe_n.items() if dia == v["data"]}
+        for sid in sorted(set(lado_v) - set(lado_n), key=str):
+            achados.append(f"    {lado_v[sid][1]} (servico {sid}) conta so na Vuupt"
+                           f"{' (falha)' if lado_v[sid][0] else ''}")
+        for sid in sorted(set(lado_n) - set(lado_v), key=str):
+            achados.append(f"    {lado_n[sid][1]} (servico {sid}) conta so no nucleo"
+                           f"{' (falha)' if lado_n[sid][0] else ''}")
+        for sid in sorted(set(lado_v) & set(lado_n), key=str):
+            if lado_v[sid][0] != lado_n[sid][0]:
+                achados.append(f"    {lado_v[sid][1]} (servico {sid}): Vuupt {'falha' if lado_v[sid][0] else 'sucesso'}"
+                               f" x nucleo {'falha' if lado_n[sid][0] else 'sucesso'}")
 
     semana_ini = tc._inicio_semana(hoje)
     kv = tc._estatisticas_periodo([r for r in vuupt if tc._data_local_da_rota(r, hoje) >= semana_ini])
