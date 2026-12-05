@@ -95,7 +95,8 @@ def comparar(hoje: date, dias: int) -> list[str]:
         d = date.fromisoformat(v["data"])
         servicos = cliente.listar_servicos([
             {"field": "completed_at", "operator": "gte", "value": d.strftime("%Y-%m-%d")},
-            {"field": "completed_at", "operator": "lt", "value": (d + timedelta(days=1)).strftime("%Y-%m-%d")}])
+            {"field": "completed_at", "operator": "lt", "value": (d + timedelta(days=1)).strftime("%Y-%m-%d")}],
+            per_page=20)   # pagina de 100 com esse filtro passa dos 30 s na Vuupt (05/12)
         lado_v = {s.get("id"): (s.get("status_done") == "failed", s.get("code")) for s in servicos}
         lado_n = {k: (f, c) for k, (dia, f, c) in detalhe_n.items() if dia == v["data"]}
         for sid in sorted(set(lado_v) - set(lado_n), key=str):
