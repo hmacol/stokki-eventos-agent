@@ -1704,6 +1704,12 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            ai anexa na Stokki o comprovante proprio. Sombra, so
                            leitura: expedir_pedidos.py --sombra-resultado HORAS
                            (saida 2 = nucleo deu entregue o que a Vuupt nao da).
+ rotas_torre.py            05/12: o que a Torre lê (rotas por período, concluídos por dia,
+                           rotas de um dia, rota por id da Vuupt) tirado de nucleo_rotas/
+                           nucleo_paradas no formato da listagem da Vuupt (horário em UTC
+                           sem fuso). Chave torre.fonte_dados (ver painel_agentes/torre_controle.py).
+                           _fora_do_app = rota não operada pelo app de motorista que não usou o
+                           app nos últimos 7 dias. Rota sem vuupt_route_id fica fora.
 
  Espelhamento e conferência
  sincronizar_vuupt.py      Rotas/paradas da Vuupt -> núcleo (30 min).
@@ -1930,6 +1936,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (tabela painel_execucoes).
  torre_controle.py         Dados da Torre (KPIs, fila de exceções, tendência).
                            Card da rota leva `carregamento` (selo da bipagem, _anotar_carregamento_torre).
+                           Fonte (05/12): config torre.fonte_dados: vuupt | nucleo (ausente = vuupt).
+                           Com nucleo, rotas abertas, KPIs de período (sem cache), tendência, "amanhã"
+                           e rota cancelada vêm de nucleo/rotas_torre.py, sem chamar a Vuupt; o card
+                           de rota de quem não usa o nosso app leva fora_do_app + atualizado_em (selo
+                           "fora do app · atualizado às HH:MM": status pelo espelho, até 30 min).
+                           As AÇÕES (marcar entregue, excluir, duplicar...) seguem escrevendo na Vuupt.
+                           Sombra antes de ligar (só leitura, sai 2 se divergir):
+                           cd painel_agentes && py -3.11 torre_comparar_fontes.py [--dias N]
                            Filtro por embarcador (05/10) é só no navegador:
                            cada pedido leva sender_id; opções vêm do interno
                            ("GRUPO - FILIAL" vira opção do grupo inteiro).

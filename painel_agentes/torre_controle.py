@@ -75,6 +75,7 @@ from executor import buscar_ultima_execucao
 from motivos_falha import texto_do_motivo
 from expedicao import _exclusoes_por_rota, _exclusoes_da_rota, _rota_ids_com_exclusao_no_dia, _rota_do_corpo
 from nucleo.normalizacao import janela_utc_do_dia, vuupt_para_local
+from nucleo import rotas_torre
 import rascunhos_rota
 import tratativas
 
@@ -1015,7 +1016,7 @@ def _teve_exclusao_recente(exclusoes: list[dict], agora: datetime) -> bool:
 
 
 def _montar_card_rota_cancelada(token: str, data_alvo: date, rota_id: int,
-                                nomes_motoristas: dict[int, str]) -> dict:
+                                nomes_motoristas: dict[int, str], fonte: str = rotas_torre.FONTE_VUUPT) -> dict:
     """Reconstrói o card (formato Torre) de uma rota que sumiu de
     listar_rotas porque foi cancelada de vez (perdeu a última parada
     ATIVA por um "Excluir da Rota", ver expedicao.excluir_pedido_da_
@@ -1026,12 +1027,16 @@ def _montar_card_rota_cancelada(token: str, data_alvo: date, rota_id: int,
     pegar nome/motorista atualizados -- GET /routes/{id} devolve a
     rota mesmo cancelada (só a LISTAGEM filtra); se nem isso responder
     (rota apagada de vez, não só cancelada), cai pro nome gravado na
-    própria exclusão."""
+    própria exclusão. Fonte núcleo: a rota cancelada continua no
+    nosso banco, sem chamar a Vuupt."""
     from rotas_client import buscar_rota
 
     nome, motorista = None, None
     try:
-        rota = _rota_do_corpo(buscar_rota(token, rota_id, include=["agent"]))
+        if fonte == rotas_torre.FONTE_NUCLEO:
+            rota = rotas_torre.rota_por_vuupt_id(rota_id) or {}
+        else:
+            rota = _rota_do_corpo(buscar_rota(token, rota_id, include=["agent"]))
         nome = rota.get("name")
         agent_id = rota.get("agent_id")
         motorista = nomes_motoristas.get(agent_id) if agent_id else None
@@ -1114,6 +1119,13 @@ def _data_local_da_rota(rota: dict, padrao: date) -> date:
         return padrao
 
 
+def _texto_motivo(servico: dict) -> str:
+    """Motivo do insucesso; sem failed_reason_id, o texto que o nosso app gravou (fonte núcleo)."""
+    if servico.get("failed_reason_id") is None and servico.get("_motivo_texto"):
+        return servico["_motivo_texto"]
+    return texto_do_motivo(servico.get("failed_reason_id"))
+
+
 def _contrib_vazia() -> dict:
     return {"total": 0, "entregues": 0, "insucessos": 0, "em_rota": 0,
             "aceitos": 0, "cancelados": 0, "insucessos_lista": []}
@@ -1147,7 +1159,7 @@ def _montar_card_rota(rota: dict, data_rota: date, nomes_motoristas: dict[int, s
                     **_resumir_servico(s),
                     "motorista": motorista,
                     "rota": rota.get("name", ""),
-                    "motivo_insucesso": texto_do_motivo(s.get("failed_reason_id")),
+                    "motivo_insucesso": _texto_motivo(s),
                 })
                 # Preenche motorista das tratativas já registradas pra
                 # este pedido, se ainda não tinha (pedido do Hugo,
@@ -1253,12 +1265,26 @@ def _montar_card_rota(rota: dict, data_rota: date, nomes_motoristas: dict[int, s
         "pedidos": pedidos_chip,
         "cancelada": False,
         "excluido_recente": _teve_exclusao_recente(exclusoes_rota, agora),
+        # Fonte núcleo: rota de quem não opera pelo nosso app chega pelo
+        # espelho da Vuupt (até 30 min) -- a tela mostra o selo com a hora.
+        "fora_do_app": bool(rota.get("_fora_do_app")),
+        "atualizado_em": _hora_atualizacao(rota.get("_atualizado_em"), agora),
     }
     return card, contrib
 
 
+def _hora_atualizacao(local: str | None, agora: datetime) -> str | None:
+    """'HH:MM' (hoje) ou 'DD/MM HH:MM' a partir da hora local do núcleo."""
+    try:
+        quando = datetime.fromisoformat(str(local)[:19])
+    except (TypeError, ValueError):
+        return None
+    return quando.strftime("%H:%M" if quando.date() == agora.date() else "%d/%m %H:%M")
+
+
 def _coletar_rotas_abertas(token: str, hoje: date, nomes_motoristas: dict[int, str],
-                           ids_encerradas: set[int]) -> tuple[list[dict], dict, list[dict]]:
+                           ids_encerradas: set[int],
+                           fonte: str = rotas_torre.FONTE_VUUPT) -> tuple[list[dict], dict, list[dict]]:
     """Rotas ainda ABERTAS de qualquer dia da janela (Hugo, 15/09: a
     torre deixa de ser filtrada por data e acumula; rota concluída sem
     pendência já está no Histórico pelo espelho do núcleo). Todas as
@@ -1270,14 +1296,20 @@ def _coletar_rotas_abertas(token: str, hoje: date, nomes_motoristas: dict[int, s
     _montar_pedidos_dia); rotas_brutas_hoje são as rotas cruas de HOJE
     (canceladas inclusas, _estatisticas_periodo filtra) pra alimentar o
     KPI "dia" sem 2ª chamada à API.
+
+    Fonte núcleo (torre.fonte_dados): as mesmas rotas lidas do nosso
+    banco (nucleo/rotas_torre), no formato da Vuupt.
     """
-    inicio, _ = janela_utc_do_dia(hoje - timedelta(days=DIAS_JANELA_TORRE))
-    _, fim = janela_utc_do_dia(hoje)
-    filtro = [
-        {"field": "start_at", "operator": "gte", "value": inicio},
-        {"field": "start_at", "operator": "lt", "value": fim},
-    ]
-    rotas_brutas = listar_rotas(token, include=["services"], filtro=filtro)
+    if fonte == rotas_torre.FONTE_NUCLEO:
+        rotas_brutas = rotas_torre.rotas_periodo(hoje - timedelta(days=DIAS_JANELA_TORRE), hoje)
+    else:
+        inicio, _ = janela_utc_do_dia(hoje - timedelta(days=DIAS_JANELA_TORRE))
+        _, fim = janela_utc_do_dia(hoje)
+        filtro = [
+            {"field": "start_at", "operator": "gte", "value": inicio},
+            {"field": "start_at", "operator": "lt", "value": fim},
+        ]
+        rotas_brutas = listar_rotas(token, include=["services"], filtro=filtro)
 
     agora = datetime.now()
     candidatas: list[tuple[dict, dict]] = []
@@ -1298,7 +1330,8 @@ def _coletar_rotas_abertas(token: str, hoje: date, nomes_motoristas: dict[int, s
     # disso é história (classificar_rota_torre também descarta).
     ids_com_dados = {card["id"] for card, _ in candidatas}
     for rota_id in _rota_ids_com_exclusao_no_dia(hoje) - ids_com_dados:
-        candidatas.append((_montar_card_rota_cancelada(token, hoje, rota_id, nomes_motoristas), _contrib_vazia()))
+        candidatas.append((_montar_card_rota_cancelada(token, hoje, rota_id, nomes_motoristas, fonte),
+                           _contrib_vazia()))
 
     # Insucesso já tratado na Fila de ação não segura a rota na torre
     # (opção A do Hugo, 15/09) -- 1 leitura no SQLite pra todos os ids.
@@ -1392,7 +1425,28 @@ def _coletar_tendencia(vuupt: VuuptClient, ultimo_dia: date, dias: int = 7) -> l
     return resultado
 
 
-def _tendencia_com_cache(vuupt: VuuptClient, data_alvo: date) -> list[dict]:
+def _tendencia_nucleo(ultimo_dia: date, dias: int = 7) -> list[dict]:
+    """Mesma tendência de _coletar_tendencia, contada no núcleo pelo dia
+    LOCAL da conclusão (uma consulta, sem cache)."""
+    uteis = []
+    dia = ultimo_dia
+    while len(uteis) < dias:
+        if not _eh_fim_de_semana(dia):
+            uteis.append(dia)
+        dia -= timedelta(days=1)
+    uteis.reverse()
+    contagem = rotas_torre.concluidos_por_dia(uteis)
+    resultado = []
+    for d in uteis:
+        total, falha = contagem[d.isoformat()]
+        resultado.append({"rotulo": d.strftime("%d/%m"), "data": d.isoformat(),
+                          "total": total, "sucesso": total - falha, "falha": falha})
+    return resultado
+
+
+def _tendencia_com_cache(vuupt: VuuptClient, data_alvo: date, fonte: str = rotas_torre.FONTE_VUUPT) -> list[dict]:
+    if fonte == rotas_torre.FONTE_NUCLEO:
+        return _tendencia_nucleo(data_alvo)
     chave = data_alvo.isoformat()
     with _lock_caches:
         item = _cache_tendencia.get(chave)
@@ -1486,7 +1540,7 @@ def _estatisticas_periodo(rotas_brutas: list[dict]) -> dict:
             if s.get("status") == "done":
                 if s.get("status_done") == "failed":
                     rota_insucessos += 1
-                    motivos[texto_do_motivo(s.get("failed_reason_id"))] += 1
+                    motivos[_texto_motivo(s)] += 1
                 else:
                     rota_entregues += 1
                 if s.get("completed_at"):
@@ -1526,7 +1580,10 @@ def _estatisticas_periodo(rotas_brutas: list[dict]) -> dict:
     }
 
 
-def _rotas_periodo_com_cache(token: str, chave: str, data_inicio: date, data_fim_exclusiva: date, ttl: int) -> list[dict]:
+def _rotas_periodo_com_cache(token: str, chave: str, data_inicio: date, data_fim_exclusiva: date, ttl: int,
+                             fonte: str = rotas_torre.FONTE_VUUPT) -> list[dict]:
+    if fonte == rotas_torre.FONTE_NUCLEO:   # leitura local: sem cache, sempre o dado de agora
+        return rotas_torre.rotas_periodo(data_inicio, data_fim_exclusiva - timedelta(days=1))
     with _lock_caches:
         item = _cache_kpis_periodo.get(chave)
         if item and time.monotonic() - item["quando"] < ttl:
@@ -1542,7 +1599,8 @@ def _rotas_periodo_com_cache(token: str, chave: str, data_inicio: date, data_fim
 
 
 def _bloco_periodo(token: str, inicio_atual: date, data_alvo: date,
-                   subtrair, ttl: int, prefixo: str, rotas_brutas_atual: list[dict] | None = None) -> dict:
+                   subtrair, ttl: int, prefixo: str, rotas_brutas_atual: list[dict] | None = None,
+                   fonte: str = rotas_torre.FONTE_VUUPT) -> dict:
     """{"atual": ..., "anterior": ...} -- estatísticas do período atual
     (segunda até hoje, dia 1 até hoje, etc.) e do período anterior
     equivalente (_janela_anterior_equivalente). rotas_brutas_atual
@@ -1552,12 +1610,12 @@ def _bloco_periodo(token: str, inicio_atual: date, data_alvo: date,
     if rotas_brutas_atual is None:
         rotas_brutas_atual = _rotas_periodo_com_cache(
             token, f"{prefixo}_atual:{inicio_atual.isoformat()}:{data_alvo.isoformat()}",
-            inicio_atual, fim_atual_exclusivo, ttl)
+            inicio_atual, fim_atual_exclusivo, ttl, fonte)
 
     inicio_anterior, fim_anterior_exclusivo = _janela_anterior_equivalente(inicio_atual, data_alvo, subtrair)
     rotas_brutas_anterior = _rotas_periodo_com_cache(
         token, f"{prefixo}_anterior:{inicio_anterior.isoformat()}:{fim_anterior_exclusivo.isoformat()}",
-        inicio_anterior, fim_anterior_exclusivo, ttl)
+        inicio_anterior, fim_anterior_exclusivo, ttl, fonte)
 
     return {
         "atual": _estatisticas_periodo(rotas_brutas_atual),
@@ -1566,7 +1624,7 @@ def _bloco_periodo(token: str, inicio_atual: date, data_alvo: date,
 
 
 def _montar_kpis_periodo(token: str, data_alvo: date, rotas_brutas_hoje: list[dict],
-                         motoristas_ativos: int) -> dict:
+                         motoristas_ativos: int, fonte: str = rotas_torre.FONTE_VUUPT) -> dict:
     """As 4 abas da régua de KPIs. `motoristas_ativos` (denominador fixo
     do catálogo) transforma motoristas_distintos em % de utilização --
     calculado aqui fora, não dentro de _estatisticas_periodo, porque não
@@ -1574,13 +1632,15 @@ def _montar_kpis_periodo(token: str, data_alvo: date, rotas_brutas_hoje: list[di
     blocos = {
         "dia": _bloco_periodo(token, data_alvo, data_alvo,
                               lambda d: d - timedelta(days=1), TTL_KPIS_DIA_SEG, "dia",
-                              rotas_brutas_atual=rotas_brutas_hoje),
+                              rotas_brutas_atual=rotas_brutas_hoje, fonte=fonte),
         "semana": _bloco_periodo(token, _inicio_semana(data_alvo), data_alvo,
-                                 lambda d: d - timedelta(days=7), TTL_KPIS_SEMANA_SEG, "semana"),
+                                 lambda d: d - timedelta(days=7), TTL_KPIS_SEMANA_SEG, "semana",
+                                 fonte=fonte),
         "mes": _bloco_periodo(token, _inicio_mes(data_alvo), data_alvo,
-                              lambda d: _subtrai_meses(d, 1), TTL_KPIS_MES_SEG, "mes"),
+                              lambda d: _subtrai_meses(d, 1), TTL_KPIS_MES_SEG, "mes", fonte=fonte),
         "trimestre": _bloco_periodo(token, _inicio_trimestre(data_alvo), data_alvo,
-                                    lambda d: _subtrai_meses(d, 3), TTL_KPIS_TRIMESTRE_SEG, "trimestre"),
+                                    lambda d: _subtrai_meses(d, 3), TTL_KPIS_TRIMESTRE_SEG, "trimestre",
+                                    fonte=fonte),
     }
     for bloco in blocos.values():
         for chave in ("atual", "anterior"):
@@ -1972,7 +2032,7 @@ def _montar_excecoes(pedidos: dict, rotas: list[dict], etapas: list[dict],
 
 # ── Planejamento de amanhã (rascunhos) ────────────────────────────────────────
 
-def _resumo_amanha(data_alvo: date, token: str) -> dict:
+def _resumo_amanha(data_alvo: date, token: str, fonte: str = rotas_torre.FONTE_VUUPT) -> dict:
     """Resumo do planejamento do dia seguinte à data da torre -- o
     fluxo real planeja amanhã hoje (job das 13h / botão Roteirização).
     Olha os rascunhos locais E as rotas já criadas direto na VUUPT
@@ -1998,11 +2058,14 @@ def _resumo_amanha(data_alvo: date, token: str) -> dict:
     # e o payload de rotas com serviços é pesado.
     rotas_vuupt = 0
     try:
-        filtro = [
-            {"field": "start_at", "operator": "gte", "value": dia_seguinte.strftime("%Y-%m-%d") + " 00:00:00"},
-            {"field": "start_at", "operator": "lt", "value": (dia_seguinte + timedelta(days=1)).strftime("%Y-%m-%d") + " 00:00:00"},
-        ]
-        rotas_vuupt = sum(1 for r in listar_rotas(token, filtro=filtro) if r.get("status") != "canceled")
+        if fonte == rotas_torre.FONTE_NUCLEO:
+            rotas_vuupt = rotas_torre.contar_rotas_dia(dia_seguinte)
+        else:
+            filtro = [
+                {"field": "start_at", "operator": "gte", "value": dia_seguinte.strftime("%Y-%m-%d") + " 00:00:00"},
+                {"field": "start_at", "operator": "lt", "value": (dia_seguinte + timedelta(days=1)).strftime("%Y-%m-%d") + " 00:00:00"},
+            ]
+            rotas_vuupt = sum(1 for r in listar_rotas(token, filtro=filtro) if r.get("status") != "canceled")
     except Exception as e:
         logger.warning(f"[torre] Falha ao contar rotas de {dia_seguinte} na VUUPT: {e}")
 
@@ -2180,15 +2243,18 @@ def buscar_dados_torre(data_alvo: date | None = None) -> dict:
         nomes_motoristas = {}
     motoristas_ativos = sum(1 for m in catalogo.motoristas if m.ativo) if catalogo else 0
 
+    # torre.fonte_dados (05/12): 'nucleo' lê rotas, tendência, KPIs e
+    # "amanhã" do nosso banco; o pool já sai do núcleo por planejamento.fonte_pool.
+    fonte = rotas_torre.fonte_torre(config)
     rotas, agregado, rotas_brutas_hoje = _coletar_rotas_abertas(
-        token, data_alvo, nomes_motoristas, _buscar_encerradas())
+        token, data_alvo, nomes_motoristas, _buscar_encerradas(), fonte)
     backlog = _coletar_backlog(vuupt, data_alvo, config)
     pedidos = _montar_pedidos_dia(agregado, backlog)
     _badges_insucessos(pedidos["insucessos"])
     etapas = montar_etapas_pipeline()
-    amanha = _resumo_amanha(data_alvo, token)
-    tendencia = _tendencia_com_cache(vuupt, data_alvo)
-    kpis_periodo = _montar_kpis_periodo(token, data_alvo, rotas_brutas_hoje, motoristas_ativos)
+    amanha = _resumo_amanha(data_alvo, token, fonte)
+    tendencia = _tendencia_com_cache(vuupt, data_alvo, fonte)
+    kpis_periodo = _montar_kpis_periodo(token, data_alvo, rotas_brutas_hoje, motoristas_ativos, fonte)
     excecoes, tratadas = _montar_excecoes(pedidos, rotas, etapas, amanha, data_alvo)
     try:
         _anotar_nf_torre(rotas, excecoes)

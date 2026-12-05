@@ -270,6 +270,7 @@
   .selo-carregamento.verde { color: var(--st-sucesso); }
   .selo-carregamento.amarelo { color: var(--st-atencao); }
   .selo-carregamento.vermelho { color: var(--st-falha); }
+  .selo-fora-app { font-size: 10.5px; font-weight: 600; color: var(--st-atencao); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .botao-encerrar { display: inline-block; margin-left: 6px; margin-top: 3px; font-size: 10.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); cursor: pointer; }
   .botao-encerrar:hover { border-color: var(--st-atencao); color: var(--st-atencao); }
   .nota-recente {
@@ -1193,6 +1194,11 @@ function renderRotas(d) {
     const motorista = r.motorista
       ? `<div class="motorista" title="${esc(r.motorista)}">${esc(r.motorista)}</div>`
       : `<div class="motorista faltando">sem motorista</div>`;
+    // Rota de quem não usa o nosso app: o status chega pelo espelho da
+    // Vuupt (até 30 min). Só aparece com torre.fonte_dados = nucleo.
+    const seloForaApp = r.fora_do_app
+      ? `<div class="selo-fora-app" title="O motorista não usa o nosso app: o status desta rota vem da Vuupt e pode estar até 30 min atrasado">fora do app${r.atualizado_em ? " · atualizado às " + esc(r.atualizado_em) : ""}</div>`
+      : "";
     const rotuloEstado = r.cancelada ? "Cancelada" : (ROTULO_ESTADO_ROTA[r.estado] || r.estado);
     // Fixada no topo por ter tido um pedido excluído recentemente (ver
     // MINUTOS_DESTAQUE_EXCLUSAO no backend) -- sinal visual pra não
@@ -1215,6 +1221,7 @@ function renderRotas(d) {
         <div class="ident">
           <div class="nome" title="${esc(r.nome)}">${esc(r.nome)}</div>
           ${motorista}
+          ${seloForaApp}
         </div>
         ${meio}
         <div class="contagem">${finalizados}/${r.total}<span class="pct">${r.percentual}%</span>
