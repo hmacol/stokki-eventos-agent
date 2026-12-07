@@ -353,6 +353,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              documentos_processados (origem 'portal') e o romaneio imprime:
                                              boleto/NF como tais, o resto depois dos boletos.
                                              APIs /api/envios/anexos/ler e /api/envios/<id>/anexos[/<aid>[/remover]]
+                                             PDF sozinho no bloco de importacao (07/12): o pedido ja foi enviado e o
+                                             boleto chegou depois. POST /api/envios/anexos/casar procura entre os
+                                             enviados (casar_com_enviados): NF + CNPJ batem com UM pedido = anexa na
+                                             hora (casado_por 'direto'); na duvida o proprio usuario confirma na tela
+                                             ('automatico'), sem a equipe; sem pedido, mostra o motivo.
                                              XML da NF-e (17/11): tambem anexa, so pelo botao do proprio pedido (.xml
                                              solto no lote continua sendo pedido novo); um por pedido, tipo 'XML da
                                              NF-e'; em pedido de planilha e o XML do pedido. Fica em

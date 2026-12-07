@@ -72,6 +72,51 @@ class Sugestao(unittest.TestCase):
         self.assertEqual(ax.sugerir_pedido({"nome": "x.pdf"}, PEDIDOS[:1]), ("a", "único pedido"))
 
 
+ENVIADOS = [
+    {"id": 1, "numero_nf": "000123", "destinatario_doc": "11111111000111", "referencia": None, "pode_anexar": True},
+    {"id": 2, "numero_nf": "456", "destinatario_doc": "22222222000122", "referencia": None, "pode_anexar": False},
+    {"id": 3, "numero_nf": "", "destinatario_doc": "33333333000133", "referencia": "PED-2024-X", "pode_anexar": True},
+]
+
+
+class CasamentoComEnviados(unittest.TestCase):
+    """Documento que chega sozinho, depois do pedido ja enviado (07/12)."""
+
+    def _c(self, enviados=ENVIADOS, **info):
+        envio, motivo, certo = ax.casar_com_enviados({"nome": "doc.pdf", **info}, enviados)
+        return (envio and envio["id"]), motivo, certo
+
+    def test_nf_e_cnpj_batem_com_um_pedido_anexa_sem_perguntar(self):
+        self.assertEqual(self._c(numero_nf="123", cnpj="11.111.111/0001-11")[::2], (1, True))
+
+    def test_nf_bate_mas_cnpj_diverge_ou_falta_pede_confirmacao(self):
+        self.assertEqual(self._c(numero_nf="123", cnpj="99999999000199")[::2], (1, False))
+        self.assertEqual(self._c(numero_nf="123")[::2], (1, False))
+
+    def test_pedido_ja_entregue_fica_sem_pedido_com_o_motivo(self):
+        envio, motivo, certo = self._c(numero_nf="456", cnpj="22222222000122")
+        self.assertEqual((envio, certo), (None, False))
+        self.assertIn("já foi entregue", motivo)
+
+    def test_nf_que_nao_esta_nos_enviados_nao_cai_em_pedido_de_outra_nf(self):
+        envio, motivo, _ = self._c(numero_nf="999", cnpj="11111111000111")
+        self.assertIsNone(envio)
+        self.assertIn("NF 999", motivo)
+
+    def test_nf_lida_ainda_casa_pedido_de_planilha_sem_nf_e_pede_confirmacao(self):
+        self.assertEqual(self._c(numero_nf="999", cnpj="33333333000133")[::2], (3, False))
+
+    def test_sem_nf_sugere_pelo_nome_e_pede_confirmacao(self):
+        self.assertEqual(self._c(nome="boleto nf 000123.pdf")[::2], (1, False))
+
+    def test_unico_pedido_aberto_nao_recebe_documento_sem_pista(self):
+        self.assertEqual(self._c(enviados=ENVIADOS[:1])[::2], (None, False))
+
+    def test_mesma_nf_em_dois_pedidos_fica_sem_pedido(self):
+        dois = [ENVIADOS[0], {**ENVIADOS[0], "id": 9}]
+        self.assertIsNone(self._c(enviados=dois, numero_nf="123", cnpj="11111111000111")[0])
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -370,6 +415,65 @@ class Rotas(Base):
         outro = self.tc.post("/api/envios/anexos/ler", data={"arquivos": [(io.BytesIO(_pdf(40)), "b.pdf")]},
                              content_type="multipart/form-data").get_json()["anexos"][0]["token"]
         self.assertEqual(self.tc.post(url, json={"anexos": [outro], "conferido": True}).status_code, 409)
+
+    # ── PDFs sozinhos no bloco de importacao, pedido ja enviado (07/12) ──────────
+
+    def _casar(self, lidos: dict):
+        """lidos: {nome do arquivo: (numero_nf, cnpj)} -- o PDF de teste e imagem, sem texto."""
+        real = ax.ler_pdf
+
+        def ler(nome, conteudo):
+            if nome not in lidos:
+                return real(nome, conteudo)
+            nf, cnpj = lidos[nome]
+            return {"nome": nome, "paginas": 1, "hash": ax.hashlib.sha256(conteudo).hexdigest(), "tipo": "Boleto",
+                    "numero_nf": nf, "cnpj": cnpj, "numero_parcela": None, "total_parcelas": None}
+        arquivos = [(io.BytesIO(_pdf(50 + i)), nome) for i, nome in enumerate(lidos)] + [(io.BytesIO(b"nao sou pdf"), "falso.pdf")]
+        with mock.patch.object(ax, "ler_pdf", side_effect=ler):
+            r = self.tc.post("/api/envios/anexos/casar", data={"arquivos": arquivos}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return r.get_json()
+
+    def test_boleto_sozinho_casa_com_o_pedido_ja_enviado(self):
+        conn = self._conn()
+        certo = self._envio(conn, "8001", codigo="PS-8001", status="CRIADO")
+        duvida = self._envio(conn, "8002", codigo="PS-8002", status="CRIADO")
+        entregue = self._envio(conn, "8003", codigo="PS-8003", status="CRIADO")
+        conn.execute("UPDATE portal_envios SET destinatario_doc = '11111111000111', destinatario_nome = 'Mercado A'")
+        conn.execute("INSERT INTO nucleo_pedidos VALUES ('PS-8003', 'ENTREGUE')")
+        conn.commit()
+        j = self._casar({"certo.pdf": ("8001", "11111111000111"), "duvida.pdf": ("8002", "99999999000199"),
+                         "entregue.pdf": ("8003", "11111111000111"), "perdido.pdf": (None, None)})
+        docs = {d["nome"]: d for d in j["documentos"]}
+        self.assertEqual({n: d["situacao"] for n, d in docs.items()},
+                         {"certo.pdf": "anexado", "duvida.pdf": "confirmar", "entregue.pdf": "sem_pedido", "perdido.pdf": "sem_pedido"})
+        self.assertEqual((docs["duvida.pdf"]["envio_id"], docs["duvida.pdf"]["destinatario"]), (duvida["id"], "Mercado A"))
+        self.assertIn("já foi entregue", docs["entregue.pdf"]["motivo"])
+        self.assertEqual([r["arquivo"] for r in j["rejeitados"]], ["falso.pdf"])
+        sql = "SELECT envio_id, nome_original, casado_por FROM portal_envios_anexos ORDER BY id"
+        self.assertEqual([tuple(l) for l in conn.execute(sql)], [(certo["id"], "certo.pdf", "direto")])   # so o certo entrou
+        # o certo ja vale pro romaneio (o envio tem PS)
+        self.assertEqual(conn.execute("SELECT codigo_pedido FROM documentos_processados").fetchall()[0][0], "PS-8001")
+
+        # a duvida: o proprio usuario confirma, sem a equipe
+        url = f"/api/envios/{duvida['id']}/anexos"
+        corpo = {"anexos": [docs["duvida.pdf"]["token"]], "sugerido": True}
+        self.assertEqual(self.tc.post(url, json=corpo).status_code, 400)
+        self.assertEqual(self.tc.post(url, json={**corpo, "conferido": True}).status_code, 200)
+        self.assertEqual([tuple(l) for l in conn.execute(sql)][1], (duvida["id"], "duvida.pdf", "automatico"))
+        self.assertEqual(entregue["id"] in [l[0] for l in conn.execute(sql)], False)
+
+    def test_boleto_repetido_nao_entra_duas_vezes(self):
+        conn = self._conn()
+        self._envio(conn, "8101", codigo="PS-8101", status="CRIADO")
+        conn.execute("UPDATE portal_envios SET destinatario_doc = '11111111000111'")
+        conn.commit()
+        lido = {"certo.pdf": ("8101", "11111111000111")}
+        self.assertEqual(self._casar(lido)["documentos"][0]["situacao"], "anexado")
+        de_novo = self._casar(lido)["documentos"][0]
+        self.assertEqual(de_novo["situacao"], "sem_pedido")
+        self.assertIn("já está", de_novo["motivo"])
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM portal_envios_anexos").fetchone()[0], 1)
 
     def test_xml_anexado_pela_rota_baixa_como_arquivo(self):
         conn = self._conn()

@@ -175,6 +175,7 @@
         </div>
         <div class="msg" id="env-msg"></div>
         <div class="lotes-box oculto" id="env-lotes"></div>
+        <div class="anx-soltos oculto" id="env-casados"></div>
         <div class="previa" id="previa">
           <div class="rej oculto" id="previa-rej"></div>
           <div class="anx-soltos oculto" id="previa-anexos"></div>
@@ -220,7 +221,7 @@
           <div><b style="color:var(--texto)">2.</b> A gente confere: NF-e precisa ser de saída da sua empresa e não pode ter sido enviada antes; na planilha, cada pedido precisa de destinatário, endereço completo e pelo menos um SKU com quantidade.</div>
           <div><b style="color:var(--texto)">3.</b> Na primeira vez que um destinatário aparece, você informa o horário em que ele recebe. Quem só recebe com agendamento pede a data (ou fica como <i>agendamento pendente</i>).</div>
           <div><b style="color:var(--texto)">4.</b> O pedido entra na fila e é criado na Stokki em instantes. Se der erro, aparece aqui e você recebe um e-mail.</div>
-          <div><b style="color:var(--texto)">5.</b> Boleto ou outro documento que precisa ir com a nota? Suba os PDFs junto com os pedidos, ou anexe depois em <i>Documentos</i>, na lista, enquanto o pedido não foi entregue (pedido que já está em rota também aceita). O XML da nota também pode ser anexado, pelo botão do próprio pedido (não é impresso).</div>
+          <div><b style="color:var(--texto)">5.</b> Boleto ou outro documento que precisa ir com a nota? Suba os PDFs junto com os pedidos. Chegou depois? Suba só o PDF aqui mesmo: o sistema acha o pedido pela nota e anexa (na dúvida, pede pra você confirmar). Também dá pra anexar em <i>Documentos</i>, na lista. Vale enquanto o pedido não foi entregue (pedido que já está em rota também aceita). O XML da nota também pode ser anexado, pelo botão do próprio pedido (não é impresso).</div>
         </div>
       </div>
       <div class="card">
@@ -430,10 +431,10 @@
     if (!relendo) { arquivosLote = [...arquivos]; colunasLote = {}; }
     arquivos = arquivosLote;
     // Só PDFs: são documentos de pedidos. Com prévia aberta entram nela;
-    // sem prévia não há pedido pra receber.
+    // sem prévia, o sistema procura o pedido entre os já enviados (07/12).
     if ([...arquivos].every(f => /\.pdf$/i.test(f.name))) {
       if (previa && previa.itens.length) await adicionarAnexosPrevia(arquivos, null);
-      else mensagem('Os documentos em PDF entram junto com os pedidos: suba os XMLs ou a planilha (pode ser tudo de uma vez). Pra um pedido já enviado, use "Documentos" na lista abaixo.', 'info');
+      else await casarDocumentos(arquivos);
       $('arquivos').value = '';
       return;
     }
@@ -755,6 +756,63 @@
     if (b.dataset.anx === 'tirar') Object.assign(a, { pedido: null, manual: true });
     else if (b.dataset.anx === 'descartar') previa.anexos = previa.anexos.filter(v => v !== a);
     renderAnexos();
+  }
+
+  // PDFs que chegam sozinhos, depois do pedido já enviado (07/12, /api/envios/anexos/casar).
+  // NF e CNPJ batem com um pedido só: o servidor já anexou. Na dúvida, o próprio
+  // usuário confirma aqui (sem a equipe); sem pedido, a tela diz o motivo.
+  let casados = null;
+  async function casarDocumentos(arquivos) {
+    const fd = new FormData();
+    for (const f of arquivos) fd.append('arquivos', f);
+    mensagem(`Lendo ${arquivos.length} documento${arquivos.length > 1 ? 's' : ''} e procurando o pedido…`, 'info');
+    try {
+      const r = await fetch(`${BASE}/api/envios/anexos/casar`, { method: 'POST', credentials: 'same-origin', body: fd });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erro || 'Falha ao ler os documentos.');
+      casados = j;
+      mensagem('', '');
+      renderCasados();
+      if (j.documentos.some(d => d.situacao === 'anexado')) carregar();
+    } catch (e) { mensagem(e.message, 'erro'); }
+  }
+  function renderCasados() {
+    const box = $('env-casados'), docs = (casados && casados.documentos) || [], rej = (casados && casados.rejeitados) || [];
+    box.classList.toggle('oculto', !docs.length && !rej.length);
+    if (!docs.length && !rej.length) { box.innerHTML = ''; return; }
+    const s = n => n > 1 ? 's' : '';
+    const ped = d => `${esc(d.rotulo)}${d.destinatario ? ' · ' + esc(d.destinatario) : ''}`;
+    const doc = d => `<span><span class="anx-nome">${esc(d.nome)}</span> <span class="anx-info">${infoAnexo(d)}</span></span>`;
+    const ok = docs.filter(d => d.situacao === 'anexado'), conf = docs.filter(d => d.situacao === 'confirmar'), sem = docs.filter(d => d.situacao === 'sem_pedido');
+    box.innerHTML =
+      (ok.length ? `<div><b>${ok.length} documento${s(ok.length)} anexado${s(ok.length)} ao pedido.</b></div>` +
+        ok.map(d => `<div class="anx-solto">${doc(d)}<span>→ ${ped(d)}</span><span class="anx-info">${esc(d.motivo)}</span></div>`).join('') : '') +
+      (conf.length ? `<div><b>${conf.length} documento${s(conf.length)} pra você confirmar.</b> O sistema achou o pedido, mas não tem certeza. Marque os que estão certos e anexe.</div>` +
+        conf.map(d => `<div class="anx-solto">${doc(d)}<label class="anx-conf"><input type="checkbox" data-casar="${esc(d.token)}"> É do pedido ${ped(d)}</label><span class="anx-alerta">${esc(d.motivo)}</span></div>`).join('') +
+        `<div><button type="button" class="botao" id="casar-ok">Anexar os marcados</button></div>` : '') +
+      (sem.length ? `<div><b>${sem.length} documento${s(sem.length)} sem pedido.</b> Se o pedido está na lista abaixo, anexe pelo botão <i>Documentos</i> dele.</div>` +
+        sem.map(d => `<div class="anx-solto">${doc(d)}<span class="anx-alerta">${esc(d.motivo)}</span></div>`).join('') : '') +
+      rej.map(r => `<div class="anx-solto"><span class="anx-alerta">${esc(r.erro)}</span></div>`).join('') +
+      `<div><button type="button" class="anx-link" id="casar-fechar">fechar</button></div>`;
+  }
+  async function confirmarCasados() {
+    const marcados = [...$('env-casados').querySelectorAll('[data-casar]:checked')].map(c => c.dataset.casar);
+    const docs = casados.documentos.filter(d => d.situacao === 'confirmar' && marcados.includes(d.token));
+    if (!docs.length) { mensagem('Marque os documentos que são do pedido indicado.', 'erro'); return; }
+    $('casar-ok').disabled = true;
+    mensagem('', '');
+    for (const id of [...new Set(docs.map(d => d.envio_id))]) {
+      const meus = docs.filter(d => d.envio_id === id);
+      try {
+        const r = await fetch(`${BASE}/api/envios/${id}/anexos`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ anexos: meus.map(d => d.token), conferido: true, sugerido: true }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.erro || 'Falha ao anexar.');
+        meus.forEach(d => Object.assign(d, { situacao: 'anexado', motivo: 'confirmado por você' }));
+      } catch (e) { meus.forEach(d => Object.assign(d, { situacao: 'sem_pedido', motivo: e.message })); }
+    }
+    renderCasados();
+    carregar();
   }
 
   // Documentos de um pedido já enviado (lista): ver, remover e anexar até a rota sair
@@ -1211,6 +1269,10 @@
   zona.addEventListener('drop', e => analisar(e.dataTransfer.files));
   $('btn-confirmar').addEventListener('click', () => confirmar());
   $('previa-tabela').addEventListener('click', acaoAnexoPrevia);
+  $('env-casados').addEventListener('click', e => {
+    if (e.target.id === 'casar-ok') confirmarCasados();
+    else if (e.target.id === 'casar-fechar') { casados = null; renderCasados(); }
+  });
   $('previa-anexos').addEventListener('click', acaoAnexoPrevia);
   $('previa-anexos').addEventListener('change', e => {
     const a = previa && e.target.dataset.anxSel && previa.anexos.find(v => v.token === e.target.dataset.anxSel);

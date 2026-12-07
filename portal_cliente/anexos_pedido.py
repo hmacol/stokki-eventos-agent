@@ -160,10 +160,11 @@ def ler_pdf(nome: str, conteudo: bytes) -> dict:
     return info
 
 
-def sugerir_pedido(info: dict, pedidos: list[dict]) -> tuple[str | None, str]:
+def sugerir_pedido(info: dict, pedidos: list[dict], sozinho: bool = True) -> tuple[str | None, str]:
     """A qual pedido o documento pertence. pedidos: [{chave, numero_nf,
     destinatario_doc, referencia}]. Devolve (chave | None, motivo). So sugere
-    quando UM pedido bate -- na duvida fica sem pedido e o usuario escolhe."""
+    quando UM pedido bate -- na duvida fica sem pedido e o usuario escolhe.
+    sozinho=False: nao vale o "unico pedido" (lista de pedidos ja enviados)."""
     def unico(candidatos):
         return candidatos[0]["chave"] if len(candidatos) == 1 else None
 
@@ -187,9 +188,40 @@ def sugerir_pedido(info: dict, pedidos: list[dict]) -> tuple[str | None, str]:
         chave = unico([p for p in pedidos if re.sub(r"\D", "", str(p.get("destinatario_doc") or "")) == cnpj])
         if chave:
             return chave, "CNPJ do destinatário lido no documento"
-    if len(pedidos) == 1:
+    if sozinho and len(pedidos) == 1:
         return pedidos[0]["chave"], "único pedido"
     return None, "não identificado"
+
+
+def casar_com_enviados(info: dict, enviados: list[dict]) -> tuple[dict | None, str, bool]:
+    """Documento que chega sozinho, depois do pedido ja enviado (Hugo,
+    07/12/2026): de qual envio ele e. enviados: linhas de listar_envios ja
+    anotadas (`pode_anexar`). Devolve (envio | None, motivo, certo).
+    certo: a NF e o CNPJ lidos no documento batem com UM pedido -- anexa sem
+    perguntar. Envio sem certeza e sugestao: o proprio usuario confirma na
+    tela. Sem envio, o motivo diz por que."""
+    abertos = [p for p in enviados if p.get("pode_anexar")]
+    nf = _nf(info.get("numero_nf"))
+    cnpj = re.sub(r"\D", "", str(info.get("cnpj") or ""))
+    if nf:
+        da_nf = [p for p in enviados if _nf(p.get("numero_nf")) == nf]
+        aceitam = [p for p in da_nf if p.get("pode_anexar")]
+        if len(aceitam) > 1:
+            return None, f"a NF {nf} aparece em {len(aceitam)} pedidos", False
+        if aceitam:
+            doc = re.sub(r"\D", "", str(aceitam[0].get("destinatario_doc") or ""))
+            if cnpj and doc == cnpj:
+                return aceitam[0], "a NF e o CNPJ lidos no documento conferem com o pedido", True
+            if cnpj and doc:
+                return aceitam[0], "a NF confere, mas o CNPJ lido no documento não é o do destinatário do pedido", False
+            return aceitam[0], "a NF confere, mas não deu pra conferir o CNPJ", False
+        if da_nf:
+            return None, f"o pedido da NF {nf} já foi entregue ou encerrado e não aceita mais documentos", False
+        abertos = [p for p in abertos if not _nf(p.get("numero_nf"))]   # pedido de outra NF nao e o dele
+    chave, motivo = sugerir_pedido(info, [{**p, "chave": p["id"]} for p in abertos], sozinho=False)
+    if chave is None:
+        return None, (f"nenhum pedido enviado com a NF {nf}" if nf else "não deu pra identificar o pedido"), False
+    return next(p for p in abertos if p["id"] == chave), motivo, False
 
 
 # ── Temporario (entre a leitura e a confirmacao do usuario) ───────────────────
@@ -203,6 +235,11 @@ def guardar_previa(nome: str, conteudo: bytes, cnpj: str) -> dict:
     token = ep.guardar_temporario(conteudo, "xml" if xml else "pdf")
     (ep.PASTA_TEMP / f"{token}.meta").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
     return {"token": token, **{k: info[k] for k in ("nome", "tipo", "numero_nf", "paginas")}}
+
+
+def info_previa(token: str, cnpj: str) -> dict:
+    """O que foi lido do documento guardado em guardar_previa (inclui o CNPJ)."""
+    return _ler_temporario(token, cnpj)[0]
 
 
 def _ler_temporario(token: str, cnpj: str) -> tuple[dict, Path]:
@@ -281,7 +318,9 @@ def anexar(conn: sqlite3.Connection, envio: dict, anexos: list[dict], por: str, 
 
 
 def _gravar_linha(conn, envio, emb, a, info, arquivo, por) -> None:
-    casado = a.get("casado_por") if a.get("casado_por") in ("automatico", "manual") else "manual"
+    # automatico = o sistema sugeriu e o usuario conferiu; direto = NF e CNPJ
+    # bateram e entrou sem conferencia (casar_com_enviados, 07/12)
+    casado = a.get("casado_por") if a.get("casado_por") in ("automatico", "manual", "direto") else "manual"
     conn.execute(
         "INSERT INTO portal_envios_anexos (envio_id, cnpj_embarcador, nome_original, arquivo, hash_conteudo, tipo, "
         "numero_nf, numero_parcela, total_parcelas, cnpj_contraparte, casado_por, conferido_por, criado_em) "

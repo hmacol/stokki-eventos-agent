@@ -1436,6 +1436,65 @@ def api_envios_anexos_ler():
     return jsonify({"anexos": anexos, "rejeitados": rejeitados})
 
 
+@app.route("/api/envios/anexos/casar", methods=["POST"])
+@requer_cliente
+@exige_mesma_origem
+def api_envios_anexos_casar():
+    """PDFs que chegam sozinhos no bloco de importacao, depois do pedido ja
+    enviado (Hugo, 07/12/2026): le cada um e procura o pedido entre os enviados
+    (anexos_pedido.casar_com_enviados). NF e CNPJ batem com um pedido so: anexa
+    na hora. Na duvida devolve a sugestao e o proprio usuario confirma na tela
+    (POST /api/envios/<id>/anexos); sem pedido, devolve o motivo."""
+    _exige_pode_enviar()
+    arquivos = request.files.getlist("arquivos")
+    if not arquivos:
+        return jsonify({"erro": "Selecione pelo menos um arquivo."}), 400
+    if len(arquivos) > anexos_pedido.MAX_PDFS_POR_ENVIO:
+        return jsonify({"erro": f"Envie no máximo {anexos_pedido.MAX_PDFS_POR_ENVIO} arquivos por vez."}), 400
+    documentos, rejeitados = [], []
+    conn = envios.conectar()
+    try:
+        grupo = _grupo_sem_seletor()
+        enviados = [l for e in (grupo.values() if grupo else [_empresa_envio()])
+                    for l in envios.listar_envios(conn, e["cnpj"])]
+        anexos_pedido.anotar(conn, enviados)
+        for f in arquivos:
+            nome = f.filename or "documento.pdf"
+            try:
+                conteudo = f.read()
+                if not anexos_pedido.e_pdf(nome, conteudo):
+                    raise envios.ErroEnvio(f"{nome}: não é um PDF. Os documentos do pedido precisam estar em PDF.")
+                doc = anexos_pedido.guardar_previa(nome, conteudo, g.cliente["cnpj"])
+            except envios.ErroEnvio as e:
+                rejeitados.append({"arquivo": nome, "erro": str(e)})
+                continue
+            envio, motivo, certo = anexos_pedido.casar_com_enviados(
+                anexos_pedido.info_previa(doc["token"], g.cliente["cnpj"]), enviados)
+            doc.update({"situacao": "confirmar" if envio else "sem_pedido", "motivo": motivo})
+            if envio:
+                doc.update({"envio_id": envio["id"], "rotulo": envio["rotulo"], "pedido_nf": envio.get("numero_nf") or "",
+                            "destinatario": envio.get("destinatario_nome") or ""})
+            if certo:
+                try:
+                    anexos_pedido.anexar(conn, envio, [{"token": doc["token"], "casado_por": "direto"}], _quem_envia(),
+                                         dono=g.cliente["cnpj"])
+                    conn.commit()
+                    doc["situacao"] = "anexado"
+                except envios.ErroEnvio as e:   # ja esta no pedido, limite de documentos...
+                    conn.rollback()
+                    doc.update({"situacao": "sem_pedido", "motivo": str(e)})
+            documentos.append(doc)
+    except envios.ErroEnvio as e:
+        conn.rollback()
+        return _json_erro_envio(e)
+    finally:
+        conn.close()
+    for d in documentos:   # o motivo fica no log (rejeicao sempre com o porque)
+        logger.info(f"casar documento por={_quem_envia()} arquivo={d['nome']!r} nf={d.get('numero_nf')} "
+                    f"situacao={d['situacao']} envio={d.get('envio_id')} motivo={d['motivo']!r}")
+    return jsonify({"documentos": documentos, "rejeitados": rejeitados})
+
+
 def _envio_pra_anexo(conn, envio_id: int) -> dict:
     envio = envios.buscar_envio(conn, envio_id, _empresa_envio()['cnpj'])
     if not envio:
@@ -1447,8 +1506,9 @@ def _envio_pra_anexo(conn, envio_id: int) -> dict:
 @requer_cliente
 @exige_mesma_origem
 def api_envios_anexar(envio_id):
-    """Anexa a um pedido ja enviado os documentos lidos em /anexos/ler.
-    Corpo: {anexos: [token], conferido: true}."""
+    """Anexa a um pedido ja enviado os documentos lidos em /anexos/ler (ou em
+    /anexos/casar). Corpo: {anexos: [token], conferido: true, sugerido?: true
+    (o sistema sugeriu o pedido e o usuario conferiu)}."""
     _exige_pode_enviar()
     corpo = request.get_json(silent=True) or {}
     tokens = [t for t in (corpo.get("anexos") or []) if isinstance(t, str)]
@@ -1461,7 +1521,8 @@ def api_envios_anexar(envio_id):
         envio = _envio_pra_anexo(conn, envio_id)
         if not anexos_pedido.pode_anexar(conn, envio):
             return jsonify({"erro": "Este pedido já saiu pra entrega (ou foi encerrado) e não aceita mais documentos."}), 409
-        gravados = anexos_pedido.anexar(conn, envio, [{"token": t, "casado_por": "manual"} for t in tokens], _quem_envia(),
+        casado_por = "automatico" if corpo.get("sugerido") is True else "manual"
+        gravados = anexos_pedido.anexar(conn, envio, [{"token": t, "casado_por": casado_por} for t in tokens], _quem_envia(),
                                         dono=g.cliente["cnpj"])
         conn.commit()
     except envios.ErroEnvio as e:
