@@ -1304,6 +1304,7 @@
   html.topo-recolhido:not(.modo-mobile) #barra-agentes-planejamento,
   html.topo-recolhido:not(.modo-mobile) #painel-importacao-filtro,
   html.topo-recolhido:not(.modo-mobile) #painel-expedicao-selecao,
+  html.topo-recolhido:not(.modo-mobile) #corte-roteirizacao,
   html.topo-recolhido:not(.modo-mobile) #painel-romaneios-data,
   html.topo-recolhido:not(.modo-mobile) #resumo-agendados-container { display: none !important; }
 
@@ -1962,6 +1963,60 @@
   {% endif %}
 </form>
 
+{# Aba "Mais" do modo celular (Opção A, 04/09): atalhos que no desktop
+   moram na sidebar (tema, sair, outras telas) + densidade dos cards; os
+   blocos de agentes/importação/expedição/resumo de agendados logo abaixo
+   também só aparecem nesta aba (CSS). #}
+<div class="painel-mais-mobile" id="painel-mais-mobile">
+  <div class="cartao-mais">
+    <h2>Cards de pedido</h2>
+    <div class="linha densidade-mobile">
+      <button type="button" data-densidade="normal">Normais</button>
+      <button type="button" data-densidade="compacto">Compactos</button>
+      <button type="button" data-densidade="numeros">Só número</button>
+    </div>
+  </div>
+  <div class="cartao-mais">
+    <h2>Painel</h2>
+    <div class="linha">
+      <a href="{{ url_for('torre_mobile') }}">Torre de Controle</a>
+      <a href="{{ url_for('planejamento', data=data_alvo_input, modo='desktop') }}">Versão desktop</a>
+      <button type="button" id="botao-tema-mobile">Alternar tema</button>
+      {# Guia da tela (17/09): no celular a barra lateral some, e com ela
+         o botão Guia do base.html. Nasce escondido; o base mostra quando
+         o roteiro (_tour_planejamento.html) está registrado. #}
+      <button type="button" id="tour-abrir-mobile" data-tour="planejamento" hidden>Guia desta tela</button>
+      <form method="post" action="{{ url_for('logout') }}"><button type="submit">Sair</button></form>
+    </div>
+  </div>
+</div>
+
+<div class="faixa-topo-planejamento" id="faixa-topo-planejamento">
+  <button type="button" class="botao-mini" id="botao-recolher-topo" aria-expanded="true"
+          title="Recolhe (ou mostra) as rotinas e o resumo dos pedidos agendados"
+          onclick="alternarTopoPlanejamento()">▾ Rotinas e agendados</button>
+  <span class="estado-rotinas" id="estado-rotinas-recolhido"></span>
+</div>
+<script>
+  // salvar=false: usado pelo guia da tela, que abre o topo só durante o
+  // passeio e não pode mexer na preferência guardada
+  function alternarTopoPlanejamento(recolher, salvar) {
+    const raiz = document.documentElement;
+    if (recolher === undefined) recolher = !raiz.classList.contains("topo-recolhido");
+    raiz.classList.toggle("topo-recolhido", recolher);
+    const botao = document.getElementById("botao-recolher-topo");
+    botao.textContent = (recolher ? "▸" : "▾") + " Rotinas e agendados";
+    botao.setAttribute("aria-expanded", recolher ? "false" : "true");
+    if (salvar !== false) { try { localStorage.setItem("planejamento.topoRecolhido", recolher ? "1" : "0"); } catch (e) {} }
+  }
+  try { if (localStorage.getItem("planejamento.topoRecolhido") === "1") alternarTopoPlanejamento(true, false); } catch (e) {}
+  // visao do pool (Classica = padrao; Nova = Atrasados + chave Todos/So elegiveis)
+  try {
+    if (localStorage.getItem("planejamento.visao") === "nova") document.documentElement.classList.add("visao-nova");
+    if (localStorage.getItem("planejamento.poolSoElegiveis") === "1") document.documentElement.classList.add("pool-so-elegiveis");
+  } catch (e) {}
+</script>
+
 {# Horario de corte da roteirizacao: visivel pra todos, editavel so por administrador (nivel total) #}
 <div class="corte-roteirizacao" id="corte-roteirizacao" data-corte="{{ corte.hhmm }}">
   <div class="corte-titulo">
@@ -2043,60 +2098,6 @@
       }
     });
   })();
-</script>
-
-{# Aba "Mais" do modo celular (Opção A, 04/09): atalhos que no desktop
-   moram na sidebar (tema, sair, outras telas) + densidade dos cards; os
-   blocos de agentes/importação/expedição/resumo de agendados logo abaixo
-   também só aparecem nesta aba (CSS). #}
-<div class="painel-mais-mobile" id="painel-mais-mobile">
-  <div class="cartao-mais">
-    <h2>Cards de pedido</h2>
-    <div class="linha densidade-mobile">
-      <button type="button" data-densidade="normal">Normais</button>
-      <button type="button" data-densidade="compacto">Compactos</button>
-      <button type="button" data-densidade="numeros">Só número</button>
-    </div>
-  </div>
-  <div class="cartao-mais">
-    <h2>Painel</h2>
-    <div class="linha">
-      <a href="{{ url_for('torre_mobile') }}">Torre de Controle</a>
-      <a href="{{ url_for('planejamento', data=data_alvo_input, modo='desktop') }}">Versão desktop</a>
-      <button type="button" id="botao-tema-mobile">Alternar tema</button>
-      {# Guia da tela (17/09): no celular a barra lateral some, e com ela
-         o botão Guia do base.html. Nasce escondido; o base mostra quando
-         o roteiro (_tour_planejamento.html) está registrado. #}
-      <button type="button" id="tour-abrir-mobile" data-tour="planejamento" hidden>Guia desta tela</button>
-      <form method="post" action="{{ url_for('logout') }}"><button type="submit">Sair</button></form>
-    </div>
-  </div>
-</div>
-
-<div class="faixa-topo-planejamento" id="faixa-topo-planejamento">
-  <button type="button" class="botao-mini" id="botao-recolher-topo" aria-expanded="true"
-          title="Recolhe (ou mostra) as rotinas e o resumo dos pedidos agendados"
-          onclick="alternarTopoPlanejamento()">▾ Rotinas e agendados</button>
-  <span class="estado-rotinas" id="estado-rotinas-recolhido"></span>
-</div>
-<script>
-  // salvar=false: usado pelo guia da tela, que abre o topo só durante o
-  // passeio e não pode mexer na preferência guardada
-  function alternarTopoPlanejamento(recolher, salvar) {
-    const raiz = document.documentElement;
-    if (recolher === undefined) recolher = !raiz.classList.contains("topo-recolhido");
-    raiz.classList.toggle("topo-recolhido", recolher);
-    const botao = document.getElementById("botao-recolher-topo");
-    botao.textContent = (recolher ? "▸" : "▾") + " Rotinas e agendados";
-    botao.setAttribute("aria-expanded", recolher ? "false" : "true");
-    if (salvar !== false) { try { localStorage.setItem("planejamento.topoRecolhido", recolher ? "1" : "0"); } catch (e) {} }
-  }
-  try { if (localStorage.getItem("planejamento.topoRecolhido") === "1") alternarTopoPlanejamento(true, false); } catch (e) {}
-  // visao do pool (Classica = padrao; Nova = Atrasados + chave Todos/So elegiveis)
-  try {
-    if (localStorage.getItem("planejamento.visao") === "nova") document.documentElement.classList.add("visao-nova");
-    if (localStorage.getItem("planejamento.poolSoElegiveis") === "1") document.documentElement.classList.add("pool-so-elegiveis");
-  } catch (e) {}
 </script>
 
 <div class="barra-agentes-planejamento" id="barra-agentes-planejamento"></div>
