@@ -54,7 +54,7 @@ from regras.complexidade_entrega import (
 from regras.preferencias_motoristas import CatalogoMotoristas
 from regras.confirmacao_rotas import listar_do_dia as listar_confirmacoes_do_dia
 from regras.disponibilidade_motoristas import (
-    carregar_ajustes_dia, definir_disponibilidade_dia, definir_disponibilidade_periodo, limpar_ajuste,
+    carregar_ajustes_dia, confirmacao_exigida, definir_disponibilidade_dia, definir_disponibilidade_periodo, limpar_ajuste,
 )
 from regras.tipo_carga_embarcador import (
     carregar_tipos_carga_por_sender, classificar_tipo_carga, TIPOS_CARGA_FRIA,
@@ -1399,6 +1399,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
         for m in catalogo.motoristas
     ]
     disponibilidade_ajustes = carregar_ajustes_dia(data_alvo)
+    exige_confirmacao = confirmacao_exigida(data_alvo)
 
     # Resumo do marketplace (Hugo, 23/08): total publicado + por região,
     # pro topo da tela -- computado aqui (não em JS) porque toda ação de
@@ -1430,6 +1431,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
         "lalamove": _dados_lalamove(config),
         "resumo_ofertas": resumo_ofertas,
         "disponibilidade_ajustes": disponibilidade_ajustes,
+        "exige_confirmacao": exige_confirmacao,
         "limite_alerta_caixas": LIMITE_ALERTA_CAIXAS,
         # Limites das travas pro card de rota mostrar a ocupação como
         # barra ANTES de estourar (redesenho 13/08) -- os badges de

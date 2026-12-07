@@ -19,6 +19,7 @@ from datetime import date
 from roteirizacao_dados import macro_regiao_do_servico, MACRO_GRANDE_SP, caixas_e_enderecos
 from zonas_sp import classificar_rota_zona
 from rodizio_sp import placa_restrita_no_dia, sublote_em_area_rodizio
+from regras.disponibilidade_motoristas import confirmacao_exigida
 from regras.preferencias_motoristas import MotoristaPreferencias
 from regras.tipo_veiculo import classificar_tipo_veiculo_com_folga, veiculo_comporta
 from regras.tipo_carga_embarcador import carga_seca_confirmada
@@ -210,10 +211,16 @@ def _elegibilidade_sublote(
     # 100% seca DE CADASTRO -- embarcador sem tipo cadastrado não conta.
     so_seca = rota_so_carga_seca(sublote)
 
+    # Confirmacao de presenca (Hugo, 07/12): com a chave ligada, quem nao
+    # confirmou o dia seguinte fica de fora; sem linha na tabela = nao confirmou.
+    exige_confirmacao = confirmacao_exigida(data_rota)
+
     def _disponivel_no_dia(m: MotoristaPreferencias) -> bool:
         ajuste = ajustes_disponibilidade.get(m.agent_id) if ajustes_disponibilidade else None
         if ajuste is not None:
             return ajuste["disponivel"]
+        if exige_confirmacao:
+            return False
         return dia_semana in m.dias_disponiveis
 
     elegiveis = [

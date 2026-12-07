@@ -44,10 +44,32 @@ export default function Disponibilidade() {
     }
   };
 
+  const amanha = somarDias(h, 1);
+  const respAmanha = ajustes[amanha];
+  const confirmarAmanha = async (disponivel: boolean) => {
+    try {
+      await api.definirDisponibilidade({ de: amanha, ate: amanha, disponivel, motivo: null });
+      await carregar();
+    } catch (e) {
+      Alert.alert('Não deu', e instanceof api.ErroRede ? 'Sem conexão.' : (e as Error).message);
+    }
+  };
+
   return (
     <ScrollView style={s.tela} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={carregando} onRefresh={carregar} />}>
-      <Text style={s.ajuda}>Toque nos dias e marque se você está disponível ou não. Sem marcação, vale sua escala normal.</Text>
+      <Cartao>
+        <Text style={s.selTitulo}>Amanhã, {formatarData(amanha)}: você vai rodar?</Text>
+        <Text style={s.ajuda}>
+          {respAmanha ? (respAmanha.disponivel ? 'Confirmado: seu nome está na lista pra receber rota.' : 'Você marcou que não vai rodar.')
+            : 'Sem resposta ainda. Quem não confirmar fica sem rota.'}
+        </Text>
+        <View style={{ gap: 8 }}>
+          <Botao titulo="Vou rodar" onPress={() => confirmarAmanha(true)} />
+          <Botao titulo="Não vou rodar" tipo="perigo" onPress={() => confirmarAmanha(false)} />
+        </View>
+      </Cartao>
+      <Text style={[s.ajuda, { marginTop: 16 }]}>Toque nos dias e marque se você está disponível ou não. Sem marcação, vale sua escala normal.</Text>
       <View style={s.grade}>
         {dias.map((d) => {
           const a = ajustes[d];

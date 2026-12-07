@@ -3082,6 +3082,7 @@
   const MOTORISTAS = {{ dados.motoristas | tojson }};
   const LALAMOVE = {{ dados.lalamove | tojson }};
   const DISPONIBILIDADE_AJUSTES = {{ dados.disponibilidade_ajustes | tojson }};
+  const EXIGE_CONFIRMACAO = {{ dados.exige_confirmacao | tojson }};
   const DATA_ALVO_ISO = {{ dados.data_alvo_iso | tojson }};
   const LIMITE_ALERTA_CAIXAS = {{ dados.limite_alerta_caixas | tojson }};
   const TRAVAS = {{ dados.travas | tojson }};
@@ -6346,11 +6347,11 @@
     const container = document.getElementById("tabela-disponibilidade-motoristas");
     container.innerHTML = motoristasAtivosOrdenados().map(m => {
       const ajuste = DISPONIBILIDADE_AJUSTES[m.agent_id];
-      const padrao = (m.dias_disponiveis || []).includes(dia);
+      const padrao = !EXIGE_CONFIRMACAO && (m.dias_disponiveis || []).includes(dia);
       const disponivel = ajuste ? ajuste.disponivel : padrao;
       const badge = ajuste
-        ? `<span class="ajuste-badge">${ajuste.motivo ? escaparHtml(ajuste.motivo) + " — " : ""}ajustado <a href="#" class="link-redefinir" data-agent-id="${m.agent_id}">redefinir</a></span>`
-        : "";
+        ? `<span class="ajuste-badge">${ajuste.motivo ? escaparHtml(ajuste.motivo) + " — " : ""}${EXIGE_CONFIRMACAO && ajuste.disponivel ? "confirmou" : "ajustado"} <a href="#" class="link-redefinir" data-agent-id="${m.agent_id}">redefinir</a></span>`
+        : (EXIGE_CONFIRMACAO ? `<span class="ajuste-badge">não confirmou</span>` : "");
       return `<label class="linha-disponibilidade">
         <input type="checkbox" data-agent-id="${m.agent_id}" ${disponivel ? "checked" : ""}>
         <span class="nome-motorista">${escaparHtml(m.nome)}</span>

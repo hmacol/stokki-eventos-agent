@@ -850,6 +850,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              motorista fez no app próprio; sem fila = sai na hora)
  2 min após cada rodada      ofertar-rotas-sem-aceite        nucleo/ofertas_rota_enviada.py (rota recusada pelo motorista ou
                                                              ofertada pela equipe: aviso no grupo Rotas FRESHLOG + mensagem particular em etapas; desligada = sai na hora)
+ 14h todo dia                pedir-confirmacao-presenca      nucleo/pedir_confirmacao_presenca.py (aviso no grupo Rotas FRESHLOG pedindo
+                                                             confirmar presenca de amanha na aba Agenda do app; com
+                                                             disponibilidade_confirmacao.exigir=true no config, quem nao
+                                                             confirmou fica fora da alocacao de amanha: regras/disponibilidade_motoristas.py)
  a cada 15 min               sincronizar-confirmacoes        roteirizacao/sincronizar_respostas_confirmacao.py
  a cada 15 min               sincronizar-lalamove            nucleo/sincronizar_lalamove.py
  07-22h a cada 15 min        cancelar-cancelados-stokki      roteirizacao/cancelar_cancelados_stokki.py (cancelado

@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-pedir-confirmacao-presenca.service todo dia as 14h
+
+[Timer]
+OnCalendar=*-*-* 14:00:00
+Persistent=false
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
