@@ -353,19 +353,28 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
                                      (normalizar_codigo(s["code"]),)).fetchone()
                 if atual is not None and atual[0] == banco.PEDIDO_RETIRADA:
                     status_pedido = None
-            nucleo_pedidos.upsert_pedido(
-                conn, s["code"],
-                {"titulo": s.get("title"), "endereco": s.get("address"), "latitude": s.get("latitude"),
-                 "longitude": s.get("longitude"), "sender_id": s.get("sender_id"), "caixas": s.get("dimension_3"),
-                 "tipo": s.get("type"),
-                 "agendamento_inicio": vuupt_para_local(s.get("scheduled_start")),
-                 "agendamento_fim": vuupt_para_local(s.get("scheduled_end"))},
-                origem=banco.ORIGEM_VUUPT_SYNC, dados_json={"service": s},
-                # Rota cancelada não diz nada sobre o pedido (ele segue em
-                # outra rota): status None = COALESCE mantém o que já havia.
-                status=status_pedido,
-                vuupt_service_id=service_id,
-            )
+            # Rota cancelada com um servico que NAO e o atual do pedido (a Vuupt recriou o servico com o
+            # mesmo codigo): nao espelha. Reapontava a linha pro servico velho mantendo ABERTO, e o pool
+            # oferecia um servico ja entregue, que caia numa segunda rota (07/12, PS-45485-R1).
+            outro_servico = False
+            if rota_cancelada:
+                dono = conn.execute("SELECT vuupt_service_id FROM nucleo_pedidos WHERE codigo = ?",
+                                    (normalizar_codigo(s["code"]),)).fetchone()
+                outro_servico = dono is not None and dono[0] is not None and dono[0] != service_id
+            if not outro_servico:
+                nucleo_pedidos.upsert_pedido(
+                    conn, s["code"],
+                    {"titulo": s.get("title"), "endereco": s.get("address"), "latitude": s.get("latitude"),
+                     "longitude": s.get("longitude"), "sender_id": s.get("sender_id"), "caixas": s.get("dimension_3"),
+                     "tipo": s.get("type"),
+                     "agendamento_inicio": vuupt_para_local(s.get("scheduled_start")),
+                     "agendamento_fim": vuupt_para_local(s.get("scheduled_end"))},
+                    origem=banco.ORIGEM_VUUPT_SYNC, dados_json={"service": s},
+                    # Rota cancelada não diz nada sobre o pedido (ele segue em
+                    # outra rota): status None = COALESCE mantém o que já havia.
+                    status=status_pedido,
+                    vuupt_service_id=service_id,
+                )
             # Serviço por serviço (18/11): sobrevive à recriação com o mesmo código.
             # Rota cancelada não diz em que rota o serviço ficou.
             nucleo_pedidos.registrar_servico(

@@ -234,6 +234,37 @@ class TestSincronizarVuupt(_BaseTemp):
         self.assertEqual(rotas.buscar_rota(rota_id, conn=conn)["status"], "PLANEJADA")
         conn.close()
 
+    def test_rota_cancelada_com_servico_antigo_nao_reaponta_o_pedido(self):
+        # 07/12 (PS-45485-R1): a Vuupt recriou o servico com o MESMO codigo e o pedido aponta pro novo
+        # (ABERTO, no pool). A rota cancelada antiga ainda lista o servico velho, ja entregue: reapontar
+        # o pedido pra ele devolvia ao pool um servico entregue, que caia numa segunda rota.
+        from nucleo import pool
+        conn = banco.conectar()
+        pedidos.upsert_pedido(conn, "PS-45485-R1", {"titulo": "novo", "endereco": "Rua Nova 1"},
+                              origem=banco.ORIGEM_VUUPT_SYNC, status=banco.PEDIDO_ABERTO, vuupt_service_id=55723975)
+        velho = [{"id": 55592851, "code": "#PS-45485-R1", "title": "velho", "address": "Rua Velha 9",
+                  "status": "done", "status_done": "success", "completed_at": "2026-12-03 15:42:41"}]
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt(route_id=5543434, status="canceled", servicos=velho)], conn)
+
+        linha = conn.execute("SELECT vuupt_service_id, status, endereco FROM nucleo_pedidos "
+                             "WHERE codigo = 'PS-45485-R1'").fetchone()
+        self.assertEqual(tuple(linha), (55723975, "ABERTO", "Rua Nova 1"))
+        self.assertEqual([s["id"] for s in pool.listar_pool(conn)], [55723975])
+        # o historico por servico (nucleo_servicos) continua sendo gravado
+        self.assertIsNotNone(conn.execute("SELECT 1 FROM nucleo_servicos WHERE vuupt_service_id = 55592851").fetchone())
+        conn.close()
+
+    def test_rota_cancelada_com_o_servico_atual_segue_espelhando_o_pedido(self):
+        conn = banco.conectar()
+        pedidos.upsert_pedido(conn, "PS-1", {"titulo": "antes"}, origem=banco.ORIGEM_VUUPT_SYNC,
+                              status=banco.PEDIDO_ABERTO, vuupt_service_id=9001)
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt(status="canceled")], conn)
+        linha = conn.execute("SELECT vuupt_service_id, status, titulo FROM nucleo_pedidos WHERE codigo = 'PS-1'").fetchone()
+        self.assertEqual(tuple(linha), (9001, "ABERTO", "Cliente A"))
+        # pedido que o nucleo ainda nao conhecia continua nascendo pela rota cancelada
+        self.assertIsNotNone(conn.execute("SELECT 1 FROM nucleo_pedidos WHERE codigo = 'PS-2'").fetchone())
+        conn.close()
+
     def test_rota_cancelada_nao_conta_entregas_feitas_em_outra_rota(self):
         # Achado real (26/08): rota cancelada lista os serviços com status
         # GLOBAL (já entregues noutra rota). Aqui: parada CANCELADA nesta
