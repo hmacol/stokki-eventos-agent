@@ -265,11 +265,14 @@ def validar_tokens(tokens: list[str], cnpj: str) -> None:
 
 # ── Gravacao ──────────────────────────────────────────────────────────────────
 
-def anexar(conn: sqlite3.Connection, envio: dict, anexos: list[dict], por: str, dono: str | None = None) -> list[dict]:
+def anexar(conn: sqlite3.Connection, envio: dict, anexos: list[dict], por: str, dono: str | None = None,
+           direto: bool = False) -> list[dict]:
     """anexos: [{token, casado_por?}] ja conferidos pelo usuario. Move cada PDF
     pro definitivo, grava a linha e, se o envio ja tem codigo PS, registra pro
     romaneio. Nao faz commit. `dono`: CNPJ que guardou os tokens (o do login,
-    no grupo); sem ele vale o embarcador do envio."""
+    no grupo); sem ele vale o embarcador do envio. direto=True: entrou sem
+    conferencia do usuario (casar_com_enviados com certeza) -- so quem chama
+    decide isso, nunca o corpo da requisicao."""
     garantir_tabela(conn)
     emb = ep._so_digitos(envio["cnpj_embarcador"])
     ja = conn.execute("SELECT COUNT(*) FROM portal_envios_anexos WHERE envio_id = ?", (envio["id"],)).fetchone()[0]
@@ -303,7 +306,7 @@ def anexar(conn: sqlite3.Connection, envio: dict, anexos: list[dict], por: str, 
             arquivo = f"{info['hash'][:16]}_{envio['id']}_{seguro}"
             escritos.append(_pasta() / arquivo)
             escritos[-1].write_bytes(caminho.read_bytes())
-            _gravar_linha(conn, envio, emb, a, info, arquivo, por)
+            _gravar_linha(conn, envio, emb, a, info, arquivo, por, direto)
             gravados.append({"nome": info["nome"], "tipo": info["tipo"]})
         registrar_no_romaneio(conn, envio["id"])
     except Exception:
@@ -317,10 +320,10 @@ def anexar(conn: sqlite3.Connection, envio: dict, anexos: list[dict], por: str, 
     return gravados
 
 
-def _gravar_linha(conn, envio, emb, a, info, arquivo, por) -> None:
+def _gravar_linha(conn, envio, emb, a, info, arquivo, por, direto=False) -> None:
     # automatico = o sistema sugeriu e o usuario conferiu; direto = NF e CNPJ
     # bateram e entrou sem conferencia (casar_com_enviados, 07/12)
-    casado = a.get("casado_por") if a.get("casado_por") in ("automatico", "manual", "direto") else "manual"
+    casado = "direto" if direto else a.get("casado_por") if a.get("casado_por") in ("automatico", "manual") else "manual"
     conn.execute(
         "INSERT INTO portal_envios_anexos (envio_id, cnpj_embarcador, nome_original, arquivo, hash_conteudo, tipo, "
         "numero_nf, numero_parcela, total_parcelas, cnpj_contraparte, casado_por, conferido_por, criado_em) "

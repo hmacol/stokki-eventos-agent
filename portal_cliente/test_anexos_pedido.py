@@ -463,6 +463,13 @@ class Rotas(Base):
         self.assertEqual([tuple(l) for l in conn.execute(sql)][1], (duvida["id"], "duvida.pdf", "automatico"))
         self.assertEqual(entregue["id"] in [l[0] for l in conn.execute(sql)], False)
 
+    def test_rotulo_direto_nao_vem_do_corpo_da_requisicao(self):
+        conn = self._conn()
+        envio = self._envio(conn, "8201", codigo="PS-8201", status="CRIADO")
+        doc = ax.guardar_previa("a.pdf", _pdf(90), CNPJ)
+        ax.anexar(conn, envio, [{"token": doc["token"], "casado_por": "direto"}], "cliente")
+        self.assertEqual(conn.execute("SELECT casado_por FROM portal_envios_anexos").fetchone()[0], "manual")
+
     def test_boleto_repetido_nao_entra_duas_vezes(self):
         conn = self._conn()
         self._envio(conn, "8101", codigo="PS-8101", status="CRIADO")

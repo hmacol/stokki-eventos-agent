@@ -1476,8 +1476,8 @@ def api_envios_anexos_casar():
                             "destinatario": envio.get("destinatario_nome") or ""})
             if certo:
                 try:
-                    anexos_pedido.anexar(conn, envio, [{"token": doc["token"], "casado_por": "direto"}], _quem_envia(),
-                                         dono=g.cliente["cnpj"])
+                    anexos_pedido.anexar(conn, envio, [{"token": doc["token"]}], _quem_envia(),
+                                         dono=g.cliente["cnpj"], direto=True)
                     conn.commit()
                     doc["situacao"] = "anexado"
                 except envios.ErroEnvio as e:   # ja esta no pedido, limite de documentos...
