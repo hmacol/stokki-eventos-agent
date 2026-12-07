@@ -87,6 +87,49 @@ class TestDuplicidade(unittest.TestCase):
         self._lancar("u2", base)
         self.assertEqual(self._itens()["u2"]["duplicados"], [])
 
+    def _lancar_varias(self, uuid, conteudos, valor_total, valores=None, status="PENDENTE"):
+        """Lançamento com N recibos (despesas somadas): usa registrar_despesa de verdade."""
+        import hashlib
+        itens = [{"sha256": hashlib.sha256(c).hexdigest(), "hash_visual": duplicidade_recibo.hash_visual(c),
+                  "valor": (valores[i] if valores else None)} for i, c in enumerate(conteudos)]
+        tipo = "PEDAGIO" if not valores else "OUTROS"
+        r = operacao.registrar_despesa(self.conn, self.rota, 7, uuid, tipo, itens, valor_total=valor_total,
+                                       descricao="x", capturado_em="2026-11-24 10:00:00")
+        if status != "PENDENTE":
+            self.conn.execute("UPDATE nucleo_pedagios SET status = ? WHERE id = ?", (status, r["id"]))
+            self.conn.commit()
+        return r["id"]
+
+    def test_varias_fotos_qualquer_recibo_repetido_marca_o_lancamento(self):
+        a, b, c = _recibo("a|bb|ccc"), _recibo("aaaaaaaa"), _recibo("a|b|c|d|e")
+        self._lancar_varias("p1", [a, b], 30.0)
+        self._lancar_varias("p2", [c, a], 40.0)              # repete o recibo `a` do p1, na 2ª foto
+        it = self._itens()
+        self.assertEqual([(d["motivo"]) for d in it["p2"]["duplicados"]], ["IDENTICO"])
+        self.assertEqual([(d["motivo"]) for d in it["p1"]["duplicados"]], ["IDENTICO"])
+
+    def test_pedagio_varias_fotos_nao_tem_parecido_por_valor(self):
+        # 1 total pra N recibos: valor igual entre lançamentos não diz nada, então só IDENTICO vale
+        base = _recibo("a|bb|ccc")
+        self._lancar_varias("q1", [base, _recibo("aaaaaaaa")], 30.0)
+        self._lancar_varias("q2", [_recibo("a|bb|ccc", ruido=15), _recibo("a|b|c|d|e")], 30.0)
+        self.assertEqual(self._itens()["q2"]["duplicados"], [])
+
+    def test_despesa_somada_compara_valor_do_recibo(self):
+        base = _recibo("a|bb|ccc")
+        self._lancar_varias("r1", [base, _recibo("aaaaaaaa")], 30.0, valores=[10.0, 20.0])
+        self._lancar_varias("r2", [_recibo("a|bb|ccc", ruido=15)], 10.0, valores=[10.0])   # parecido, mesmo valor do 1º recibo
+        self._lancar_varias("r3", [_recibo("a|bb|ccc", ruido=10)], 99.0, valores=[99.0])   # parecido, valor diferente
+        it = self._itens()
+        self.assertEqual([d["motivo"] for d in it["r2"]["duplicados"]], ["PARECIDO"])
+        self.assertEqual(it["r3"]["duplicados"], [])
+
+    def test_cancelado_com_varias_fotos_nao_conta(self):
+        a = _recibo("a|bb|ccc")
+        self._lancar_varias("s1", [a, _recibo("aaaaaaaa")], 30.0, status="CANCELADO")
+        self._lancar_varias("s2", [a], 12.0)
+        self.assertEqual(self._itens()["s2"]["duplicados"], [])
+
     def test_origem_so_aceita_galeria_senao_camera(self):
         for uuid, origem, esperado in (("o1", "galeria", "GALERIA"), ("o2", None, "CAMERA"), ("o3", "xpto", "CAMERA")):
             operacao.registrar_pedagio(self.conn, self.rota, 7, uuid, 5.0, None, "sha" + uuid, 1, "2026-11-24 10:00:00",

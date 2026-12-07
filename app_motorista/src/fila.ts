@@ -32,8 +32,12 @@ export type ItemFila =
   // Baixa em grupo (26/11): um evento por pedido (uuid do item) e UMA foto ligada a todos.
   | { uuid: string; tipo: 'EVENTO_LOTE'; itens: ItemLote[]; corpo: Record<string, unknown>; criadoEm: string; tentativas: number }
   | { uuid: string; tipo: 'COMPROVANTE_LOTE'; itens: ItemLote[]; uri: string; tipoComprovante: string; capturadoEm: string; criadoEm: string; tentativas: number }
+  // Despesas somadas (07/12): `uuid` é deste ENVIO (único na fila); `lancamentoUuid` é do lançamento, que tem
+  // `totalFotos` recibos, um por item da fila (`ordem` 1..N). Sem eles (item antigo) é um lançamento de 1 foto.
+  // `valor`: no pedágio é o total do lançamento (repetido em cada item); nos demais tipos é o valor deste recibo.
   | { uuid: string; tipo: 'PEDAGIO'; rotaId: number; uri: string; valor: number; capturadoEm: string; criadoEm: string; tentativas: number;
-      tipoDespesa?: TipoDespesa; descricao?: string | null; paradaId?: number | null; origem?: 'camera' | 'galeria' }
+      tipoDespesa?: TipoDespesa; descricao?: string | null; paradaId?: number | null; origem?: 'camera' | 'galeria';
+      lancamentoUuid?: string; ordem?: number; totalFotos?: number }
   | { uuid: string; tipo: 'GPS'; pontos: object[]; criadoEm: string; tentativas: number }
   | { uuid: string; tipo: 'ROTA'; rotaId: number; acao: 'aceitar' | 'iniciar' | 'finalizar'; corpo: Record<string, unknown>; criadoEm: string; tentativas: number };
 
@@ -150,17 +154,43 @@ export async function listar(): Promise<{ uuid: string; tipo: ItemFila['tipo']; 
       : i.tipo === 'COMPROVANTE' ? `${i.tipoComprovante}${i.nf ? ` NF ${i.nf}` : ''} parada ${i.paradaId}`
       : i.tipo === 'EVENTO_LOTE' ? `${String(i.corpo.tipo ?? '')} em grupo (${i.itens.length} pedidos)`
       : i.tipo === 'COMPROVANTE_LOTE' ? `${i.tipoComprovante} em grupo (${i.itens.length} pedidos)`
-      : i.tipo === 'PEDAGIO' ? `${i.tipoDespesa && i.tipoDespesa !== 'PEDAGIO' ? `${i.tipoDespesa.toLowerCase()} ` : ''}R$ ${i.valor.toFixed(2).replace('.', ',')} rota ${i.rotaId}`
+      : i.tipo === 'PEDAGIO' ? `${i.tipoDespesa && i.tipoDespesa !== 'PEDAGIO' ? `${i.tipoDespesa.toLowerCase()} ` : ''}R$ ${i.valor.toFixed(2).replace('.', ',')} rota ${i.rotaId}${(i.totalFotos ?? 1) > 1 ? ` (foto ${i.ordem}/${i.totalFotos})` : ''}`
       : i.tipo === 'GPS' ? `${i.pontos.length} ponto(s)`
       : `${i.acao} rota ${i.rotaId}`,
   }));
 }
 
-/** Pedágios ainda não enviados (Financeiro mostra junto dos já enviados). */
-export async function pedagiosNaFila(): Promise<{ uuid: string; rotaId: number; valor: number; tipoDespesa: TipoDespesa; paradaId: number | null; descricao: string | null }[]> {
-  return (await ler()).flatMap((i) => (i.tipo === 'PEDAGIO'
-    ? [{ uuid: i.uuid, rotaId: i.rotaId, valor: i.valor, tipoDespesa: i.tipoDespesa ?? 'PEDAGIO', paradaId: i.paradaId ?? null, descricao: i.descricao ?? null }]
-    : []));
+export type PedagioNaFila = {
+  uuid: string; rotaId: number; valor: number; tipoDespesa: TipoDespesa; paradaId: number | null; descricao: string | null;
+  /** Recibos do lançamento que ainda estão na fila / total do lançamento. */
+  fotosNaFila: number; totalFotos: number;
+};
+
+/** Lançamentos de pedágio/despesa ainda não enviados por inteiro (Financeiro mostra junto dos já enviados),
+ *  um por lançamento mesmo com várias fotos. `uuid` é o do lançamento (o mesmo que o servidor devolve). */
+export async function pedagiosNaFila(): Promise<PedagioNaFila[]> {
+  const grupos = new Map<string, PedagioNaFila>();
+  for (const i of await ler()) {
+    if (i.tipo !== 'PEDAGIO') continue;
+    const chave = i.lancamentoUuid ?? i.uuid;
+    const tipoDespesa = i.tipoDespesa ?? 'PEDAGIO';
+    const g = grupos.get(chave);
+    if (!g) {
+      grupos.set(chave, { uuid: chave, rotaId: i.rotaId, valor: i.valor, tipoDespesa, paradaId: i.paradaId ?? null,
+        descricao: i.descricao ?? null, fotosNaFila: 1, totalFotos: i.totalFotos ?? 1 });
+    } else {
+      g.fotosNaFila += 1;
+      if (tipoDespesa !== 'PEDAGIO') { g.valor += i.valor; g.paradaId = g.paradaId === (i.paradaId ?? null) ? g.paradaId : null; }
+    }
+  }
+  return [...grupos.values()];
+}
+
+/** Tira da fila todos os recibos de um lançamento (o motorista desistiu dele). */
+export async function descartarLancamento(lancamentoUuid: string): Promise<void> {
+  const doLancamento = (await ler()).filter((i) => i.tipo === 'PEDAGIO' && (i.lancamentoUuid ?? i.uuid) === lancamentoUuid);
+  for (const i of doLancamento) await registrarDescartado(i, 'Descartado pelo usuário');
+  await mudar((atual) => atual.filter((i) => !(i.tipo === 'PEDAGIO' && (i.lancamentoUuid ?? i.uuid) === lancamentoUuid)));
 }
 
 /** Tira um item da fila na mão (motorista/teste decidiu desistir dele). */
@@ -188,8 +218,9 @@ async function enviar(item: ItemFila): Promise<void> {
         item.itens.map((i) => ({ parada_id: i.paradaId, uuid: i.uuid })));
       return;
     case 'PEDAGIO':
-      await api.enviarPedagio(item.rotaId, item.uri, item.valor, item.uuid, item.capturadoEm,
-        { tipo: item.tipoDespesa, descricao: item.descricao, paradaId: item.paradaId, origem: item.origem });
+      await api.enviarPedagio(item.rotaId, item.uri, item.valor, item.lancamentoUuid ?? item.uuid, item.capturadoEm,
+        { tipo: item.tipoDespesa, descricao: item.descricao, paradaId: item.paradaId, origem: item.origem,
+          ordem: item.ordem, totalFotos: item.totalFotos });
       return;
     case 'GPS':
       await api.enviarGps(item.pontos);

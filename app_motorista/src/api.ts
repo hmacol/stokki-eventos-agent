@@ -283,10 +283,14 @@ export async function confirmarCarregamento(rotaId: number, uri: string, carrega
 }
 
 /** Pedágio / despesa da rota: valor + foto do recibo (Hugo, 11/09 e 14/09). Fica pendente até o painel aprovar.
- *  `extra`: tipo (sem = pedágio), descricao (Outros) e paradaId (Estacionamento/Descarga). */
+ *  `extra`: tipo (sem = pedágio), descricao (Outros) e paradaId (Estacionamento/Descarga).
+ *  Despesas somadas (07/12): `uuid` é do LANÇAMENTO e cada recibo vai numa chamada (o uploader só leva 1 arquivo),
+ *  com `ordem` (1..N) e `totalFotos` (N). Pedágio: `valor` é o total do lançamento; demais tipos: o valor do recibo.
+ *  O lançamento só aparece pro escritório quando o último recibo chega. */
 export async function enviarPedagio(rotaId: number, uri: string, valor: number, uuid: string, capturadoEm: string,
-  extra: { tipo?: TipoDespesa; descricao?: string | null; paradaId?: number | null; origem?: 'camera' | 'galeria' } = {}) {
+  extra: { tipo?: TipoDespesa; descricao?: string | null; paradaId?: number | null; origem?: 'camera' | 'galeria'; ordem?: number; totalFotos?: number } = {}) {
   const campos: Record<string, string> = { valor: String(valor), uuid, capturado_em: capturadoEm };
+  if (extra.totalFotos && extra.totalFotos > 1) { campos.ordem = String(extra.ordem ?? 1); campos.total_fotos = String(extra.totalFotos); }
   if (extra.origem) campos.origem = extra.origem;
   if (extra.tipo) campos.tipo = extra.tipo;
   if (extra.descricao) campos.descricao = extra.descricao;

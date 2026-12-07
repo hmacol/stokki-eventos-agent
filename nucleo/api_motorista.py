@@ -860,21 +860,34 @@ def criar_app(config: dict | None = None) -> Flask:
     @app.post("/api/rotas/<int:rota_id>/pedagios")
     @requer_motorista
     def pedagio(rota_id):
-        """Pedágio da rota (Hugo, 11/09): valor + foto do recibo, um por
-        recibo. Fica PENDENTE até o painel aprovar. Multipart: arquivo
-        (foto, obrigatória), valor, uuid, capturado_em; despesas adicionais
-        (14/09): tipo, descricao (Outros), parada_id (Estacionamento/Descarga)."""
+        """Pedágio/despesa da rota (Hugo, 11/09): recibo + valor. Multipart: arquivo
+        (foto, obrigatória), uuid, capturado_em, tipo, descricao (Outros).
+
+        Despesas somadas (07/12): um lançamento tem até MAX_FOTOS_DESPESA recibos e o
+        app manda UM por requisição (o uploader nativo só leva 1 arquivo): `uuid` é do
+        lançamento, `ordem` (1..N) e `total_fotos` (N) dizem qual recibo é. O lançamento
+        fica RECEBENDO e só vira PENDENTE (painel/extrato) quando o último chega.
+        - PEDAGIO: `valor` é o TOTAL do lançamento (repetido em cada requisição); as
+          fotos não têm valor.
+        - Demais tipos: `valor`, `parada_id` e `origem` são do recibo; o lançamento soma.
+        App antigo: sem ordem/total_fotos = 1 recibo, pendente na hora."""
         arquivo = request.files.get("arquivo")
         if arquivo is None or not arquivo.filename:
             raise OperacaoInvalida("Envie a foto do recibo no campo 'arquivo' (multipart).")
         uuid = (request.form.get("uuid") or "").strip()
         valor = request.form.get("valor")
         capturado_em = request.form.get("capturado_em") or banco.agora()
+        try:
+            ordem = int(request.form.get("ordem") or 1)
+            total = int(request.form.get("total_fotos") or 1)
+        except ValueError:
+            raise OperacaoInvalida("Ordem e total de fotos devem ser números.")
         ext = _extensao_foto(arquivo)
 
-        ja = conn().execute("SELECT id FROM nucleo_pedagios WHERE uuid = ?", (uuid,)).fetchone() if uuid else None
+        # Esse recibo já chegou (fila offline reenviando): não grava de novo.
+        ja = operacao.foto_despesa_ja_registrada(conn(), uuid, ordem) if uuid else None
         if ja:
-            return jsonify({"id": ja["id"], "ja_registrado": True})
+            return jsonify({"id": ja, "ja_registrado": True})
         rota = operacao.rota_do_motorista(conn(), rota_id, agent_id())
 
         conteudo = arquivo.read()
@@ -883,8 +896,9 @@ def criar_app(config: dict | None = None) -> Flask:
             valor_f = float(str(valor).replace(",", ".")) if valor else None
         except ValueError:
             valor_f = None
-        # Despesa adicional (Hugo, 14/09): mesmo endpoint, `tipo` +
-        # `descricao`. A conferência automática só sabe ler recibo de pedágio.
+        # Despesa adicional (Hugo, 14/09): mesmo endpoint, `tipo` + `descricao`. A
+        # conferência automática só sabe ler recibo de pedágio -- e, com várias fotos
+        # num total só, não compara o valor (cada foto é um pedaço do total).
         tipo = (request.form.get("tipo") or banco.DESPESA_PEDAGIO).strip().upper()
         descricao = request.form.get("descricao")
         if tipo not in banco.TIPOS_DESPESA:
@@ -895,13 +909,15 @@ def criar_app(config: dict | None = None) -> Flask:
         if tipo in banco.DESPESAS_COM_PEDIDO and not parada_id:
             raise OperacaoInvalida(f"Informe o pedido de referência ({banco.TIPOS_DESPESA[tipo]}).")
         validacao = _validar_conteudo(validacao_fotos.TIPO_PEDAGIO, conteudo, sha, rota_id=rota["id"],
-                                      valor=valor_f, no_ato=False) if tipo == banco.DESPESA_PEDAGIO else None
-        caminho, caminho_gcs = _guardar_foto(conteudo, f"rota-{rota['id']}", tipo, uuid or sha[:16], ext)
-        resultado = operacao.registrar_pedagio(
-            conn(), rota_id, agent_id(), uuid or sha, valor, caminho, sha, len(conteudo), capturado_em, caminho_gcs,
-            validacao=validacao, tipo=tipo, descricao=descricao, parada_id=parada_id,
-            origem=request.form.get("origem"), hash_visual=duplicidade_recibo.hash_visual(conteudo),
-        )
+                                      valor=valor_f if total == 1 else None, no_ato=False) if tipo == banco.DESPESA_PEDAGIO else None
+        base = uuid or sha[:16]
+        caminho, caminho_gcs = _guardar_foto(conteudo, f"rota-{rota['id']}", tipo, base if total == 1 else f"{base}_{ordem}", ext)
+        item = {"caminho_local": caminho, "caminho_gcs": caminho_gcs, "sha256": sha, "tamanho_bytes": len(conteudo),
+                "hash_visual": duplicidade_recibo.hash_visual(conteudo), "origem": request.form.get("origem"),
+                "valor": valor, "parada_id": parada_id, "validacao": validacao}
+        resultado = operacao.registrar_foto_despesa(
+            conn(), rota_id, agent_id(), uuid or sha, tipo, item, ordem=ordem, total=total, valor_total=valor,
+            descricao=descricao, capturado_em=capturado_em)
         return jsonify({**resultado, "gcs": caminho_gcs is not None, "pedagios": operacao.listar_pedagios(conn(), rota_id)}), 201
 
     @app.post("/api/rotas/<int:rota_id>/pedagios/<int:pedagio_id>/cancelar")

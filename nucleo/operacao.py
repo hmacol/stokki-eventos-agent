@@ -282,7 +282,34 @@ def chave_grupo_baixa(conn: sqlite3.Connection, p) -> str | None:
 
 # ── Pedágio (Hugo, 11/09: reembolso à parte, foto + valor, aprovação no painel) ──
 
+def _foto_do_item(p: sqlite3.Row | dict) -> dict:
+    return {"ordem": p["ordem"], "valor": p["valor"], "parada_id": p["parada_id"], "origem": p["origem"],
+            "pedido_codigo": p["pedido_codigo"], "pedido_nome": p["pedido_nome"]}
+
+
+def _fotos_dos_lancamentos(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list[dict]]:
+    """Recibos (nucleo_pedagio_fotos) de cada lançamento, por ordem. Lançamento
+    antigo, sem linha lá, não aparece no dict (conta como 1 foto, a do próprio lançamento)."""
+    if not ids:
+        return {}
+    marcas = ",".join("?" * len(ids))
+    saida: dict[int, list[dict]] = {}
+    for r in conn.execute(f"""
+        SELECT f.*, pa.codigo AS pedido_codigo, pa.destinatario_nome AS pedido_nome
+        FROM nucleo_pedagio_fotos f LEFT JOIN nucleo_paradas pa ON pa.id = f.parada_id
+        WHERE f.pedagio_id IN ({marcas}) ORDER BY f.pedagio_id, f.ordem
+    """, ids):
+        saida.setdefault(r["pedagio_id"], []).append(_foto_do_item(r))
+    return saida
+
+
 def listar_pedagios(conn: sqlite3.Connection, rota_id: int) -> list[dict]:
+    linhas = conn.execute("""
+        SELECT p.*, pa.codigo AS pedido_codigo, pa.destinatario_nome AS pedido_nome
+        FROM nucleo_pedagios p LEFT JOIN nucleo_paradas pa ON pa.id = p.parada_id
+        WHERE p.rota_id = ? ORDER BY p.id
+    """, (rota_id,)).fetchall()
+    fotos = _fotos_dos_lancamentos(conn, [r["id"] for r in linhas])
     return [
         {"id": r["id"], "uuid": r["uuid"], "valor_informado": r["valor_informado"], "status": r["status"],
          "tipo": r["tipo"] or banco.DESPESA_PEDAGIO, "tipo_rotulo": banco.TIPOS_DESPESA.get(r["tipo"] or banco.DESPESA_PEDAGIO, r["tipo"]),
@@ -290,30 +317,83 @@ def listar_pedagios(conn: sqlite3.Connection, rota_id: int) -> list[dict]:
          "pedido_nome": r["pedido_nome"],
          "valor_aprovado": r["valor_aprovado"], "capturado_em": r["capturado_em"], "enviado_em": r["enviado_em"],
          "observacao_revisao": r["observacao_revisao"], "tem_foto": bool(r["caminho_local"] or r["caminho_gcs"]),
+         "n_fotos": len(fotos.get(r["id"]) or []) or (1 if (r["caminho_local"] or r["caminho_gcs"]) else 0),
+         "fotos_esperadas": r["fotos_esperadas"] or 1,
+         "itens": fotos.get(r["id"]) or [],
          "validacao": (_ler_json(r["dados_json"]).get("validacao") or {}).get("resultado")}
-        for r in conn.execute("""
-            SELECT p.*, pa.codigo AS pedido_codigo, pa.destinatario_nome AS pedido_nome
-            FROM nucleo_pedagios p LEFT JOIN nucleo_paradas pa ON pa.id = p.parada_id
-            WHERE p.rota_id = ? ORDER BY p.id
-        """, (rota_id,))
+        for r in linhas
     ]
 
 
-def registrar_pedagio(conn: sqlite3.Connection, rota_id: int, agent_id: int, uuid: str, valor: float | None,
-                      caminho_local: str | None, sha256: str | None, tamanho_bytes: int | None,
-                      capturado_em: str | None, caminho_gcs: str | None = None,
-                      validacao: dict | None = None, tipo: str | None = None, descricao: str | None = None,
-                      parada_id: int | str | None = None, origem: str | None = None,
-                      hash_visual: str | None = None) -> dict:
-    """Um comprovante de pedágio da rota (o motorista pode mandar vários).
-    Aceito em rota APP EM_ROTA ou CONCLUIDA (ele fecha a rota e depois
-    fotografa os recibos, ou manda no caminho). Entra como PENDENTE; só
-    o painel aprova (revisar_pedagio).
+def _valor_despesa(valor, rotulo: str = "Informe o valor.") -> float:
+    try:
+        v = round(float(str(valor).replace(",", ".")), 2)
+    except (TypeError, ValueError):
+        raise OperacaoInvalida(rotulo)
+    if v <= 0 or v > 2000:
+        raise OperacaoInvalida("Valor de pedágio fora do esperado (entre R$ 0,01 e R$ 2.000,00).")
+    return v
 
-    `tipo` (Hugo, 14/09): PEDAGIO (padrão, app antigo não manda) ou despesa
-    adicional ESTACIONAMENTO / DESCARGA / OUTROS -- mesmo fluxo; OUTROS
-    exige `descricao`; ESTACIONAMENTO e DESCARGA exigem `parada_id` (pedido
-    de referência, parada desta rota)."""
+
+def foto_despesa_ja_registrada(conn: sqlite3.Connection, uuid: str, ordem: int = 1) -> int | None:
+    """Id do lançamento se esse recibo (uuid + ordem) já chegou; senão None. Lançamento
+    antigo, sem linhas em nucleo_pedagio_fotos, conta como tendo só o recibo 1."""
+    p = conn.execute("SELECT id FROM nucleo_pedagios WHERE uuid = ?", (uuid,)).fetchone()
+    if not p:
+        return None
+    if conn.execute("SELECT 1 FROM nucleo_pedagio_fotos WHERE pedagio_id = ? AND ordem = ?", (p["id"], ordem)).fetchone():
+        return p["id"]
+    if ordem == 1 and not conn.execute("SELECT 1 FROM nucleo_pedagio_fotos WHERE pedagio_id = ?", (p["id"],)).fetchone():
+        return p["id"]
+    return None
+
+
+def _concluir_despesa(conn: sqlite3.Connection, pedagio_id: int, capturado_em: str | None) -> None:
+    """Chegou o último recibo: fecha o lançamento (vira PENDENTE pro painel), com o valor
+    somado, o pedido, a origem, o veredito e a foto de espelho do 1º recibo."""
+    p = conn.execute("SELECT * FROM nucleo_pedagios WHERE id = ?", (pedagio_id,)).fetchone()
+    fotos = conn.execute("SELECT * FROM nucleo_pedagio_fotos WHERE pedagio_id = ? ORDER BY ordem", (pedagio_id,)).fetchall()
+    primeiro = fotos[0]
+    pedagio = (p["tipo"] or banco.DESPESA_PEDAGIO) == banco.DESPESA_PEDAGIO
+    valor_f = float(p["valor_informado"]) if pedagio else round(sum(float(f["valor"]) for f in fotos), 2)
+    if valor_f > 2000:
+        raise OperacaoInvalida("Valor de pedágio fora do esperado (entre R$ 0,01 e R$ 2.000,00).")
+    paradas = {f["parada_id"] for f in fotos}
+    validacoes = [v for v in (_ler_json(f["validacao_json"]) or None for f in fotos) if v]
+    # O painel mostra o pior veredito do lançamento; todos ficam em dados_json.
+    pior = next((v for v in validacoes if v.get("resultado") in ("REPROVADO", "NAO_VERIFICADO")), None) \
+        or (validacoes[0] if validacoes else None)
+    dados = _json({"validacao": pior, "validacoes": validacoes}) if validacoes else None
+    origem = "GALERIA" if any(f["origem"] == "GALERIA" for f in fotos) else "CAMERA"
+    conn.execute("""
+        UPDATE nucleo_pedagios SET status = ?, valor_informado = ?, parada_id = ?, origem = ?, dados_json = ?,
+               caminho_local = ?, caminho_gcs = ?, sha256 = ?, tamanho_bytes = ?, hash_visual = ?
+        WHERE id = ?
+    """, (banco.PEDAGIO_PENDENTE, valor_f, primeiro["parada_id"] if len(paradas) == 1 else None, origem, dados,
+          primeiro["caminho_local"], primeiro["caminho_gcs"], primeiro["sha256"], primeiro["tamanho_bytes"],
+          primeiro["hash_visual"], pedagio_id))
+    registrar_evento(conn, "PEDAGIO", banco.ORIGEM_APP, capturado_em or p["capturado_em"], rota_id=p["rota_id"],
+                     agent_id=p["agent_id"],
+                     dados={"pedagio_id": pedagio_id, "valor": valor_f, "tipo": p["tipo"], "sha256": primeiro["sha256"],
+                            "origem": origem, "n_fotos": len(fotos)})
+
+
+def registrar_foto_despesa(conn: sqlite3.Connection, rota_id: int, agent_id: int, uuid: str, tipo: str | None,
+                           item: dict, ordem: int = 1, total: int = 1, valor_total=None, descricao: str | None = None,
+                           capturado_em: str | None = None) -> dict:
+    """Um recibo de um lançamento de despesa com 1..MAX_FOTOS_DESPESA recibos (Hugo, 07/12).
+
+    O app manda um recibo por requisição (o uploader nativo só leva 1 arquivo): `uuid` é do
+    LANÇAMENTO, `ordem` 1..`total`. O lançamento nasce RECEBENDO e vira PENDENTE (visível
+    pro painel, entra no extrato) quando o último recibo chega. Com `total` 1 (app antigo)
+    já nasce PENDENTE. Repetir o mesmo uuid+ordem é inofensivo.
+
+    `item`: caminho_local, caminho_gcs, sha256, tamanho_bytes, hash_visual, origem
+    (CAMERA|GALERIA), valor, parada_id, validacao (dict ou None).
+    - PEDAGIO: `valor_total` é o valor do lançamento; os recibos não têm valor.
+    - Demais tipos: cada recibo traz o próprio valor (e pedido, em Estacionamento e
+      Descarga); o lançamento guarda a soma.
+    Aceito em rota APP EM_ROTA ou CONCLUIDA."""
     rota = rota_do_motorista(conn, rota_id, agent_id)
     _exigir_provedor_app(rota)
     if rota["status"] not in (banco.ROTA_EM_ROTA, banco.ROTA_CONCLUIDA):
@@ -324,6 +404,13 @@ def registrar_pedagio(conn: sqlite3.Connection, rota_id: int, agent_id: int, uui
     descricao = (descricao or "").strip()[:200] or None
     if tipo == banco.DESPESA_OUTROS and not descricao:
         raise OperacaoInvalida("Descreva a despesa (tipo Outros).")
+    if not uuid:
+        raise OperacaoInvalida("Pedágio sem uuid.")
+    if not 1 <= total <= banco.MAX_FOTOS_DESPESA:
+        raise OperacaoInvalida(f"Um lançamento tem de 1 a {banco.MAX_FOTOS_DESPESA} fotos.")
+    if not 1 <= ordem <= total:
+        raise OperacaoInvalida("Ordem da foto fora do total do lançamento.")
+    parada_id = item.get("parada_id")
     if parada_id not in (None, ""):
         try:
             parada_id = int(parada_id)
@@ -335,29 +422,74 @@ def registrar_pedagio(conn: sqlite3.Connection, rota_id: int, agent_id: int, uui
         parada_id = None
     if tipo in banco.DESPESAS_COM_PEDIDO and parada_id is None:
         raise OperacaoInvalida(f"Informe o pedido de referência ({banco.TIPOS_DESPESA[tipo]}).")
-    if not uuid:
-        raise OperacaoInvalida("Pedágio sem uuid.")
-    origem = "GALERIA" if str(origem or "").strip().upper() == "GALERIA" else "CAMERA"
-    try:
-        valor_f = round(float(str(valor).replace(",", ".")), 2)
-    except (TypeError, ValueError):
-        raise OperacaoInvalida("Informe o valor.")
-    if valor_f <= 0 or valor_f > 2000:
-        raise OperacaoInvalida("Valor de pedágio fora do esperado (entre R$ 0,01 e R$ 2.000,00).")
-    ja = conn.execute("SELECT id FROM nucleo_pedagios WHERE uuid = ?", (uuid,)).fetchone()
-    if ja:
-        return {"id": ja["id"], "ja_registrado": True}
-    cur = conn.execute("""
-        INSERT INTO nucleo_pedagios (uuid, rota_id, agent_id, valor_informado, tipo, descricao, parada_id, caminho_local,
-                                     caminho_gcs, sha256, tamanho_bytes, capturado_em, status, dados_json, origem, hash_visual)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (uuid, rota_id, agent_id, valor_f, tipo, descricao, parada_id, caminho_local, caminho_gcs, sha256, tamanho_bytes,
-          capturado_em, banco.PEDAGIO_PENDENTE,
-          _json({"validacao": validacao}) if validacao else None, origem, hash_visual))
-    registrar_evento(conn, "PEDAGIO", banco.ORIGEM_APP, capturado_em, rota_id=rota_id, agent_id=agent_id,
-                     dados={"pedagio_id": cur.lastrowid, "valor": valor_f, "tipo": tipo, "sha256": sha256, "origem": origem})
+    pedagio = tipo == banco.DESPESA_PEDAGIO
+    valor_item = None if pedagio else _valor_despesa(item.get("valor"), "Informe o valor da despesa.")
+    valor_f = _valor_despesa(valor_total) if pedagio else valor_item
+    origem = "GALERIA" if str(item.get("origem") or "").strip().upper() == "GALERIA" else "CAMERA"
+
+    p = conn.execute("SELECT * FROM nucleo_pedagios WHERE uuid = ?", (uuid,)).fetchone()
+    if p:
+        if p["rota_id"] != rota_id or p["agent_id"] != agent_id or (p["tipo"] or banco.DESPESA_PEDAGIO) != tipo:
+            raise OperacaoInvalida("Esse uuid já pertence a outro lançamento.", 409)
+        if foto_despesa_ja_registrada(conn, uuid, ordem):
+            return {"id": p["id"], "ja_registrado": True, "completo": p["status"] != banco.PEDAGIO_RECEBENDO}
+        if p["status"] != banco.PEDAGIO_RECEBENDO:
+            raise OperacaoInvalida("Esse lançamento já foi fechado ou cancelado; faça um novo.", 409)
+        pedagio_id = p["id"]
+    else:
+        cur = conn.execute("""
+            INSERT INTO nucleo_pedagios (uuid, rota_id, agent_id, valor_informado, tipo, descricao, capturado_em, status,
+                                         fotos_esperadas)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (uuid, rota_id, agent_id, valor_f, tipo, descricao, capturado_em, banco.PEDAGIO_RECEBENDO, total))
+        pedagio_id = cur.lastrowid
+    validacao = item.get("validacao")
+    conn.execute("""
+        INSERT INTO nucleo_pedagio_fotos (pedagio_id, ordem, valor, parada_id, caminho_local, caminho_gcs, sha256,
+                                          tamanho_bytes, hash_visual, origem, capturado_em, validacao_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (pedagio_id, ordem, valor_item, parada_id, item.get("caminho_local"), item.get("caminho_gcs"), item.get("sha256"),
+          item.get("tamanho_bytes"), item.get("hash_visual"), origem, capturado_em, _json(validacao) if validacao else None))
+    chegaram = conn.execute("SELECT COUNT(*) FROM nucleo_pedagio_fotos WHERE pedagio_id = ?", (pedagio_id,)).fetchone()[0]
+    completo = chegaram >= (p["fotos_esperadas"] if p else total)
+    if completo:
+        _concluir_despesa(conn, pedagio_id, capturado_em)
     conn.commit()
-    return {"id": cur.lastrowid, "ja_registrado": False}
+    return {"id": pedagio_id, "ja_registrado": False, "completo": completo}
+
+
+def registrar_despesa(conn: sqlite3.Connection, rota_id: int, agent_id: int, uuid: str, tipo: str | None,
+                      itens: list[dict], valor_total=None, descricao: str | None = None,
+                      capturado_em: str | None = None) -> dict:
+    """Todos os recibos de uma vez (testes, scripts): o mesmo que mandar cada um com
+    registrar_foto_despesa. Devolve o resultado do último."""
+    if not itens:
+        raise OperacaoInvalida("Anexe pelo menos uma foto do recibo.")
+    if len(itens) > banco.MAX_FOTOS_DESPESA:
+        raise OperacaoInvalida(f"No máximo {banco.MAX_FOTOS_DESPESA} fotos por lançamento.")
+    r = {}
+    for i, it in enumerate(itens, start=1):
+        r = registrar_foto_despesa(conn, rota_id, agent_id, uuid, tipo, it, ordem=i, total=len(itens),
+                                   valor_total=valor_total, descricao=descricao, capturado_em=capturado_em)
+    return r
+
+
+def registrar_pedagio(conn: sqlite3.Connection, rota_id: int, agent_id: int, uuid: str, valor: float | None,
+                      caminho_local: str | None, sha256: str | None, tamanho_bytes: int | None,
+                      capturado_em: str | None, caminho_gcs: str | None = None,
+                      validacao: dict | None = None, tipo: str | None = None, descricao: str | None = None,
+                      parada_id: int | str | None = None, origem: str | None = None,
+                      hash_visual: str | None = None) -> dict:
+    """Um comprovante de pedágio/despesa com UMA foto (formato do app antigo): o
+    caso de 1 recibo. `tipo` (Hugo, 14/09): PEDAGIO (padrão) ou ESTACIONAMENTO /
+    DESCARGA / OUTROS; OUTROS exige `descricao`; ESTACIONAMENTO e DESCARGA exigem
+    `parada_id` (pedido da própria rota)."""
+    pedagio = (tipo or banco.DESPESA_PEDAGIO).strip().upper() == banco.DESPESA_PEDAGIO
+    item = {"caminho_local": caminho_local, "caminho_gcs": caminho_gcs, "sha256": sha256, "tamanho_bytes": tamanho_bytes,
+            "hash_visual": hash_visual, "origem": origem, "parada_id": parada_id, "validacao": validacao,
+            "valor": None if pedagio else valor}
+    return registrar_foto_despesa(conn, rota_id, agent_id, uuid, tipo, item, valor_total=valor if pedagio else None,
+                                  descricao=descricao, capturado_em=capturado_em)
 
 
 def cancelar_pedagio(conn: sqlite3.Connection, rota_id: int, pedagio_id: int, agent_id: int) -> list[dict]:
@@ -371,7 +503,7 @@ def cancelar_pedagio(conn: sqlite3.Connection, rota_id: int, pedagio_id: int, ag
         raise OperacaoInvalida("Pedágio não encontrado.", 404)
     if row["status"] == banco.PEDAGIO_CANCELADO:
         return listar_pedagios(conn, rota_id)
-    if row["status"] != banco.PEDAGIO_PENDENTE:
+    if row["status"] not in (banco.PEDAGIO_PENDENTE, banco.PEDAGIO_RECEBENDO):
         raise OperacaoInvalida("Esse pedágio já foi revisado pelo escritório e não pode mais ser cancelado.", 409)
     agora = banco.agora()
     conn.execute("""
@@ -418,6 +550,8 @@ def _filtro_pedagios_painel(status: str | None, data_inicio: str | None, data_fi
     da ROTA (r.data_rota, ISO), não do envio -- é assim que o Hugo fecha
     o extrato do motorista."""
     clausulas, params = [], []
+    # Despesa somada que ainda espera fotos (RECEBENDO) não é do painel: incompleta, não dá pra aprovar.
+    clausulas.append("p.status != 'RECEBENDO'")
     if status:
         clausulas.append("p.status = ?")
         params.append(status)
@@ -448,11 +582,17 @@ def listar_pedagios_painel(conn: sqlite3.Connection, status: str | None = banco.
         {where} ORDER BY r.data_rota DESC, p.id DESC LIMIT ?
     """
     saida = []
-    for r in conn.execute(sql, params + [limite]).fetchall():
+    linhas = conn.execute(sql, params + [limite]).fetchall()
+    fotos = _fotos_dos_lancamentos(conn, [r["id"] for r in linhas])
+    for r in linhas:
         d = dict(r)
         # Veredito da conferência automática do recibo, quando houver
         # (nucleo/validacao_fotos.py) -- o painel mostra junto do valor.
         d["validacao"] = _ler_json(d.get("dados_json")).get("validacao") or {}
+        # Recibos do lançamento (despesas somadas, 07/12); antigo sem linhas = 1 foto.
+        d["fotos"] = fotos.get(d["id"]) or ([{"ordem": 1, "valor": None, "parada_id": d["parada_id"], "origem": d["origem"],
+                                              "pedido_codigo": d["pedido_codigo"], "pedido_nome": d["pedido_nome"]}]
+                                            if d.get("caminho_local") else [])
         saida.append(d)
     duplicidade_recibo.marcar_duplicados(conn, saida)
     return saida

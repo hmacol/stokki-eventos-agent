@@ -71,6 +71,7 @@ PEDIDOS_FECHADOS_PELO_NUCLEO = (PEDIDO_CANCELADO, PEDIDO_RETIRADA)
 PEDAGIO_PENDENTE = "PENDENTE"
 PEDAGIO_APROVADO = "APROVADO"
 PEDAGIO_REJEITADO = "REJEITADO"
+PEDAGIO_RECEBENDO = "RECEBENDO"   # despesa somada (07/12): faltam fotos chegarem; some do painel e do extrato até fechar
 PEDAGIO_CANCELADO = "CANCELADO"   # o próprio motorista desistiu (só de PENDENTE); não entra no extrato
 
 # nucleo_pedagios.tipo (Hugo, 14/09): além do pedágio, despesas adicionais
@@ -84,6 +85,7 @@ DESPESA_OUTROS = "OUTROS"
 TIPOS_DESPESA = {DESPESA_PEDAGIO: "Pedágio", DESPESA_ESTACIONAMENTO: "Estacionamento",
                  DESPESA_DESCARGA: "Descarga", DESPESA_OUTROS: "Outros"}
 DESPESAS_COM_PEDIDO = {DESPESA_ESTACIONAMENTO, DESPESA_DESCARGA}
+MAX_FOTOS_DESPESA = 10   # recibos por lançamento (Hugo, 07/12)
 
 # nucleo_ponte_vuupt.status
 PONTE_PENDENTE = "PENDENTE"
@@ -285,6 +287,29 @@ CREATE TABLE IF NOT EXISTS nucleo_pedagios (
 );
 CREATE INDEX IF NOT EXISTS idx_nucleo_pedagios_rota ON nucleo_pedagios(rota_id);
 CREATE INDEX IF NOT EXISTS idx_nucleo_pedagios_status ON nucleo_pedagios(status, enviado_em);
+
+-- Despesas somadas num lançamento só (Hugo, 07/12): um lançamento (nucleo_pedagios) com
+-- 1..MAX_FOTOS_DESPESA recibos. Pedágio: valor total no lançamento e fotos sem valor
+-- (valor NULL). Demais tipos: valor e pedido por recibo; o lançamento guarda a soma.
+-- A linha de nucleo_pedagios espelha o 1º recibo (caminho_local, sha256, hash_visual),
+-- então lançamento antigo, sem linhas aqui, continua valendo como 1 foto.
+CREATE TABLE IF NOT EXISTS nucleo_pedagio_fotos (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    pedagio_id              INTEGER NOT NULL REFERENCES nucleo_pedagios(id) ON DELETE CASCADE,
+    ordem                   INTEGER NOT NULL,               -- 1..N, na ordem em que o motorista anexou
+    valor                   REAL,                           -- NULL no pedágio (o total fica no lançamento)
+    parada_id               INTEGER,                        -- pedido de referência (Estacionamento/Descarga)
+    caminho_local           TEXT,
+    caminho_gcs             TEXT,
+    sha256                  TEXT,
+    tamanho_bytes           INTEGER,
+    hash_visual             TEXT,
+    origem                  TEXT NOT NULL DEFAULT 'CAMERA', -- CAMERA | GALERIA
+    capturado_em            TEXT,
+    validacao_json          TEXT,                           -- conferência automática da foto (pedágio)
+    UNIQUE (pedagio_id, ordem)
+);
+CREATE INDEX IF NOT EXISTS idx_nucleo_pedagio_fotos_sha ON nucleo_pedagio_fotos(sha256);
 
 -- Trajeto da rota pro mapa do app (18/11): desenho do Google Routes guardado
 -- por rota; a assinatura e dos pontos (CD + paradas validas em ordem + CD).
@@ -766,7 +791,8 @@ def garantir_esquema(conn: sqlite3.Connection):
     _migrar_colunas(conn, "nucleo_servicos", [("failed_reason_id", "INTEGER")])
     _migrar_colunas(conn, "nucleo_pedagios", [("tipo", "TEXT NOT NULL DEFAULT 'PEDAGIO'"), ("descricao", "TEXT"),
                                               ("parada_id", "INTEGER"),
-                                              ("origem", "TEXT NOT NULL DEFAULT 'CAMERA'"), ("hash_visual", "TEXT")])
+                                              ("origem", "TEXT NOT NULL DEFAULT 'CAMERA'"), ("hash_visual", "TEXT"),
+                                              ("fotos_esperadas", "INTEGER NOT NULL DEFAULT 1")])
     conn.execute("CREATE INDEX IF NOT EXISTS idx_nucleo_pedagios_sha ON nucleo_pedagios(sha256)")
     # Checklist de carregamento arquivado quando a rota troca de motorista (revisao 22/11, M2)
     _migrar_colunas(conn, "nucleo_carregamentos", [("rota_id_original", "INTEGER"), ("substituido_em", "TEXT")])

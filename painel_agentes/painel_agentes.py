@@ -5005,9 +5005,17 @@ def pedagios():
 @requer_auth(niveis=("total", "operador", "logistica", "leitura", "atendimento"))
 def pedagio_foto(pedagio_id):
     from nucleo import banco as nucleo_banco
+    # Despesas somadas (07/12): ?n=<ordem> pede o recibo N do lançamento; sem ele (ou
+    # lançamento antigo, sem recibos próprios) vale a foto do próprio lançamento.
+    ordem = request.args.get("n", type=int)
     conn = nucleo_banco.conectar()
     try:
         row = conn.execute("SELECT caminho_local FROM nucleo_pedagios WHERE id = ?", (pedagio_id,)).fetchone()
+        if row and ordem:
+            foto = conn.execute("SELECT caminho_local FROM nucleo_pedagio_fotos WHERE pedagio_id = ? AND ordem = ?",
+                                (pedagio_id, ordem)).fetchone()
+            if foto and foto["caminho_local"]:
+                row = foto
     finally:
         conn.close()
     if not row or not row["caminho_local"]:

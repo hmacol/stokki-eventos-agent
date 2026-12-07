@@ -9,6 +9,7 @@ disponibilidade. Tudo num SQLite temporário, sem rede, sem GCS.
     python -m unittest nucleo.test_api_motorista -v
 """
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -468,6 +469,83 @@ class TestApiMotorista(unittest.TestCase):
         # tudo pendente entra no pendente do extrato, como o pedágio
         fin = self.cli.get(f"/api/financeiro?de={date.today()}&ate={date.today()}", headers=h).get_json()
         self.assertEqual(fin["pedagio_pendente"], 60.0)
+
+    def test_despesas_somadas_varias_fotos_num_lancamento(self):
+        # Hugo, 07/12: pedágio = total + N fotos sem valor; demais tipos = valor e pedido por
+        # recibo, o lançamento guarda a soma. O app manda 1 foto por requisição (ordem/total_fotos);
+        # o lançamento só vira PENDENTE quando a última chega. Teto de 10 fotos.
+        h = self._auth()
+        rota_id = self._rota_app()
+        self.cli.post(f"/api/rotas/{rota_id}/aceitar", json={}, headers=h)
+        self.cli.post(f"/api/rotas/{rota_id}/iniciar", json={}, headers=h)
+        conn = banco.conectar()
+        paradas = [x[0] for x in conn.execute("SELECT id FROM nucleo_paradas WHERE rota_id = ? ORDER BY ordem", (rota_id,))]
+        conn.close()
+
+        def foto(uuid, ordem, total, **campos):
+            return self.cli.post(f"/api/rotas/{rota_id}/pedagios", headers=h, content_type="multipart/form-data",
+                                 data={"arquivo": (io.BytesIO(f"{uuid}{ordem}".encode()), "r.jpg"), "uuid": uuid,
+                                       "ordem": str(ordem), "total_fotos": str(total), **campos})
+
+        def lista():
+            return {p["uuid"]: p for p in self.cli.get(f"/api/rotas/{rota_id}", headers=h).get_json()["pedagios"]}
+
+        def extrato():
+            return self.cli.get(f"/api/financeiro?de={date.today()}&ate={date.today()}", headers=h).get_json()["pedagio_pendente"]
+
+        # Pedágio: 3 fotos, 1 total. Antes da última o lançamento é RECEBENDO e não entra no extrato.
+        self.assertEqual(foto("m1", 1, 3, valor="47,80").status_code, 201)
+        self.assertEqual(foto("m1", 2, 3, valor="47,80").status_code, 201)
+        self.assertEqual((lista()["m1"]["status"], lista()["m1"]["n_fotos"]), ("RECEBENDO", 2))
+        self.assertEqual(extrato(), 0.0)
+        # reenvio do mesmo recibo (fila offline) não duplica
+        r = foto("m1", 2, 3, valor="47,80")
+        self.assertTrue(r.get_json()["ja_registrado"])
+        r = foto("m1", 3, 3, valor="47,80")
+        self.assertEqual(r.status_code, 201, r.get_json())
+        ped = lista()["m1"]
+        self.assertEqual((ped["status"], ped["tipo"], ped["valor_informado"], ped["n_fotos"]), ("PENDENTE", "PEDAGIO", 47.8, 3))
+        self.assertEqual([i["valor"] for i in ped["itens"]], [None, None, None])
+        self.assertEqual(len(list((Path(self._tmp.name) / "fotos" / f"rota-{rota_id}").glob("pedagio_m1_*.jpg"))), 3)
+        self.assertEqual(extrato(), 47.8)
+        # fechado: não aceita foto nova
+        self.assertEqual(foto("m1", 4, 4, valor="47,80").status_code, 409)
+        # teto de 10, ordem fora do total, sem total do pedágio
+        self.assertIn("1 a 10", foto("m3", 1, 11, valor="5").get_json()["erro"])
+        self.assertEqual(foto("m3", 3, 2, valor="5").status_code, 400)
+        self.assertEqual(foto("m5", 1, 2).status_code, 400)
+        for i in range(1, 11):
+            self.assertEqual(foto("m4", i, 10, valor="5").status_code, 201)
+        self.assertEqual((lista()["m4"]["status"], lista()["m4"]["n_fotos"]), ("PENDENTE", 10))
+
+        # Estacionamento: 3 recibos em 3 pedidos, soma no lançamento
+        recibos = [("18", paradas[0], "camera"), ("22,5", paradas[-1], "galeria"), ("15", paradas[0], "camera")]
+        for i, (v, par, org) in enumerate(recibos, start=1):
+            r = foto("e1", i, 3, tipo="ESTACIONAMENTO", valor=v, parada_id=str(par), origem=org)
+            self.assertEqual(r.status_code, 201, r.get_json())
+        est = lista()["e1"]
+        self.assertEqual((est["status"], est["valor_informado"], est["n_fotos"]), ("PENDENTE", 55.5, 3))
+        self.assertEqual([(i["valor"], i["parada_id"], i["origem"]) for i in est["itens"]],
+                         [(18.0, paradas[0], "CAMERA"), (22.5, paradas[-1], "GALERIA"), (15.0, paradas[0], "CAMERA")])
+        self.assertIsNone(est["parada_id"])            # pedidos diferentes: cada recibo guarda o seu
+        # pedido ou valor faltando num recibo; Outros pede descrição
+        self.assertIn("pedido de referência", foto("e2", 1, 2, tipo="ESTACIONAMENTO", valor="5").get_json()["erro"])
+        self.assertIn("Informe o valor", foto("e3", 1, 2, tipo="DESCARGA", parada_id=str(paradas[0])).get_json()["erro"])
+        self.assertEqual(foto("o2", 1, 2, tipo="OUTROS", valor="5").status_code, 400)
+        for i, v in enumerate(("10", "7"), start=1):
+            self.assertEqual(foto("o1", i, 2, tipo="OUTROS", descricao="Balsa", valor=v).status_code, 201)
+        self.assertEqual(lista()["o1"]["valor_informado"], 17.0)
+
+        # Motorista cancela um lançamento ainda RECEBENDO
+        foto("c1", 1, 2, valor="9")
+        pid = lista()["c1"]["id"]
+        r = self.cli.post(f"/api/rotas/{rota_id}/pedagios/{pid}/cancelar", headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual({p["uuid"]: p["status"] for p in r.get_json()["pedagios"]}["c1"], "CANCELADO")
+        self.assertEqual(foto("c1", 2, 2, valor="9").status_code, 409)     # foto atrasada do cancelado: descartada
+
+        # extrato: 47,80 + 5 + 55,50 + 17 (RECEBENDO e cancelado não entram)
+        self.assertEqual(extrato(), 125.3)
 
     def test_pedagio_so_em_rota_em_andamento_ou_concluida(self):
         h = self._auth()

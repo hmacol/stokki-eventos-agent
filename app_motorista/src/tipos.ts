@@ -103,13 +103,18 @@ export type Pedagio = {
   parada_id?: number | null;
   pedido_codigo?: string | null;
   pedido_nome?: string | null;
-  status: 'PENDENTE' | 'APROVADO' | 'REJEITADO' | 'CANCELADO';
+  // RECEBENDO (07/12): despesa com várias fotos ainda chegando; vira PENDENTE com a última.
+  status: 'RECEBENDO' | 'PENDENTE' | 'APROVADO' | 'REJEITADO' | 'CANCELADO';
   valor_aprovado: number | null;
   capturado_em: string | null;
   enviado_em: string;
   observacao_revisao: string | null;
   tem_foto: boolean;
   validacao?: string | null;
+  /** Recibos que já chegaram / que o lançamento espera (despesas somadas, 07/12). */
+  n_fotos?: number;
+  fotos_esperadas?: number;
+  itens?: { ordem: number; valor: number | null; parada_id: number | null; origem: string; pedido_codigo?: string | null; pedido_nome?: string | null }[];
 };
 
 export type Rota = {

@@ -58,6 +58,10 @@
   .miniatura:hover::after { opacity: 1; }
   .miniatura svg { position: absolute; right: 5px; bottom: 5px; width: 14px; height: 14px; color: #fff; z-index: 1; opacity: 0; transition: opacity 0.15s; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.6)); }
   .miniatura:hover svg { opacity: 1; }
+  /* Despesa somada (07/12): vários recibos num lançamento, miniaturas menores em grade */
+  .fotos-lancamento { display: flex; flex-wrap: wrap; gap: 6px; max-width: 232px; }
+  .fotos-lancamento.varias .miniatura { width: 48px; height: 48px; }
+  .itens-despesa { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
   .sem-foto { width: 64px; height: 64px; border-radius: 8px; border: 1px dashed var(--borda); display: flex; align-items: center; justify-content: center; color: var(--texto-suave); font-size: 10.5px; text-align: center; line-height: 1.2; }
   .celula-recibo { display: flex; align-items: center; gap: 12px; }
   .celula-recibo .meta { display: flex; flex-direction: column; gap: 2px; }
@@ -219,14 +223,21 @@
       <td>
         <div class="celula-recibo">
           {% if p.caminho_local %}
-          <button type="button" class="miniatura" data-foto="{{ url_for('pedagio_foto', pedagio_id=p.id) }}"
-                  data-titulo="{{ p.motorista_nome or p.agent_id }}" data-sub="{{ tipo_rotulo }}{{ ' (' ~ p.descricao ~ ')' if p.descricao else '' }}{{ ' · pedido ' ~ (p.pedido_codigo | replace('#', '')) if p.pedido_codigo else '' }} · {{ p.data_rota }} · {{ p.rota_nome or ('Rota #' ~ p.rota_id) }}"
-                  data-valor="R$ {{ '%.2f'|format(p.valor_informado) | replace('.', ',') }}"
+          {% set fotos = p.fotos or [] %}
+          <div class="fotos-lancamento {{ 'varias' if fotos|length > 1 else '' }}">
+          {% for f in fotos %}
+          {# Cada recibo é uma miniatura; o lightbox navega por todas. Pedágio: o valor é o total do lançamento; demais tipos: o do recibo. #}
+          <button type="button" class="miniatura" data-foto="{{ url_for('pedagio_foto', pedagio_id=p.id, n=f.ordem) }}"
+                  data-titulo="{{ p.motorista_nome or p.agent_id }}{{ ' · recibo ' ~ f.ordem ~ ' de ' ~ (fotos|length) if fotos|length > 1 else '' }}"
+                  data-sub="{{ tipo_rotulo }}{{ ' (' ~ p.descricao ~ ')' if p.descricao else '' }}{% set cod = f.pedido_codigo or p.pedido_codigo %}{{ ' · pedido ' ~ (cod | replace('#', '')) if cod else '' }} · {{ p.data_rota }} · {{ p.rota_nome or ('Rota #' ~ p.rota_id) }}"
+                  data-valor="R$ {{ '%.2f'|format(f.valor if f.valor is not none else p.valor_informado) | replace('.', ',') }}{{ ' (total do lançamento)' if f.valor is none and fotos|length > 1 else '' }}"
                   data-quando="{{ (p.capturado_em or p.enviado_em or '')[:16] | replace('T', ' ') }}"
-                  title="Ver recibo">
-            <img src="{{ url_for('pedagio_foto', pedagio_id=p.id) }}" alt="recibo" loading="lazy">
+                  title="Ver recibo{{ ' ' ~ f.ordem if fotos|length > 1 else '' }}">
+            <img src="{{ url_for('pedagio_foto', pedagio_id=p.id, n=f.ordem) }}" alt="recibo {{ f.ordem }}" loading="lazy">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg>
           </button>
+          {% endfor %}
+          </div>
           {% else %}<div class="sem-foto">sem<br>foto</div>{% endif %}
           <div class="meta">
             <span class="quando">{{ (p.capturado_em or p.enviado_em or '')[:10] }}</span>
@@ -243,7 +254,14 @@
         <span class="valor-mono {{ 'riscado' if p.status == 'APROVADO' and p.valor_aprovado is not none and p.valor_aprovado != p.valor_informado else '' }}"><span class="moeda">R$</span>{{ "%.2f"|format(p.valor_informado) | replace('.', ',') }}</span>
         {# Tipo da despesa (Hugo, 14/09): pedágio ou despesa adicional #}
         <div class="tipo-despesa {{ 'outro' if (p.tipo or 'PEDAGIO') != 'PEDAGIO' else '' }}">{{ tipo_rotulo }}</div>
-        {% if p.pedido_codigo %}<div class="suave descricao-despesa">Pedido {{ p.pedido_codigo | replace('#', '') }}{{ ' · ' ~ p.pedido_nome if p.pedido_nome else '' }}</div>{% endif %}
+        {% set com_valor = (p.fotos or []) | selectattr('valor') | list %}
+        {% if (p.fotos or []) | length > 1 %}<div class="suave descricao-despesa">{{ (p.fotos | length) }} recibos{{ ' · um total só' if not com_valor else '' }}</div>{% endif %}
+        {% if com_valor and (p.fotos | length) > 1 %}
+          {# Despesa somada com valor e pedido por recibo (Estacionamento, Descarga, Outros) #}
+          <div class="itens-despesa">
+          {% for f in p.fotos %}<div class="suave descricao-despesa">{{ f.ordem }}. R$ {{ "%.2f"|format(f.valor or 0) | replace('.', ',') }}{% if f.pedido_codigo %} · pedido {{ f.pedido_codigo | replace('#', '') }}{{ ' · ' ~ f.pedido_nome if f.pedido_nome else '' }}{% endif %}</div>{% endfor %}
+          </div>
+        {% elif p.pedido_codigo %}<div class="suave descricao-despesa">Pedido {{ p.pedido_codigo | replace('#', '') }}{{ ' · ' ~ p.pedido_nome if p.pedido_nome else '' }}</div>{% endif %}
         {% if p.descricao %}<div class="suave descricao-despesa">{{ p.descricao }}</div>{% endif %}
       </td>
       <td>

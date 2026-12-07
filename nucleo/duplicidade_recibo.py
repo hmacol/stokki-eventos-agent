@@ -57,29 +57,62 @@ def distancia(a: str, b: str) -> int:
     return bin(int(a, 16) ^ int(b, 16)).count("1")
 
 
+def _impressoes(conn: sqlite3.Connection) -> dict[int, list[tuple]]:
+    """Por lancamento nao cancelado: lista de (sha256, hash_visual, valor) de cada recibo.
+    Lancamento com varias fotos (despesas somadas, 07/12) usa as linhas de
+    nucleo_pedagio_fotos; sem elas (antigo), a foto do proprio lancamento.
+    O valor serve ao PARECIDO: o do recibo, ou o do lancamento quando ele so tem 1 foto.
+    Pedagio com varias fotos tem 1 total pra N recibos: nao ha valor por foto, entao
+    so o IDENTICO vale (um valor igual nao diria nada)."""
+    lanc = conn.execute("""
+        SELECT p.id, p.rota_id, p.sha256, p.hash_visual, p.valor_informado, r.motorista_nome
+        FROM nucleo_pedagios p JOIN nucleo_rotas r ON r.id = p.rota_id
+        WHERE p.status != 'CANCELADO'
+    """).fetchall()
+    fotos: dict[int, list] = {}
+    for f in conn.execute("""
+        SELECT f.pedagio_id, f.sha256, f.hash_visual, f.valor FROM nucleo_pedagio_fotos f
+        JOIN nucleo_pedagios p ON p.id = f.pedagio_id WHERE p.status != 'CANCELADO' ORDER BY f.pedagio_id, f.ordem
+    """):
+        fotos.setdefault(f["pedagio_id"], []).append(f)
+    saida = {}
+    for p in lanc:
+        fs = fotos.get(p["id"])
+        if fs:
+            saida[p["id"]] = [(f["sha256"], f["hash_visual"],
+                               f["valor"] if f["valor"] is not None else (p["valor_informado"] if len(fs) == 1 else None))
+                              for f in fs]
+        else:
+            saida[p["id"]] = [(p["sha256"], p["hash_visual"], p["valor_informado"])]
+    return {"lanc": {p["id"]: p for p in lanc}, "fotos": saida}
+
+
 def marcar_duplicados(conn: sqlite3.Connection, itens: list[dict]) -> None:
     """Poe em cada item (linha de nucleo_pedagios) a chave `duplicados`: lista de
     {id, rota_id, motorista, motivo: 'IDENTICO'|'PARECIDO'} dos OUTROS lancamentos
-    nao cancelados que se repetem com ele. Uma consulta so, comparada em memoria."""
+    nao cancelados que se repetem com ele (qualquer recibo de um contra qualquer
+    recibo do outro). Uma consulta so, comparada em memoria."""
     if not itens:
         return
-    todos = conn.execute("""
-        SELECT p.id, p.rota_id, p.sha256, p.hash_visual, p.valor_informado, r.motorista_nome
-        FROM nucleo_pedagios p JOIN nucleo_rotas r ON r.id = p.rota_id
-        WHERE p.status != 'CANCELADO' AND (p.sha256 IS NOT NULL OR p.hash_visual IS NOT NULL)
-    """).fetchall()
+    base = _impressoes(conn)
+    lanc, fotos = base["lanc"], base["fotos"]
     for item in itens:
         achados = []
         if item.get("status") != "CANCELADO":
-            for o in todos:
-                if o["id"] == item["id"]:
+            minhas = fotos.get(item["id"]) or [(item.get("sha256"), item.get("hash_visual"), item.get("valor_informado"))]
+            for oid, o in lanc.items():
+                if oid == item["id"]:
                     continue
-                motivo = None
-                if item.get("sha256") and o["sha256"] == item["sha256"]:
-                    motivo = "IDENTICO"
-                elif (item.get("hash_visual") and o["hash_visual"] and o["valor_informado"] == item.get("valor_informado")
-                      and distancia(item["hash_visual"], o["hash_visual"]) <= LIMITE_HAMMING):
-                    motivo = "PARECIDO"
-                if motivo:
-                    achados.append({"id": o["id"], "rota_id": o["rota_id"], "motorista": o["motorista_nome"], "motivo": motivo})
+                motivos = set()
+                for sha_o, hv_o, val_o in fotos[oid]:
+                    for sha, hv, val in minhas:
+                        if sha and sha_o == sha:
+                            motivos.add("IDENTICO")
+                        elif (hv and hv_o and val is not None and val_o is not None and val_o == val
+                              and distancia(hv, hv_o) <= LIMITE_HAMMING):
+                            motivos.add("PARECIDO")
+                # IDENTICO vale mais: um motivo por lancamento, como antes
+                if motivos:
+                    achados.append({"id": oid, "rota_id": o["rota_id"], "motorista": o["motorista_nome"],
+                                    "motivo": "IDENTICO" if "IDENTICO" in motivos else "PARECIDO"})
         item["duplicados"] = achados

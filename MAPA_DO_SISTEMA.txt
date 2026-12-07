@@ -1928,6 +1928,17 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            ou PARECIDO com mesmo valor. So marca, nao barra. Coluna
                            origem = CAMERA|GALERIA (app manda; galeria ganha selo no painel).
                            Armadilha: capturado_em e a hora do envio, nao a da foto.
+                           Despesas somadas (07/12): 1 lancamento = 1..10 recibos em
+                           nucleo_pedagio_fotos (pedagio: total no lancamento e fotos sem valor;
+                           demais tipos: valor+pedido por recibo, lancamento = soma). A linha
+                           de nucleo_pedagios espelha o 1o recibo; antigo sem fotos = 1 foto.
+                           POST /api/rotas/<id>/pedagios recebe 1 recibo por chamada (o uploader
+                           nativo do app so leva 1 arquivo): uuid = do lancamento, `ordem` e
+                           `total_fotos`. Lancamento fica RECEBENDO (fora do painel e do extrato)
+                           ate o ultimo recibo chegar, quando vira PENDENTE. Cancelavel em RECEBENDO.
+                           Armadilha: se faltar foto (app fechou/descartou), fica RECEBENDO invisivel.
+                           Painel: foto N em /financeiro/pedagios/<id>/foto?n=N.
+                           Pedagio com varias fotos so tem IDENTICO (sem PARECIDO por valor).
  marketplace_remoto.py     Cliente da página pública de ofertas.
 
  Lalamove

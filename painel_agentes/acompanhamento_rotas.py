@@ -225,5 +225,5 @@ def detalhe_rota(conn, rota_id: int, agora: datetime | None = None, com_despesas
         saida["despesas"] = despesas
         saida["total_despesas"] = round(sum(
             (d["valor_aprovado"] if d["valor_aprovado"] is not None else d["valor_informado"]) or 0
-            for d in despesas if d["status"] not in (banco.PEDAGIO_REJEITADO, banco.PEDAGIO_CANCELADO)), 2)
+            for d in despesas if d["status"] not in (banco.PEDAGIO_REJEITADO, banco.PEDAGIO_CANCELADO, banco.PEDAGIO_RECEBENDO)), 2)
     return saida
