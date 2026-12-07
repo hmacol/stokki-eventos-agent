@@ -151,6 +151,10 @@ def dados_do_pedido(conn, codigo: str) -> dict:
     if lido:
         completar(lido)
 
+    if not d["nf"]:   # NF pela fonte unica (documentos casados), nao so pelo piloto do galpao
+        from nucleo import nf_pedido
+        d["nf"] = nf_pedido.nf_por_codigo([codigo], conn).get(codigo, "")
+
     retrato = _ler(conn, "SELECT embarcador, status_stokki FROM vigia_stokki_abertos WHERE codigo = ?", (codigo,))
     if retrato:
         completar({"embarcador": retrato["embarcador"]})

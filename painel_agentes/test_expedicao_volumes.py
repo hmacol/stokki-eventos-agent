@@ -76,6 +76,12 @@ class TestDadosDoPedido(Base):
         self.assertEqual((d["destinatario"], d["embarcador"], d["endereco"]), ("Mercado Bom", "FABENNE", "Rua A, 10 - Barueri/SP"))
         self.assertEqual((d["cidade"], d["uf"]), ("Barueri", "SP"))      # veio do wms_pedidos
 
+    def test_nf_vem_da_fonte_unica_de_nf(self):
+        self.conn.execute("CREATE TABLE documentos_pedido (id_pedido, tipo_doc, status, numero_nf)")
+        self.conn.execute("INSERT INTO documentos_pedido VALUES ('#PS-45352','nf','casado','111')")
+        d = ev.dados_do_pedido(self.conn, "PS-45352")
+        self.assertEqual(d["nf"], "111")
+
     def test_so_o_retrato_da_stokki_da_o_embarcador(self):
         _vigia(self.conn)
         self.conn.execute("INSERT INTO vigia_stokki_abertos VALUES ('PS-7',7,'MARCHEF','Waiting for Carrier','prioritario','a','b')")
