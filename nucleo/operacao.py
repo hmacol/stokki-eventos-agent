@@ -335,10 +335,12 @@ def _valor_despesa(valor, rotulo: str = "Informe o valor.") -> float:
     return v
 
 
-def foto_despesa_ja_registrada(conn: sqlite3.Connection, uuid: str, ordem: int = 1) -> int | None:
+def foto_despesa_ja_registrada(conn: sqlite3.Connection, uuid: str, ordem: int = 1, agent_id: int | None = None) -> int | None:
     """Id do lançamento se esse recibo (uuid + ordem) já chegou; senão None. Lançamento
-    antigo, sem linhas em nucleo_pedagio_fotos, conta como tendo só o recibo 1."""
-    p = conn.execute("SELECT id FROM nucleo_pedagios WHERE uuid = ?", (uuid,)).fetchone()
+    antigo, sem linhas em nucleo_pedagio_fotos, conta como tendo só o recibo 1.
+    Com `agent_id`, só enxerga lançamento desse motorista (não confirma uuid de outro)."""
+    p = conn.execute("SELECT id FROM nucleo_pedagios WHERE uuid = ? AND (? IS NULL OR agent_id = ?)",
+                     (uuid, agent_id, agent_id)).fetchone()
     if not p:
         return None
     if conn.execute("SELECT 1 FROM nucleo_pedagio_fotos WHERE pedagio_id = ? AND ordem = ?", (p["id"], ordem)).fetchone():

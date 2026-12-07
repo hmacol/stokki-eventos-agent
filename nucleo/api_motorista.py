@@ -882,10 +882,16 @@ def criar_app(config: dict | None = None) -> Flask:
             total = int(request.form.get("total_fotos") or 1)
         except ValueError:
             raise OperacaoInvalida("Ordem e total de fotos devem ser números.")
+        # Antes de ler a foto, conferir com a IA e gravar em disco: ordem/total fora do limite
+        # não pode custar uma chamada paga nem deixar arquivo órfão.
+        if not 1 <= total <= banco.MAX_FOTOS_DESPESA:
+            raise OperacaoInvalida(f"Um lançamento tem de 1 a {banco.MAX_FOTOS_DESPESA} fotos.")
+        if not 1 <= ordem <= total:
+            raise OperacaoInvalida("Ordem da foto fora do total do lançamento.")
         ext = _extensao_foto(arquivo)
 
         # Esse recibo já chegou (fila offline reenviando): não grava de novo.
-        ja = operacao.foto_despesa_ja_registrada(conn(), uuid, ordem) if uuid else None
+        ja = operacao.foto_despesa_ja_registrada(conn(), uuid, ordem, agent_id()) if uuid else None
         if ja:
             return jsonify({"id": ja, "ja_registrado": True})
         rota = operacao.rota_do_motorista(conn(), rota_id, agent_id())

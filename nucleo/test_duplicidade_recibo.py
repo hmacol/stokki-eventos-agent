@@ -130,6 +130,20 @@ class TestDuplicidade(unittest.TestCase):
         self._lancar_varias("s2", [a], 12.0)
         self.assertEqual(self._itens()["s2"]["duplicados"], [])
 
+    def test_uuid_de_outro_lancamento_nao_vira_recibo_do_primeiro(self):
+        # o mesmo uuid em outra rota é recusado; só o motorista dono enxerga o recibo já enviado
+        outra = self.conn.execute(
+            "INSERT INTO nucleo_rotas (data_rota, nome, provedor, agent_id, motorista_nome, status) "
+            "VALUES ('2026-11-24', 'R2', 'APP', 7, 'JOAO', 'EM_ROTA')").lastrowid
+        self.conn.commit()
+        item = {"sha256": "a", "valor": None}
+        operacao.registrar_foto_despesa(self.conn, self.rota, 7, "uu", "PEDAGIO", item, valor_total=5.0, capturado_em="2026-11-24 10:00:00")
+        with self.assertRaises(operacao.OperacaoInvalida) as e:
+            operacao.registrar_foto_despesa(self.conn, outra, 7, "uu", "PEDAGIO", item, valor_total=5.0, capturado_em="2026-11-24 10:00:00")
+        self.assertEqual(e.exception.codigo, 409)
+        self.assertIsNotNone(operacao.foto_despesa_ja_registrada(self.conn, "uu", 1, 7))
+        self.assertIsNone(operacao.foto_despesa_ja_registrada(self.conn, "uu", 1, 8))
+
     def test_origem_so_aceita_galeria_senao_camera(self):
         for uuid, origem, esperado in (("o1", "galeria", "GALERIA"), ("o2", None, "CAMERA"), ("o3", "xpto", "CAMERA")):
             operacao.registrar_pedagio(self.conn, self.rota, 7, uuid, 5.0, None, "sha" + uuid, 1, "2026-11-24 10:00:00",
