@@ -46,6 +46,12 @@ TIMEOUT_INTERATIVO = (3, 7)
 PADRAO_CONFLITO_ROTA = re.compile(
     r"j[aá] faz parte de uma rota.*?(PS-\d+(?:-[RC]\d+)*)", re.IGNORECASE | re.DOTALL
 )
+# O erro traz o link do servico (/manager/orders/<id>) e o TITULO dele, nao o codigo:
+# a reentrega aparece como "#PS-1 - ... (reentrega R1)", que nao casa com PS-1-R1, e a rota
+# inteira caia em erro (07/12, 'Planejamento - 08/12/2026 - #3'). O id do link e exato.
+PADRAO_ID_CONFLITO_ROTA = re.compile(
+    r"j[aá] faz parte de uma rota.*?/orders/(\d+)", re.IGNORECASE | re.DOTALL
+)
 
 
 def _partes_codigo(code) -> set[str]:
@@ -164,18 +170,24 @@ def criar_rota_removendo_conflitos(token: str, nome_rota: str, start_at: str,
             )
             return rota, sublote_atual, codigos_removidos
         except Exception as e:
+            match_id = PADRAO_ID_CONFLITO_ROTA.search(str(e))
             match = PADRAO_CONFLITO_ROTA.search(str(e))
-            if not match:
+            if not match_id and not match:
                 raise  # erro de outro tipo -- não sabemos remediar, propaga como antes
 
-            codigo_conflitante = match.group(1).upper()
-            antes = len(sublote_atual)
-            sublote_atual = [s for s in sublote_atual if codigo_conflitante not in _partes_codigo(s.get("code"))]
-            if len(sublote_atual) == antes:
-                # o código apontado no erro não bate com nenhum do sublote atual
+            # primeiro pelo id do link (exato); sem link, ou id fora do lote, pelo código do texto
+            conflitantes = [s for s in sublote_atual if match_id and s["id"] == int(match_id.group(1))]
+            if conflitantes:
+                codigo_conflitante = ", ".join(sorted(_partes_codigo(conflitantes[0].get("code"))))
+            elif match:
+                codigo_conflitante = match.group(1).upper()
+                conflitantes = [s for s in sublote_atual if codigo_conflitante in _partes_codigo(s.get("code"))]
+            if not conflitantes:
+                # o serviço apontado no erro não bate com nenhum do sublote atual
                 # (já deve ter sido removido numa tentativa anterior, ou algo
                 # mudou) -- evita loop infinito reenviando o mesmo pedido
                 raise
+            sublote_atual = [s for s in sublote_atual if s not in conflitantes]
             codigos_removidos.append(codigo_conflitante)
             logger.warning(f"  '{nome_rota}': {codigo_conflitante} já está em outra rota (dado desatualizado) "
                            f"-- removendo do lote e tentando de novo com os {len(sublote_atual)} restante(s).")

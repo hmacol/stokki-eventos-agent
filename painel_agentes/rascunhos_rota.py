@@ -1763,10 +1763,12 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
         logger.error(f"Rascunho {rascunho_id}: {mensagem}")
         return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
 
-    for codigo in codigos_removidos:
-        parada = next((p for p in rascunho["paradas"] if p["codigo"] == codigo), None)
-        if parada:
-            remover_parada(rascunho_id, parada["service_id"])
+    # pelo id: o codigo da parada tem '#' e o de codigos_removidos nao, entao a comparacao
+    # por codigo nunca casava e a parada recusada ficava no rascunho ENVIADO (07/12)
+    ids_criados = {s["id"] for s in sublote_criado}
+    for s in sublote:
+        if s["id"] not in ids_criados:
+            remover_parada(rascunho_id, s["id"])
 
     for s in sublote_criado:
         marcar_alocado(s["id"], rota["id"])

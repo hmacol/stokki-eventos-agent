@@ -83,6 +83,29 @@ class EnviarRascunhoErroEnvioTestCase(unittest.TestCase):
         self.assertIsNone(gravado["erro_envio"])
         self.assertEqual(gravado["vuupt_route_id"], 777)
 
+    def test_parada_recusada_pela_vuupt_sai_do_rascunho(self):
+        # a Vuupt recusou um servico (ja em outra rota) e a rota saiu com o resto: a parada
+        # recusada nao pode ficar no rascunho ENVIADO. O codigo da parada tem '#', o removido nao.
+        rid = _inserir_rascunho("RASCUNHO")
+        conn = rascunhos_rota._conectar()
+        conn.execute("INSERT INTO rascunhos_parada (rascunho_id, ordem, service_id, codigo) "
+                     "VALUES (?, 1, 55592851, '#PS-45485-R1')", (rid,))
+        conn.commit()
+        conn.close()
+        sem_o_recusado = lambda token, nome, start_at, sublote, **kw: (
+            {"id": 777}, [s for s in sublote if s["id"] != 55592851], ["PS-45485-R1"])
+
+        with mock.patch("rotas_client.criar_rota_removendo_conflitos", side_effect=sem_o_recusado):
+            resultado = rascunhos_rota.enviar_rascunho(rid, "token")
+
+        self.assertTrue(resultado["ok"], resultado)
+        self.assertEqual(resultado["codigos_removidos"], ["PS-45485-R1"])
+        conn = rascunhos_rota._conectar()
+        restantes = [r["service_id"] for r in conn.execute(
+            "SELECT service_id FROM rascunhos_parada WHERE rascunho_id = ?", (rid,))]
+        conn.close()
+        self.assertEqual(restantes, [53849769])
+
     def test_card_ja_enviado_continua_recusado(self):
         rid = _inserir_rascunho("ENVIADO")
 
