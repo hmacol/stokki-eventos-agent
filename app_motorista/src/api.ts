@@ -200,7 +200,9 @@ export const ofertas = () => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>('/o
 export const escolherOferta = (id: number) => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>(`/ofertas/${id}/escolher`, { metodo: 'POST' });
 export const cancelarOferta = (id: number) => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>(`/ofertas/${id}/cancelar`, { metodo: 'POST' });
 export const financeiro = (de: string, ate: string) => chamar<Extrato>(`/financeiro?de=${de}&ate=${ate}`);
-export const disponibilidade = (de: string, ate: string) => chamar<{ ajustes: Ajuste[] }>(`/disponibilidade?de=${de}&ate=${ate}`).then((r) => r.ajustes);
+export type Gerenciado = { agent_id: number; nome: string };
+export const disponibilidade = (de: string, ate: string, agentId?: number | null) =>
+  chamar<{ ajustes: Ajuste[]; gerenciados?: Gerenciado[] }>(`/disponibilidade?de=${de}&ate=${ate}${agentId ? `&agent_id=${agentId}` : ''}`);
 export const definirDisponibilidade = (corpo: object) => chamar<{ dias: number; ajustes: Ajuste[] }>('/disponibilidade', { metodo: 'PUT', corpo });
 export const registrarPushToken = (token: string) => chamar<{ ok: boolean }>('/push-token', { metodo: 'POST', corpo: { token } });
 /** Desiste de um pedágio já enviado (só enquanto PENDENTE; 409 se o painel já revisou). */

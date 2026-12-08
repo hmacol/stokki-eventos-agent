@@ -620,9 +620,30 @@ def definir_ve_financeiro(conn: sqlite3.Connection, cpf: str, ve: bool) -> dict:
     return auth.buscar_motorista(conn, cpf)
 
 
+def definir_responsavel(conn: sqlite3.Connection, cpf: str, responsavel_agent_id: int | None) -> dict:
+    """Dono do carro que decide a disponibilidade deste motorista pelo app
+    (Hugo, 08/12). None = o próprio motorista decide."""
+    m = auth.buscar_motorista(conn, cpf)
+    if not m:
+        raise CadastroInvalido("Motorista sem login no app.", 404)
+    if responsavel_agent_id is not None:
+        dono = conn.execute("SELECT agent_id, responsavel_agent_id FROM motoristas WHERE agent_id = ? AND ativo = 1",
+                            (responsavel_agent_id,)).fetchone()
+        if not dono:
+            raise CadastroInvalido("Dono do carro sem login ativo no app.", 404)
+        if responsavel_agent_id == m["agent_id"]:
+            raise CadastroInvalido("O motorista não pode ser responsável por ele mesmo.", 400)
+        if dono["responsavel_agent_id"]:
+            raise CadastroInvalido("Esse dono também tem responsável: escolha quem decide de fato.", 400)
+    conn.execute("UPDATE motoristas SET responsavel_agent_id = ?, atualizado_em = ? WHERE cpf = ?",
+                 (responsavel_agent_id, banco.agora(), m["cpf"]))
+    conn.commit()
+    return auth.buscar_motorista(conn, cpf)
+
+
 def logins_por_agent_id(conn: sqlite3.Connection) -> dict[int, dict]:
     """Pra tela /motoristas cruzar a planilha com quem tem login no app."""
-    rows = conn.execute("SELECT cpf, agent_id, ve_financeiro, ultimo_login_em, trocar_pin FROM motoristas "
+    rows = conn.execute("SELECT cpf, agent_id, ve_financeiro, responsavel_agent_id, ultimo_login_em, trocar_pin FROM motoristas "
                         "WHERE agent_id IS NOT NULL AND ativo = 1").fetchall()
     return {int(r["agent_id"]): dict(r) for r in rows}
 

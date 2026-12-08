@@ -985,13 +985,23 @@ def criar_app(config: dict | None = None) -> Flask:
         return jsonify(operacao.cancelar_escolha_oferta(conn(), agent_id(), rascunho_id,
                                                         marketplace=ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"])))
 
+    def _alvo_disp(d, escrita: bool):
+        bruto = d.get("agent_id")
+        try:
+            alvo = int(bruto) if bruto not in (None, "") else None
+        except (TypeError, ValueError):
+            raise OperacaoInvalida("agent_id inválido.")
+        return operacao.alvo_disponibilidade(conn(), agent_id(), alvo, escrita)
+
     @app.get("/api/disponibilidade")
     @requer_motorista
     def disponibilidade():
         hoje = date.today()
         de = _data(request.args.get("de"), hoje)
         ate = _data(request.args.get("ate"), hoje + timedelta(days=30))
-        return jsonify({"ajustes": operacao.listar_disponibilidade(conn(), agent_id(), de, ate)})
+        alvo = _alvo_disp(request.args, False)
+        return jsonify({"ajustes": operacao.listar_disponibilidade(conn(), alvo, de, ate),
+                        "gerenciados": operacao.motoristas_gerenciados(conn(), agent_id())})
 
     @app.put("/api/disponibilidade")
     @requer_motorista
@@ -999,8 +1009,9 @@ def criar_app(config: dict | None = None) -> Flask:
         d = corpo()
         de = _data(d.get("de") or d.get("data"), date.today())
         ate = _data(d.get("ate"), de)
-        n = operacao.definir_disponibilidade(conn(), agent_id(), de, ate, d.get("disponivel"), d.get("motivo"))
-        return jsonify({"dias": n, "ajustes": operacao.listar_disponibilidade(conn(), agent_id(), de, ate)})
+        alvo = _alvo_disp(d, True)
+        n = operacao.definir_disponibilidade(conn(), alvo, de, ate, d.get("disponivel"), d.get("motivo"))
+        return jsonify({"dias": n, "ajustes": operacao.listar_disponibilidade(conn(), alvo, de, ate)})
 
     @app.get("/api/financeiro")
     @requer_motorista

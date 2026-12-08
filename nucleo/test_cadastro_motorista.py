@@ -164,6 +164,22 @@ class TestCadastroMotorista(unittest.TestCase):
         self.assertEqual(cad.logins_por_agent_id(conn)[9]["ve_financeiro"], 0)
         conn.close()
 
+    def test_definir_responsavel_dono_do_carro(self):
+        conn = banco.conectar()
+        auth.criar_ou_atualizar_motorista(conn, "11122233344", "Caio", "123456", agent_id=555)
+        m = cad.definir_responsavel(conn, "11122233344", AGENT)
+        self.assertEqual(m["responsavel_agent_id"], AGENT)
+        self.assertEqual(cad.logins_por_agent_id(conn)[555]["responsavel_agent_id"], AGENT)
+        with self.assertRaises(cad.CadastroInvalido):   # dono que tambem depende de outro
+            auth.criar_ou_atualizar_motorista(conn, "99988877766", "Zé", "123456", agent_id=888)
+            cad.definir_responsavel(conn, "99988877766", 555)
+        with self.assertRaises(cad.CadastroInvalido):   # nao pode ser dono de si
+            cad.definir_responsavel(conn, "11122233344", 555)
+        with self.assertRaises(cad.CadastroInvalido):   # dono sem login
+            cad.definir_responsavel(conn, "11122233344", 31337)
+        self.assertIsNone(cad.definir_responsavel(conn, "11122233344", None)["responsavel_agent_id"])
+        conn.close()
+
     def test_meus_dados_bloqueado_com_pin_provisorio(self):
         conn = banco.conectar()
         auth.criar_ou_atualizar_motorista(conn, "11122233344", "Novato", "123456", agent_id=7, trocar_pin=True)

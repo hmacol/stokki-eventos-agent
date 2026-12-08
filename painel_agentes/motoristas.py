@@ -60,6 +60,7 @@ def dados_pagina_motoristas() -> dict:
             "cpf_login": (logins.get(m.agent_id) or {}).get("cpf"),
             "ve_financeiro": bool((logins.get(m.agent_id) or {}).get("ve_financeiro", 1)),
             "ultimo_login_em": (logins.get(m.agent_id) or {}).get("ultimo_login_em"),
+            "responsavel_agent_id": (logins.get(m.agent_id) or {}).get("responsavel_agent_id"),
             # valores pro formulário de edição: texto cru da coluna (o JS só manda o que o usuário mudar)
             "form": {
                 "id": id_, "agent_id": m.agent_id, "nome": m.nome, "aceita_viagens": m.aceita_viagens,
@@ -96,6 +97,9 @@ def dados_pagina_motoristas() -> dict:
 
     return {
         "motoristas": motoristas,
+        # donos possíveis pro campo "Dono do carro" (só quem tem login e não depende de outro)
+        "donos_carro": [{"agent_id": m["agent_id"], "nome": m["nome"]} for m in motoristas
+                        if m["cpf_login"] and m["agent_id"] is not None and not m.get("responsavel_agent_id")],
         "total_pendentes": total_pendentes,
         "zonas_disponiveis": ZONAS_DISPONIVEIS,
         "dias_semana": DIAS_SEMANA,

@@ -301,6 +301,12 @@
           {% if m.ve_financeiro %}Vê extrato{% else %}Sem extrato{% endif %}
         </button>
         {% else %}{% if m.ve_financeiro %}Vê extrato{% else %}Sem extrato{% endif %}{% endif %}
+        {% if m.cpf_login and pode_aprovar %}
+        <select class="dono-carro" data-cpf="{{ m.cpf_login }}" title="Dono do carro: quem decide, pelo app, se este motorista roda. Vazio = ele mesmo.">
+          <option value="">Decide sozinho</option>
+          {% for d in dados.donos_carro if d.agent_id != m.agent_id %}<option value="{{ d.agent_id }}" {% if m.responsavel_agent_id == d.agent_id %}selected{% endif %}>Dono: {{ d.nome }}</option>{% endfor %}
+        </select>
+        {% elif m.responsavel_agent_id %}<br><small>com dono do carro</small>{% endif %}
       </td>
       {% if pode_editar %}
       <td>{% if m.id %}<div class="acoes-linha" data-id="{{ m.id }}" data-nome="{{ m.nome }}" data-link="{{ m.estado_link or '' }}">
@@ -589,6 +595,21 @@ const putJSON = (url, body) => postJSON(url, body, "PUT");
         alert(`Falha ao mudar: ${e.message}`);
       } finally {
         botao.disabled = false;
+      }
+    });
+  }
+
+  // ── Dono do carro (08/12): quem decide a disponibilidade pelo app ──
+  for (const sel of document.querySelectorAll(".dono-carro")) {
+    sel.addEventListener("change", async () => {
+      sel.disabled = true;
+      try {
+        await postJSON(`/api/motoristas/${sel.dataset.cpf}/responsavel`, { responsavel_agent_id: sel.value || null });
+      } catch (e) {
+        alert(`Falha ao mudar: ${e.message}`);
+        location.reload();
+      } finally {
+        sel.disabled = false;
       }
     });
   }

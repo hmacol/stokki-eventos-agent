@@ -4747,6 +4747,27 @@ def api_motorista_ve_financeiro(cpf):
     return jsonify({"ok": True, "cpf": m["cpf"], "ve_financeiro": bool(m["ve_financeiro"])})
 
 
+@app.route("/api/motoristas/<cpf>/responsavel", methods=["POST"])
+@requer_auth(niveis=("total",))
+@exige_mesma_origem
+def api_motorista_responsavel(cpf):
+    """Dono do carro que decide a disponibilidade deste motorista pelo app (08/12)."""
+    from nucleo import cadastro_motorista as cad
+    body = request.get_json(force=True) or {}
+    try:
+        resp = int(body["responsavel_agent_id"]) if body.get("responsavel_agent_id") not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"erro": "responsavel_agent_id inválido."}), 400
+    conn = _cadastro_conn()
+    try:
+        m = cad.definir_responsavel(conn, cpf, resp)
+    except cad.CadastroInvalido as e:
+        return jsonify({"erro": e.mensagem}), e.codigo
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "cpf": m["cpf"], "responsavel_agent_id": m.get("responsavel_agent_id")})
+
+
 @app.route("/api/motoristas/cadastros/<int:cadastro_id>/recusar", methods=["POST"])
 @requer_auth(niveis=("total",))
 @exige_mesma_origem

@@ -752,6 +752,33 @@ class TestApiMotorista(unittest.TestCase):
         r = self.cli.put("/api/disponibilidade", json={"data": hoje.isoformat(), "disponivel": None}, headers=h)
         self.assertEqual(len(r.get_json()["ajustes"]), 0)
 
+    def test_disponibilidade_dono_decide_pelo_motorista_do_carro(self):
+        # Erick (AGENT) e dono do carro do Caio (agent 555): so o Erick decide
+        # a disponibilidade do Caio; o Caio le a agenda mas nao grava.
+        conn = banco.conectar()
+        auth.criar_ou_atualizar_motorista(conn, "11122233344", "Caio", "123456", agent_id=555)
+        auth.criar_ou_atualizar_motorista(conn, "55566677788", "Outro", "123456", agent_id=777)
+        conn.execute("UPDATE motoristas SET responsavel_agent_id = ? WHERE agent_id = 555", (AGENT,))
+        conn.commit()
+        conn.close()
+        hoje = date.today().isoformat()
+        h = self._auth()
+        r = self.cli.put("/api/disponibilidade", json={"data": hoje, "disponivel": False, "agent_id": 555}, headers=h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        r = self.cli.get(f"/api/disponibilidade?de={hoje}&ate={hoje}&agent_id=555", headers=h).get_json()
+        self.assertEqual([a["disponivel"] for a in r["ajustes"]], [False])
+        self.assertEqual(r["gerenciados"], [{"agent_id": 555, "nome": "Caio"}])
+        self.assertEqual(self.cli.get(f"/api/disponibilidade?de={hoje}&ate={hoje}", headers=h).get_json()["ajustes"], [])
+
+        r = self.cli.post("/api/login", json={"cpf": "11122233344", "pin": "123456"}).get_json()
+        hc = {"Authorization": f"Bearer {r['acesso']}"}
+        self.assertEqual(self.cli.get(f"/api/disponibilidade?de={hoje}&ate={hoje}", headers=hc).get_json()["ajustes"][0]["disponivel"], False)
+        self.assertEqual(self.cli.put("/api/disponibilidade", json={"data": hoje, "disponivel": True}, headers=hc).status_code, 403)
+
+        r = self.cli.post("/api/login", json={"cpf": "55566677788", "pin": "123456"}).get_json()
+        ho = {"Authorization": f"Bearer {r['acesso']}"}
+        self.assertEqual(self.cli.put("/api/disponibilidade", json={"data": hoje, "disponivel": True, "agent_id": 555}, headers=ho).status_code, 403)
+
     def test_checklist(self):
         h = self._auth()
         r = self.cli.get("/api/checklist", headers=h).get_json()
