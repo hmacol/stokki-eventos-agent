@@ -665,7 +665,11 @@ def _produto_dict(row) -> dict:
 
 def obter_produto(conn, produto_id: int) -> dict | None:
     row = conn.execute("SELECT * FROM wms_produtos WHERE id = ?", (produto_id,)).fetchone()
-    return _produto_dict(row) if row else None
+    if not row:
+        return None
+    d = _produto_dict(row)
+    d.setdefault("usa_caixas", None)  # banco legado sem a coluna
+    return d
 
 
 def buscar_por_codigo(conn, codigo: str) -> list[dict]:

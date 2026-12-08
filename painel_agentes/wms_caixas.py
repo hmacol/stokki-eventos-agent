@@ -195,6 +195,8 @@ def obter_caixa(conn, serial: str) -> dict | None:
 
 def produto_usa_caixas(produto: dict, embarcadores) -> bool:
     """embarcadores: id ou colecao de ids dos pilotos que operam por caixa (wms_pilotos.ids_com_caixas)."""
+    if produto.get("usa_caixas") is not None:
+        return bool(produto["usa_caixas"])
     if isinstance(embarcadores, int):
         embarcadores = (embarcadores,)
     return produto.get("embarcador_id") in embarcadores
