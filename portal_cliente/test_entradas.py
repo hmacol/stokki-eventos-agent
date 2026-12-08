@@ -1084,3 +1084,58 @@ class TestCadastroPendenteNaEntrada(BasePortal):
         p = self._produto_novo()[0]
         self.assertIsNone(p["ean"])
         self.assertIsNone(p["dun"])
+
+
+class TestCadastroPendenteFix(BasePortal):
+    def _contagem(self):
+        return self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0]
+
+    def test_nota_de_outro_emitente_nao_cria_pendente(self):
+        antes = self._contagem()
+        item = entradas.ler_nfe_entrada(_xml_com_fiscal(), "nota.xml")   # emitente = CNPJ (CLIENTE TESTE)
+        v = entradas.validar_entrada(self.conn, item, OUTRO, self.config)   # logado como OUTRO
+        self.assertFalse(v["ok"])
+        self.assertEqual(self._contagem(), antes)
+
+    def test_planilha_nao_cria_pendente_e_bloqueia(self):
+        antes = self._contagem()
+        item = {"origem": entradas.ORIGEM_PLANILHA, "chave_nfe": "PLANILHA-ENTRADA-X", "emitente_cnpj": CNPJ,
+                "referencia": "REM-1", "itens_lista": [{"linha": 1, "sku": "TYPO-123", "descricao": "x", "quantidade": 1, "unidade": "UN"}]}
+        v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self._contagem(), antes)
+        self.assertIn("SKU(s) não cadastrado(s): TYPO-123", v["erros"][0])
+        self.assertIn("Envie o XML da nota", v["erros"][0])
+
+    def test_pendente_do_xml_padrao_tem_ean_e_dun_corretos(self):
+        # cEAN valido + cEANTrib de 14 digitos: ean = cEAN, dun = cEANTrib
+        entradas.validar_entrada(self.conn, entradas.ler_nfe_entrada(
+            _xml_com_fiscal(ean="7891234567890", ean_trib="17891234567897"), "n.xml"), CNPJ, self.config)
+        p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual((p["ean"], p["dun"]), ("7891234567890", "17891234567897"))
+
+    def test_sem_gtin_com_dun_de_14_digitos_vira_so_dun(self):
+        entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual((p["ean"], p["dun"]), (None, "17891234567897"))
+
+    def test_ctrib_de_13_digitos_vira_ean(self):
+        item = entradas.ler_nfe_entrada(_xml_com_fiscal(ean="SEM GTIN", ean_trib="7891234567890"), "n.xml")
+        entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual((p["ean"], p["dun"]), ("7891234567890", None))
+
+    def _item(self):
+        return entradas.ler_nfe_entrada(_xml_com_fiscal(), "n.xml")
+
+    def test_pendente_nasce_inativo_e_a_leitura_de_saida_nao_o_ve(self):
+        entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        r = self.conn.execute("SELECT id, ativo FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual(r["ativo"], 0)
+        cfg = {"client_id": "48", "nome": "CLIENTE TESTE"}
+        skus = {x["sku"] for x in ep.produtos_do_embarcador(self.conn, cfg)}
+        self.assertNotIn("NOVO1", skus)
+        # a entrada acha o pendente mesmo inativo, e reanalisar nao duplica
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertEqual(v["produtos_pendentes"][0]["produto_id"], r["id"])
+        self.assertEqual(self._contagem(), 3)

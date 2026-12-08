@@ -71,7 +71,7 @@ class TestCadastroProduto(unittest.TestCase):
         self.assertEqual(r["origem"], "XML")
         self.assertEqual(r["cadastro_estado"], "PENDENTE")
         self.assertIsNone(r["stokki_id"])
-        self.assertEqual(r["ativo"], 1)
+        self.assertEqual(r["ativo"], 0)   # pendente nasce invisivel aos leitores que filtram ativo=1
         self.assertEqual(r["descricao"], "Molho 1L")
         self.assertEqual(r["cadastro_xml_nf"], "123")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 1)
@@ -120,6 +120,7 @@ class TestCadastroProduto(unittest.TestCase):
         p = cp.marcar_na_stokki(self.conn, pid, 555, "sistema")
         self.assertEqual(p["cadastro_estado"], "NA_STOKKI")
         self.assertEqual(p["stokki_id"], 555)
+        self.assertEqual(p["ativo"], 1)
         self.assertEqual(_eventos(self.conn, pid), [
             ("PENDENTE", "PREENCHIDO", "cliente"),
             ("PREENCHIDO", "APROVADO", "equipe"),

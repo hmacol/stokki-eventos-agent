@@ -195,8 +195,9 @@ def _e_caixa(unidade) -> bool:
 
 def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos: dict) -> None:
     """Todo SKU da nota que nao casa com o cadastro do embarcador nasce PENDENTE
-    (idempotente). Sem client_id valido nao cria: embarcador_id NULL duplicaria
-    o produto a cada analise."""
+    (idempotente) e entra em `conhecidos` (o pendente e ativo=0, entao a consulta
+    do catalogo nao o devolve). Sem client_id valido nao cria: embarcador_id NULL
+    duplicaria o produto a cada analise."""
     try:
         emb_id = int(cfg.get("client_id") or 0)
     except (TypeError, ValueError):
@@ -207,14 +208,20 @@ def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos
         sku = str(it.get("sku") or "").strip()
         if not sku or sku.upper() in conhecidos:
             continue
-        ean = it.get("ean") or it.get("ean_trib") or ""
-        dun = it.get("ean_trib") if len(it.get("ean_trib") or "") == 14 and it.get("ean_trib") != ean else ""
+        # cEANTrib de 14 digitos e DUN; ate 13 digitos e EAN (so quando o cEAN veio vazio)
+        trib = it.get("ean_trib") or ""
+        ean = it.get("ean") or (trib if len(trib) <= 13 else "")
+        dun = trib if len(trib) == 14 and trib != ean else ""
         try:
-            cadprod.criar_pendente_do_xml(
+            pid = cadprod.criar_pendente_do_xml(
                 conn, emb_id, cfg.get("nome") or "",
                 {"sku": sku, "ean": ean, "dun": dun, "descricao": it.get("descricao"),
                  "unidade": it.get("unidade"), "ncm": it.get("ncm")},
                 str(item.get("numero_nf") or ""))
+            r = conn.execute("SELECT id, sku, ean, dun, descricao, unidade, qtd_por_caixa, cadastro_estado "
+                             "FROM wms_produtos WHERE id = ?", (pid,)).fetchone()
+            if r is not None:
+                conhecidos[sku.upper()] = r
         except (cadprod.ErroCadastro, sqlite3.Error) as e:
             logger.warning("entradas: pendente de %s nao criado: %s", sku, e)
 
@@ -223,11 +230,11 @@ def _tabela_produtos(conn: sqlite3.Connection) -> bool:
     return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wms_produtos'").fetchone())
 
 
-def conferir_itens(conn: sqlite3.Connection, item: dict, cfg: dict) -> list[dict] | None:
+def conferir_itens(conn: sqlite3.Connection, item: dict, cfg: dict, criar_pendentes: bool = False) -> list[dict] | None:
     """Conferência produto por produto da nota contra o cadastro (wms_produtos)
     do embarcador, uma linha por item de `itens_lista`. None = sem tabela ou
     sem como identificar o embarcador. SKU que o embarcador ainda nao tem vira
-    cadastro PENDENTE (do XML) aqui mesmo; `cadastrado` so e True com o produto
+    cadastro PENDENTE (do XML) aqui mesmo quando `criar_pendentes`; `cadastrado` so e True com o produto
     pronto pro PE (legado sem estado, ou NA_STOKKI).
     Casa por SKU, EAN ou DUN (maiúsculas), como o Envio. A quantidade da nota
     na unidade CX é de caixas; em qualquer outra, de unidades -- a outra ponta
@@ -250,8 +257,8 @@ def conferir_itens(conn: sqlite3.Connection, item: dict, cfg: dict) -> list[dict
     conhecidos = _conhecidos()
     if conhecidos is None:
         return None
-    _criar_pendentes(conn, item, cfg, conhecidos)
-    conhecidos = _conhecidos() or {}
+    if criar_pendentes:
+        _criar_pendentes(conn, item, cfg, conhecidos)
     if not conhecidos:
         return None
     saida = []
@@ -326,12 +333,20 @@ def validar_entrada(conn: sqlite3.Connection, item: dict, cnpj_cliente: str, con
     conferencia = None
     produtos_pendentes = []
     if cfg is not None:
-        conferencia = conferir_itens(conn, item, cfg)
+        # so a nota XML sem erro anterior escreve no cadastro (planilha tem SKU digitado; erro de
+        # emitente/chave alheia nao pode deixar produto no embarcador errado)
+        conferencia = conferir_itens(conn, item, cfg,
+                                     criar_pendentes=not erros and item.get("origem") == ORIGEM_XML)
         if conferencia is None:
             erros.append("Nenhum produto seu está no cadastro da Fresh Log ainda. Peça o cadastro à Fresh Log antes de anunciar.")
         else:
-            fora = sorted({c["sku"] for c in conferencia if not c["cadastrado"]})
+            sem_cadastro = sorted({c["sku"] for c in conferencia if c["produto_id"] is None})
+            fora = sorted({c["sku"] for c in conferencia if not c["cadastrado"] and c["produto_id"] is not None})
             produtos_pendentes = _produtos_pendentes(conn, conferencia)
+            if sem_cadastro:
+                erros.append(f"{len(sem_cadastro)} SKU(s) não cadastrado(s): " + ", ".join(sem_cadastro[:8])
+                             + ("…" if len(sem_cadastro) > 8 else "")
+                             + ". Envie o XML da nota ou peça o cadastro à Fresh Log.")
             if fora:
                 erros.append(f"{len(fora)} produto(s) ainda sem cadastro pronto: " + ", ".join(fora[:8]) + ("…" if len(fora) > 8 else "")
                              + ". Complete o cadastro antes de anunciar.")

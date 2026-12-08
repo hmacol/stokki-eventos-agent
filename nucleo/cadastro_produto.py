@@ -115,7 +115,7 @@ def criar_pendente_do_xml(conn, embarcador_id: int, embarcador: str, item: dict,
     cur = conn.execute(
         "INSERT INTO wms_produtos (sku, descricao, embarcador, embarcador_id, ean, dun, "
         "unidade, ncm, ativo, origem, cadastro_estado, cadastro_xml_nf, atualizado_em) "
-        "VALUES (?,?,?,?,?,?,?,?,1,'XML','PENDENTE',?,?)",
+        "VALUES (?,?,?,?,?,?,?,?,0,'XML','PENDENTE',?,?)",
         (sku, str(item.get("descricao") or sku), embarcador, embarcador_id,
          item.get("ean") or None, item.get("dun") or None,
          item.get("unidade") or "UN", item.get("ncm") or None, nf, _agora()))
@@ -228,7 +228,8 @@ def devolver(conn, produto_id, por: str, motivo: str) -> dict:
 
 def marcar_na_stokki(conn, produto_id, stokki_id: int, por: str) -> dict:
     p = _carregar(conn, produto_id)
-    _mudar(conn, produto_id, p["cadastro_estado"], "NA_STOKKI", por, extra={"stokki_id": stokki_id})
+    # ativo=1: o pendente nasce inativo (invisivel aos leitores de catalogo); ao entrar na Stokki aparece
+    _mudar(conn, produto_id, p["cadastro_estado"], "NA_STOKKI", por, extra={"stokki_id": stokki_id, "ativo": 1})
     conn.commit()
     return _carregar(conn, produto_id)
 
