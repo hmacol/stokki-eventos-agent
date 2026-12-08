@@ -34,6 +34,18 @@ class NfPedidoTest(unittest.TestCase):
         for sem in ("PS-4", "PS-5", "PS-6"):        # em_revisao, boleto, inexistente
             self.assertNotIn(sem, m)
 
+    def test_xml_do_portal_quando_nao_ha_documento(self):
+        # PS-46253 (08/12): cliente importou o XML, so o boleto virou documento
+        c = _banco()
+        c.execute("CREATE TABLE portal_envios (codigo_pedido, numero_nf, status)")
+        c.executemany("INSERT INTO portal_envios VALUES (?,?,?)", [
+            ("PS-6", "25813", "CRIADO"),
+            ("PS-7", "555", "CANCELADO"),
+            ("PS-1", "666", "CRIADO"),     # documento casado vence
+        ])
+        m = n.nf_por_codigo(["PS-6", "PS-7", "#PS-1"], c)
+        self.assertEqual(m, {"PS-6": "25813", "PS-1": "100"})
+
     def test_anotar(self):
         itens = [{"codigo": "#PS-2-R1"}, {"codigo": "#PS-6"}, {"codigo": "#PS-1, #PS-3"}]
         n.anotar_nf(itens, conn=_banco())

@@ -7,7 +7,10 @@ telas, e-mails e mensagens. Fonte unica (decisao do Hugo, 23/11):
 
   1. documentos_pedido (tipo_doc='nf', status casado/baixado) -- principal;
   2. documentos_processados (status ENVIADO, tipo 'Nota Fiscal') -- apoio,
-     so para o pedido que a principal nao tem.
+     so para o pedido que a principal nao tem;
+  3. portal_envios (status CRIADO): numero do XML que o cliente importou no
+     portal, so para o pedido sem documento nas duas acima (08/12, PS-46253:
+     a etiqueta de volume saiu sem NF porque so o boleto tinha virado documento).
 
 Chave: codigo BASE do pedido ("PS-123"; "#PS-123-R1" -> "PS-123"): o documento
 e casado sob o codigo base, reentrega mostra a NF do original.
@@ -67,7 +70,18 @@ def nf_por_codigo(codigos, conn: sqlite3.Connection | None = None) -> dict[str, 
                     f"AND numero_nf IS NOT NULL AND numero_nf != '' AND codigo_pedido IN ({marc})",
                     lote + [f"#{b}" for b in lote]):
                 achados.setdefault(codigo_base(cod), set()).add(str(nf).strip())
-        return {b: ", ".join(sorted(v)) for b, v in achados.items()}
+        faltam = [b for b in bases if b not in achados]
+        try:   # banco sem o portal (testes antigos) nao perde o que ja achou
+            for lote in _lotes(faltam):
+                marc = ",".join("?" * len(lote))
+                for cod, nf in conn.execute(
+                        "SELECT codigo_pedido, numero_nf FROM portal_envios "
+                        "WHERE status='CRIADO' AND numero_nf IS NOT NULL AND numero_nf != '' "
+                        f"AND codigo_pedido IN ({marc})", lote):
+                    achados.setdefault(codigo_base(cod), set()).add(str(nf).strip())
+        except sqlite3.Error:
+            pass
+        return {b:", ".join(sorted(v)) for b, v in achados.items()}
     except Exception:  # noqa: BLE001
         return {}
     finally:
