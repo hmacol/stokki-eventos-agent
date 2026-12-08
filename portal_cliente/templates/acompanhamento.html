@@ -174,6 +174,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
       <span>Exportar planilha do período</span>
     </a>
+    <a class="botao-linha oculto" id="exportar-pesos" href="#" title="Peso por pedido e por SKU, só das caixas já conferidas na saída">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+      <span>Baixar pesos</span>
+    </a>
   </div>
 
   <div class="grade">
@@ -298,6 +302,7 @@
     { id: 'telefone_destinatario', rotulo: 'Telefone do destinatário' },
     { id: 'criado_em',             rotulo: 'Data do pedido' },
     { id: 'observacoes',           rotulo: 'Observações' },
+    { id: 'peso',                  rotulo: 'Peso (kg)' },
   ];
   const PADRAO = COLUNAS.filter(c => c.padrao).map(c => c.id);
   // v2 (21/09): a coluna Data nasceu com a lista corrida -- quem já tinha
@@ -361,6 +366,23 @@
     dados = { ...d, pedidos, agendados_futuros: futuros, atencao, kpis, proximos_dias: proximos, historico, periodo,
               aguardando_saida: doDia.filter(p => p.situacao === 'aguardando_saida' || p.situacao === 'programado') };
   }
+  // Peso das caixas pesadas na entrada, por pedido e SKU (só depois da conferência de saída). Falha não atrapalha a tela.
+  let pesos = {};
+  const chavePeso = (codigo) => String(codigo || '').trim().replace(/^#/, '').toUpperCase();
+  const kg3 = (n) => Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const pesoTotal = (p) => ((pesos[chavePeso(p.codigo)] || {}).total_kg) || 0;
+  function hrefPesos() { return `${BASE}/exportar-pesos.xlsx?dias=${dias}${empresa ? '&empresa=' + empresa : ''}`; }
+  async function carregarPesos() {
+    try {
+      const r = await fetch(`${BASE}/api/pesos?dias=${dias}`, { credentials: 'same-origin' });
+      if (!r.ok) return;
+      pesos = (await r.json()).pesos || {};
+    } catch (e) { return; }
+    const tem = Object.keys(pesos).length > 0;
+    $('exportar-pesos').classList.toggle('oculto', !tem);
+    $('exportar-pesos').href = hrefPesos();
+    if (dados) renderTabela();
+  }
   function hrefExportar() { return `${BASE}/exportar.xlsx?dias=${dias}${empresa ? '&empresa=' + empresa : ''}`; }
 
   // ── Carga ──────────────────────────────────────────────────────────────────
@@ -377,6 +399,7 @@
       aplicarEmpresa();
       mostrando = LOTE;
       renderTudo();
+      carregarPesos();
       $('carimbo-texto').textContent = `Atualizado às ${dados.atualizado_em} · sincroniza a cada 5 min`;
     } catch (e) {
       $('carimbo').classList.add('erro');
@@ -507,6 +530,12 @@
         if (p.situacao === 'insucesso' && dados.atencao.some(g => g.codigos.includes(p.codigo_servico || p.codigo))) return `<td class="nw"><a class="link falha" href="#atencao" data-ir-atencao="1">${ICO_ALERTA}<span>Responder</span></a></td>`;
         if (dados.alteracao_entrega && SITUACOES_ALTERAVEIS.includes(p.situacao)) return `<td class="nw"><a class="link" href="#" data-alterar="${p.service_id}">${ICO_EDITAR}<span>Alterar entrega</span></a></td>`;
         return `<td class="nw" style="color:var(--texto-suave)">—</td>`;
+      case 'peso': {
+        const d = pesos[chavePeso(p.codigo)];
+        if (!d) return `<td class="nw num" style="color:var(--texto-suave)">—</td>`;
+        const porSku = d.itens.map(i => `<div style="font-size:11.5px;color:var(--texto-suave)">${esc(i.sku)} · ${kg3(i.peso_kg)}</div>`).join('');
+        return `<td class="nw num"><b>${kg3(d.total_kg)}</b>${d.itens.length > 1 ? porSku : ''}</td>`;
+      }
       case 'ordem': return `<td class="nw num">${p.ordem ? p.ordem + ' de ' + p.total_paradas : '—'}</td>`;
       default: return `<td>${esc(p[id]) || '<span style="color:var(--texto-suave)">—</span>'}</td>`;
     }
@@ -539,6 +568,7 @@
       : c.id === 'comprovante' ? (p.situacao || '')
       : c.id === 'ordem' ? (p.ordem || 0)
       : c.id === 'volumes' ? (Number(p.volumes) || 0)
+      : c.id === 'peso' ? pesoTotal(p)
       : (p[c.id] == null ? '' : p[c.id]);
     return [...lista].sort((a, b) => {
       const x = chave(a), y = chave(b);
@@ -955,6 +985,7 @@
   if (GRUPO) $('filtro-empresa').addEventListener('change', e => {
     empresa = e.target.value; mostrando = LOTE;
     if (bruto) { aplicarEmpresa(); renderTudo(); }
+    $('exportar-pesos').href = hrefPesos();
   });
   $('periodo').value = String(dias);
   $('exportar').href = hrefExportar();

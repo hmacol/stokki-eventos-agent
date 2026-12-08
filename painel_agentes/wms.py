@@ -195,6 +195,15 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
             except sqlite3.OperationalError as e:
                 if "duplicate column" not in str(e).lower():
                     raise
+    # Migração aditiva: pesagem na entrada (marca por produto + faixa de peso aceita, em kg).
+    for coluna, tipo in (("pesar_entrada", "INTEGER NOT NULL DEFAULT 0"), ("peso_min_kg", "REAL"),
+                         ("peso_max_kg", "REAL")):
+        if coluna not in cols:
+            try:
+                conn.execute(f"ALTER TABLE wms_produtos ADD COLUMN {coluna} {tipo}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wms_produtos_codigo_interno "
                  "ON wms_produtos(codigo_interno) WHERE codigo_interno IS NOT NULL")
     conn.commit()
@@ -612,9 +621,42 @@ def definir_temperatura_produto(conn, produto_id: int, temperatura: str,
     return obter_produto(conn, produto_id)
 
 
+def formatar_peso(kg: float) -> str:
+    """1.25 -> '1,250 kg' (3 casas, virgula): como o peso aparece na etiqueta e na fila."""
+    return f"{float(kg):.3f}".replace(".", ",") + " kg"
+
+
+def definir_pesagem(conn, produto_id: int, pesar_entrada: bool, peso_min_kg=None, peso_max_kg=None) -> dict:
+    """Marca o produto como "pesar na entrada" e guarda a faixa de peso aceita (kg).
+    Faixa: minimo e maximo juntos ou nenhum; maiores que zero; desligar zera a faixa."""
+    if not obter_produto(conn, produto_id):
+        raise ErroWMS("Produto não encontrado.")
+    if not pesar_entrada:
+        peso_min_kg = peso_max_kg = None
+    vazio = lambda v: v is None or str(v).strip() == ""  # noqa: E731
+    if vazio(peso_min_kg) != vazio(peso_max_kg):
+        raise ErroWMS("Informe o peso mínimo e o máximo, ou nenhum dos dois.")
+    if not vazio(peso_min_kg):
+        try:
+            peso_min_kg = float(str(peso_min_kg).replace(",", "."))
+            peso_max_kg = float(str(peso_max_kg).replace(",", "."))
+        except (TypeError, ValueError):
+            raise ErroWMS("Peso mínimo e máximo precisam ser números.")
+        if not (math.isfinite(peso_min_kg) and math.isfinite(peso_max_kg)) or peso_min_kg <= 0 or peso_max_kg <= 0:
+            raise ErroWMS("Peso mínimo e máximo precisam ser maiores que zero.")
+        if peso_min_kg > peso_max_kg:
+            raise ErroWMS("O peso mínimo não pode ser maior que o máximo.")
+    else:
+        peso_min_kg = peso_max_kg = None
+    conn.execute("UPDATE wms_produtos SET pesar_entrada = ?, peso_min_kg = ?, peso_max_kg = ?, atualizado_em = ? "
+                 "WHERE id = ?", (1 if pesar_entrada else 0, peso_min_kg, peso_max_kg, agora(), produto_id))
+    conn.commit()
+    return obter_produto(conn, produto_id)
+
+
 def _produto_dict(row) -> dict:
     d = dict(row)
-    for k in ("controla_lote", "controla_validade", "ativo"):
+    for k in ("controla_lote", "controla_validade", "ativo", "pesar_entrada"):
         d[k] = bool(d.get(k))
     return d
 

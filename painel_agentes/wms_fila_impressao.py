@@ -88,6 +88,18 @@ def listar(conn, situacao: str = "PENDENTE", limite: int = 50) -> list:
                       "ORDER BY id ASC LIMIT %d" % int(limite))
 
 
+def cancelar_trabalho(conn, impressao_id: int) -> dict:
+    """PENDENTE -> CANCELADO, com commit. Ja IMPRESSO (etiqueta fisica existe) ou CANCELADO fica como esta."""
+    atual = obter(conn, impressao_id)
+    if atual is None:
+        raise wms.ErroWMS(f"Pedido de impressao {impressao_id} nao existe.")
+    if atual["situacao"] == "PENDENTE":
+        conn.execute("UPDATE wms_fila_impressao SET situacao = 'CANCELADO' WHERE id = ? AND situacao = 'PENDENTE'",
+                     (impressao_id,))
+        conn.commit()
+    return obter(conn, impressao_id)
+
+
 def marcar_impresso(conn, impressao_id: int, por: str) -> dict:
     """PENDENTE -> IMPRESSO, com commit. Repetir nao muda impresso_em/por."""
     atual = obter(conn, impressao_id)

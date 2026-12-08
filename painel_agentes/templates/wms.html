@@ -646,6 +646,7 @@
       <button class="botao neutro" id="btn-movs">Movimentações</button>
     </div>
     ${S.podeAdministrar ? `<div class="cartao"><div class="rotulo">Regra do produto</div><label style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" id="chk-validade" ${p.controla_validade ? 'checked' : ''} style="width:22px;height:22px"> Validade obrigatória na entrada</label><label style="display:block;font-size:14px;margin-top:10px">Temperatura do produto <select id="sel-temperatura" style="font-size:14px;padding:6px">${[['', 'Não informada'], ['AMBIENTE', 'Ambiente'], ['REFRIGERADO', 'Refrigerado'], ['CONGELADO', 'Congelado']].map(([v, t]) => `<option value="${v}" ${(p.temperatura || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div id="faixa-temp" style="margin-top:8px;font-size:14px;${['REFRIGERADO', 'CONGELADO'].includes(p.temperatura || '') ? '' : 'display:none'}">Faixa própria (opcional) <input id="inp-tmin" type="number" step="0.1" placeholder="Mín °C" value="${p.temp_min ?? ''}" style="width:80px;font-size:14px;padding:6px"> <input id="inp-tmax" type="number" step="0.1" placeholder="Máx °C" value="${p.temp_max ?? ''}" style="width:80px;font-size:14px;padding:6px"></div></div>` : ''}
+    ${S.podeAdministrar ? `<div class="cartao"><div class="rotulo">Pesagem na entrada</div><label style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" id="chk-pesar" ${p.pesar_entrada ? 'checked' : ''} style="width:22px;height:22px"> Pesar na entrada (uma etiqueta por unidade, com o peso)</label><div id="faixa-peso" class="duas" style="margin-top:8px;${p.pesar_entrada ? '' : 'display:none'}"><div class="campo"><label>Peso mínimo (kg)</label><input type="text" id="inp-pmin" inputmode="decimal" value="${p.peso_min_kg != null ? String(p.peso_min_kg).replace('.', ',') : ''}" placeholder="opcional"></div><div class="campo"><label>Peso máximo (kg)</label><input type="text" id="inp-pmax" inputmode="decimal" value="${p.peso_max_kg != null ? String(p.peso_max_kg).replace('.', ',') : ''}" placeholder="opcional"></div></div><div class="sub">A NF e o pedido do produto devem vir em kg. Faixa: preencha mínimo e máximo juntos, ou nenhum.</div></div>` : ''}
     ${(p.movimentos || []).length ? `<div class="cartao"><div class="rotulo">Últimos movimentos</div><table class="mov">${p.movimentos.slice(0, 8).map((m) => `<tr><td>${dataHoraBr(m.criado_em)}</td><td>${TIPOS_MOV[m.tipo] || m.tipo}</td><td class="mono">${m.posicao_origem ? esc(rotuloPos(m.posicao_origem)) + ' → ' : ''}${esc(m.posicao_destino ? rotuloPos(m.posicao_destino) : '—')}</td><td style="text-align:right">${num(m.quantidade)}</td><td>${esc((m.operador_nome || '').split(' ')[0])}</td></tr>`).join('')}</table></div>` : ''}`;
   };
   TELAS_POS.produto = (ctx) => {
@@ -668,6 +669,20 @@
         try { const r = await api('/produtos/' + p.id + '/temperatura', { method: 'POST', body: { temperatura: selTemp.value, temp_min: frio ? inpMin.value : '', temp_max: frio ? inpMax.value : '' } }); p.temperatura = r.produto.temperatura; p.temp_min = r.produto.temp_min; p.temp_max = r.produto.temp_max; toast('Temperatura salva'); } catch (e) { toast(e.message, true); selTemp.value = p.temperatura || ''; inpMin.value = p.temp_min ?? ''; inpMax.value = p.temp_max ?? ''; boxFaixa.style.display = (p.temperatura === 'REFRIGERADO' || p.temperatura === 'CONGELADO') ? '' : 'none'; }
       };
       [selTemp, inpMin, inpMax].forEach((el) => el.addEventListener('change', salvarTemp));
+    }
+    const chkPesar = document.getElementById('chk-pesar');
+    if (chkPesar) {
+      const inpPmin = document.getElementById('inp-pmin'), inpPmax = document.getElementById('inp-pmax'), boxPeso = document.getElementById('faixa-peso');
+      const salvarPeso = async () => {
+        boxPeso.style.display = chkPesar.checked ? '' : 'none';
+        try {
+          const r = await api('/produtos/' + p.id + '/pesagem', { method: 'POST', body: { pesar_entrada: chkPesar.checked, peso_min_kg: chkPesar.checked ? inpPmin.value : '', peso_max_kg: chkPesar.checked ? inpPmax.value : '' } });
+          p.pesar_entrada = r.produto.pesar_entrada; p.peso_min_kg = r.produto.peso_min_kg; p.peso_max_kg = r.produto.peso_max_kg;
+          inpPmin.value = p.peso_min_kg != null ? String(p.peso_min_kg).replace('.', ',') : ''; inpPmax.value = p.peso_max_kg != null ? String(p.peso_max_kg).replace('.', ',') : '';
+          toast('Pesagem salva');
+        } catch (e) { toast(e.message, true); }
+      };
+      [chkPesar, inpPmin, inpPmax].forEach((el) => el.addEventListener('change', salvarPeso));
     }
   };
 
@@ -1381,6 +1396,67 @@
     } catch (e) { toast(e.message, true); }
   }
 
+  // <pesada-puro>
+  // Pesagem na entrada: logica sem DOM (roda de verdade no Node em test_wms_pesada_tela.py).
+  const PesadaTela = (() => {
+    const formatarKg = (n) => Number(n).toFixed(3).replace('.', ',') + ' kg';
+    // "1,25" ou "1.25" -> 1.25; vazio, texto, zero, negativo e mais de 3 casas -> null
+    function lerPeso(txt) {
+      const t = String(txt == null ? '' : txt).trim().replace(',', '.');
+      if (!/^\d+(\.\d{1,3})?$/.test(t)) return null;
+      const n = Number(t);
+      return n > 0 && isFinite(n) ? n : null;
+    }
+    // '' = ok; sem faixa cadastrada, qualquer peso vale
+    function validarFaixa(peso, min, max) {
+      if (min == null || max == null) return '';
+      return peso >= min && peso <= max ? '' : 'Peso fora da faixa deste produto (' + formatarKg(min) + ' a ' + formatarKg(max) + ').';
+    }
+    // Ignora toque enquanto a chamada anterior nao terminou (toque duplo nao cria 2 pesadas)
+    function executarUma(fn) {
+      let rodando = false;
+      return async function (...args) {
+        if (rodando) return undefined;
+        rodando = true;
+        try { return await fn.apply(this, args); } finally { rodando = false; }
+      };
+    }
+    // O mesmo uuid vale ate a pesada dar certo (ou o servidor recusar): resposta perdida + nova tentativa nao duplica
+    function uuidDaTentativa(estado, item, gerar) { if (!estado[item]) estado[item] = gerar(); return estado[item]; }
+    function limparUuid(estado, item) { delete estado[item]; }
+    // Imprime e avisa o servidor. Nunca lanca: a pesada ja existe, so a etiqueta pode falhar.
+    async function enviar(deps, pesada) {
+      try {
+        const pdf = await deps.buscarPdf(pesada.pdf_url);
+        await deps.enviarPonte(pdf);
+      } catch (e) { return { impresso: false, erroImpressao: (e && e.message) || String(e) }; }
+      try { await deps.marcarImpresso(pesada.impressao_id); } catch (e) { /* a etiqueta saiu; so o aviso falhou */ }
+      return { impresso: true, erroImpressao: '' };
+    }
+    async function pesarEImprimir(deps, entrada) {
+      const res = await deps.postPesada(entrada);   // erro do servidor sobe: nada foi impresso
+      return Object.assign({ res }, await enviar(deps, res));
+    }
+    const reimprimir = (deps, pesada) => enviar(deps, pesada);   // nao cria pesada nova
+    return { formatarKg, lerPeso, validarFaixa, executarUma, uuidDaTentativa, limparUuid, pesarEImprimir, reimprimir };
+  })();
+  // </pesada-puro>
+  // Bloco de pesagem de um item (produto "pesar na entrada"): peso, lote/validade e a lista das pesadas
+  const pesadaHtml = (it, i) => {
+    const faixa = it.peso_min_kg != null && it.peso_max_kg != null
+      ? '<div class="sub">Faixa aceita: ' + PesadaTela.formatarKg(it.peso_min_kg) + ' a ' + PesadaTela.formatarKg(it.peso_max_kg) + '</div>' : '';
+    return `
+        <div class="duas" style="margin-top:8px">
+          <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
+          <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
+        </div>
+        ${S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
+        <div class="campo"><label>Peso (kg)</label><input type="text" id="rec-peso-${i}" inputmode="decimal" placeholder="0,000" autocomplete="off"></div>
+        ${faixa}
+        <div class="botoes"><button class="botao" type="button" data-pesar="${i}" disabled>Pesar e etiquetar</button></div>
+        <div id="rec-pesadas-${i}" class="lista"></div>`;
+  };
+
   TELAS.recebimento = (ctx) => {
     const r = ctx.recebimento; const itens = r.itens || [];
     return `
@@ -1392,6 +1468,7 @@
       <div class="centro"><b id="rec-pos-n">1/${itens.length}</b><small id="rec-reg-n"></small><div class="barra"><i id="rec-barra"></i></div></div>
       <button class="botao neutro" type="button" id="rec-prox" aria-label="Próximo produto">›</button></div>` : ''}
     ${itens.filter((it) => it.produto_id && it.usa_caixas && it.usa_etapas).length > 1 && r.estado === 'ESPERADO' ? '<div class="botoes"><button class="botao neutro" type="button" id="btn-pedir-todas">Pedir etiquetas de todas as linhas</button></div>' : ''}
+    ${itens.some((it) => it.produto_id && it.usa_etapas && it.pesar_entrada) && r.estado === 'ESPERADO' ? `<div class="cartao" style="margin-top:8px"><div id="ponte-estado" class="sub"></div><div class="botoes linha"><button class="botao neutro" type="button" id="btn-ponte">Configurar impressora do galpão</button></div></div>` : ''}
     <div class="lista">${itens.map((it, i) => {
       const et = !!it.usa_etapas;   // embarcador com etapas: conferência cega, lança na doca só ao finalizar
       const feito = !et && it.produto_id && Number(it.qtd_enderecada || 0) >= Number(it.qtd_un || 0) - 0.001;
@@ -1399,13 +1476,16 @@
       const restante = Math.max(0, Math.round(((it.qtd_un || 0) - (it.qtd_enderecada || 0)) * 1000) / 1000);
       // Aberto = aceita entrada mesmo com a linha completa (sobra pede confirmação).
       const aberto = r.estado === 'ESPERADO';
+      // Produto "pesar na entrada" (conferência cega): pesa cada unidade e a etiqueta sai na hora, no lugar da contagem
+      const pes = !!(it.produto_id && aberto && et && it.pesar_entrada);
       return `
       <div class="cartao ${feito ? 'ok' : (it.produto_id ? '' : 'erro')}" id="rec-card-${i}" data-card="${i}">
         <div class="rotulo">Linha ${it.linha}${feito ? ' · <span class="badge badge-ok">endereçado</span>' : ''}</div>
         <div class="valor">${esc(it.descricao)}</div>
         <div class="sub mono">SKU ${esc(it.sku || '-')}${it.produto_id ? '' : ' · sem produto no catálogo: ' + esc(it.motivo_pendencia)}</div>
         ${it.produto_id ? `<div class="sub" id="rec-prog-${i}">${et ? registradoTexto(it) : progressoLinha(it)}</div>` : ''}
-        ${it.produto_id && aberto && it.usa_caixas ? `
+        ${pes ? pesadaHtml(it, i) : ''}
+        ${it.produto_id && aberto && !pes && it.usa_caixas ? `
         <div class="duas" style="margin-top:8px">
           <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
           <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
@@ -1419,7 +1499,7 @@
         ${et ? '' : `<div class="campo"><label>Posição</label><div class="com-botao"><input type="text" id="rec-pos-${i}" placeholder="leia a etiqueta da posição" autocomplete="off" style="text-transform:uppercase"><button type="button" data-cam="${i}">📷</button></div></div>`}
         <div class="campo"><label>Bipe das caixas</label><div class="com-botao"><input type="text" id="rec-cx-${i}" class="mono" inputmode="none" placeholder="bipe cada caixa" autocomplete="off"><button type="button" data-camcx="${i}">📷</button></div></div>
         <div id="rec-log-${i}" class="lista"></div>` : ''}
-        ${it.produto_id && aberto && !it.usa_caixas && !registrado ? `
+        ${it.produto_id && aberto && !pes && !it.usa_caixas && !registrado ? `
         <div class="duas" style="margin-top:8px">
           <div class="campo"><label>Lote</label><input type="text" id="rec-lote-${i}" style="text-transform:uppercase" placeholder="opcional"></div>
           <div class="campo"><label>Validade</label><input type="date" id="rec-val-${i}"></div>
@@ -1719,6 +1799,119 @@
       pos.addEventListener('change', () => { pos.value = pos.value.replace(/^pos:/i, '').toUpperCase(); });
     });
     app.querySelectorAll('[data-camcx]').forEach((b) => b.addEventListener('click', () => abrirCamera((c) => bipar(Number(b.dataset.camcx), c))));
+
+    // ── Pesagem na entrada (produto marcado "pesar na entrada") ─────────────────
+    // A ponte do galpão (programa neste PC) imprime na Elgin sem janela. Endereço e token ficam só neste navegador.
+    ctx.pesadaUuid = ctx.pesadaUuid || {};
+    const lerPonte = () => {
+      try { return { url: (localStorage.getItem('wms_ponte_url') || '').replace(/\/+$/, ''), token: localStorage.getItem('wms_ponte_token') || '' }; }
+      catch (e) { return { url: '', token: '' }; }
+    };
+    const pintarPonte = async () => {
+      const el = g('ponte-estado'); if (!el) return;
+      const p = lerPonte();
+      if (!p.url || !p.token) { el.innerHTML = 'Impressora do galpão: <b>não configurada</b>. Toque em Configurar.'; return; }
+      el.textContent = 'Impressora do galpão: verificando...';
+      try {
+        const j = await (await fetch(p.url + '/saude')).json();
+        el.innerHTML = 'Impressora do galpão: <b>ligada</b> (' + esc(j.impressora || '') + ')';
+      } catch (e) { el.innerHTML = 'Impressora do galpão: <b>fora do ar</b>. Confira se a ponte está rodando neste PC.'; }
+    };
+    const btnPonte = g('btn-ponte');
+    if (btnPonte) {
+      btnPonte.addEventListener('click', () => {
+        const atual = lerPonte();
+        const url = prompt('Endereço da ponte neste PC', atual.url || 'http://127.0.0.1:8765'); if (url === null) return;
+        const token = prompt('Token da ponte (o mesmo do arquivo de configuração dela)', atual.token); if (token === null) return;
+        try { localStorage.setItem('wms_ponte_url', url.trim()); localStorage.setItem('wms_ponte_token', token.trim()); } catch (e) { toast('Este navegador não guardou a configuração.', true); }
+        pintarPonte();
+      });
+      pintarPonte();
+    }
+    const depsPonte = () => {
+      const p = lerPonte();
+      return {
+        buscarPdf: async (u) => {
+          const r = await fetch(u, { credentials: 'same-origin' });
+          if (!r.ok) throw new Error('Não consegui o PDF da etiqueta (' + r.status + ').');
+          return new Uint8Array(await r.arrayBuffer());
+        },
+        enviarPonte: async (bytes) => {
+          if (!p.url || !p.token) throw new Error('Impressora do galpão não configurada.');
+          let r;
+          try { r = await fetch(p.url + '/imprimir', { method: 'POST', headers: { 'X-Token': p.token, 'Content-Type': 'application/pdf' }, body: bytes }); }
+          catch (e) { throw new Error('A ponte do galpão não respondeu. Ela está ligada neste PC?'); }
+          let j = {}; try { j = await r.json(); } catch (e) { /* sem corpo */ }
+          if (!r.ok || !j.ok) throw new Error(j.erro || 'A ponte recusou a impressão (' + r.status + ').');
+        },
+        marcarImpresso: (id) => api('/pesadas/impresso', { method: 'POST', body: { impressao_id: id } }),
+      };
+    };
+    const urlPesada = (it) => '/recebimentos/' + ctx.recebimento.id + '/conferencia/itens/' + it.id + '/pesada';
+    const pintarPesadas = (i) => {
+      const el = g('rec-pesadas-' + i); if (!el) return;
+      const it = itens[i];
+      el.innerHTML = (it.pesadas || []).map((p, k) =>
+        '<div class="cartao ' + (p.impresso ? 'ok' : 'atencao') + '" style="margin:0"><div class="sub"><b>' + esc(PesadaTela.formatarKg(p.peso_kg)) + '</b> · ' + esc(p.serial) + ' · '
+        + (p.impresso ? 'etiqueta impressa' : '<b>etiqueta NÃO impressa</b>') + '</div><div class="botoes linha">'
+        + (p.impresso ? '' : '<button class="botao neutro" type="button" data-reimprimir="' + i + ':' + k + '">Reimprimir</button>')
+        + '<button class="botao neutro" type="button" data-cancelar-pesada="' + i + ':' + k + '">Cancelar</button></div></div>').reverse().join('');
+      const prog = g('rec-prog-' + i); if (prog) prog.innerHTML = registradoTexto(it);
+    };
+    const botaoPesar = (i) => document.querySelector('[data-pesar="' + i + '"]');
+    const semOperador = (e) => { if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); return true; } return false; };
+    const pesarItem = PesadaTela.executarUma(async (i) => {
+      const it = itens[i]; const btn = botaoPesar(i);
+      const campo = g('rec-peso-' + i);
+      const peso = PesadaTela.lerPeso(campo.value);
+      if (peso === null) return toast('Informe o peso (ex.: 1,25).', true);
+      const fora = PesadaTela.validarFaixa(peso, it.peso_min_kg, it.peso_max_kg);
+      if (fora) return toast(fora, true);
+      const p = lerPonte();
+      if (!p.url || !p.token) return toast('Configure a impressora do galpão antes de pesar.', true);
+      if (!S.operador) { toast('Identifique o operador primeiro', true); return ir('operador'); }
+      const entrada = { peso_kg: peso, uuid: PesadaTela.uuidDaTentativa(ctx.pesadaUuid, i, uuid),
+        lote: g('rec-lote-' + i).value.trim().toUpperCase(), validade: g('rec-val-' + i).value || null };
+      btn.disabled = true;
+      try {
+        const deps = Object.assign(depsPonte(), { postPesada: (e) => api(urlPesada(it), { method: 'POST', body: e }) });
+        const r = await PesadaTela.pesarEImprimir(deps, entrada);
+        PesadaTela.limparUuid(ctx.pesadaUuid, i);
+        it.registrado = r.res.item;
+        if (!(it.pesadas || []).some((x) => x.serial === r.res.serial)) (it.pesadas = it.pesadas || []).push({ serial: r.res.serial, peso_kg: r.res.peso_kg, impressao_id: r.res.impressao_id, impresso: r.impresso });
+        pintarPesadas(i);
+        campo.value = ''; campo.focus();
+        toast(r.impresso ? 'Etiqueta de ' + PesadaTela.formatarKg(r.res.peso_kg) + ' impressa' : 'Pesada registrada, mas a etiqueta NÃO saiu: ' + r.erroImpressao, !r.impresso);
+      } catch (e) {
+        if (semOperador(e)) return;
+        if (e.status) { PesadaTela.limparUuid(ctx.pesadaUuid, i); toast(e.message, true); }   // o servidor recusou: nova tentativa e nova pesada
+        else toast('Sem rede: não sei se registrou. Toque de novo com o mesmo peso (não duplica).', true);
+      } finally { btn.disabled = PesadaTela.lerPeso(campo.value) === null; }
+    });
+    itens.forEach((it, i) => {
+      const campo = g('rec-peso-' + i); if (!campo) return;
+      pintarPesadas(i);
+      campo.addEventListener('input', () => { PesadaTela.limparUuid(ctx.pesadaUuid, i); botaoPesar(i).disabled = PesadaTela.lerPeso(campo.value) === null; });   // peso novo = pesada nova (o mesmo uuid so vale pra repetir o mesmo peso)
+      campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!botaoPesar(i).disabled) pesarItem(i); } });
+      botaoPesar(i).addEventListener('click', () => pesarItem(i));
+      g('rec-pesadas-' + i).addEventListener('click', async (e) => {
+        const bt = e.target.closest('button'); if (!bt) return;
+        const reimp = bt.dataset.reimprimir; const canc = bt.dataset.cancelarPesada;
+        const k = Number((reimp || canc || '').split(':')[1]); const pesada = (it.pesadas || [])[k]; if (!pesada) return;
+        bt.disabled = true;
+        if (reimp) {
+          const r = await PesadaTela.reimprimir(depsPonte(), { impressao_id: pesada.impressao_id, pdf_url: API + '/pesadas/pdf/' + pesada.impressao_id });
+          pesada.impresso = r.impresso; pintarPesadas(i);
+          toast(r.impresso ? 'Etiqueta impressa' : 'Não imprimiu: ' + r.erroImpressao, !r.impresso);
+        } else if (canc) {
+          if (!confirm('Cancelar a pesada de ' + PesadaTela.formatarKg(pesada.peso_kg) + ' (' + pesada.serial + ')? Se a etiqueta já foi colada, retire-a.')) { bt.disabled = false; return; }
+          try {
+            const res = await api(urlPesada(it) + '/cancelar', { method: 'POST', body: { serial: pesada.serial } });
+            it.registrado = res.item; it.pesadas.splice(k, 1); pintarPesadas(i); toast('Pesada cancelada');
+          } catch (er) { if (!semOperador(er)) toast(er.message, true); bt.disabled = false; }
+        }
+      });
+    });
   };
 
   // ── caixa com serial: ativar, estado dos bipes, pedir etiquetas ────────

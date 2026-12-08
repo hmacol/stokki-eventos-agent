@@ -85,6 +85,17 @@ def garantir_tabelas(conn) -> None:
     """Cria tabelas de caixas, contadores e fila (idempotente). Sem commit."""
     for stmt in _DDL:
         conn.execute(stmt)
+    # Migracao aditiva (pesagem na entrada): peso da caixa em kg e uuid do aparelho da pesada (idempotencia).
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(wms_caixas)")}
+    for coluna, tipo in (("peso_kg", "REAL"), ("uuid_pesada", "TEXT")):
+        if coluna not in cols:
+            try:
+                conn.execute(f"ALTER TABLE wms_caixas ADD COLUMN {coluna} {tipo}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wms_caixas_uuid_pesada "
+                 "ON wms_caixas(uuid_pesada) WHERE uuid_pesada IS NOT NULL")
     wms_fila_impressao.garantir_tabela(conn)
 
 
@@ -132,14 +143,20 @@ def garantir_codigo_interno(conn, produto_id: int) -> str:
 
 
 def criar_caixas(conn, *, produto_id: int, lote: str, validade: str | None,
-                 qtd_un: float | None, quantidade: int, operador: dict | None = None) -> dict:
-    """Cria N caixas IMPRESSA e o trabalho de impressao, tudo numa transacao."""
+                 qtd_un: float | None, quantidade: int, operador: dict | None = None,
+                 peso_kg: float | None = None, uuid_pesada: str | None = None) -> dict:
+    """Cria N caixas IMPRESSA e o trabalho de impressao, tudo numa transacao.
+    peso_kg/uuid_pesada (pesagem na entrada) so valem com uma caixa: ficam gravados nela."""
     try:
         quantidade = int(quantidade)
     except (TypeError, ValueError, OverflowError):
         raise ErroWMS("Quantidade de caixas invalida.")
     if not 1 <= quantidade <= MAX_CAIXAS:
         raise ErroWMS(f"Quantidade de caixas deve ficar entre 1 e {MAX_CAIXAS}.")
+    if (peso_kg is not None or uuid_pesada is not None) and quantidade != 1:
+        raise ErroWMS("Peso e uuid da pesada so valem pra uma caixa por vez.")
+    if peso_kg is not None and (not math.isfinite(float(peso_kg)) or float(peso_kg) <= 0):
+        raise ErroWMS("Peso da caixa invalido.")
     if conn.in_transaction:
         conn.commit()
     operador = operador or {}
@@ -162,16 +179,19 @@ def criar_caixas(conn, *, produto_id: int, lote: str, validade: str | None,
             raise ErroWMS(f"Quantidade por caixa deve ser maior que 0 e no maximo {MAX_QTD_UN}.")
         primeiro = reservar_numeros(conn, "caixa", quantidade)
         seriais = [formatar_serial(primeiro + i) for i in range(quantidade)]
+        titulo = (f"{produto['descricao']} · pesada {wms.formatar_peso(peso_kg)}" if peso_kg is not None
+                  else f"{produto['descricao']} · {quantidade} caixas")
         impressao_id = wms_fila_impressao.enfileirar(
-            conn, tipo="CAIXA", tamanho="10x5", itens=seriais,
-            titulo=f"{produto['descricao']} · {quantidade} caixas",
+            conn, tipo="CAIXA", tamanho="10x5", itens=seriais, titulo=titulo,
             pedido_por=str(operador.get("nome") or ""))
         ts = wms.agora()
         for s in seriais:
             conn.execute(
                 "INSERT INTO wms_caixas (serial, produto_id, lote, validade, qtd_un, situacao, "
-                "impressao_id, criado_em, atualizado_em) VALUES (?,?,?,?,?, 'IMPRESSA', ?,?,?)",
-                (s, produto_id, lote_n, val, qtd_un, impressao_id, ts, ts))
+                "impressao_id, peso_kg, uuid_pesada, criado_em, atualizado_em) "
+                "VALUES (?,?,?,?,?, 'IMPRESSA', ?,?,?,?,?)",
+                (s, produto_id, lote_n, val, qtd_un, impressao_id,
+                 None if peso_kg is None else float(peso_kg), uuid_pesada, ts, ts))
             conn.execute(
                 "INSERT INTO wms_caixa_eventos (uuid, serial, de, para, operador_id, operador_nome, criado_em) "
                 "VALUES (?, ?, NULL, 'IMPRESSA', ?, ?, ?)",

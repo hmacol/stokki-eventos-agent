@@ -7150,6 +7150,24 @@ def api_wms_produto_temperatura(produto_id):
         conn.close()
 
 
+@app.route("/api/wms/produtos/<int:produto_id>/pesagem", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS_ADMIN)
+@exige_mesma_origem
+def api_wms_produto_pesagem(produto_id):
+    """Marca o produto como "pesar na entrada" e guarda a faixa de peso aceita (kg)."""
+    body = request.get_json(force=True) or {}
+    conn = wms.conectar()
+    try:
+        if not wms.obter_produto(conn, produto_id):
+            return _wms_json_erro("Produto não encontrado.", 404)
+        return jsonify({"ok": True, "produto": wms.definir_pesagem(
+            conn, produto_id, body.get("pesar_entrada") is True, body.get("peso_min_kg"), body.get("peso_max_kg"))})
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
 _UUID_APARELHO = re.compile(r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|x[0-9a-f]{8,40})", re.I)
 
 
@@ -7496,9 +7514,15 @@ def api_wms_recebimento(recebimento_id):
             produto = wms.obter_produto(conn, int(it.get("produto_id") or 0))
             it["usa_caixas"] = bool(produto and wms_caixas.produto_usa_caixas(produto, com_caixas))
             it["usa_etapas"] = bool(produto and produto.get("embarcador_id") in com_etapas)
+            # pesagem na entrada: marca e faixa do produto (a tela troca a contagem por peso + etiqueta)
+            it["pesar_entrada"] = bool(produto and produto.get("pesar_entrada"))
+            it["peso_min_kg"] = produto.get("peso_min_kg") if produto else None
+            it["peso_max_kg"] = produto.get("peso_max_kg") if produto else None
         rascunho = wms_conferencia.totais(conn, recebimento_id)   # conferido ainda nao lancado na DOCA
+        pesadas = wms_conferencia.pesadas_do_recebimento(conn, recebimento_id)
         for it in itens:
             it["registrado"] = rascunho.get(it["id"], {"quantidade": 0.0, "caixas": 0})
+            it["pesadas"] = pesadas.get(it["id"], [])
         wms_chegada.garantir_tabelas(conn)
         recebimento = dict(rec)
         _wms_marcar_chegada(conn, recebimento, com_etapas, _wms_receber_todos())
@@ -8019,6 +8043,101 @@ def api_wms_conferencia_caixa(recebimento_id, item_id):
     body = request.get_json(force=True) or {}
     return _wms_conferencia_chamar(recebimento_id, lambda conn: wms_conferencia.registrar_caixa(
         conn, recebimento_id, item_id, str(body.get("serial") or "")))
+
+
+def _wms_pesada_chamar(recebimento_id, funcao):
+    """Pesagem na conferencia cega: exige operador e a trava do Receber; roda funcao(conn, operador)."""
+    op = _wms_exige_operador()
+    conn = wms_caixas.conectar()
+    try:
+        barrado = _wms_trava_chegada(conn, recebimento_id)
+        if barrado:
+            return barrado
+        return jsonify(dict(funcao(conn, op) or {}, ok=True))
+    except (wms.ErroWMS, ValueError, TypeError, OverflowError) as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/pesada", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_pesada(recebimento_id, item_id):
+    """Pesa UMA unidade: cria a caixa com o peso, enfileira a etiqueta e conta na conferencia.
+    Idempotente pelo uuid do aparelho (duplicado=true). A tela baixa o PDF em pdf_url e manda pra ponte."""
+    body = request.get_json(force=True) or {}
+
+    def _pesar(conn, op):
+        _wms_exige_uuid_do_aparelho(body.get("uuid"))
+        r = wms_conferencia.registrar_pesada(
+            conn, recebimento_id, item_id, body.get("peso_kg"), str(body.get("uuid") or ""),
+            str(body.get("lote") or ""), body.get("validade") or None, operador=op)
+        r["pdf_url"] = url_for("api_wms_pesada_pdf", impressao_id=r["impressao_id"])
+        return r
+    return _wms_pesada_chamar(recebimento_id, _pesar)
+
+
+@app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/pesada/cancelar",
+           methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_conferencia_pesada_cancelar(recebimento_id, item_id):
+    """Cancela so a pesada errada (a caixa e a etiqueta pendente); as outras do item ficam."""
+    body = request.get_json(force=True) or {}
+    return _wms_pesada_chamar(recebimento_id, lambda conn, op: wms_conferencia.cancelar_pesada(
+        conn, recebimento_id, item_id, str(body.get("serial") or ""), operador=op))
+
+
+def _wms_trabalho_de_pesada(conn, impressao_id):
+    """Trabalho da fila que e etiqueta de caixa pesada; 404 se nao existe, ErroWMS se for de outra coisa."""
+    trabalho = wms_fila_impressao.obter(conn, impressao_id)
+    if trabalho is None:
+        abort(404, "Pedido de impressão não encontrado.")
+    marcas = ",".join("?" for _ in trabalho["itens"])
+    pesadas = conn.execute(f"SELECT COUNT(*) FROM wms_caixas WHERE uuid_pesada IS NOT NULL AND serial IN ({marcas})",
+                           tuple(trabalho["itens"])).fetchone()[0]
+    if trabalho["tipo"] != "CAIXA" or pesadas != len(trabalho["itens"]):
+        raise wms.ErroWMS("Esse trabalho de impressão não é de pesagem.")
+    return trabalho
+
+
+@app.route("/api/wms/pesadas/pdf/<int:impressao_id>")
+@requer_auth(niveis=_NIVEIS_WMS)
+def api_wms_pesada_pdf(impressao_id):
+    """PDF da etiqueta da pesada, com a calibracao da Elgin (config wms.etiqueta_*), pra tela mandar a ponte."""
+    orientacao, margem, dx, dy = _params_pdf_etiqueta()
+    conn = wms_caixas.conectar()
+    try:
+        trabalho = _wms_trabalho_de_pesada(conn, impressao_id)
+        pdf = wms_etiqueta_produto.gerar_pdf_caixas(conn, trabalho["itens"], orientacao=orientacao,
+                                                    margem_mm=margem, desloc_x_mm=dx, desloc_y_mm=dy)
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f"inline; filename=pesada-{impressao_id}.pdf"})
+
+
+@app.route("/api/wms/pesadas/impresso", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_WMS)
+@exige_mesma_origem
+def api_wms_pesada_impresso():
+    """A ponte imprimiu: marca o trabalho como IMPRESSO (so trabalho de pesagem)."""
+    op = _wms_exige_operador()
+    try:
+        impressao_id = int((request.get_json(force=True) or {}).get("impressao_id"))
+    except (TypeError, ValueError):
+        return _wms_json_erro("Informe o trabalho de impressão.")
+    conn = wms_caixas.conectar()
+    try:
+        _wms_trabalho_de_pesada(conn, impressao_id)
+        return jsonify({"ok": True, "trabalho": wms_fila_impressao.marcar_impresso(conn, impressao_id, op["nome"])})
+    except wms.ErroWMS as e:
+        return _wms_json_erro(e)
+    finally:
+        conn.close()
 
 
 @app.route("/api/wms/recebimentos/<int:recebimento_id>/conferencia/itens/<int:item_id>/limpar", methods=["POST"])
@@ -8784,12 +8903,9 @@ def api_fila_etiquetas():
     return jsonify({"trabalhos": trabalhos})
 
 
-@app.route("/etiquetas/fila/<int:impressao_id>.pdf")
-@requer_auth(niveis=_NIVEIS_FILA_ETIQUETAS)
-def fila_etiquetas_pdf(impressao_id):
-    """PDF do trabalho da fila, com a mesma calibração da etiqueta de
-    mercadoria (config.yaml wms.etiqueta_*, sobrescrevível por ?orientacao,
-    ?margem, ?dx, ?dy)."""
+def _params_pdf_etiqueta():
+    """(orientacao, margem_mm, dx_mm, dy_mm) da etiqueta de mercadoria: config.yaml wms.etiqueta_*,
+    sobrescrevivel por ?orientacao, ?margem, ?dx, ?dy."""
     cfg_wms = _carregar_config().get("wms", {}) or {}
     orientacao = request.args.get("orientacao") or cfg_wms.get("etiqueta_orientacao") or "paisagem"
     padrao = {"margem": cfg_wms.get("etiqueta_margem_mm", 0), "dx": cfg_wms.get("etiqueta_dx_mm", 0),
@@ -8806,7 +8922,16 @@ def fila_etiquetas_pdf(impressao_id):
         if not math.isfinite(valor):
             abort(400, f"Parâmetro {nome} inválido.")
         return valor
-    margem, dx, dy = _mm("margem"), _mm("dx"), _mm("dy")
+    return orientacao, _mm("margem"), _mm("dx"), _mm("dy")
+
+
+@app.route("/etiquetas/fila/<int:impressao_id>.pdf")
+@requer_auth(niveis=_NIVEIS_FILA_ETIQUETAS)
+def fila_etiquetas_pdf(impressao_id):
+    """PDF do trabalho da fila, com a mesma calibração da etiqueta de
+    mercadoria (config.yaml wms.etiqueta_*, sobrescrevível por ?orientacao,
+    ?margem, ?dx, ?dy)."""
+    orientacao, margem, dx, dy = _params_pdf_etiqueta()
     conn = wms_caixas.conectar()
     try:
         trabalho = wms_fila_impressao.obter(conn, impressao_id)

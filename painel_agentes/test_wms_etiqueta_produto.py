@@ -180,6 +180,56 @@ class TestCorteDeTexto(unittest.TestCase):
         self.assertIn(cortado[:-1].rstrip().split()[-1], texto.split())
 
 
+class TestEtiquetaComPeso(unittest.TestCase):
+    """Etiqueta da caixa pesada na entrada: peso em destaque; sem peso a arte nao mudou."""
+    DADOS = {"descricao": "COXINHA FESTA ZC 5KG PCT", "sku": "72400017", "lote": "L1", "validade": "2026-12-15",
+             "embarcador": "MARIA DOLORES", "serial": "C0000001"}
+    # md5 da arte sem peso gerada ANTES desta mudanca (depende das fontes desta maquina)
+    HASH_SEM_PESO = "a956a9c329d5b1a22b9564454a77ad5b"
+
+    def test_arte_sem_peso_nao_mudou(self):
+        import hashlib
+        arte = etq.desenhar_etiqueta_produto(dict(self.DADOS))
+        self.assertEqual(hashlib.md5(arte.tobytes()).hexdigest(), self.HASH_SEM_PESO)
+        arte_none = etq.desenhar_etiqueta_produto(dict(self.DADOS, peso_kg=None))
+        self.assertTrue(arte_none.tobytes() == arte.tobytes())
+
+    def test_arte_com_peso_difere_e_cabe_na_midia(self):
+        sem = etq.desenhar_etiqueta_produto(dict(self.DADOS))
+        com = etq.desenhar_etiqueta_produto(dict(self.DADOS, peso_kg=1.25))
+        self.assertEqual(com.size, sem.size)
+        self.assertFalse(com.tobytes() == sem.tobytes())
+
+    def test_peso_grande_nao_estoura_a_margem_direita(self):
+        W, H = wms._LARGURA_PX, wms._ALTURA_PX
+        for peso in (0.005, 12.5, 123.456, 9999.999):
+            with self.subTest(peso=peso):
+                arte = etq.desenhar_etiqueta_produto(dict(self.DADOS, peso_kg=peso))
+                self.assertEqual(arte.crop((W - 26, 0, W, H)).getextrema(), (255, 255))   # margem direita branca
+
+    def test_pdf_de_caixa_pesada_gera_uma_pagina_com_o_peso_da_caixa(self):
+        import re
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        conn = wms_caixas.conectar(Path(tmp.name) / "dados.db")
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO wms_produtos (id, stokki_id, sku, descricao, embarcador, embarcador_id, unidade, "
+                     "controla_validade, atualizado_em) VALUES (1, 900, 'QJ1', 'QUEIJO PECA', 'ACME', 48, 'KG', 0, "
+                     "'2026-12-08 10:00:00')")
+        conn.commit()
+        serial = wms_caixas.criar_caixas(conn, produto_id=1, lote="L1", validade=None, qtd_un=2.5, quantidade=1,
+                                         peso_kg=2.5, uuid_pesada="u1")["seriais"][0]
+        pdf = etq.gerar_pdf_caixas(conn, [serial])
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page(?![s\w])", pdf)), 1)
+        chamadas = []
+        original = etq.desenhar_etiqueta_produto
+        etq.desenhar_etiqueta_produto = lambda dados: (chamadas.append(dados), original(dados))[1]
+        self.addCleanup(setattr, etq, "desenhar_etiqueta_produto", original)
+        etq.gerar_pdf_caixas(conn, [serial])
+        self.assertEqual(chamadas[0].get("peso_kg"), 2.5)
+
+
 class TestCaixasEtiqueta(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
