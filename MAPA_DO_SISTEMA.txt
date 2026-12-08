@@ -2003,7 +2003,12 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            seletor (regras/veiculos.listar_para_seletor, cache 10 min).
                            Lalamove com corrida lancada recusa a edicao
                            (_recusar_se_lalamove_com_corrida). Incluir confere o pedido ao
-                           vivo (so not_assigned sem route_id). Troca de motorista/carro em
+                           vivo (so not_assigned sem route_id). Lote do pool em rota enviada
+                           (03/12): folha do mapa e "Adicionar a rota..." (planejamento_rotas.html,
+                           postarNaRota) listam rota ENVIADO e mandam um adicionar-parada por
+                           pedido; recusa de um nao aborta o lote (so rota enviada; a folha
+                           so oferece enviada se a selecao for so do pool). Mover parada entre
+                           rotas enviadas NAO existe. Troca de motorista/carro em
                            rota enviada passa pela trava de carro (planejamento.trava_sem_carro).
                            Torre "Excluir da Rota" (painel_agentes/expedicao.py,
                            excluir_pedido_da_rota) usa a mesma regra (edicao_rota).
