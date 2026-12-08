@@ -178,6 +178,40 @@ class TestCadastroProduto(unittest.TestCase):
         self.assertEqual(p["dun"], "17890000000014")
         self.assertNotIn("temperatura", prot)
 
+    def test_aprovar_campo_em_branco_nao_estoura_integrity(self):
+        pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
+        cp.salvar_rascunho(self.conn, pid, PREENCHIMENTO, "c")
+        cp.enviar_para_aprovacao(self.conn, pid, "c")
+        p = cp.aprovar(self.conn, pid, "e", {"temperatura": "", "controla_lote": "",
+                                             "controla_validade": None})
+        self.assertEqual(p["cadastro_estado"], "APROVADO")
+        self.assertEqual(p["temperatura"], "")
+        self.assertEqual(p["controla_lote"], 1)
+
+    def test_aprovar_numero_invalido_nao_muda_estado(self):
+        pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
+        cp.salvar_rascunho(self.conn, pid, PREENCHIMENTO, "c")
+        cp.enviar_para_aprovacao(self.conn, pid, "c")
+        with self.assertRaises(cp.ErroCadastro) as c:
+            cp.aprovar(self.conn, pid, "e", {"peso_bruto_kg": "abc"})
+        self.assertEqual(c.exception.codigo, "campo")
+        self.assertEqual(self.conn.execute("SELECT cadastro_estado FROM wms_produtos WHERE id=?",
+                                           (pid,)).fetchone()[0], "PREENCHIDO")
+        self.assertEqual(len(_eventos(self.conn, pid)), 1)
+
+    def test_marcar_na_stokki_id_duplicado_mantem_aprovado(self):
+        a = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
+        b = cp.criar_pendente_do_xml(self.conn, 2, "B", ITEM, "2")
+        for pid in (a, b):
+            cp.aprovar(self.conn, pid, "e", PREENCHIMENTO)
+        cp.marcar_na_stokki(self.conn, a, 77, "s")
+        with self.assertRaises(cp.ErroCadastro):
+            cp.marcar_na_stokki(self.conn, b, 77, "s")
+        self.conn.commit()
+        r = self.conn.execute("SELECT cadastro_estado, stokki_id FROM wms_produtos WHERE id=?", (b,)).fetchone()
+        self.assertEqual((r[0], r[1]), ("APROVADO", None))
+        self.assertEqual(_eventos(self.conn, b), [("PENDENTE", "APROVADO", "e")])
+
     def test_aprovar_estado_invalido(self):
         pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
         with self.assertRaises(cp.ErroCadastro) as c:

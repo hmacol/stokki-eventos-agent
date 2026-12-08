@@ -79,19 +79,29 @@ def _carregar(conn, produto_id) -> dict:
     return dict(r)
 
 
-def _mudar(conn, produto_id, de, para, por, motivo="") -> None:
-    """Valida o estado e grava a mudanca + o evento na mesma transacao."""
+def _mudar(conn, produto_id, de, para, por, motivo="", extra: dict | None = None) -> None:
+    """Valida o estado e grava estado + `extra` (colunas) + evento num so UPDATE/transacao.
+
+    Qualquer falha (estado, constraint) desfaz tudo e vira ErroCadastro.
+    """
     if (de, para) not in _TRANSICOES:
         raise ErroCadastro(f"transicao invalida {de}->{para}", "estado")
-    cur = conn.execute(
-        "UPDATE wms_produtos SET cadastro_estado=?, atualizado_em=? "
-        "WHERE id=? AND cadastro_estado=?", (para, _agora(), produto_id, de))
-    if cur.rowcount != 1:
+    extra = extra or {}
+    sets = "".join(f", {k}=?" for k in extra)
+    try:
+        cur = conn.execute(
+            f"UPDATE wms_produtos SET cadastro_estado=?, atualizado_em=?{sets} "
+            "WHERE id=? AND cadastro_estado=?",
+            (para, _agora(), *extra.values(), produto_id, de))
+        if cur.rowcount != 1:
+            conn.rollback()
+            raise ErroCadastro(f"produto {produto_id} nao esta em {de}", "estado")
+        conn.execute(
+            "INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
+            "VALUES (?,?,?,?,?,?)", (produto_id, de, para, por, motivo or "", _agora()))
+    except sqlite3.IntegrityError as e:
         conn.rollback()
-        raise ErroCadastro(f"produto {produto_id} nao esta em {de}", "estado")
-    conn.execute(
-        "INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
-        "VALUES (?,?,?,?,?,?)", (produto_id, de, para, por, motivo or "", _agora()))
+        raise ErroCadastro(f"dado recusado pelo banco: {e}", "campo")
 
 
 def criar_pendente_do_xml(conn, embarcador_id: int, embarcador: str, item: dict, nf: str) -> int:
@@ -135,7 +145,7 @@ def normalizar_numero(valor) -> float:
     return n
 
 
-def _limpar(dados: dict) -> dict:
+def _limpar(dados: dict | None) -> dict:
     """Filtra pelos campos editaveis e normaliza tipos ('' / None viram NULL)."""
     saida = {}
     for k, v in (dados or {}).items():
@@ -147,6 +157,14 @@ def _limpar(dados: dict) -> dict:
             saida[k] = None if _vazio(v) else (1 if str(v).strip().lower() in ("1", "true", "sim", "s") else 0)
         else:
             saida[k] = None if _vazio(v) else str(v).strip()
+    # colunas NOT NULL: vazio vira o default (unidade, temperatura) ou e descartado
+    if "unidade" in saida and saida["unidade"] is None:
+        saida["unidade"] = "UN"
+    if "temperatura" in saida and saida["temperatura"] is None:
+        saida["temperatura"] = ""
+    for c in ("controla_lote", "controla_validade"):
+        if c in saida and saida[c] is None:
+            del saida[c]
     return saida
 
 
@@ -158,19 +176,11 @@ def _gravar_campos(conn, produto_id, campos: dict) -> None:
                  (*campos.values(), _agora(), produto_id))
 
 
-def salvar_rascunho(conn, produto_id, dados: dict, por: str) -> dict:
+def salvar_rascunho(conn, produto_id, dados: dict | None, por: str) -> dict:
     p = _carregar(conn, produto_id)
     if p["cadastro_estado"] != "PENDENTE":
         raise ErroCadastro(f"produto em {p['cadastro_estado']}: rascunho so em PENDENTE", "estado")
     campos = _limpar(dados)
-    if "unidade" in campos and campos["unidade"] is None:
-        campos["unidade"] = "UN"
-    if "temperatura" in campos and campos["temperatura"] is None:
-        campos["temperatura"] = ""
-    if campos.get("controla_lote") is None:
-        campos.pop("controla_lote", None)
-    if campos.get("controla_validade") is None:
-        campos.pop("controla_validade", None)
     _gravar_campos(conn, produto_id, campos)
     conn.commit()
     return _carregar(conn, produto_id)
@@ -200,10 +210,8 @@ def aprovar(conn, produto_id, por: str, dados: dict | None = None) -> dict:
     if falta:
         raise ErroCadastro("campos obrigatorios faltando: " + ", ".join(falta), "campo")
     protegidos = [c for c in CAMPOS_EDITAVEIS if not _vazio(p.get(c))]
-    _gravar_campos(conn, produto_id, novos)
-    conn.execute("UPDATE wms_produtos SET campos_protegidos=? WHERE id=?",
-                 (json.dumps(protegidos), produto_id))
-    _mudar(conn, produto_id, p["cadastro_estado"], "APROVADO", por)
+    _mudar(conn, produto_id, p["cadastro_estado"], "APROVADO", por,
+           extra={**novos, "campos_protegidos": json.dumps(protegidos)})
     conn.commit()
     return _carregar(conn, produto_id)
 
@@ -212,16 +220,15 @@ def devolver(conn, produto_id, por: str, motivo: str) -> dict:
     if _vazio(motivo):
         raise ErroCadastro("motivo obrigatorio para devolver", "campo")
     p = _carregar(conn, produto_id)
-    _mudar(conn, produto_id, p["cadastro_estado"], "PENDENTE", por, motivo.strip())
-    conn.execute("UPDATE wms_produtos SET cadastro_motivo=? WHERE id=?", (motivo.strip(), produto_id))
+    _mudar(conn, produto_id, p["cadastro_estado"], "PENDENTE", por, motivo.strip(),
+           extra={"cadastro_motivo": motivo.strip()})
     conn.commit()
     return _carregar(conn, produto_id)
 
 
 def marcar_na_stokki(conn, produto_id, stokki_id: int, por: str) -> dict:
     p = _carregar(conn, produto_id)
-    _mudar(conn, produto_id, p["cadastro_estado"], "NA_STOKKI", por)
-    conn.execute("UPDATE wms_produtos SET stokki_id=? WHERE id=?", (stokki_id, produto_id))
+    _mudar(conn, produto_id, p["cadastro_estado"], "NA_STOKKI", por, extra={"stokki_id": stokki_id})
     conn.commit()
     return _carregar(conn, produto_id)
 
