@@ -183,6 +183,27 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              TRANSFERENCIA com origem na doca e mover caixa que está na doca -> 400
                                              "use Guardar" (painel_agentes.py, _wms_registrar e rota .../mover).
                                              Testes: test_wms_doca.py, test_wms_doca_tela.py.
+ Pesagem na entrada (08/12) ................ produto com wms_produtos.pesar_entrada (+ peso_min_kg/peso_max_kg, tela do produto,
+                                             POST /api/wms/produtos/<id>/pesagem). No Conferir Recebimento o operador pesa
+                                             CADA unidade: POST .../conferencia/itens/<item>/pesada cria 1 caixa com
+                                             wms_caixas.peso_kg e uuid_pesada (idempotente) e já conta na conferência cega;
+                                             qtd_un da caixa = peso em kg (a NF vem em kg). Etiqueta imediata: o navegador
+                                             baixa o PDF (GET /api/wms/pesadas/pdf/<impressao_id>) e manda pra PONTE LOCAL
+                                             (ponte_galpao/, http 127.0.0.1:8765, X-Token, SumatraPDF -> Elgin L42 PRO), depois
+                                             POST /api/wms/pesadas/impresso. Reimprimir/cancelar pela mesma tela
+                                             (.../pesada/cancelar). Código: wms_conferencia.registrar_pesada/cancelar_pesada,
+                                             wms_etiqueta_produto (arte com peso), bloco JS puro PesadaTela em wms.html.
+                                             A ponte roda no PC do galpão (config local fora do git, criar_tarefa_ponte_galpao.ps1);
+                                             token e nome da impressora ficam no navegador/PC, nunca no servidor.
+                                             Falta (etapa 2): balança Urano por RS-232 -> ponte_galpao/balanca.py (precisa do
+                                             manual do protocolo). Testes: test_wms_pesagem_dados, test_wms_pesada,
+                                             test_wms_pesada_rotas, test_wms_pesada_tela, ponte_galpao/test_ponte_galpao;
+                                             ensaio no navegador: painel_agentes/ensaio_pesagem.py.
+ Peso do pedido no portal do cliente ....... portal_cliente/pesos_pedido.py (soma wms_caixas.peso_kg por pedido e SKU, só
+                                             caixa inteira já CONFERIDA/EXPEDIDA na saída), rotas GET /api/pesos e
+                                             GET /exportar-pesos.xlsx em portal_cliente/app.py (só dos pedidos que o próprio
+                                             cliente enxerga), coluna "Peso (kg)" + botão "Baixar pesos" em acompanhamento.html.
+                                             Testes: portal_cliente/test_pesos_pedido.py, test_pesos_rotas.py.
  Conferência cega (28/11) .................. painel_agentes/wms_conferencia.py (tabela wms_conferencia_rascunho): em
                                              Conferir Recebimento o operador vê 1 produto por vez (1/N), conta às cegas
                                              e só REGISTRA (POST .../recebimentos/<id>/conferencia/itens/<item>[/caixa|/limpar]).

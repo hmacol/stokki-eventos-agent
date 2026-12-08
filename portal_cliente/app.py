@@ -55,6 +55,7 @@ import dados_cliente as dados
 import envio_pedidos as envios
 import anexos_pedido
 import lotes_cliente
+import pesos_pedido
 import cotacao
 import entrada_equipe
 import endereco_entrega
@@ -2150,6 +2151,70 @@ def exportar_xlsx():
     nome = (f"pedidos_{g.cliente['cnpj']}_{d['periodo']['de']}_a_{d['periodo']['ate']}.xlsx" if dias
             else f"pedidos_{g.cliente['cnpj']}_{data_alvo.isoformat()}.xlsx")
     return send_file(buf, as_attachment=True, download_name=nome,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ── Peso por pedido e SKU (caixas pesadas na entrada), 08/12 -- pesos_pedido.py ──
+
+def _pesos_dos_pedidos_do_cliente():
+    """(pedidos do periodo da tela, pesos por pedido). So olha os pedidos que o proprio cliente ja enxerga:
+    o peso nunca sai de um codigo que nao esteja na lista dele."""
+    data_alvo = _data_da_query()
+    dias = _dias_da_query()
+    d = (dados.montar_janela(g.cliente["sender_ids"], dias, _CONFIG) if dias
+         else dados.montar_dia(g.cliente["sender_ids"], data_alvo, _CONFIG))
+    pedidos = d["pedidos"] + d.get("agendados_futuros", [])
+    empresa = request.args.get("empresa", "")
+    if empresa.isdigit() and int(empresa) in g.cliente["sender_ids"]:
+        pedidos = [p for p in pedidos if p.get("sender_id") == int(empresa)]
+    conn = dados._conectar()
+    try:
+        pesos = pesos_pedido.pesos_por_pedido(conn, [p.get("codigo") for p in pedidos])
+    finally:
+        conn.close()
+    return pedidos, pesos, d
+
+
+@app.route("/api/pesos")
+@requer_cliente
+def api_pesos():
+    try:
+        _, pesos, _d = _pesos_dos_pedidos_do_cliente()
+        return jsonify({"pesos": pesos})
+    except Exception as e:
+        logger.exception(f"api_pesos falhou sender_ids={g.cliente['sender_ids']}")
+        return jsonify({"erro": f"Não foi possível carregar os pesos agora ({type(e).__name__}). Tente de novo."}), 502
+
+
+@app.route("/exportar-pesos.xlsx")
+@requer_cliente
+def exportar_pesos_xlsx():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+
+    pedidos, pesos, d = _pesos_dos_pedidos_do_cliente()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Pesos"
+    cab = ["Pedido", "NF", "Destinatário", "SKU", "Produto", "Caixas", "Peso (kg)"]
+    ws.append(cab)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for p in pedidos:
+        cod = pesos_pedido.normalizar_codigo(p.get("codigo"))
+        for it in (pesos.get(cod) or {}).get("itens", []):
+            ws.append([cod, p.get("nf") or "", p.get("destinatario") or "", it["sku"], it["descricao"],
+                       it["caixas"], it["peso_kg"]])
+    for i, rotulo in enumerate(cab, start=1):
+        largura = max([len(rotulo)] + [len(str(c.value or "")) for c in ws[get_column_letter(i)]])
+        ws.column_dimensions[get_column_letter(i)].width = min(max(largura + 2, 10), 60)
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True,
+                     download_name=f"pesos_{g.cliente['cnpj']}_{d['periodo']['de']}_a_{d['periodo']['ate']}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
