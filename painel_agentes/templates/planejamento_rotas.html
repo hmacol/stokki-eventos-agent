@@ -1401,6 +1401,30 @@
     .carregando-roteirizacao .giro, .carregando-roteirizacao .trilha span { animation-duration: 3s; }
     .card-rota.recem-roteirizada { animation: none; box-shadow: 0 0 0 3px var(--acento); }
   }
+  /* Painel flutuante "Confirmados e alocados": sem overlay, a tela por baixo segue clicavel */
+  .painel-confirmados {
+    display: none; position: fixed; top: 90px; right: 24px; width: 340px; max-height: 70vh; z-index: 900;
+    flex-direction: column; background: var(--superficie); color: var(--texto);
+    border: 1px solid var(--borda); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35);
+  }
+  .painel-confirmados.aberto { display: flex; }
+  .painel-confirmados .cabeca {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px; cursor: move; user-select: none;
+    border-bottom: 1px solid var(--borda); font-size: 13px; font-weight: 700;
+  }
+  .painel-confirmados .cabeca .titulo { flex: 1; }
+  .painel-confirmados .cabeca button { background: none; border: none; color: var(--texto-suave); cursor: pointer; font-size: 14px; padding: 2px 6px; }
+  .painel-confirmados .cabeca button:hover { color: var(--texto); }
+  .painel-confirmados .resumo { padding: 8px 12px; font-size: 12px; color: var(--texto-suave); border-bottom: 1px solid var(--borda); }
+  .painel-confirmados .corpo { overflow-y: auto; padding: 4px 0 8px; }
+  .painel-confirmados h4 { margin: 8px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--texto-suave); }
+  .painel-confirmados .linha { display: flex; justify-content: space-between; gap: 8px; padding: 4px 12px; font-size: 12.5px; }
+  .painel-confirmados .linha:hover { background: var(--fundo); }
+  .painel-confirmados .linha .sit { font-size: 11.5px; color: var(--texto-suave); text-align: right; }
+  .painel-confirmados .linha .sit.alocado { color: var(--acento); }
+  .painel-confirmados .linha .sit.alerta { color: #E0A33A; }
+  .painel-confirmados.recolhido .resumo, .painel-confirmados.recolhido .corpo { display: none; }
+
   /* Modal "Disponibilidade de motoristas" (Hugo, 16/08): seleção de quem
      está disponível pra rota no dia -- "Alocar motoristas" sempre parte
      dessa seleção. Mesmo esqueleto visual do modal de tipo de roteirização. */
@@ -2210,6 +2234,17 @@
   </div>
 </div>
 
+<div class="painel-confirmados" id="painel-confirmados" role="dialog" aria-label="Confirmados e alocados">
+  <div class="cabeca" id="painel-confirmados-cabeca">
+    <span class="titulo">Confirmados · <span id="painel-confirmados-data"></span></span>
+    <button type="button" id="painel-confirmados-atualizar" title="Atualizar confirmações">↻</button>
+    <button type="button" id="painel-confirmados-recolher" title="Recolher">–</button>
+    <button type="button" id="painel-confirmados-fechar" title="Fechar">✕</button>
+  </div>
+  <div class="resumo" id="painel-confirmados-resumo"></div>
+  <div class="corpo" id="painel-confirmados-corpo"></div>
+</div>
+
 <div class="modal-overlay-disponibilidade" id="modal-disponibilidade-motoristas">
   <div class="modal-disponibilidade" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-disponibilidade">
     <h2 id="titulo-modal-disponibilidade">Disponibilidade de motoristas</h2>
@@ -3008,6 +3043,7 @@
         <button type="button" class="menu-toggle">Motoristas ▾</button>
         <div class="menu-drop">
           <button id="botao-disponibilidade-motoristas" type="button" title="Marca quem está disponível pra rota nesse dia (folga, férias, atestado) -- Alocar motoristas sempre respeita essa seleção.">Disponibilidade de motoristas</button>
+          <button id="botao-confirmados-motoristas" type="button" title="Abre um painel flutuante (não bloqueia a tela) com quem confirmou presença nesse dia e quem já está alocado numa rota.">Confirmados e alocados</button>
           <button id="botao-alocar-motoristas" type="button" title="Sugere motorista pras rotas que ainda estão sem — mesma alocação do criador de rotas: disponibilidade no dia, zonas preferidas, viagens, rodízio de placa e equilíbrio de carga. Rota que já tem motorista não é alterada.">Alocar motoristas</button>
           <button id="botao-desalocar-motoristas" type="button" class="perigo" title="Remove o motorista de todas as rotas ainda não enviadas -- rota já enviada à VUUPT não é alterada.">Desalocar motoristas</button>
           <button id="botao-copiar-escala" type="button" title="Copia a lista de quem está escalado no dia (Nome do motorista - Rota X), já formatada pra colar no grupo de WhatsApp dos motoristas. Rotas da Lalamove e sem motorista ficam de fora.">Copiar escala pro WhatsApp</button>
@@ -6384,6 +6420,95 @@
     document.getElementById("modal-disponibilidade-motoristas").classList.add("aberto");
   }
 
+  // Painel flutuante "Confirmados e alocados": quem confirmou presenca no dia e quem ja
+  // tem rota. Sem overlay (a tela segue clicavel); arrasta pela barra de cima.
+  function dadosPainelConfirmados() {
+    const nomes = Object.fromEntries(MOTORISTAS.map(m => [m.agent_id, m.nome]));
+    const rotasPorAgente = {};
+    RASCUNHOS.filter(r => r.agent_id && !rotaEhLalamove(r)).forEach(r => {
+      (rotasPorAgente[r.agent_id] = rotasPorAgente[r.agent_id] || []).push(r.nome);
+    });
+    const ordem = (a, b) => (a.nome || "").localeCompare(b.nome || "", "pt-BR", { sensitivity: "base" });
+    const confirmados = [], naoVao = [], alocadosSemConfirmar = [];
+    MOTORISTAS.filter(m => m.ativo).forEach(m => {
+      const aj = DISPONIBILIDADE_AJUSTES[m.agent_id];
+      const rotas = rotasPorAgente[m.agent_id] || [];
+      if (aj && aj.disponivel) confirmados.push({ nome: m.nome, rotas, motivo: aj.motivo });
+      else if (aj) naoVao.push({ nome: m.nome, rotas, motivo: aj.motivo });
+      else if (rotas.length) alocadosSemConfirmar.push({ nome: m.nome, rotas });
+    });
+    // rota com motorista que nao esta no catalogo ativo
+    Object.keys(rotasPorAgente).forEach(id => {
+      if (!MOTORISTAS.some(m => m.ativo && String(m.agent_id) === id)) {
+        alocadosSemConfirmar.push({ nome: nomes[id] || `Motorista ${id}`, rotas: rotasPorAgente[id] });
+      }
+    });
+    return { confirmados: confirmados.sort(ordem), naoVao: naoVao.sort(ordem), alocadosSemConfirmar: alocadosSemConfirmar.sort(ordem),
+             semResposta: MOTORISTAS.filter(m => m.ativo && !DISPONIBILIDADE_AJUSTES[m.agent_id]).length };
+  }
+
+  function renderizarPainelConfirmados() {
+    const d = dadosPainelConfirmados();
+    const [ano, mes, dia] = DATA_ALVO_ISO.split("-");
+    document.getElementById("painel-confirmados-data").textContent = `${dia}/${mes}`;
+    const alocados = d.confirmados.filter(c => c.rotas.length).length;
+    document.getElementById("painel-confirmados-resumo").textContent =
+      `${d.confirmados.length} confirmaram · ${alocados} alocados · ${d.confirmados.length - alocados} livres · ${d.semResposta} sem resposta`;
+    const sit = (rotas) => rotas.length
+      ? `<span class="sit alocado" title="${escaparHtml(rotas.join(", "))}">${escaparHtml(rotas.length === 1 ? rotas[0] : rotas.length + " rotas")}</span>`
+      : `<span class="sit">sem rota</span>`;
+    const bloco = (titulo, lista, fn) => lista.length
+      ? `<h4>${titulo} (${lista.length})</h4>` + lista.map(fn).join("") : "";
+    document.getElementById("painel-confirmados-corpo").innerHTML =
+      bloco("Confirmaram", d.confirmados, c => `<div class="linha"><span>${escaparHtml(c.nome)}</span>${sit(c.rotas)}</div>`)
+      + bloco("Alocados sem confirmar", d.alocadosSemConfirmar,
+              c => `<div class="linha"><span>${escaparHtml(c.nome)}</span><span class="sit alerta" title="${escaparHtml(c.rotas.join(", "))}">⚠ não confirmou</span></div>`)
+      + bloco("Não vão", d.naoVao, c => `<div class="linha"><span>${escaparHtml(c.nome)}</span><span class="sit">${escaparHtml(c.motivo || "não vai rodar")}${c.rotas.length ? " · ⚠ tem rota" : ""}</span></div>`)
+      || `<div class="linha"><span class="sit">Ninguém respondeu ainda.</span></div>`;
+  }
+
+  async function atualizarPainelConfirmados() {
+    try {
+      const r = await fetch(`/api/planejamento/disponibilidade-motoristas?data=${DATA_ALVO_ISO}`, { credentials: "same-origin" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const { ajustes } = await r.json();
+      Object.keys(DISPONIBILIDADE_AJUSTES).forEach(k => delete DISPONIBILIDADE_AJUSTES[k]);
+      Object.assign(DISPONIBILIDADE_AJUSTES, ajustes);
+    } catch (e) {
+      console.warn("Painel de confirmados: falha ao atualizar", e);
+    }
+    renderizarPainelConfirmados();
+  }
+
+  function abrirPainelConfirmados() {
+    const painel = document.getElementById("painel-confirmados");
+    painel.classList.add("aberto");
+    renderizarPainelConfirmados();
+    atualizarPainelConfirmados();
+  }
+
+  (function () {
+    const painel = document.getElementById("painel-confirmados");
+    const cabeca = document.getElementById("painel-confirmados-cabeca");
+    let arrasto = null;
+    cabeca.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      const box = painel.getBoundingClientRect();
+      arrasto = { dx: e.clientX - box.left, dy: e.clientY - box.top };
+      cabeca.setPointerCapture(e.pointerId);
+    });
+    cabeca.addEventListener("pointermove", (e) => {
+      if (!arrasto) return;
+      painel.style.right = "auto";
+      painel.style.left = Math.max(0, Math.min(window.innerWidth - 60, e.clientX - arrasto.dx)) + "px";
+      painel.style.top = Math.max(0, Math.min(window.innerHeight - 40, e.clientY - arrasto.dy)) + "px";
+    });
+    cabeca.addEventListener("pointerup", () => { arrasto = null; });
+    document.getElementById("painel-confirmados-fechar").addEventListener("click", () => painel.classList.remove("aberto"));
+    document.getElementById("painel-confirmados-recolher").addEventListener("click", () => painel.classList.toggle("recolhido"));
+    document.getElementById("painel-confirmados-atualizar").addEventListener("click", atualizarPainelConfirmados);
+  })();
+
   async function redefinirDisponibilidade(agentId) {
     try {
       await postJSON("/api/planejamento/disponibilidade-motoristas/limpar", { agent_id: agentId, data: DATA_ALVO_ISO });
@@ -8654,6 +8779,7 @@
     document.getElementById("botao-publicar-ofertas-lote").addEventListener("click", (e) => publicarOfertasLote(e.target));
     document.getElementById("botao-despublicar-ofertas-lote").addEventListener("click", (e) => despublicarOfertasLote(e.target));
     document.getElementById("botao-disponibilidade-motoristas").addEventListener("click", abrirModalDisponibilidade);
+    document.getElementById("botao-confirmados-motoristas").addEventListener("click", abrirPainelConfirmados);
     document.getElementById("botao-cancelar-disponibilidade").addEventListener("click", () => {
       document.getElementById("modal-disponibilidade-motoristas").classList.remove("aberto");
     });

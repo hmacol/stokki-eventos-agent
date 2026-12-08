@@ -81,7 +81,7 @@ from planejamento_rotas import (
     reagendar_pedidos, checar_reagendamento_dia_fixo, editar_endereco_pedido, editar_endereco_pedidos,
     editar_nivel_horario_pedido, dias_atendimento_pedido, editar_transportadora_pedidos, listar_transportadoras_terceiros,
     marcar_dedicados, remover_dedicados,
-    salvar_disponibilidade_dia, marcar_disponibilidade_periodo, limpar_disponibilidade_dia,
+    salvar_disponibilidade_dia, carregar_ajustes_dia, marcar_disponibilidade_periodo, limpar_disponibilidade_dia,
     publicar_oferta_rascunho, publicar_ofertas_em_lote, despublicar_oferta_rascunho, despublicar_ofertas_em_lote,
     ETAPAS_AGENTES_PLANEJAMENTO, montar_etapas_agentes_planejamento, SITUACAO_STOKKI_NAO_PRONTA,
     placas_veiculos_vuupt, seletor_veiculos, confirmar_envio_rascunhos,
@@ -4514,6 +4514,17 @@ def api_despublicar_ofertas_lote():
     resultado = despublicar_ofertas_em_lote(data_alvo)
     push_ofertas_vps(_carregar_config().get("confirmacao_rotas", {}))
     return jsonify({"ok": True, **resultado})
+
+
+@app.route("/api/planejamento/disponibilidade-motoristas", methods=["GET"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+def api_ler_disponibilidade_motoristas():
+    """Painel flutuante "Confirmados e alocados": confirmacoes do dia sem recarregar a tela."""
+    try:
+        data_alvo = datetime.strptime(request.args.get("data", ""), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"erro": "data invalida"}), 400
+    return jsonify({"ajustes": {str(a): v for a, v in carregar_ajustes_dia(data_alvo).items()}})
 
 
 @app.route("/api/planejamento/disponibilidade-motoristas", methods=["POST"])
