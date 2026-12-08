@@ -797,6 +797,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  08-17h xx:05/xx:35          acompanhar-retiradas            retiradas/acompanhar_retiradas.py
  08,10,...,20h               reconciliar-retirada            reconciliar_pedidos_retirada.py --cancelar
  seg-sex 09,11,13,15,17:10   documentos-incremental          documentos_pedido/processar_documentos.py --incremental
+ todo dia 20:30 e 02:00      documentos-completa             documentos_pedido/processar_documentos.py (07/12, sem
+                                                             opção = rodada COMPLETA: e-mail + todos os pedidos em
+                                                             aberto na Stokki + e-mail de embarcadores + retentativa
+                                                             da revisão manual; ~25 min, espera a vez na fila da
+                                                             provider e manda o e-mail de execução. Timer próprio
+                                                             porque as sequências 16h/18h/22h, que rodavam a
+                                                             completa, estão desligadas na VPS desde 03/12)
  06-23h a cada 5 min         notificar-entregas              notificacao_entregas/notificar_entrega_concluida.py
  seg-sex 08:05-16:05 (1h)    pipeline-horario                pipeline.py --horario --fila-freshhub (desiste se a Stokki
                                                              estiver em uso -- ver stokki/sessao_uso.py);
@@ -2585,7 +2592,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  documentos_pedido/        Busca PDFs (NF, boleto, CC, agendamento) por IMAP e
                            na Stokki, classifica, separa PDFs compostos, casa
                            com o pedido e sobe ao GCS (pedidos/{PS}/{tipo}/).
-   processar_documentos.py  Orquestrador (completo / --incremental / --pedidos).
+   processar_documentos.py  Orquestrador (completo / --incremental / --pedidos). O completo
+                            roda pelo timer stokki-documentos-completa (20:30 e 02:00).
    regras_documentos.py     Boleto esperado (quadro de duplicata da DANFE + lista de fallback).
    vigia_documentos.py      Vigia diário 06:43: rotas do dia x NF/boleto/arquivo, rodadas do log.
    classificador.py, matcher.py, *_splitter.py, boleto_parser.py,

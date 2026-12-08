@@ -1,0 +1,9 @@
+[Unit]
+Description=Stokki Eventos - Documentos por pedido, rodada COMPLETA (e-mail + todos os pedidos em aberto na Stokki + e-mail de embarcadores + retentativa da revisao manual)
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos/documentos_pedido
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/documentos_pedido/processar_documentos.py

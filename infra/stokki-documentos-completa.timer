@@ -1,0 +1,11 @@
+[Unit]
+Description=Dispara stokki-documentos-completa.service todo dia as 20:30 (antes do envio das rotas da noite) e as 02:00 (antes do batimento das 03:30 e do romaneio das 04:00)
+
+[Timer]
+OnCalendar=*-*-* 20:30:00
+OnCalendar=*-*-* 02:00:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
