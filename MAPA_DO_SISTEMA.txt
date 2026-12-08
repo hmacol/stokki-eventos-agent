@@ -1948,7 +1948,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            nativo do app so leva 1 arquivo): uuid = do lancamento, `ordem` e
                            `total_fotos`. Lancamento fica RECEBENDO (fora do painel e do extrato)
                            ate o ultimo recibo chegar, quando vira PENDENTE. Cancelavel em RECEBENDO.
-                           Armadilha: se faltar foto (app fechou/descartou), fica RECEBENDO invisivel.
+                           Se faltar foto (app fechou/descartou), fica RECEBENDO: aparece so na aba
+                           "Aguardando fotos" de /financeiro/pedagios (somente leitura; revisar_pedagio
+                           recusa com 409).
                            Painel: foto N em /financeiro/pedagios/<id>/foto?n=N.
                            Pedagio com varias fotos so tem IDENTICO (sem PARECIDO por valor).
  marketplace_remoto.py     Cliente da página pública de ofertas.

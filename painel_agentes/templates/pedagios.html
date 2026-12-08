@@ -146,7 +146,7 @@
     <p>Recibos de pedágio, estacionamento, descarga e outras despesas enviados pelo app. Só o que for <strong>aprovado</strong> entra no extrato do motorista, com o valor aprovado. O motorista pode cancelar um envio pelo app enquanto ele estiver pendente.</p>
   </div>
   <div class="abas-pedagio">
-    {% for chave, rotulo in (("PENDENTE", "Pendentes"), ("APROVADO", "Aprovados"), ("REJEITADO", "Rejeitados"), ("CANCELADO", "Cancelados"), ("TODOS", "Todos")) %}
+    {% for chave, rotulo in (("PENDENTE", "Pendentes"), ("APROVADO", "Aprovados"), ("REJEITADO", "Rejeitados"), ("CANCELADO", "Cancelados"), ("RECEBENDO", "Aguardando fotos"), ("TODOS", "Todos")) %}
     <a href="{{ url_for('pedagios', status=chave, de=filtros.de or None, ate=filtros.ate or None, motorista=filtros.motorista or None) }}"
        class="{{ 'ativa' if status == chave else '' }}" data-status="{{ chave }}">{{ rotulo }}{% if chave != 'TODOS' %}<span class="n">{{ contagem.get(chave, 0) }}</span>{% endif %}</a>
     {% endfor %}
@@ -194,7 +194,7 @@
   <div class="cartao">
     <div class="rotulo">Recibos na lista</div>
     <div class="valor">{{ resumo.quantidade }}</div>
-    <div class="sub">{% if status == 'TODOS' %}todas as situações{% else %}{{ {'PENDENTE': 'aguardando revisão', 'APROVADO': 'aprovados', 'REJEITADO': 'rejeitados', 'CANCELADO': 'cancelados pelo motorista'}[status] }}{% endif %}</div>
+    <div class="sub">{% if status == 'TODOS' %}todas as situações{% else %}{{ {'PENDENTE': 'aguardando revisão', 'APROVADO': 'aprovados', 'REJEITADO': 'rejeitados', 'CANCELADO': 'cancelados pelo motorista', 'RECEBENDO': 'esperando fotos do app'}[status] }}{% endif %}</div>
   </div>
   <div class="cartao">
     <div class="rotulo">Valor informado</div>
@@ -212,7 +212,7 @@
 <table class="tabela-pedagios">
   <thead>
     <tr>
-      <th>Recibo</th><th>Rota</th><th>Motorista</th><th class="num">Informado / tipo</th><th>Situação</th>{% if pode_editar %}<th>Revisar</th>{% endif %}
+      <th>Recibo</th><th>Rota</th><th>Motorista</th><th class="num">Informado / tipo</th><th>Situação</th>{% if pode_editar and status != 'RECEBENDO' %}<th>Revisar</th>{% endif %}
     </tr>
   </thead>
   <tbody>
@@ -222,7 +222,7 @@
     <tr data-id="{{ p.id }}">
       <td>
         <div class="celula-recibo">
-          {% if p.caminho_local %}
+          {% if p.caminho_local or p.fotos %}
           {% set fotos = p.fotos or [] %}
           <div class="fotos-lancamento {{ 'varias' if fotos|length > 1 else '' }}">
           {% for f in fotos %}
@@ -270,6 +270,8 @@
             {% if p.status == 'APROVADO' %}<span class="badge badge-sucesso">Aprovado</span><span class="valor-mono"><span class="moeda">R$</span>{{ "%.2f"|format(valor_ap) | replace('.', ',') }}</span>
             {% elif p.status == 'REJEITADO' %}<span class="badge badge-erro">Rejeitado</span>
             {% elif p.status == 'CANCELADO' %}<span class="badge badge-nunca" title="O motorista desistiu deste envio pelo app">Cancelado</span>
+            {% elif p.status == 'RECEBENDO' %}<span class="badge badge-nunca" title="O app ainda não mandou todas as fotos deste lançamento">Aguardando fotos</span>
+            <div class="obs-revisao">Chegaram {{ (p.fotos or []) | length }} de {{ p.fotos_esperadas }} fotos. Enquanto faltar foto, o lançamento não pode ser aprovado nem entra no extrato. Se o motorista fechou o app, ele conclui ao reabrir com internet, ou cancela o envio pelo app.</div>
             {% else %}<span class="badge badge-pendente">Pendente</span>{% endif %}
           </div>
           {% if p.revisado_por %}<div class="suave">{{ p.revisado_por }} · {{ (p.revisado_em or '')[:16] }}</div>{% endif %}
@@ -292,7 +294,7 @@
           {% endif %}
         </div>
       </td>
-      {% if pode_editar %}
+      {% if pode_editar and status != 'RECEBENDO' %}
       <td>
         <div class="revisar">
           <div class="entradas">
@@ -310,7 +312,7 @@
       {% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="{{ 6 if pode_editar else 5 }}">
+    <tr><td colspan="{{ 6 if pode_editar and status != 'RECEBENDO' else 5 }}">
       <div class="vazio">
         <strong>Nenhum pedágio {{ 'nesta situação' if status != 'TODOS' else 'registrado' }}</strong>
         {% if filtros.de or filtros.ate or filtros.motorista %}com os filtros atuais. <a href="{{ url_for('pedagios', status=status) }}">Limpar filtros</a>{% else %}por enquanto.{% endif %}

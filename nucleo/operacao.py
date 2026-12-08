@@ -528,6 +528,8 @@ def revisar_pedagio(conn: sqlite3.Connection, pedagio_id: int, status: str, revi
     row = conn.execute("SELECT * FROM nucleo_pedagios WHERE id = ?", (pedagio_id,)).fetchone()
     if not row:
         raise OperacaoInvalida("Pedágio não encontrado.", 404)
+    if row["status"] == banco.PEDAGIO_RECEBENDO:
+        raise OperacaoInvalida("Este lançamento ainda espera as fotos do motorista: não dá pra revisar.", 409)
     aprovado = None
     if status == banco.PEDAGIO_APROVADO:
         aprovado = float(row["valor_informado"]) if valor_aprovado is None else round(float(valor_aprovado), 2)
@@ -552,8 +554,10 @@ def _filtro_pedagios_painel(status: str | None, data_inicio: str | None, data_fi
     da ROTA (r.data_rota, ISO), não do envio -- é assim que o Hugo fecha
     o extrato do motorista."""
     clausulas, params = [], []
-    # Despesa somada que ainda espera fotos (RECEBENDO) não é do painel: incompleta, não dá pra aprovar.
-    clausulas.append("p.status != 'RECEBENDO'")
+    # Despesa somada que ainda espera fotos (RECEBENDO) só aparece na aba "Aguardando fotos"
+    # (status pedido explicitamente): incompleta, não dá pra aprovar.
+    if status != banco.PEDAGIO_RECEBENDO:
+        clausulas.append("p.status != 'RECEBENDO'")
     if status:
         clausulas.append("p.status = ?")
         params.append(status)
@@ -610,6 +614,14 @@ def contar_pedagios_painel(conn: sqlite3.Connection, data_inicio: str | None = N
         {where} GROUP BY p.status
     """
     return {r[0]: r[1] for r in conn.execute(sql, params).fetchall()}
+
+
+def contar_aguardando_fotos(conn: sqlite3.Connection, data_inicio: str | None = None, data_fim: str | None = None,
+                            agent_id: int | None = None) -> int:
+    """Lançamentos de despesa que ainda esperam fotos do app (aba "Aguardando fotos")."""
+    where, params = _filtro_pedagios_painel(banco.PEDAGIO_RECEBENDO, data_inicio, data_fim, agent_id)
+    return conn.execute(f"SELECT COUNT(*) FROM nucleo_pedagios p JOIN nucleo_rotas r ON r.id = p.rota_id{where}",
+                        params).fetchone()[0]
 
 
 def motoristas_com_pedagio(conn: sqlite3.Connection) -> list[dict]:
