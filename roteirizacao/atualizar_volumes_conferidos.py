@@ -20,7 +20,9 @@ COMO USAR:
     py -3.11 roteirizacao/atualizar_volumes_conferidos.py --data 16/11/2026 --rota 5041749
     py -3.11 roteirizacao/atualizar_volumes_conferidos.py --prontos [--limite 80]
         (28/11, de hora em hora: pedidos em aguardando transportador sem leitura,
-         pra tela Etiquetar do galpao sugerir o total conferido; nao chama a Vuupt)
+         pra tela Etiquetar do galpao sugerir o total conferido; nao chama a Vuupt.
+         08/12: tambem completa destinatario/transportadora dos pedidos ja etiquetados
+         que ficaram sem o dado porque a Stokki estava ocupada na bipagem)
 """
 import argparse
 import logging
@@ -179,13 +181,57 @@ def ids_prontos_sem_leitura(db_path=DB_PATH, limite: int = 80) -> list[int]:
         return []
 
 
+def codigos_etiquetados_sem_destino(db_path=DB_PATH, limite: int = 80) -> list[str]:
+    """Codigos com caixa ativa em expedicao_volumes (ultimos 3 dias) sem linha em
+    expedicao_pedido_stokki: a leitura da tela desistiu (Stokki ocupada). Os mais novos primeiro."""
+    try:
+        con = sqlite3.connect(db_path, timeout=30)
+        try:
+            return [r[0] for r in con.execute(
+                "SELECT v.codigo FROM expedicao_volumes v "
+                "LEFT JOIN expedicao_pedido_stokki p ON p.codigo = v.codigo "
+                "WHERE v.anulado_em IS NULL AND p.codigo IS NULL "
+                "AND v.criado_em >= datetime('now','localtime','-3 days') "
+                "GROUP BY v.codigo ORDER BY MAX(v.criado_em) DESC LIMIT ?", (int(limite),))]
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        logger.warning(f"etiquetados sem destino indisponivel (tabela ausente ou banco ocupado): {e}")
+        return []
+
+
+def completar_destinos(sessao, db_path=DB_PATH, limite: int = 80) -> int:
+    """Le na Stokki o destinatario/transportadora dos pedidos etiquetados sem esse dado e grava em
+    expedicao_pedido_stokki (mesma funcao da tela, com a sessao deste lote). Devolve quantos gravou."""
+    codigos = codigos_etiquetados_sem_destino(db_path, limite)
+    if not codigos:
+        return 0
+    sys.path.insert(0, str(_RAIZ_PROJETO / "painel_agentes"))
+    import expedicao_volumes
+    from stokki import pedidos as stokki_pedidos
+
+    def leitor(codigo):
+        return stokki_pedidos.obter_detalhe(sessao, int(codigo.split("-")[1]))
+
+    con = sqlite3.connect(db_path, timeout=30)
+    gravados = 0
+    try:
+        for codigo in codigos:
+            if expedicao_volumes.completar_pelo_stokki(con, codigo, leitor=leitor):
+                gravados += 1
+    finally:
+        con.close()
+    logger.info(f"{gravados} de {len(codigos)} pedido(s) etiquetado(s) sem destino completado(s) pela Stokki.")
+    return gravados
+
+
 def main_prontos(db_path=DB_PATH, sessao=None, limite: int = 80) -> int:
     """Le na Stokki os prontos sem leitura e grava. Nao chama a Vuupt. Quem ja tem linha
     (mesmo so com o volume da NF-e) nao e relido aqui: as 03h50 releem as rotas do dia."""
     inicio = time.time()
     ids = ids_prontos_sem_leitura(db_path, limite)
     logger.info(f"{len(ids)} pedido(s) pronto(s) na Stokki sem leitura de volumes (teto {limite}).")
-    if not ids:
+    if not ids and not codigos_etiquetados_sem_destino(db_path, limite):
         return 0
     if sessao is None:
         sys.path.insert(0, str(_RAIZ_PROJETO))
@@ -193,6 +239,12 @@ def main_prontos(db_path=DB_PATH, sessao=None, limite: int = 80) -> int:
         from avisar_motoristas_rotas import _carregar_config
         from stokki.auth import StokkiSession
         sessao = StokkiSession(_carregar_config())
+    try:
+        completar_destinos(sessao, db_path, limite)
+    except Exception as e:   # nunca derruba a leitura de volumes
+        logger.warning(f"completar destinos dos etiquetados falhou: {e}")
+    if not ids:
+        return 0
     cont = atualizar(sessao, ids, db_path)
     logger.info(f"Concluido em {time.time() - inicio:.0f}s: {cont['conferencia']} conferido(s), "
                 f"{cont['nfe']} so com volume da NF-e, {cont['sem_numero']} sem numero, "

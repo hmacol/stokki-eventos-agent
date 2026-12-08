@@ -74,5 +74,30 @@ class TestProntosSemLeitura(Base):
             self.assertEqual(avc.main_prontos(self.db, sessao=object(), limite=1), 0)    # 1 de 1
 
 
+class CompletarDestinos(unittest.TestCase):
+    """08/12 (PS-46224): etiqueta saiu sem destinatario porque a Stokki estava ocupada na bipagem."""
+
+    def test_pedido_etiquetado_sem_destino_e_completado_no_lote(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            db = Path(pasta) / "t.db"
+            sys.path.insert(0, str(Path(__file__).parent.parent / "painel_agentes"))
+            import expedicao_volumes as ev
+            con = sqlite3.connect(db)
+            ev.garantir_tabela(con)
+            con.execute("CREATE TABLE vigia_stokki_abertos (codigo TEXT, id_stokki INTEGER, embarcador TEXT, "
+                        "status_stokki TEXT)")
+            con.execute("INSERT INTO vigia_stokki_abertos VALUES ('PS-9', 9, 'A', 'Waiting for Carrier')")
+            con.execute("INSERT INTO expedicao_volumes (id_caixa, codigo, numero, total, criado_em) "
+                        "VALUES ('X','PS-9',1,1,datetime('now','localtime'))")
+            con.commit()
+            self.assertEqual(avc.codigos_etiquetados_sem_destino(db), ["PS-9"])
+            detalhe = {"destino": {"nome": "LOJA X"}, "transportadora": {"nome": "J3 FLEX"}}
+            with patch("stokki.pedidos.obter_detalhe", return_value=detalhe):
+                self.assertEqual(avc.completar_destinos(object(), db), 1)
+            self.assertEqual(con.execute("SELECT destinatario FROM expedicao_pedido_stokki").fetchone()[0], "LOJA X")
+            self.assertEqual(avc.codigos_etiquetados_sem_destino(db), [])
+            con.close()
+
+
 if __name__ == "__main__":
     unittest.main()
