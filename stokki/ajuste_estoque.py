@@ -43,7 +43,7 @@ if hasattr(sys.stdout, "reconfigure"):
 from bs4 import BeautifulSoup  # noqa: E402
 
 from stokki import contas  # noqa: E402
-from stokki.auth import BASE_URL, StokkiSession  # noqa: E402
+from stokki.auth import BASE_URL, RotaIndisponivelError, StokkiSession  # noqa: E402
 from stokki.pedidos import listar_embarcadores  # noqa: E402
 
 ADM = f"{BASE_URL}/pt-br/administrator"
@@ -83,9 +83,26 @@ def _qtd(row, chave) -> float:
 
 # ── leitura ───────────────────────────────────────────────────────────────────
 
+def _clientes_da_tela(sess) -> list[dict]:
+    """[{id, select_label}] lido da tela /client (linhas '#stkkc-<id>', 4a coluna = empresa)."""
+    r = sess.get(f"{ADM}/client", headers={"Accept": "text/html"})
+    r.raise_for_status()
+    out = []
+    for tr in BeautifulSoup(r.text, "html.parser").find_all("tr"):
+        tds = [limpa(td.get_text(" ")) for td in tr.find_all("td")]
+        m = re.search(r"#stkkc-(\d+)", tds[0]) if tds else None
+        if m and len(tds) >= 4:
+            out.append({"id": int(m.group(1)), "select_label": tds[3]})
+    return out
+
+
 def achar_cliente(sess, termo: str) -> list[tuple[int, str]]:
     """[(id, nome)] do embarcador com esse id (termo numerico) ou cujo nome contem `termo`."""
-    lista = listar_embarcadores(sess)
+    try:
+        lista = listar_embarcadores(sess)
+    except RotaIndisponivelError:
+        # 07/12/2026: outbound/select passou a mandar pro login; a tela /client lista os mesmos clientes.
+        lista = _clientes_da_tela(sess)
     if isinstance(lista, dict):
         lista = next((v for v in lista.values() if isinstance(v, list)), [])
     termo = str(termo).strip()

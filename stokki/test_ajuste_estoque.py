@@ -131,6 +131,26 @@ class AcharCliente(unittest.TestCase):
         finally:
             ae.listar_embarcadores = orig
 
+    def test_rota_select_fora_cai_pra_tela_client(self):
+        from stokki.auth import RotaIndisponivelError
+        html = ('<table><tr><td>#stkkc-10 <b>x</b></td><td>Fulano</td><td>a</td><td>FACILITA SOPAS</td><td>1</td></tr>'
+                '<tr><td>#stkkc-23</td><td>c</td><td>a</td><td>PADRAO PURO</td><td>2</td></tr></table>')
+
+        def quebra(sess):
+            raise RotaIndisponivelError("rota mudou")
+
+        class S:
+            def get(self, url, **kw):
+                return _Resp(html)
+
+        orig = ae.listar_embarcadores
+        ae.listar_embarcadores = quebra
+        try:
+            self.assertEqual(ae.achar_cliente(S(), "10"), [(10, "FACILITA SOPAS")])
+            self.assertEqual([c for c, _ in ae.achar_cliente(S(), "padrao")], [23])
+        finally:
+            ae.listar_embarcadores = orig
+
 
 if __name__ == "__main__":
     unittest.main()
