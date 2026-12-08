@@ -1,0 +1,10 @@
+# NAO habilitar antes de cadastro_produtos.stokki_ativo e homologacao do roteiro Playwright
+[Unit]
+Description=Stokki Eventos - Cria na Stokki os produtos novos com cadastro APROVADO (chave cadastro_produtos.stokki_ativo)
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/cadastrar_produtos_stokki.py
