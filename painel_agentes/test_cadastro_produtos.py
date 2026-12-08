@@ -120,7 +120,7 @@ class TestFila(Base):
         self.assertEqual(origem["ncm"], "XML")
         self.assertEqual(origem["peso_bruto_kg"], "Cliente")
         self.assertEqual(origem["dun"], "")
-        self.assertIn("Peso bruto menor que o peso liquido.", d["alertas"])
+        self.assertIn("Peso bruto menor que o peso líquido.", d["alertas"])
         self.assertEqual(self.cliente().get("/api/cadastro-produtos/9999").status_code, 404)
 
     def test_aprovar_preenchido_vira_aprovado(self):

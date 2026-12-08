@@ -248,7 +248,7 @@ def alertas(produto: dict) -> list[str]:
     msgs = []
     liq, bruto = produto.get("peso_liquido_kg"), produto.get("peso_bruto_kg")
     if liq is not None and bruto is not None and bruto < liq:
-        msgs.append("Peso bruto menor que o peso liquido.")
+        msgs.append("Peso bruto menor que o peso líquido.")
     medidas = [produto.get(c) for c in ("comprimento_cm", "largura_cm", "altura_cm")]
     if any(m is not None and m <= 0 for m in medidas):
         msgs.append("Medida zerada ou negativa.")

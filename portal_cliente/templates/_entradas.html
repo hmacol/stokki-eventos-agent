@@ -26,6 +26,10 @@
   .ent-itens a.cad-acao { text-decoration: none; padding: 5px 12px; font-size: 12px; }
   .ent-aviso-cad { margin-top: 8px; font-size: 12.5px; background: var(--interrompido-bg); color: var(--interrompido-texto); border-radius: 6px; padding: 8px 12px; line-height: 1.5; }
   .cad-falta { color: var(--interrompido-texto); }
+  .previa .rej.aviso { background: #FDF3E1; color: #8A5A00; border: 1px solid #F0D9A8; }
+  html.tema-escuro .previa .rej.aviso { background: rgba(240,170,69,0.14); color: var(--st-atencao); border-color: rgba(240,170,69,0.35); }
+  .previa .rej.aviso .cad-falta, .previa .rej.aviso .ent-cria { color: inherit; }
+  .previa .rej.aviso .ent-aviso-cad { background: transparent; padding: 8px 0 0; }
   .ent-cria { margin-top: 8px; display: flex; align-items: center; gap: 12px; justify-content: flex-end; font-size: 12px; color: var(--texto-suave); }
   .ent-faixa { font-size: 12.5px; background: var(--rodando-bg); color: var(--rodando-texto); border-radius: 6px; padding: 6px 10px; }
   .ent-faixa a { color: inherit; margin-left: 6px; }
@@ -252,8 +256,8 @@
     }
     const un = v => (v === null || v === undefined) ? '—' : num(v);
     const falta = {}; (pendentes || []).forEach(p => { falta[p.produto_id] = p.faltando; });
-    return `<table class="ent-itens"><thead><tr><th>SKU</th><th>Produto</th><th class="num">Qtd (un)</th><th class="num">Caixas</th><th>Cadastro</th><th></th></tr></thead><tbody>` +
-      conf.map(c => `<tr><td class="mono">${esc(c.sku)}</td><td>${esc(c.descricao || '')}${c.cadastro_estado === 'PENDENTE' && textoFalta(falta[c.produto_id]) ? `<div class="end cad-falta">Falta: ${esc(textoFalta(falta[c.produto_id]))}</div>` : ''}</td><td class="num">${un(c.unidades)}</td><td class="num">${un(c.caixas)}</td>${celulaCadastro(c)}</tr>`).join('') + '</tbody></table>';
+    return `<div class="rolagem"><table class="ent-itens"><thead><tr><th>SKU</th><th>Produto</th><th class="num">Qtd (un)</th><th class="num">Caixas</th><th>Cadastro</th><th></th></tr></thead><tbody>` +
+      conf.map(c => `<tr><td class="mono">${esc(c.sku)}</td><td>${esc(c.descricao || '')}${c.cadastro_estado === 'PENDENTE' && textoFalta(falta[c.produto_id]) ? `<div class="end cad-falta">Falta: ${esc(textoFalta(falta[c.produto_id]))}</div>` : ''}</td><td class="num">${un(c.unidades)}</td><td class="num">${un(c.caixas)}</td>${celulaCadastro(c)}</tr>`).join('') + '</tbody></table></div>';
   }
 
   // Aviso "N de M produtos ainda não estão prontos" (produtos distintos) + o botão de criar o pedido, travado
@@ -274,6 +278,7 @@
     const rej = $('ent-previa-rej');
     if (p.rejeitados.length) {
       rej.classList.remove('oculto');
+      rej.classList.toggle('aviso', p.rejeitados.every(r => (r.produtos_pendentes || []).length));
       rej.innerHTML = `<b>${p.rejeitados.length} ${p.rejeitados.length > 1 ? 'itens não podem ser anunciados' : 'item não pode ser anunciado'}:</b>` +
         p.rejeitados.map(r => `<div>• ${esc(r.rotulo || r.arquivo)} — <b>${esc(r.erro)}</b>${r.conferencia && r.conferencia.length ? tabelaConferencia(r.conferencia, null, r.produtos_pendentes) : ''}${avisoPendentes(r)}</div>`).join('');
     } else { rej.classList.add('oculto'); rej.innerHTML = ''; }

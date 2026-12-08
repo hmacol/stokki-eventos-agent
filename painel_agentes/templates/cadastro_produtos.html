@@ -39,10 +39,17 @@
   .devolucao { font-size: 12.5px; color: var(--texto-suave); }
   .detalhe label { display: block; font-weight: 600; margin-bottom: 5px; }
   .detalhe textarea { width: 100%; box-sizing: border-box; min-height: 54px; border: 1px solid var(--borda); border-radius: 7px; padding: 8px 10px; font: inherit; background: var(--fundo); color: var(--texto); resize: vertical; }
-  .acoes { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
-  .acoes button { height: 36px; padding: 0 16px; border-radius: 7px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--borda); background: transparent; color: var(--texto); }
+  .acoes { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .acoes button { height: 36px; padding: 0 12px; white-space: nowrap; border-radius: 7px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--borda); background: transparent; color: var(--texto); }
   .acoes button.principal { background: var(--acento); color: #06170F; border-color: transparent; font-weight: 700; }
   .acoes button:disabled { opacity: 0.55; cursor: default; }
+  .msg-ok { background: var(--sucesso-bg, #E3F4EA); color: var(--sucesso, #1B7A4B); border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; margin-bottom: 14px; }
+  @media (max-width: 560px) {
+    .grade-campos .l { grid-template-columns: 1fr 64px; }
+    .grade-campos .l .rot { grid-column: 1 / -1; padding-bottom: 0; font-size: 12px; }
+    .grade-campos .l.cab { display: none; }
+    .grade-campos .l > div { overflow-wrap: break-word; word-break: normal; }
+  }
   .msg-erro { color: var(--erro); font-size: 12.5px; font-weight: 600; }
   .nota { font-size: 12px; color: var(--texto-suave); border-top: 1px solid var(--borda); padding-top: 10px; }
 </style>
@@ -53,6 +60,8 @@
   <h1>Cadastro de produtos</h1>
   <p>Produtos que vieram de nota fiscal ainda sem cadastro completo. Aprovar libera o produto pra ser criado na Stokki.</p>
 </div>
+
+<div class="msg-ok" id="msg-ok" role="status" hidden></div>
 
 <div class="barra">
   {% for chave, rotulo in estados %}
@@ -87,6 +96,8 @@
   const painel = document.getElementById('detalhe');
   const base = area.dataset.detalhe.replace(/\/0$/, '');
   let atual = null, editando = false;
+  const ok = sessionStorage.getItem('cadprod_ok');
+  if (ok) { sessionStorage.removeItem('cadprod_ok'); const m = document.getElementById('msg-ok'); m.textContent = ok; m.hidden = false; }
 
   function el(tag, props, ...filhos) {
     const e = document.createElement(tag);
@@ -118,7 +129,7 @@
     painel.append(el('div', { class: 'sub' }, [d.sku, d.embarcador, d.nf ? 'NF ' + d.nf : ''].filter(Boolean).join(' · ')));
     if (d.motivo_devolucao && d.estado === 'PENDENTE') painel.append(el('div', { class: 'devolucao' }, 'Devolvido ao cliente: ' + d.motivo_devolucao));
     const grade = el('div', { class: 'grade-campos' });
-    grade.append(el('div', { class: 'l', style: 'background:var(--fundo);font-weight:600' }, el('div', { class: 'rot' }, 'Campo'), el('div', {}, 'Valor'), el('div', {}, 'Origem')));
+    grade.append(el('div', { class: 'l cab', style: 'background:var(--fundo);font-weight:600' }, el('div', { class: 'rot' }, 'Campo'), el('div', {}, 'Valor'), el('div', {}, 'Origem')));
     d.campos.forEach(c => {
       const falta = d.faltando.includes(c.chave);
       const linha = el('div', { class: 'l' + (falta ? ' falta' : '') });
@@ -158,7 +169,7 @@
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok) { location.reload(); return; }
+      if (r.ok) { sessionStorage.setItem('cadprod_ok', corpo.motivo ? 'Devolvido ao cliente.' : 'Produto aprovado.'); location.reload(); return; }
       msg.textContent = j.erro || ('Erro ' + r.status);
       if (r.status === 409) { await abrir(atual.id, j.erro); return; }
     } catch (e) { msg.textContent = 'Falha de rede. Tente de novo.'; }
