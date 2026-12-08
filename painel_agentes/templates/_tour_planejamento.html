@@ -182,7 +182,7 @@
 
     { alvo: null, capitulo: PL, aba: 'pool', titulo: 'Criar rota, Roteirizar ou Incrementar?',
       quando: function () { return podeEditar() && celular(); },
-      texto: '<p>Quando você marca pedidos, aparece embaixo a barra de ações:</p><ul><li><b>Criar rota</b>: <b>uma</b> rota com o que você marcou.</li><li><b>Roteirizar</b>: o sistema divide em <b>quantas rotas precisar</b> e sugere motorista.</li><li><b>Incrementar</b>: encaixa cada pedido no <b>rascunho mais próximo</b> (até 20 km).</li><li><b>Adicionar à rota…</b>: manda pra uma rota que você escolhe.</li></ul><p>Tudo isso mexe só em <b>rascunho</b>. Já <b>endereço, transportadora e agendar</b> gravam direto na Vuupt.</p>' },
+      texto: '<p>Quando você marca pedidos, aparece embaixo a barra de ações:</p><ul><li><b>Criar rota</b>: <b>uma</b> rota com o que você marcou.</li><li><b>Roteirizar</b>: o sistema divide em <b>quantas rotas precisar</b> e sugere motorista.</li><li><b>Incrementar</b>: encaixa cada pedido no <b>rascunho mais próximo</b> (até 20 km).</li><li><b>Adicionar à rota…</b>: manda pra uma rota que você escolhe, inclusive uma <b>já enviada</b> (marcada "enviada"). Nela os pedidos entram <b>direto na Vuupt, ao fim da rota</b>, e quem a Vuupt ou a Stokki recusar fica no pool com o motivo no aviso.</li></ul><p>Criar rota, Roteirizar e Incrementar mexem só em <b>rascunho</b>. Já <b>endereço, transportadora e agendar</b> gravam direto na Vuupt.</p>' },
 
     { alvo: '#modal-tipo-roteirizacao .modal-tipo-roteirizacao', capitulo: PL, aba: 'pool', titulo: 'Roteirizar: qual modelo',
       quando: podeEditar,
