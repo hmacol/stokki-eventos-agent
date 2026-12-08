@@ -336,6 +336,9 @@ def _recusar_dtd(conteudo: bytes, nome_arquivo: str = "") -> None:
         raise ErroEnvio(f"{nome_arquivo or 'Arquivo'}: XML com DTD/entidades não é aceito (a NF-e não usa).")
 
 
+MAX_ITENS_NFE = 990  # limite de <det> por NF-e na SEFAZ
+
+
 def ler_nfe(conteudo: bytes, nome_arquivo: str = "", permitir_entrada: bool = False) -> dict:
     """Extrai os campos que a máscara mostra/valida. Levanta ErroEnvio com
     mensagem pro usuário quando o arquivo não é uma NF-e (validação 1 do
@@ -366,6 +369,9 @@ def ler_nfe(conteudo: bytes, nome_arquivo: str = "", permitir_entrada: bool = Fa
         raise ErroEnvio(f"{nome_arquivo or 'Arquivo'}: NF-e de ENTRADA (tpNF=0) -- só notas de saída viram pedido de entrega.")
 
     dets = inf.findall("nfe:det", NS)
+    if len(dets) > MAX_ITENS_NFE:
+        raise ErroEnvio(f"{nome_arquivo or 'Arquivo'}: a NF-e tem {len(dets)} itens, mais que o limite de "
+                        f"{MAX_ITENS_NFE} da SEFAZ -- o XML não é uma NF-e válida.")
     itens_lista = []
     for i, det in enumerate(dets, start=1):
         prod = det.find("nfe:prod", NS)

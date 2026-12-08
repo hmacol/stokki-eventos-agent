@@ -106,7 +106,9 @@ def _mudar(conn, produto_id, de, para, por, motivo="", extra: dict | None = None
         raise ErroCadastro(f"dado recusado pelo banco: {e}", "campo")
 
 
-def criar_pendente_do_xml(conn, embarcador_id: int, embarcador: str, item: dict, nf: str) -> int:
+def criar_pendente_do_xml(conn, embarcador_id: int, embarcador: str, item: dict, nf: str,
+                          commit: bool = True) -> int:
+    """`commit=False`: o chamador controla a transacao (varios pendentes de uma NF)."""
     sku = str(item.get("sku") or "").strip().upper()
     if not sku:
         raise ErroCadastro("item sem sku", "campo")
@@ -121,7 +123,8 @@ def criar_pendente_do_xml(conn, embarcador_id: int, embarcador: str, item: dict,
         (sku, str(item.get("descricao") or sku), embarcador, embarcador_id,
          item.get("ean") or None, item.get("dun") or None,
          item.get("unidade") or "UN", item.get("ncm") or None, nf, _agora()))
-    conn.commit()
+    if commit:
+        conn.commit()
     return cur.lastrowid
 
 
@@ -135,15 +138,39 @@ def faltando(produto: dict) -> list[str]:
     return falta
 
 
-def normalizar_numero(valor) -> float:
+# faixa aceita por campo: (minimo, maximo, rotulo da unidade)
+_FAIXAS = {
+    "peso_liquido_kg": (0.0001, 100000, "kg"),
+    "peso_bruto_kg": (0.0001, 100000, "kg"),
+    "comprimento_cm": (0.1, 10000, "cm"),
+    "largura_cm": (0.1, 10000, "cm"),
+    "altura_cm": (0.1, 10000, "cm"),
+    "qtd_por_caixa": (1, 100000, "unidades"),
+}
+_FAIXA_PADRAO = (0.0001, 100000, "")
+MAX_TEXTO = 60
+
+
+def _fmt(n) -> str:
+    return f"{n:g}".replace(".", ",")
+
+
+def normalizar_numero(valor, campo: str | None = None) -> float:
+    """Numero positivo e finito, dentro da faixa do `campo` (ver _FAIXAS)."""
+    nome = campo or "numero"
     try:
         if isinstance(valor, str):
             valor = valor.strip().replace(",", ".")
         n = float(valor)
     except (TypeError, ValueError):
-        raise ErroCadastro(f"numero invalido: {valor!r}", "campo")
+        raise ErroCadastro(f"{nome}: numero invalido: {valor!r}", "campo")
     if math.isnan(n) or math.isinf(n) or n <= 0:
-        raise ErroCadastro(f"numero invalido: {valor!r}", "campo")
+        raise ErroCadastro(f"{nome}: numero invalido: {valor!r}", "campo")
+    minimo, maximo, un = _FAIXAS.get(campo, _FAIXA_PADRAO)
+    if n < minimo or n > maximo:
+        raise ErroCadastro(f"{nome}: informe um valor entre {_fmt(minimo)} e {_fmt(maximo)} {un}".rstrip(), "campo")
+    if campo == "qtd_por_caixa" and n != int(n):
+        raise ErroCadastro(f"{nome}: informe um numero inteiro de unidades por caixa", "campo")
     return n
 
 
@@ -154,11 +181,14 @@ def _limpar(dados: dict | None) -> dict:
         if k not in CAMPOS_EDITAVEIS:
             continue
         if k in _NUMERICOS:
-            saida[k] = None if _vazio(v) else normalizar_numero(v)
+            saida[k] = None if _vazio(v) else normalizar_numero(v, k)
         elif k in _BOOLEANOS:
             saida[k] = None if _vazio(v) else (1 if str(v).strip().lower() in ("1", "true", "sim", "s") else 0)
         else:
-            saida[k] = None if _vazio(v) else str(v).strip()
+            texto = None if _vazio(v) else str(v).strip()
+            if texto is not None and len(texto) > MAX_TEXTO:
+                raise ErroCadastro(f"{k}: no maximo {MAX_TEXTO} caracteres", "campo")
+            saida[k] = texto
     # colunas NOT NULL: vazio vira o default (unidade, temperatura) ou e descartado
     if "unidade" in saida and saida["unidade"] is None:
         saida["unidade"] = "UN"
@@ -254,8 +284,8 @@ def alertas(produto: dict) -> list[str]:
         msgs.append("Medida zerada ou negativa.")
     elif bruto and all(m is not None for m in medidas):
         litros = medidas[0] * medidas[1] * medidas[2] / 1000.0
-        dens = bruto / litros
-        if dens < 0.02 or dens > 3:
+        dens = bruto / litros if litros > 0 else None
+        if dens is not None and (dens < 0.02 or dens > 3):
             msgs.append(f"Densidade suspeita ({dens:.2f} kg/L): confira peso e medidas.")
     return msgs
 

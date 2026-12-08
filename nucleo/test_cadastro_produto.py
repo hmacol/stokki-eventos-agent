@@ -239,6 +239,46 @@ class TestCadastroProduto(unittest.TestCase):
         self.assertTrue(cp.alertas(dict(ok, peso_bruto_kg=0.01, peso_liquido_kg=0.005)))  # 0,01 kg/L
         self.assertEqual(cp.alertas({}), [])
 
+    def test_numero_fora_da_faixa_recusado(self):
+        for campo, v in (("peso_bruto_kg", "1e-200"), ("peso_bruto_kg", "1e308"),
+                         ("altura_cm", "1e-200"), ("altura_cm", 10001),
+                         ("qtd_por_caixa", 0.5), ("qtd_por_caixa", 2.5), ("qtd_por_caixa", 100001)):
+            with self.subTest(campo=campo, v=v):
+                with self.assertRaises(cp.ErroCadastro) as c:
+                    cp.normalizar_numero(v, campo)
+                self.assertEqual(c.exception.codigo, "campo")
+                self.assertIn(campo, str(c.exception))
+        self.assertEqual(cp.normalizar_numero("12", "qtd_por_caixa"), 12.0)
+
+    def test_rascunho_e_aprovar_recusam_1e_200_e_1e308(self):
+        pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
+        for campo, v in (("comprimento_cm", "1e-200"), ("peso_bruto_kg", "1e308")):
+            with self.subTest(campo=campo):
+                with self.assertRaises(cp.ErroCadastro):
+                    cp.salvar_rascunho(self.conn, pid, {campo: v}, "cliente")
+                with self.assertRaises(cp.ErroCadastro):
+                    cp.aprovar(self.conn, pid, "equipe", dict(PREENCHIMENTO, **{campo: v}))
+        self.assertEqual(cp._carregar(self.conn, pid)["cadastro_estado"], "PENDENTE")
+
+    def test_alertas_volume_zero_nao_divide(self):
+        r = cp.alertas({"peso_bruto_kg": 1.0, "comprimento_cm": 1e-200,
+                        "largura_cm": 1e-200, "altura_cm": 1e-200})
+        self.assertEqual(r, [])
+
+    def test_texto_longo_recusado(self):
+        pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
+        for campo in ("dun", "temperatura", "unidade"):
+            with self.subTest(campo=campo):
+                with self.assertRaises(cp.ErroCadastro) as c:
+                    cp.salvar_rascunho(self.conn, pid, {campo: "x" * 61}, "cliente")
+                self.assertEqual(c.exception.codigo, "campo")
+        cp.salvar_rascunho(self.conn, pid, {"dun": "1" * 14}, "cliente")
+
+    def test_pendente_sem_commit_pode_ser_desfeito(self):
+        cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1", commit=False)
+        self.conn.rollback()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 0)
+
     def test_pronto_para_pe_legado_none(self):
         self.assertTrue(cp.pronto_para_pe({"cadastro_estado": None}))
         self.assertTrue(cp.pronto_para_pe({}))
