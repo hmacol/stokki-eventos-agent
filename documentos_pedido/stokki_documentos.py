@@ -74,6 +74,7 @@ PASTA_TEMP_DOWNLOADS = Path(__file__).parent / "dados" / "downloads_stokki_temp"
 # começa em 99 -- ver docstring do módulo.
 _RE_CHAVE_PLACEHOLDER = re.compile(r"(?:^|/)99\d{42}\.xml$", re.IGNORECASE)
 _RE_ID_NFE = re.compile(r'Id="NFe(\d{44})"')
+_RE_CPROD = re.compile(rb"<cProd>\s*([^<]+)")
 
 
 def _decodificar_caminho(href_ou_caminho: str) -> str:
@@ -347,6 +348,29 @@ def baixar_xml_nfe(page, codigo_ps: str) -> Path | None:
     return caminho_final
 
 
+def _item_da_nota_convertida(page, codigo_ps: str) -> str | None:
+    """Código do item XD quando o XML da NF-e do pedido é a nota CONVERTIDA do
+    Cross (um item só, o produto XD do embarcador -- portal_cliente/enviar_stokki
+    .transformar_xml), que não é a nota do cliente. A DANFE dela saía no romaneio
+    como "Mercadoria <embarcador>", sem os produtos (Dourado, 06-07/12: a trava
+    por embarcador de selecionar_pedidos.py não vale na busca por lista de
+    pedidos da documentação da rota). XML que não deu pra ler devolve None: a
+    DANFE segue sendo gerada como antes."""
+    href = localizar_link_xml_nfe(page)
+    caminho = baixar_documento(page, href, f"{codigo_ps}_conferir_nf.xml") if href else None
+    if not caminho:
+        return None
+    try:
+        codigos = _RE_CPROD.findall(caminho.read_bytes())
+    except OSError:
+        return None
+    finally:
+        caminho.unlink(missing_ok=True)
+    if codigos and all(c.strip().upper().startswith(b"XD") for c in codigos):
+        return codigos[0].strip().decode(errors="replace")
+    return None
+
+
 def gerar_danfes(page, codigo_ps: str) -> list[Path]:
     """
     Gera o(s) PDF(s) de DANFE pro pedido (a page já precisa estar na tela
@@ -370,6 +394,11 @@ def gerar_danfes(page, codigo_ps: str) -> list[Path]:
         return []
 
     if not xml_placeholder(file_url):
+        item_xd = _item_da_nota_convertida(page, codigo_ps)
+        if item_xd:
+            logger.warning(f"  {codigo_ps}: a NF-e na Stokki é a nota convertida do Cross (item {item_xd}), "
+                           f"não a nota do cliente -- DANFE não gerada (a original vem por e-mail ou pela troca de NF).")
+            return []
         caminho = _gerar_danfe_por_file_url(page, codigo_ps, file_url, token, f"{codigo_ps}_DANFE.pdf")
         return [caminho] if caminho else []
 
