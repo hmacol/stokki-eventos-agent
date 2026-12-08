@@ -147,6 +147,49 @@ class TestFila(Base):
         self.assertEqual(origem["unidade"], "Equipe")
         self.assertEqual(origem["ean"], "XML")
 
+    def test_origem_xml_ate_o_cliente_enviar(self):
+        pid = self.produto("O1", "PENDENTE", dun="17891234567892")
+        d = self.cliente().get(f"/api/cadastro-produtos/{pid}").get_json()
+        origem = {c["chave"]: c["origem"] for c in d["campos"]}
+        self.assertEqual(origem["unidade"], "XML")
+        self.assertEqual(origem["dun"], "XML")
+        pid2 = self.produto("O2")   # PREENCHIDO ja enviado pelo cliente
+        self.conn.execute("INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
+                          "VALUES (?, 'PENDENTE', 'PREENCHIDO', 'cli', '', ?)", (pid2, wms.agora()))
+        self.conn.commit()
+        d = self.cliente().get(f"/api/cadastro-produtos/{pid2}").get_json()
+        origem = {c["chave"]: c["origem"] for c in d["campos"]}
+        self.assertEqual(origem["unidade"], "XML/Cliente")
+        self.assertEqual(origem["peso_bruto_kg"], "Cliente")
+
+    def test_equipe_so_conta_campo_que_mudou(self):
+        pid = self.produto("M1")
+        cl = self.cliente()
+        r = cl.post(f"/api/cadastro-produtos/{pid}/aprovar",
+                    json={"dados": {"unidade": "UN", "peso_bruto_kg": "0,35", "altura_cm": 12}}, headers=ORIGEM)
+        self.assertEqual(r.status_code, 200)
+        origem = {c["chave"]: c["origem"] for c in r.get_json()["produto"]["campos"]}
+        self.assertEqual(origem["altura_cm"], "Equipe")
+        self.assertNotEqual(origem["unidade"], "Equipe")
+        self.assertNotEqual(origem["peso_bruto_kg"], "Equipe")
+
+    def test_422_faltando_sobre_valores_limpos(self):
+        pid = self.produto("F1", "PENDENTE")
+        r = self.cliente().post(f"/api/cadastro-produtos/{pid}/aprovar",
+                                json={"dados": {"peso_liquido_kg": "  ", "usa_caixas": 0}}, headers=ORIGEM)
+        self.assertEqual(r.status_code, 422)
+        falta = r.get_json()["faltando"]
+        self.assertIn("peso_liquido_kg", falta)
+        self.assertNotIn("usa_caixas", falta)
+        self.assertNotIn("qtd_por_caixa", falta)
+
+    def test_post_sem_origem_403(self):
+        pid = self.produto("S1")
+        cl = self.cliente()
+        self.assertEqual(cl.post(f"/api/cadastro-produtos/{pid}/aprovar", json={}).status_code, 403)
+        self.assertEqual(cl.post(f"/api/cadastro-produtos/{pid}/devolver", json={"motivo": "x"}).status_code, 403)
+        self.assertEqual(self.linha(pid)["cadastro_estado"], "PREENCHIDO")
+
     def test_devolver_sem_motivo_422(self):
         pid = self.produto("V1")
         cl = self.cliente()

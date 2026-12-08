@@ -207,13 +207,16 @@ def aprovar(conn, produto_id, por: str, dados: dict | None = None) -> dict:
     if p["cadastro_estado"] not in ("PREENCHIDO", "PENDENTE"):
         raise ErroCadastro(f"produto em {p['cadastro_estado']}: nao pode aprovar", "estado")
     novos = _limpar(dados)
+    antes = dict(p)
     p.update(novos)
     falta = faltando(p)
     if falta:
         raise ErroCadastro("campos obrigatorios faltando: " + ", ".join(falta), "campo")
+    mudados = [k for k, v in novos.items()
+               if (None if _vazio(v) else v) != (None if _vazio(antes.get(k)) else antes.get(k))]
     protegidos = [c for c in CAMPOS_EDITAVEIS if not _vazio(p.get(c))]
     # a origem "Equipe" de cada campo fica no motivo do evento (sem coluna nova)
-    editados = f"{PREFIXO_EDITADOS}{', '.join(novos)}" if novos else ""
+    editados = f"{PREFIXO_EDITADOS}{', '.join(mudados)}" if mudados else ""
     _mudar(conn, produto_id, p["cadastro_estado"], "APROVADO", por, editados,
            extra={**novos, "campos_protegidos": json.dumps(protegidos)})
     conn.commit()

@@ -8900,7 +8900,8 @@ demandas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_
 
 # ── Cadastro de produto proprio: fila de aprovacao da equipe ──────────────────
 import cadastro_produtos
-cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem)
+cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            niveis=_NIVEIS_WMS_ADMIN)
 
 
 if __name__ == "__main__":

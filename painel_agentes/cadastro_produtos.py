@@ -28,7 +28,7 @@ import wms  # noqa: E402
 from nucleo import cadastro_produto as cadprod  # noqa: E402
 
 DB_PATH = wms.DB_PATH
-NIVEIS_TELA = ("total", "operador")  # mesmo nivel de _NIVEIS_WMS_ADMIN
+NIVEIS_TELA = ("total", "operador")  # padrao; o painel passa _NIVEIS_WMS_ADMIN em registrar
 
 ESTADOS = (("PREENCHIDO", "Aguardando aprovação"), ("PENDENTE", "Pendentes do cliente"),
            ("APROVADO", "Aprovados"), ("NA_STOKKI", "Na Stokki"))
@@ -43,6 +43,7 @@ _CAMPOS = (("sku", "SKU"), ("descricao", "Descrição"), ("ean", "EAN"), ("ncm",
            ("controla_lote", "Controla lote"), ("controla_validade", "Controla validade"),
            ("temperatura", "Temperatura"))
 _BOOLEANOS = ("usa_caixas", "controla_lote", "controla_validade")
+_NASCEM_NO_XML = ("unidade", "dun")
 
 
 def conectar():
@@ -67,6 +68,8 @@ def _vazio(v) -> bool:
 
 def detalhe(conn, produto: dict) -> dict:
     equipe = _editados_pela_equipe(conn, produto["id"])
+    enviado = conn.execute("SELECT 1 FROM wms_produto_cadastro_eventos WHERE produto_id=? AND para='PREENCHIDO'",
+                           (produto["id"],)).fetchone() is not None
     editaveis = set(cadprod.CAMPOS_EDITAVEIS)
     campos = []
     for chave, rotulo in _CAMPOS:
@@ -75,8 +78,12 @@ def detalhe(conn, produto: dict) -> dict:
             origem = "XML" if not _vazio(valor) else ""
         elif chave in equipe:
             origem = "Equipe"
+        elif _vazio(valor):
+            origem = ""
+        elif chave in _NASCEM_NO_XML:   # nasce do XML; depois do envio nao da pra separar confirmado de digitado
+            origem = "XML/Cliente" if enviado else "XML"
         else:
-            origem = "Cliente" if not _vazio(valor) else ""
+            origem = "Cliente"
         campos.append({"chave": chave, "rotulo": rotulo, "valor": valor, "origem": origem,
                        "editavel": chave in editaveis, "booleano": chave in _BOOLEANOS})
     return {
@@ -126,8 +133,7 @@ def listar(conn, estado: str, q: str) -> tuple[list, dict]:
     return [dict(r) for r in conn.execute(sql, args)], contagem
 
 
-def registrar(app, *, requer_auth, exige_mesma_origem):
-    niveis = NIVEIS_TELA
+def registrar(app, *, requer_auth, exige_mesma_origem, niveis=NIVEIS_TELA):
 
     def _por() -> str:
         return getattr(g, "nome_usuario", "") or session.get("usuario") or g.nivel_acesso
@@ -183,7 +189,11 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
                     return _erro("Esse produto já foi decidido por outra pessoa.", 409, estado=atual["cadastro_estado"])
                 if e.codigo == "nao_encontrado":
                     return _erro("Produto não encontrado.", 404)
-                return _erro(str(e), 422, faltando=cadprod.faltando({**p, **(dados or {})}))
+                try:
+                    limpos = cadprod._limpar(dados)
+                except cadprod.ErroCadastro:
+                    limpos = {}
+                return _erro(str(e), 422, faltando=cadprod.faltando({**p, **limpos}))
             return jsonify({"ok": True, "produto": detalhe(conn, novo)})
         finally:
             conn.close()
