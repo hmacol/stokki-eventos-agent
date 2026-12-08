@@ -220,7 +220,8 @@ def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos
                 str(item.get("numero_nf") or ""))
             r = conn.execute("SELECT id, sku, ean, dun, descricao, unidade, qtd_por_caixa, cadastro_estado "
                              "FROM wms_produtos WHERE id = ?", (pid,)).fetchone()
-            if r is not None:
+            # so o pendente do fluxo novo entra: legado (NULL) ou NA_STOKKI inativo segue bloqueando
+            if r is not None and r["cadastro_estado"] in ("PENDENTE", "PREENCHIDO", "APROVADO"):
                 conhecidos[sku.upper()] = r
         except (cadprod.ErroCadastro, sqlite3.Error) as e:
             logger.warning("entradas: pendente de %s nao criado: %s", sku, e)

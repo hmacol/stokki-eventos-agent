@@ -567,11 +567,21 @@ def upsert_produto_stokki(conn, dados: dict) -> int:
         sku, emb_id = dados.get("sku"), dados.get("embarcador_id")
         if sku and emb_id is not None:
             row = conn.execute(
-                "SELECT id FROM wms_produtos WHERE stokki_id IS NULL AND embarcador_id = ? "
+                "SELECT id, cadastro_estado FROM wms_produtos WHERE stokki_id IS NULL AND embarcador_id = ? "
                 "AND UPPER(sku) = ? AND cadastro_estado IN ('APROVADO','NA_STOKKI')",
                 (emb_id, str(sku).strip().upper())).fetchone()
             if row:
-                conn.execute("UPDATE wms_produtos SET stokki_id = ? WHERE id = ?", (stokki_id, row["id"]))
+                # corrida: o sync adota antes do job que marca NA_STOKKI; sem mover o estado a entrada travaria pra sempre
+                if row["cadastro_estado"] == "APROVADO":
+                    conn.execute("UPDATE wms_produtos SET stokki_id = ?, cadastro_estado = 'NA_STOKKI' WHERE id = ?",
+                                 (stokki_id, row["id"]))
+                    try:
+                        conn.execute("INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
+                                     "VALUES (?,?,?,?,?,?)", (row["id"], "APROVADO", "NA_STOKKI", "sync-stokki", "", agora()))
+                    except sqlite3.OperationalError:
+                        pass   # tabela de eventos ainda nao existe
+                else:
+                    conn.execute("UPDATE wms_produtos SET stokki_id = ? WHERE id = ?", (stokki_id, row["id"]))
     if row:
         campos = _sem_protegidos(conn, row["id"], campos)
         sets = ", ".join(f"{k} = ?" for k in campos)

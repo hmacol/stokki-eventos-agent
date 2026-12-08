@@ -74,6 +74,22 @@ class TestProtegido(unittest.TestCase):
         self.assertEqual(r["stokki_id"], 600)
         self.assertEqual(r["unidade"], "CX")
 
+    def _eventos(self, pid):
+        return [tuple(r) for r in self.conn.execute(
+            "SELECT de, para, por FROM wms_produto_cadastro_eventos WHERE produto_id=?", (pid,))]
+
+    def test_adocao_move_aprovado_para_na_stokki_com_evento(self):
+        pid = self._local(sku="ABC", estado="APROVADO")
+        wms.upsert_produto_stokki(self.conn, {"stokki_id": 700, "sku": "ABC", "embarcador_id": 7})
+        self.assertEqual(self._linha(pid)["cadastro_estado"], "NA_STOKKI")
+        self.assertEqual(self._eventos(pid), [("APROVADO", "NA_STOKKI", "sync-stokki")])
+
+    def test_adocao_de_na_stokki_nao_duplica_evento(self):
+        pid = self._local(sku="ABC", estado="NA_STOKKI")
+        wms.upsert_produto_stokki(self.conn, {"stokki_id": 701, "sku": "ABC", "embarcador_id": 7})
+        self.assertEqual(self._linha(pid)["cadastro_estado"], "NA_STOKKI")
+        self.assertEqual(self._eventos(pid), [])
+
     def test_sync_nao_adota_produto_de_outro_embarcador(self):
         pid = self._local(sku="ABC", emb_id=7)
         rid = wms.upsert_produto_stokki(self.conn, {"stokki_id": 601, "sku": "ABC", "embarcador_id": 8})

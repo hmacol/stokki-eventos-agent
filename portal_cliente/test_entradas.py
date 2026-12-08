@@ -1064,7 +1064,7 @@ class TestCadastroPendenteNaEntrada(BasePortal):
     def test_nota_com_todos_na_stokki_passa(self):
         item = self._item()
         entradas.validar_entrada(self.conn, item, CNPJ, self.config)
-        self.conn.execute("UPDATE wms_produtos SET cadastro_estado='NA_STOKKI' WHERE UPPER(sku)='NOVO1'")
+        self.conn.execute("UPDATE wms_produtos SET cadastro_estado='NA_STOKKI', ativo=1 WHERE UPPER(sku)='NOVO1'")
         self.conn.commit()
         v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
         self.assertTrue(v["ok"], v["erros"])
@@ -1139,3 +1139,29 @@ class TestCadastroPendenteFix(BasePortal):
         v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
         self.assertEqual(v["produtos_pendentes"][0]["produto_id"], r["id"])
         self.assertEqual(self._contagem(), 3)
+
+
+class TestInativoRealBloqueia(BasePortal):
+    def _item(self):
+        return entradas.ler_nfe_entrada(_xml_com_fiscal(), "n.xml")
+
+    def _inativo(self, estado):
+        self.conn.execute("INSERT INTO wms_produtos (id, stokki_id, sku, descricao, embarcador, embarcador_id, qtd_por_caixa, unidade, ativo, origem) "
+                          "VALUES (50, 950, 'NOVO1', 'REAL', 'CLIENTE TESTE', 48, 1, 'UN', 0, 'STOKKI')")
+        if estado:
+            entradas.cadprod.garantir_colunas(self.conn)
+            self.conn.execute("UPDATE wms_produtos SET cadastro_estado=? WHERE id=50", (estado,))
+        self.conn.commit()
+
+    def test_legado_inativo_mesmo_sku_nao_passa_nem_cria(self):
+        self._inativo(None)
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 3)
+        self.assertIn("NOVO1", v["erros"][0])
+
+    def test_na_stokki_inativo_tambem_bloqueia(self):
+        self._inativo("NA_STOKKI")
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 3)
