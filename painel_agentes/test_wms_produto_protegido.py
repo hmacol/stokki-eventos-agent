@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
@@ -18,7 +19,7 @@ import wms  # noqa: E402
 
 class TestProtegido(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.conn = wms.conectar(Path(self._tmp.name) / "dados.db")
 
     def tearDown(self):
@@ -81,12 +82,45 @@ class TestProtegido(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 2)
 
     def test_sync_nao_desativa_pendente_sem_stokki_id(self):
+        import sincronizar_produtos_stokki as sync
         pid = self._local(sku="PEND", estado="PENDENTE")
-        wms.upsert_produto_stokki(self.conn, {"stokki_id": 602, "sku": "OUTRO", "embarcador_id": 7})
-        # mesma regra do sincronizar_tabela: so desativa quem tem stokki_id
-        self.conn.execute("UPDATE wms_produtos SET ativo = 0 WHERE stokki_id IS NOT NULL AND stokki_id NOT IN (?)",
-                          (602,))
+        sumido = self._local(sku="SUMIDO", estado="NA_STOKKI", stokki_id=700)
+        lista = [{"stokki_id": 602, "sku": "OUTRO", "embarcador_id": 7, "ativo": 1}]
+        with mock.patch.object(sync.stokki_produtos, "listar_produtos", return_value=lista):
+            sync.sincronizar_tabela(self.conn, None)
         self.assertEqual(self._linha(pid)["ativo"], 1)
+        self.assertEqual(self._linha(sumido)["ativo"], 0)
+
+    def test_conectar_sem_nucleo_avisa_e_upsert_funciona(self):
+        import builtins
+        real = builtins.__import__
+
+        def falso(nome, *a, **k):
+            if nome == "nucleo" or nome.startswith("nucleo."):
+                raise ModuleNotFoundError("No module named 'nucleo'", name="nucleo")
+            return real(nome, *a, **k)
+
+        with mock.patch("builtins.__import__", side_effect=falso):
+            with self.assertLogs("wms", level="WARNING") as cap:
+                conn = wms.conectar(Path(self._tmp.name) / "outro.db")
+        self.assertTrue(any("nucleo" in m for m in cap.output))
+        rid = wms.upsert_produto_stokki(conn, {"stokki_id": 5, "sku": "Z", "embarcador_id": 1})
+        wms.upsert_produto_stokki(conn, {"stokki_id": 5, "descricao": "nova"})
+        self.assertEqual(conn.execute("SELECT descricao FROM wms_produtos WHERE id=?", (rid,)).fetchone()[0], "nova")
+        conn.close()
+
+    def test_conectar_outro_import_error_sobe(self):
+        import builtins
+        real = builtins.__import__
+
+        def falso(nome, *a, **k):
+            if nome == "nucleo":
+                raise ModuleNotFoundError("No module named 'xyz'", name="xyz")
+            return real(nome, *a, **k)
+
+        with mock.patch("builtins.__import__", side_effect=falso):
+            with self.assertRaises(ModuleNotFoundError):
+                wms.conectar(Path(self._tmp.name) / "outro2.db")
 
 
 if __name__ == "__main__":

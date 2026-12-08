@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import math
 import re
 import secrets
@@ -202,8 +203,13 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
     # Cadastro de produto proprio (import preguicoso: nao mexe no sys.path de quem importa wms).
     try:
         from nucleo import cadastro_produto
-    except ImportError:
+    except ModuleNotFoundError as e:
+        if e.name != "nucleo":
+            raise
         cadastro_produto = None
+        logging.getLogger(__name__).warning(
+            "wms.conectar: pacote nucleo nao importavel; colunas do cadastro proprio nao criadas "
+            "e protecao de campos/adocao de produto da Stokki desligadas")
     if cadastro_produto is not None:
         cadastro_produto.garantir_colunas(conn)
     return conn
