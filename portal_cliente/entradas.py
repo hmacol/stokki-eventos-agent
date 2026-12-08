@@ -204,31 +204,37 @@ def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos
         emb_id = 0
     if emb_id <= 0:
         return
-    for it in item.get("itens_lista") or []:
-        sku = str(it.get("sku") or "").strip()
-        if not sku or sku.upper() in conhecidos:
-            continue
-        # EAN/DUN que ja e de produto conhecido (outro SKU): nao cria duplicata, segue o erro "SKU nao cadastrado"
-        if any(str(c or "").strip().upper() in conhecidos for c in (it.get("ean"), it.get("ean_trib"))):
-            continue
-        # cEANTrib de 14 digitos e DUN; ate 13 digitos e EAN (so quando o cEAN veio vazio)
-        trib = it.get("ean_trib") or ""
-        ean = it.get("ean") or (trib if len(trib) <= 13 else "")
-        dun = trib if len(trib) == 14 and trib != ean else ""
-        try:
+    # uma transacao so por nota: tudo ou nada (sem commit por SKU)
+    novos = {}
+    sku = ""
+    try:
+        for it in item.get("itens_lista") or []:
+            sku = str(it.get("sku") or "").strip()
+            if not sku or sku.upper() in conhecidos or sku.upper() in novos:
+                continue
+            # EAN/DUN que ja e de produto conhecido (outro SKU): nao cria duplicata, segue o erro "SKU nao cadastrado"
+            if any(str(c or "").strip().upper() in conhecidos for c in (it.get("ean"), it.get("ean_trib"))):
+                continue
+            # cEANTrib de 14 digitos e DUN; ate 13 digitos e EAN (so quando o cEAN veio vazio)
+            trib = it.get("ean_trib") or ""
+            ean = it.get("ean") or (trib if len(trib) <= 13 else "")
+            dun = trib if len(trib) == 14 and trib != ean else ""
             pid = cadprod.criar_pendente_do_xml(
                 conn, emb_id, cfg.get("nome") or "",
                 {"sku": sku, "ean": ean, "dun": dun, "descricao": it.get("descricao"),
                  "unidade": it.get("unidade"), "ncm": it.get("ncm")},
-                str(item.get("numero_nf") or ""))
+                str(item.get("numero_nf") or ""), commit=False)
             r = conn.execute("SELECT id, sku, ean, dun, descricao, unidade, qtd_por_caixa, cadastro_estado "
                              "FROM wms_produtos WHERE id = ?", (pid,)).fetchone()
             # so o pendente do fluxo novo entra: legado (NULL) ou NA_STOKKI inativo segue bloqueando
             if r is not None and r["cadastro_estado"] in ("PENDENTE", "PREENCHIDO", "APROVADO"):
-                conhecidos[sku.upper()] = r
-        except (cadprod.ErroCadastro, sqlite3.Error) as e:
-            conn.rollback()
-            logger.warning("entradas: pendente de %s nao criado: %s", sku, e)
+                novos[sku.upper()] = r
+        conn.commit()
+    except (cadprod.ErroCadastro, sqlite3.Error) as e:
+        conn.rollback()
+        logger.warning("entradas: pendentes da nota nao criados (desfeito; falha em %s): %s", sku, e)
+        return
+    conhecidos.update(novos)
 
 
 def _tabela_produtos(conn: sqlite3.Connection) -> bool:

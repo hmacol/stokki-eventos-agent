@@ -1176,3 +1176,41 @@ class TestInativoRealBloqueia(BasePortal):
         v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
         self.assertFalse(v["ok"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 3)
+
+
+class TestTetoItensNfe(unittest.TestCase):
+    def _xml(self, n):
+        return xml_remessa(itens=[(f"S{i}", "SEM GTIN", f"P{i}", 1, "UN", 1) for i in range(n)])
+
+    def test_990_itens_aceita_991_recusa(self):
+        self.assertEqual(len(ep.ler_nfe(self._xml(990), "x.xml", permitir_entrada=True)["itens_lista"]), 990)
+        with self.assertRaises(ep.ErroEnvio) as c:
+            ep.ler_nfe(self._xml(991), "x.xml", permitir_entrada=True)
+        self.assertIn("990", str(c.exception))
+
+
+class TestPendentesUmaTransacao(BasePortal):
+    def _item(self):
+        itens = [(f"NOVO{i}", "SEM GTIN", f"P{i}", 1, "UN", 1) for i in range(1, 5)]
+        return entradas.ler_nfe_entrada(xml_remessa(itens=itens), "nota.xml")
+
+    def _n(self):
+        return self.conn.execute("SELECT COUNT(*) FROM wms_produtos WHERE UPPER(sku) LIKE 'NOVO%'").fetchone()[0]
+
+    def test_cria_todos_de_uma_nota(self):
+        entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertEqual(self._n(), 4)
+
+    def test_falha_no_meio_nao_deixa_parciais(self):
+        original = entradas.cadprod.criar_pendente_do_xml
+        chamadas = []
+
+        def falha_na_terceira(*a, **kw):
+            chamadas.append(1)
+            if len(chamadas) == 3:
+                raise entradas.cadprod.ErroCadastro("boom", "campo")
+            return original(*a, **kw)
+
+        with mock.patch.object(entradas.cadprod, "criar_pendente_do_xml", side_effect=falha_na_terceira):
+            entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertEqual(self._n(), 0)

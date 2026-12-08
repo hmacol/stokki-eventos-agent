@@ -117,17 +117,32 @@ def desenhar_etiqueta_produto(dados: dict):
         except ValueError:
             pass
     linha_val = f"VAL {validade}" if validade else "SEM VALIDADE"
-    # as duas linhas no mesmo tamanho: o da que for mais larga
-    fontes = [wms._ajustar_fonte(draw, t, largura, 64, condensada=True) for t in (linha_lote, linha_val)]
-    f_big = min(fontes, key=lambda f: f.size)
-    draw.text((x0, y), linha_lote, fill=0, font=f_big)
-    y += f_big.size + 8
-    draw.text((x0, y), linha_val, fill=0, font=f_big)
-    y += f_big.size + 16
+    peso = dados.get("peso_kg")
+    if peso is not None:
+        # caixa pesada na entrada: lote e validade na mesma linha pra sobrar altura pro peso
+        texto_lv = f"{linha_lote}   {linha_val}"
+        f_lv = wms._ajustar_fonte(draw, texto_lv, largura, 56, condensada=True)
+        draw.text((x0, y), texto_lv, fill=0, font=f_lv)
+        y += f_lv.size + 14
+    else:
+        # as duas linhas no mesmo tamanho: o da que for mais larga
+        fontes = [wms._ajustar_fonte(draw, t, largura, 64, condensada=True) for t in (linha_lote, linha_val)]
+        f_big = min(fontes, key=lambda f: f.size)
+        draw.text((x0, y), linha_lote, fill=0, font=f_big)
+        y += f_big.size + 8
+        draw.text((x0, y), linha_val, fill=0, font=f_big)
+        y += f_big.size + 16
 
     if serial:
         draw.rectangle((x0, y, W - 30, y + 62), fill=0)
         draw.text((x0 + 14, y + 6), f"CAIXA {serial}", fill=255, font=wms._fonte(46, negrito=True))
+        y += 62 + 10
+
+    if peso is not None:
+        # peso em destaque: ocupa a altura que sobrou ate o rodape
+        texto_peso = wms.formatar_peso(peso).upper()
+        f_peso = wms._ajustar_fonte(draw, texto_peso, largura, max(40, H - 64 - y), negrito=True, condensada=True)
+        draw.text((x0, y), texto_peso, fill=0, font=f_peso)
 
     rodape = f"{_cortar(dados.get('embarcador'), 34)}  ·  Freshlog"
     f_rod = wms._ajustar_fonte(draw, rodape, largura, 28, negrito=False)
@@ -199,5 +214,5 @@ def gerar_pdf_caixas(conn, seriais: list[str], orientacao: str = "paisagem", mar
         artes.append(desenhar_etiqueta_produto({
             "descricao": produto["descricao"], "sku": identificadores[produto["id"]],
             "lote": caixa["lote"], "validade": caixa["validade"],
-            "embarcador": produto["embarcador"], "serial": caixa["serial"]}))
+            "embarcador": produto["embarcador"], "serial": caixa["serial"], "peso_kg": caixa.get("peso_kg")}))
     return _pdf_das_artes(artes, orientacao, margem_mm, desloc_x_mm, desloc_y_mm)

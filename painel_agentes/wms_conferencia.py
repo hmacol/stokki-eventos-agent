@@ -9,9 +9,13 @@ recebimento. Recontar um item = limpar o rascunho dele e contar de novo.
 
 Sem Flask. Rodar os testes (da raiz): py -3.11 -m unittest painel_agentes.test_wms_conferencia -v
 """
+import math
+import sqlite3
+
 import wms
 import wms_caixas
 import wms_doca
+import wms_fila_impressao
 import wms_pedidos
 from wms import ErroWMS
 
@@ -94,13 +98,124 @@ def registrar_caixa(conn, recebimento_id: int, item_id: int, serial: str) -> dic
             "item": totais(conn, recebimento_id).get(int(item_id), _ZERO)}
 
 
+def _ler_peso(valor) -> float:
+    """Peso em kg digitado ou lido da balanca: aceita virgula; recusa vazio, texto, zero, negativo e nao finito."""
+    if valor is None or isinstance(valor, bool):
+        raise ErroWMS("Informe o peso.")
+    try:
+        peso = float(str(valor).strip().replace(",", "."))
+    except ValueError:
+        raise ErroWMS("Peso invalido: use so numeros (ex.: 1,25).")
+    if not math.isfinite(peso) or peso <= 0:
+        raise ErroWMS("O peso precisa ser maior que zero.")
+    return round(peso, 3)
+
+
+def registrar_pesada(conn, recebimento_id: int, item_id: int, peso_kg, uuid: str, lote: str, validade,
+                     operador: dict | None = None) -> dict:
+    """Pesagem de UMA unidade na entrada: cria a caixa com o peso (NF em kg: qtd_un = peso), enfileira a
+    etiqueta e registra a caixa no rascunho da conferencia. Idempotente pelo uuid do aparelho: repetir
+    devolve a mesma caixa/etiqueta e so completa o rascunho se a queda deixou faltando."""
+    garantir_tabela(conn)
+    uuid = str(uuid or "").strip()
+    if not uuid:
+        raise ErroWMS("uuid do aparelho obrigatorio.")
+    item = _item_aberto(conn, recebimento_id, item_id)
+    produto = wms.obter_produto(conn, item["produto_id"])
+    if not produto["pesar_entrada"]:
+        raise ErroWMS("Este produto nao esta marcado para pesar na entrada.")
+    peso = _ler_peso(peso_kg)
+    if produto["peso_min_kg"] is not None and not produto["peso_min_kg"] <= peso <= produto["peso_max_kg"]:
+        raise ErroWMS(f"Peso {wms.formatar_peso(peso)} fora da faixa deste produto "
+                      f"({wms.formatar_peso(produto['peso_min_kg'])} a {wms.formatar_peso(produto['peso_max_kg'])}).")
+
+    def _existente():
+        return conn.execute("SELECT serial, produto_id, impressao_id, peso_kg FROM wms_caixas WHERE uuid_pesada = ?",
+                            (uuid,)).fetchone()
+
+    caixa = _existente()
+    duplicado = caixa is not None
+    if duplicado and round(float(caixa["peso_kg"]), 3) != peso:
+        # resposta perdida + peso novo: reimprimir a etiqueta do peso antigo colaria o peso errado na peca da balanca
+        raise ErroWMS(f"Essa pesada ja foi registrada com {wms.formatar_peso(float(caixa['peso_kg']))}. "
+                      f"Confira a lista abaixo antes de pesar de novo.")
+    if caixa is None:
+        try:
+            criada = wms_caixas.criar_caixas(conn, produto_id=item["produto_id"], lote=lote, validade=validade,
+                                             qtd_un=peso, quantidade=1, operador=operador, peso_kg=peso,
+                                             uuid_pesada=uuid)
+            caixa = {"serial": criada["seriais"][0], "produto_id": item["produto_id"],
+                     "impressao_id": criada["impressao_id"], "peso_kg": peso}
+        except sqlite3.IntegrityError:       # duas chamadas com o mesmo uuid ao mesmo tempo: a outra venceu
+            conn.rollback()
+            caixa = _existente()
+            duplicado = True
+            if caixa is None:
+                raise
+    if caixa["produto_id"] != item["produto_id"]:
+        raise ErroWMS("Esse uuid ja foi usado em outro produto.")
+    registrar_caixa(conn, recebimento_id, item_id, caixa["serial"])
+    return {"serial": caixa["serial"], "impressao_id": caixa["impressao_id"], "duplicado": duplicado,
+            "peso_kg": float(caixa["peso_kg"]), "item": totais(conn, recebimento_id).get(int(item_id), _ZERO)}
+
+
+def pesadas_do_recebimento(conn, recebimento_id: int) -> dict:
+    """{item_id: [{serial, peso_kg, impressao_id, impresso}]} das pesadas ainda no rascunho (as canceladas
+    saem). `impresso` = o trabalho da fila ja esta IMPRESSO; falso mostra "reimprimir" na tela."""
+    garantir_tabela(conn)
+    wms_caixas.garantir_tabelas(conn)    # a rota do recebimento abre a conexao sem migrar wms_caixas
+    saida: dict = {}
+    for r in conn.execute(
+            "SELECT r.item_id, r.serial, c.peso_kg, c.impressao_id, f.situacao FROM wms_conferencia_rascunho r "
+            "JOIN wms_caixas c ON c.serial = r.serial LEFT JOIN wms_fila_impressao f ON f.id = c.impressao_id "
+            "WHERE r.recebimento_id = ? AND c.uuid_pesada IS NOT NULL ORDER BY r.id", (int(recebimento_id),)):
+        saida.setdefault(r["item_id"], []).append(
+            {"serial": r["serial"], "peso_kg": float(r["peso_kg"]), "impressao_id": r["impressao_id"],
+             "impresso": r["situacao"] == "IMPRESSO"})
+    return saida
+
+
+def cancelar_pesada(conn, recebimento_id: int, item_id: int, serial: str, operador: dict | None = None) -> dict:
+    """Cancela UMA pesada errada: tira so a linha dessa caixa do rascunho, cancela a caixa e a etiqueta
+    ainda pendente. Repetir e inofensivo (duplicado=True)."""
+    garantir_tabela(conn)
+    item = _item_aberto(conn, recebimento_id, item_id)
+    caixa = wms_caixas.obter_caixa(conn, serial)
+    if not caixa or caixa["produto_id"] != item["produto_id"] or caixa.get("uuid_pesada") is None:
+        raise ErroWMS("Essa caixa nao e uma pesada deste item.")
+    linha = conn.execute("SELECT recebimento_id, item_id FROM wms_conferencia_rascunho WHERE serial = ?",
+                         (caixa["serial"],)).fetchone()
+    if linha and (linha["recebimento_id"], linha["item_id"]) != (int(recebimento_id), int(item_id)):
+        raise ErroWMS("Essa pesada pertence a outra linha do recebimento.")
+    if caixa["situacao"] not in ("IMPRESSA", "CANCELADA"):
+        raise ErroWMS(f"Caixa {caixa['serial']} esta {caixa['situacao']} e nao pode ser cancelada.")
+    conn.execute("DELETE FROM wms_conferencia_rascunho WHERE serial = ?", (caixa["serial"],))
+    conn.commit()
+    duplicado = caixa["situacao"] == "CANCELADA"
+    if not duplicado:
+        wms_caixas.cancelar_caixa(conn, caixa["serial"], "Pesagem cancelada na conferencia", operador=operador)
+    if caixa["impressao_id"]:
+        wms_fila_impressao.cancelar_trabalho(conn, caixa["impressao_id"])
+    return {"serial": caixa["serial"], "duplicado": duplicado,
+            "item": totais(conn, recebimento_id).get(int(item_id), _ZERO)}
+
+
 def limpar_item(conn, recebimento_id: int, item_id: int) -> None:
     """Recontagem: apaga o que foi registrado na linha; o operador conta de novo."""
     garantir_tabela(conn)
     _item_aberto(conn, recebimento_id, item_id)
+    wms_caixas.garantir_tabelas(conn)
+    pesadas = conn.execute(   # pesada ja tem etiqueta colada na peca e a tela de pesagem nao bipa: cancela, nao orfa
+        "SELECT r.serial, c.impressao_id FROM wms_conferencia_rascunho r JOIN wms_caixas c ON c.serial = r.serial "
+        "WHERE r.recebimento_id = ? AND r.item_id = ? AND c.uuid_pesada IS NOT NULL AND c.situacao = 'IMPRESSA'",
+        (int(recebimento_id), int(item_id))).fetchall()
     conn.execute("DELETE FROM wms_conferencia_rascunho WHERE recebimento_id = ? AND item_id = ?",
                  (int(recebimento_id), int(item_id)))
     conn.commit()
+    for r in pesadas:
+        wms_caixas.cancelar_caixa(conn, r["serial"], "Recontagem do item na conferencia")
+        if r["impressao_id"]:
+            wms_fila_impressao.cancelar_trabalho(conn, r["impressao_id"])
 
 
 _ZERO = {"quantidade": 0.0, "caixas": 0}

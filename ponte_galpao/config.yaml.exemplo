@@ -1,0 +1,11 @@
+# Copie para config.yaml (fica so neste PC, fora do git) e preencha.
+# token: um segredo longo (>= 16 caracteres) que a tela do galpao tambem guarda neste PC.
+token: 'COLE_AQUI_UM_TOKEN_LONGO'
+# Nome EXATO da Elgin L42 PRO em "Impressoras e scanners" do Windows.
+impressora: 'Elgin L42PRO'
+porta: 8765
+# Paginas que podem falar com a ponte (adicione o painel local de teste se precisar).
+origens:
+  - 'https://app.freshhub.com.br'
+# Argumentos de escala do SumatraPDF. "noscale" imprime no tamanho do PDF (10x5 cm): ajuste se a etiqueta sair cortada.
+print_settings: 'noscale'
