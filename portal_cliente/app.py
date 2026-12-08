@@ -63,6 +63,7 @@ import transportadora_envio
 import alterar_entrega
 import cancelamento
 import entradas as entradas_mod
+import produto_cadastro as prod_cad
 from email_utils import enviar_email, envelope_html
 import preferencias_notificacao as preferencias
 import cadastro_embarcador as cad_emb
@@ -1897,7 +1898,7 @@ def api_entradas_analisar():
                     v = entradas_mod.validar_entrada(conn, item, cnpj, _CONFIG, _outras_empresas_envio())
                     if not v["ok"]:
                         rejeitados.append({"arquivo": nome, "rotulo": rotulo, "erro": " ".join(v["erros"]),
-                                           "conferencia": v["conferencia"]})
+                                           "conferencia": v["conferencia"], "produtos_pendentes": v["produtos_pendentes"]})
                         continue
                     previa = {k: x for k, x in item.items() if k not in ("emitente_cnpj",)}
                     previa.update({"token": guardar(), "avisos": v["avisos"], "rotulo": rotulo, "conferencia": v["conferencia"]})
@@ -1999,6 +2000,85 @@ def api_entradas_arquivo(entrada_id):
         return send_file(caminho, mimetype=tipos.get(caminho.suffix.lower(), "application/octet-stream"), as_attachment=True,
                          download_name=caminho.name.split("_", 3)[-1] if caminho.name.count("_") >= 3 else caminho.name, max_age=0)
     return send_file(caminho, mimetype="application/xml", as_attachment=True, download_name=f"{entrada['chave_nfe']}.xml", max_age=0)
+
+
+# ── Cadastro do produto da nota (tela 2 + API) ─────────────────────────────────
+# O produto novo da NF de entrada nasce PENDENTE; o cliente completa e envia pra
+# aprovacao (nucleo/cadastro_produto.py, produto_cadastro.py). Produto de outro
+# embarcador e 404; fora de PENDENTE nao edita (409).
+
+def _produto_do_login(conn, produto_id: int) -> dict:
+    """Aborta 403 (aba desligada) / 404 (nao e do cliente); devolve o produto."""
+    _exige_entradas_ativas(conn)
+    try:
+        cfg = envios.config_stokki_cliente(conn, _empresa_envio()["cnpj"], _CONFIG)
+    except envios.ErroEnvio:   # embarcador fora da tabela interno: pro cliente, o produto simplesmente nao existe
+        cfg = {}
+    produto = prod_cad.produto_do_cliente(conn, produto_id, cfg)
+    if produto is None:
+        abort(Response(jsonify({"erro": "Produto não encontrado."}).get_data(), status=404, mimetype="application/json"))
+    return produto
+
+
+@app.route("/produto-cadastro/<int:produto_id>")
+@requer_cliente
+def produto_cadastro_pagina(produto_id):
+    conn = entradas_mod.conectar()
+    try:
+        produto = _produto_do_login(conn, produto_id)
+    finally:
+        conn.close()
+    return render_template("_produto_cadastro.html", produto=prod_cad.serializar(produto),
+                           pode_enviar=not (g.get("equipe") and g.equipe.get("nivel") not in _NIVEIS_EQUIPE_ENVIA))
+
+
+@app.route("/api/produtos-cadastro/<int:produto_id>")
+@requer_cliente
+def api_produto_cadastro_ler(produto_id):
+    conn = entradas_mod.conectar()
+    try:
+        status, corpo = prod_cad.ler(_produto_do_login(conn, produto_id))
+    finally:
+        conn.close()
+    return jsonify(corpo), status
+
+
+@app.route("/api/produtos-cadastro/<int:produto_id>/rascunho", methods=["POST"])
+@requer_cliente
+@exige_mesma_origem
+def api_produto_cadastro_rascunho(produto_id):
+    _exige_pode_enviar()
+    conn = entradas_mod.conectar()
+    try:
+        produto = _produto_do_login(conn, produto_id)
+        corpo_req = request.get_json(silent=True)
+        if corpo_req is not None and not isinstance(corpo_req, dict):
+            return jsonify({"erro": "Corpo inválido."}), 400
+        status, corpo = prod_cad.salvar_rascunho(conn, produto, corpo_req, _quem_envia())
+    finally:
+        conn.close()
+    logger.info(f"produto_cadastro.rascunho cnpj={_empresa_envio()['cnpj']} produto={produto_id} por={_quem_envia()} -> {status}")
+    return jsonify(corpo), status
+
+
+@app.route("/api/produtos-cadastro/<int:produto_id>/enviar", methods=["POST"])
+@requer_cliente
+@exige_mesma_origem
+def api_produto_cadastro_enviar(produto_id):
+    _exige_pode_enviar()
+    conn = entradas_mod.conectar()
+    try:
+        produto = _produto_do_login(conn, produto_id)
+        corpo_req = request.get_json(silent=True)
+        if corpo_req is None:
+            corpo_req = {}
+        if not isinstance(corpo_req, dict) or not isinstance(corpo_req.get("dados") or {}, dict):
+            return jsonify({"erro": "Corpo inválido."}), 400
+        status, corpo = prod_cad.enviar(conn, produto, corpo_req.get("dados"), _quem_envia())
+    finally:
+        conn.close()
+    logger.info(f"produto_cadastro.enviar cnpj={_empresa_envio()['cnpj']} produto={produto_id} por={_quem_envia()} -> {status}")
+    return jsonify(corpo), status
 
 
 @app.route("/api/destinatarios", methods=["POST"])

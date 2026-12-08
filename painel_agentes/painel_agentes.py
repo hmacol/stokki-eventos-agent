@@ -4962,7 +4962,7 @@ def pedagios():
     if status == "TODOS":
         status_filtro = None
     elif status in (nucleo_banco.PEDAGIO_PENDENTE, nucleo_banco.PEDAGIO_APROVADO, nucleo_banco.PEDAGIO_REJEITADO,
-                    nucleo_banco.PEDAGIO_CANCELADO):
+                    nucleo_banco.PEDAGIO_CANCELADO, nucleo_banco.PEDAGIO_RECEBENDO):
         status_filtro = status
     else:
         status, status_filtro = "PENDENTE", nucleo_banco.PEDAGIO_PENDENTE
@@ -4988,6 +4988,7 @@ def pedagios():
         itens = nucleo_operacao.listar_pedagios_painel(conn, status_filtro, data_inicio=data_inicio,
                                                        data_fim=data_fim, agent_id=agent_id)
         contagem = nucleo_operacao.contar_pedagios_painel(conn, data_inicio, data_fim, agent_id)
+        contagem[nucleo_banco.PEDAGIO_RECEBENDO] = nucleo_operacao.contar_aguardando_fotos(conn, data_inicio, data_fim, agent_id)
         motoristas = nucleo_operacao.motoristas_com_pedagio(conn)
     finally:
         conn.close()
@@ -9030,6 +9031,11 @@ _atendimento_web.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exig
 import demandas
 demandas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                    carregar_config=_carregar_config)
+
+# ── Cadastro de produto proprio: fila de aprovacao da equipe ──────────────────
+import cadastro_produtos
+cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            niveis=_NIVEIS_WMS_ADMIN)
 
 
 if __name__ == "__main__":

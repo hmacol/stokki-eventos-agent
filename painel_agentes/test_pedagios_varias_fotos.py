@@ -105,6 +105,32 @@ class TestPedagiosVariasFotos(unittest.TestCase):
         self.assertEqual([p["status"] for p in operacao.listar_pedagios_painel(self.conn, None)], ["PENDENTE"])
         self.assertEqual(operacao.contar_pedagios_painel(self.conn), {"PENDENTE": 1})
 
+    def test_aba_aguardando_fotos_lista_so_o_incompleto_sem_botao_de_revisar(self):
+        operacao.registrar_foto_despesa(self.conn, self.rota, 7, "u4", "PEDAGIO", self._item(0), ordem=1, total=3,
+                                        valor_total=30.0, capturado_em="2026-12-07 10:00:00")
+        operacao.registrar_despesa(self.conn, self.rota, 7, "u5", "PEDAGIO", [self._item(1)], valor_total=5.0,
+                                   capturado_em="2026-12-07 10:05:00")
+        self.assertEqual(operacao.contar_aguardando_fotos(self.conn), 1)
+        self.assertEqual(operacao.contar_pedagios_painel(self.conn), {"PENDENTE": 1})   # menu/abas antigas não contam o incompleto
+        r = self.cliente.get("/financeiro/pedagios?status=RECEBENDO")
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertEqual(html.count('class="miniatura"'), 1)
+        self.assertIn("Chegaram 1 de 3 fotos", html)
+        self.assertNotIn('data-acao="APROVADO"', html)
+        self.assertEqual(self._tela().count('class="miniatura"'), 1)   # "Todos" só mostra o completo (u5)
+        # a aba tem o contador
+        self.assertRegex(self.cliente.get("/financeiro/pedagios").get_data(as_text=True),
+                         r'data-status="RECEBENDO">Aguardando fotos<span class="n">1</span>')
+
+    def test_revisar_lancamento_recebendo_e_recusado(self):
+        operacao.registrar_foto_despesa(self.conn, self.rota, 7, "u6", "PEDAGIO", self._item(0), ordem=1, total=2,
+                                        valor_total=10.0, capturado_em="2026-12-07 10:00:00")
+        pid = self.conn.execute("SELECT id FROM nucleo_pedagios WHERE uuid = 'u6'").fetchone()[0]
+        with self.assertRaises(operacao.OperacaoInvalida) as ctx:
+            operacao.revisar_pedagio(self.conn, pid, "APROVADO", "teste")
+        self.assertEqual(ctx.exception.codigo, 409)
+
     def test_lancamento_antigo_de_uma_foto_continua_funcionando(self):
         self.conn.execute("INSERT INTO nucleo_pedagios (uuid, rota_id, agent_id, valor_informado, status, caminho_local) "
                           "VALUES ('velho', ?, 7, 12.5, 'PENDENTE', ?)", (self.rota, self.fotos[0]))

@@ -96,7 +96,8 @@ class TestLerNfeEntrada(unittest.TestCase):
                                             ("B", "SEM GTIN", "Prod B", 1, "UN", 3)]), "x.xml")
         self.assertEqual(nfe["itens"], 2)
         self.assertEqual(nfe["itens_lista"][0], {"linha": 1, "sku": "A", "ean": "7890000000001", "descricao": "Prod A",
-                                                 "quantidade": 2.5, "unidade": "CX", "valor_unitario": 10.0})
+                                                 "quantidade": 2.5, "unidade": "CX", "valor_unitario": 10.0,
+                                                 "ncm": "", "ean_trib": "", "unidade_trib": "", "qtd_trib": 0.0})
         self.assertEqual(nfe["itens_lista"][1]["ean"], "")   # 'SEM GTIN' vira vazio
         self.assertEqual(nfe["itens_lista"][1]["quantidade"], 1.0)
 
@@ -123,10 +124,10 @@ class BasePortal(unittest.TestCase):
         self.conn.execute("INSERT INTO interno VALUES (?, 'CLIENTE TESTE', 'CLIENTE TESTE', 48, 1, 'c@t.com', 1)", (CNPJ,))
         self.conn.execute("INSERT INTO interno VALUES (?, 'OUTRO', 'OUTRO', 77, 2, 'o@t.com', 1)", (OUTRO,))
         self.conn.execute("CREATE TABLE IF NOT EXISTS wms_produtos (id INTEGER PRIMARY KEY, stokki_id INTEGER, sku TEXT, ean TEXT, dun TEXT, "
-                          "descricao TEXT, embarcador TEXT, embarcador_id INTEGER, qtd_por_caixa REAL, unidade TEXT, ativo INTEGER, atualizado_em TEXT)")
+                          "descricao TEXT, embarcador TEXT, embarcador_id INTEGER, qtd_por_caixa REAL, unidade TEXT, ativo INTEGER, atualizado_em TEXT, origem TEXT)")
         self.conn.execute("INSERT INTO wms_produtos VALUES (1, 900, 'NUU001FD', '7891234567890', NULL, 'MINI CX PAO DE QUEIJO', "
-                          "'CLIENTE TESTE', 48, 1, 'UN', 1, '2026-09-25 10:00:00')")
-        self.conn.execute("INSERT INTO wms_produtos VALUES (2, 901, 'SKU-B', NULL, NULL, 'PRODUTO B', 'CLIENTE TESTE', 48, 1, 'UN', 1, '2026-09-25 10:00:00')")
+                          "'CLIENTE TESTE', 48, 1, 'UN', 1, '2026-09-25 10:00:00', NULL)")
+        self.conn.execute("INSERT INTO wms_produtos VALUES (2, 901, 'SKU-B', NULL, NULL, 'PRODUTO B', 'CLIENTE TESTE', 48, 1, 'UN', 1, '2026-09-25 10:00:00', NULL)")
         self.conn.commit()
         self.config = {"portal_entradas": {"cnpj_freshlog": CNPJ_FRESHLOG}}
 
@@ -206,14 +207,14 @@ class TestValidarEntrada(BasePortal):
         item = self._item(itens=[("NAO-EXISTE", "", "X", 1, "UN", 1)])
         v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
         self.assertFalse(v["ok"])
-        self.assertIn("não existe(m) no cadastro", v["erros"][0])
+        self.assertIn("ainda sem cadastro pronto", v["erros"][0])
 
     # ── conferência produto por produto (spec v2, V4) ──
 
     def _catalogo(self, linhas):
         self.conn.execute("DELETE FROM wms_produtos")
         for i, (sku, ean, dun, qtd_cx, un) in enumerate(linhas, start=1):
-            self.conn.execute("INSERT INTO wms_produtos VALUES (?, ?, ?, ?, ?, ?, 'CLIENTE TESTE', 48, ?, ?, 1, '2026-09-25 10:00:00')",
+            self.conn.execute("INSERT INTO wms_produtos VALUES (?, ?, ?, ?, ?, ?, 'CLIENTE TESTE', 48, ?, ?, 1, '2026-09-25 10:00:00', NULL)",
                               (i, 900 + i, sku, ean, dun, f"DESC {sku}", qtd_cx, un))
         self.conn.commit()
 
@@ -252,17 +253,26 @@ class TestValidarEntrada(BasePortal):
         item = self._item(itens=[("NUU001FD", "7891234567890", "MINI", 1, "UN", 1), ("X9", "", "FORA", 1, "UN", 1)])
         v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
         self.assertFalse(v["ok"])
-        self.assertEqual(v["erros"], ["1 produto(s) não existe(m) no cadastro: X9. Peça o cadastro à Fresh Log."])
+        self.assertEqual(v["erros"], ["1 produto(s) ainda sem cadastro pronto: X9. Complete o cadastro antes de anunciar."])
         self.assertEqual([x["cadastrado"] for x in v["conferencia"]], [True, False])
 
-    def test_sem_catalogo_trava(self):
-        # V4: sem nenhum produto do embarcador no cadastro, trava (na v1 era só aviso)
+    def test_sem_catalogo_trava_e_cria_pendentes(self):
+        # V4: embarcador sem nenhum produto: trava, mas a nota ja gera os pendentes
         self.conn.execute("DELETE FROM wms_produtos")
         self.conn.commit()
         v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
         self.assertFalse(v["ok"])
-        self.assertEqual(v["erros"], ["Nenhum produto seu está no cadastro da Fresh Log ainda. Peça o cadastro à Fresh Log antes de anunciar."])
-        self.assertIsNone(v["conferencia"])
+        self.assertEqual(v["erros"], ["1 produto(s) ainda sem cadastro pronto: NUU001FD. Complete o cadastro antes de anunciar."])
+        self.assertEqual(len(v["produtos_pendentes"]), 1)
+        self.assertEqual(v["produtos_pendentes"][0]["estado"], "PENDENTE")
+
+    def test_cliente_sem_client_id_nao_cria_pendente(self):
+        self.conn.execute("UPDATE interno SET stkkc_id = NULL WHERE cnpj_embarcador = ?", (CNPJ,))
+        self.conn.execute("DELETE FROM wms_produtos")
+        self.conn.commit()
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 0)
 
     def test_nota_ok_devolve_conferencia(self):
         v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
@@ -969,3 +979,238 @@ class TestCli(BasePortal):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── Task 4: XML preenche o pendente; a nota trava ate estar tudo na Stokki ──
+
+def _xml_com_fiscal(ncm="19059090", ean="SEM GTIN", ean_trib="17891234567897", u_trib="CX", q_trib="2.0000"):
+    base = xml_remessa(itens=[("NOVO1", ean, "PRODUTO NOVO", 20, "UN", 5)]).decode("utf-8")
+    extra = ""
+    if ncm is not None:
+        extra += f"<NCM>{ncm}</NCM>"
+    base = base.replace("<xProd>PRODUTO NOVO</xProd>", "<xProd>PRODUTO NOVO</xProd>" + extra)
+    fim = ""
+    if ean_trib is not None:
+        fim += f"<cEANTrib>{ean_trib}</cEANTrib>"
+    if u_trib is not None:
+        fim += f"<uTrib>{u_trib}</uTrib>"
+    if q_trib is not None:
+        fim += f"<qTrib>{q_trib}</qTrib>"
+    return base.replace("</prod>", fim + "</prod>").encode("utf-8")
+
+
+class TestLerNfeFiscal(unittest.TestCase):
+    def test_ler_nfe_traz_ncm_e_dun_do_item(self):
+        it = ep.ler_nfe(_xml_com_fiscal(), "x.xml", permitir_entrada=True)["itens_lista"][0]
+        self.assertEqual(it["ncm"], "19059090")
+        self.assertEqual(it["ean_trib"], "17891234567897")
+        self.assertEqual(it["unidade_trib"], "CX")
+        self.assertEqual(it["qtd_trib"], 2.0)
+        self.assertEqual(it["sku"], "NOVO1")   # chaves antigas intactas
+
+    def test_ler_nfe_sem_ncm_nao_quebra(self):
+        it = ep.ler_nfe(_xml_com_fiscal(ncm=None, ean_trib=None, u_trib=None, q_trib=None), "x.xml", permitir_entrada=True)["itens_lista"][0]
+        self.assertEqual((it["ncm"], it["ean_trib"], it["unidade_trib"], it["qtd_trib"]), ("", "", "", 0.0))
+
+    def test_qtd_trib_invalida_vira_zero(self):
+        it = ep.ler_nfe(_xml_com_fiscal(q_trib="abc"), "x.xml", permitir_entrada=True)["itens_lista"][0]
+        self.assertEqual(it["qtd_trib"], 0.0)
+
+    def test_ean_sem_gtin_vira_vazio(self):
+        it = ep.ler_nfe(_xml_com_fiscal(ean_trib="SEM GTIN"), "x.xml", permitir_entrada=True)["itens_lista"][0]
+        self.assertEqual(it["ean_trib"], "")
+        self.assertEqual(it["ean"], "")
+
+
+class TestCadastroPendenteNaEntrada(BasePortal):
+    def _item(self, **kw):
+        return entradas.ler_nfe_entrada(_xml_com_fiscal(**kw), "nota.xml")
+
+    def _produto_novo(self):
+        return self.conn.execute("SELECT * FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchall()
+
+    def test_analisar_cria_pendente_para_sku_novo(self):
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertIn("1 produto(s) ainda sem cadastro pronto: NOVO1", v["erros"][0])
+        p = self._produto_novo()
+        self.assertEqual(len(p), 1)
+        self.assertEqual((p[0]["cadastro_estado"], p[0]["embarcador_id"], p[0]["ncm"], p[0]["origem"]), ("PENDENTE", 48, "19059090", "XML"))
+        self.assertEqual(p[0]["cadastro_xml_nf"], "41221")
+        pp = v["produtos_pendentes"]
+        self.assertEqual(len(pp), 1)
+        self.assertEqual((pp[0]["produto_id"], pp[0]["sku"], pp[0]["estado"]), (p[0]["id"], "NOVO1", "PENDENTE"))
+        self.assertIn("peso_liquido_kg", pp[0]["faltando"])
+        self.assertEqual(v["conferencia"][0]["cadastro_estado"], "PENDENTE")
+        self.assertEqual(v["conferencia"][0]["produto_id"], p[0]["id"])
+        self.assertFalse(v["conferencia"][0]["cadastrado"])
+
+    def test_analisar_duas_vezes_nao_recria_pendente(self):
+        item = self._item()
+        entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        pid = self._produto_novo()[0]["id"]
+        self.conn.execute("UPDATE wms_produtos SET cadastro_estado='PREENCHIDO' WHERE id=?", (pid,))
+        self.conn.commit()
+        v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        p = self._produto_novo()
+        self.assertEqual(len(p), 1)
+        self.assertEqual(p[0]["cadastro_estado"], "PREENCHIDO")   # nao mexe em produto existente
+        self.assertEqual(v["produtos_pendentes"][0]["estado"], "PREENCHIDO")
+
+    def test_nota_com_produto_pendente_nao_passa(self):
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+
+    def test_nota_com_todos_na_stokki_passa(self):
+        item = self._item()
+        entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        self.conn.execute("UPDATE wms_produtos SET cadastro_estado='NA_STOKKI', ativo=1 WHERE UPPER(sku)='NOVO1'")
+        self.conn.commit()
+        v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        self.assertTrue(v["ok"], v["erros"])
+        self.assertEqual(v["produtos_pendentes"], [])
+        self.assertTrue(v["conferencia"][0]["cadastrado"])
+
+    def test_produto_legado_nulo_passa(self):
+        item = entradas.ler_nfe_entrada(xml_remessa(), "nota.xml")   # NUU001FD, legado
+        v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        self.assertTrue(v["ok"], v["erros"])
+        self.assertIsNone(v["conferencia"][0]["cadastro_estado"])
+        self.assertEqual(v["conferencia"][0]["produto_id"], 1)
+        self.assertEqual(v["produtos_pendentes"], [])
+
+    def test_ean_sem_gtin_vira_vazio_no_pendente(self):
+        entradas.validar_entrada(self.conn, self._item(ean="SEM GTIN", ean_trib="SEM GTIN"), CNPJ, self.config)
+        p = self._produto_novo()[0]
+        self.assertIsNone(p["ean"])
+        self.assertIsNone(p["dun"])
+
+
+class TestCadastroPendenteFix(BasePortal):
+    def _contagem(self):
+        return self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0]
+
+    def test_nota_de_outro_emitente_nao_cria_pendente(self):
+        antes = self._contagem()
+        item = entradas.ler_nfe_entrada(_xml_com_fiscal(), "nota.xml")   # emitente = CNPJ (CLIENTE TESTE)
+        v = entradas.validar_entrada(self.conn, item, OUTRO, self.config)   # logado como OUTRO
+        self.assertFalse(v["ok"])
+        self.assertEqual(self._contagem(), antes)
+
+    def test_planilha_nao_cria_pendente_e_bloqueia(self):
+        antes = self._contagem()
+        item = {"origem": entradas.ORIGEM_PLANILHA, "chave_nfe": "PLANILHA-ENTRADA-X", "emitente_cnpj": CNPJ,
+                "referencia": "REM-1", "itens_lista": [{"linha": 1, "sku": "TYPO-123", "descricao": "x", "quantidade": 1, "unidade": "UN"}]}
+        v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self._contagem(), antes)
+        self.assertIn("SKU(s) não cadastrado(s): TYPO-123", v["erros"][0])
+        self.assertIn("Envie o XML da nota", v["erros"][0])
+
+    def test_pendente_do_xml_padrao_tem_ean_e_dun_corretos(self):
+        # cEAN valido + cEANTrib de 14 digitos: ean = cEAN, dun = cEANTrib
+        entradas.validar_entrada(self.conn, entradas.ler_nfe_entrada(
+            _xml_com_fiscal(ean="7899999999991", ean_trib="17891234567897"), "n.xml"), CNPJ, self.config)
+        p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual((p["ean"], p["dun"]), ("7899999999991", "17891234567897"))
+
+    def test_sem_gtin_com_dun_de_14_digitos_vira_so_dun(self):
+        entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual((p["ean"], p["dun"]), (None, "17891234567897"))
+
+    def test_ctrib_de_13_digitos_vira_ean(self):
+        item = entradas.ler_nfe_entrada(_xml_com_fiscal(ean="SEM GTIN", ean_trib="7899999999991"), "n.xml")
+        entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+        p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual((p["ean"], p["dun"]), ("7899999999991", None))
+
+    def _item(self):
+        return entradas.ler_nfe_entrada(_xml_com_fiscal(), "n.xml")
+
+    def test_pendente_nasce_inativo_e_a_leitura_de_saida_nao_o_ve(self):
+        entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        r = self.conn.execute("SELECT id, ativo FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
+        self.assertEqual(r["ativo"], 0)
+        cfg = {"client_id": "48", "nome": "CLIENTE TESTE"}
+        skus = {x["sku"] for x in ep.produtos_do_embarcador(self.conn, cfg)}
+        self.assertNotIn("NOVO1", skus)
+        # a entrada acha o pendente mesmo inativo, e reanalisar nao duplica
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertEqual(v["produtos_pendentes"][0]["produto_id"], r["id"])
+        self.assertEqual(self._contagem(), 3)
+
+
+class TestEanDeProdutoConhecido(BasePortal):
+    def test_ean_ou_dun_de_produto_conhecido_nao_cria_pendente(self):
+        # NUU001FD ja tem o EAN 7891234567890; a nota traz outro SKU com o mesmo EAN
+        for kw in (dict(ean="7891234567890"), dict(ean="SEM GTIN", ean_trib="7891234567890")):
+            item = entradas.ler_nfe_entrada(_xml_com_fiscal(**kw), "n.xml")
+            v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+            self.assertFalse(v["ok"])
+            self.assertIn("NOVO1", v["erros"][0])
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 2)
+
+
+class TestInativoRealBloqueia(BasePortal):
+    def _item(self):
+        return entradas.ler_nfe_entrada(_xml_com_fiscal(), "n.xml")
+
+    def _inativo(self, estado):
+        self.conn.execute("INSERT INTO wms_produtos (id, stokki_id, sku, descricao, embarcador, embarcador_id, qtd_por_caixa, unidade, ativo, origem) "
+                          "VALUES (50, 950, 'NOVO1', 'REAL', 'CLIENTE TESTE', 48, 1, 'UN', 0, 'STOKKI')")
+        if estado:
+            entradas.cadprod.garantir_colunas(self.conn)
+            self.conn.execute("UPDATE wms_produtos SET cadastro_estado=? WHERE id=50", (estado,))
+        self.conn.commit()
+
+    def test_legado_inativo_mesmo_sku_nao_passa_nem_cria(self):
+        self._inativo(None)
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 3)
+        self.assertIn("NOVO1", v["erros"][0])
+
+    def test_na_stokki_inativo_tambem_bloqueia(self):
+        self._inativo("NA_STOKKI")
+        v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertFalse(v["ok"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 3)
+
+
+class TestTetoItensNfe(unittest.TestCase):
+    def _xml(self, n):
+        return xml_remessa(itens=[(f"S{i}", "SEM GTIN", f"P{i}", 1, "UN", 1) for i in range(n)])
+
+    def test_990_itens_aceita_991_recusa(self):
+        self.assertEqual(len(ep.ler_nfe(self._xml(990), "x.xml", permitir_entrada=True)["itens_lista"]), 990)
+        with self.assertRaises(ep.ErroEnvio) as c:
+            ep.ler_nfe(self._xml(991), "x.xml", permitir_entrada=True)
+        self.assertIn("990", str(c.exception))
+
+
+class TestPendentesUmaTransacao(BasePortal):
+    def _item(self):
+        itens = [(f"NOVO{i}", "SEM GTIN", f"P{i}", 1, "UN", 1) for i in range(1, 5)]
+        return entradas.ler_nfe_entrada(xml_remessa(itens=itens), "nota.xml")
+
+    def _n(self):
+        return self.conn.execute("SELECT COUNT(*) FROM wms_produtos WHERE UPPER(sku) LIKE 'NOVO%'").fetchone()[0]
+
+    def test_cria_todos_de_uma_nota(self):
+        entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertEqual(self._n(), 4)
+
+    def test_falha_no_meio_nao_deixa_parciais(self):
+        original = entradas.cadprod.criar_pendente_do_xml
+        chamadas = []
+
+        def falha_na_terceira(*a, **kw):
+            chamadas.append(1)
+            if len(chamadas) == 3:
+                raise entradas.cadprod.ErroCadastro("boom", "campo")
+            return original(*a, **kw)
+
+        with mock.patch.object(entradas.cadprod, "criar_pendente_do_xml", side_effect=falha_na_terceira):
+            entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
+        self.assertEqual(self._n(), 0)

@@ -215,6 +215,8 @@ def obter_caixa(conn, serial: str) -> dict | None:
 
 def produto_usa_caixas(produto: dict, embarcadores) -> bool:
     """embarcadores: id ou colecao de ids dos pilotos que operam por caixa (wms_pilotos.ids_com_caixas)."""
+    # override por produto (coluna usa_caixas, gravada pelo cadastro proprio) entra na Fase 2 (recebimento por contagem);
+    # hoje a tela /wms, divergencias e separacao usam a regra por embarcador
     if isinstance(embarcadores, int):
         embarcadores = (embarcadores,)
     return produto.get("embarcador_id") in embarcadores

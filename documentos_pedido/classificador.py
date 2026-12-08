@@ -48,9 +48,10 @@ TIPOS_DOCUMENTO = [
 ]
 
 
-def _texto_do_pdf(caminho_pdf: Path, max_paginas: int = 2) -> str:
+def _texto_do_pdf(caminho_pdf: Path, max_paginas: int | None = 2) -> str:
     """Extrai texto das primeiras páginas do PDF (o suficiente pra
-    classificar -- não precisa ler o documento inteiro). Retorna
+    classificar -- não precisa ler o documento inteiro; max_paginas=None
+    lê todas). Retorna
     string vazia se falhar (PDF corrompido, escaneado sem OCR, etc)
     -- nesse caso a classificação cai só no nome do arquivo."""
     try:
@@ -60,6 +61,16 @@ def _texto_do_pdf(caminho_pdf: Path, max_paginas: int = 2) -> str:
             return "\n".join(p.extract_text() or "" for p in paginas)
     except Exception:
         return ""
+
+
+def _so_nota_fiscal(caminho_pdf: Path, sinais: list[tuple]) -> bool:
+    """Texto de DANFE nas primeiras páginas e nenhuma marca de boleto no
+    PDF inteiro."""
+    if not any(bate_texto for tipo_nome, _, bate_texto in sinais if tipo_nome == "Nota Fiscal"):
+        return False
+    texto = _texto_do_pdf(caminho_pdf, max_paginas=None).lower()
+    padroes_boleto = next(p_texto for tipo_nome, _, p_texto in TIPOS_DOCUMENTO if tipo_nome == "Boleto")
+    return not any(re.search(p, texto) for p in padroes_boleto)
 
 
 def classificar_documento(caminho_pdf: Path) -> dict:
@@ -97,6 +108,13 @@ def classificar_documento(caminho_pdf: Path) -> dict:
             return {"tipo": tipo_nome, "confianca": "alta", "sinal": "nome_arquivo+texto_pdf"}
     for tipo_nome, bate_nome, _ in sinais:
         if bate_nome:
+            # 08/12: o PDF "DANFEs_Boletos_<data>" da Vida Veg vira um pedaço
+            # por nota (nota + boleto dela). Cliente sem boleto = pedaço só
+            # com a nota, e o "Boletos" do nome fazia dele um boleto sem
+            # dado nenhum, preso na revisão manual. Só troca se o PDF
+            # INTEIRO não tem marca de boleto (o boleto pode estar na 3ª página).
+            if tipo_nome == "Boleto" and _so_nota_fiscal(caminho_pdf, sinais):
+                return {"tipo": "Nota Fiscal", "confianca": "media", "sinal": "texto_pdf"}
             return {"tipo": tipo_nome, "confianca": "media", "sinal": "nome_arquivo"}
     for tipo_nome, _, bate_texto in sinais:
         if bate_texto:

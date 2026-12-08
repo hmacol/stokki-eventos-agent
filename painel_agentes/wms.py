@@ -23,6 +23,8 @@ Regras de negócio que este módulo garante:
 import hashlib
 import hmac
 import io
+import json
+import logging
 import math
 import re
 import secrets
@@ -207,6 +209,18 @@ def conectar(caminho: Path | None = None) -> sqlite3.Connection:
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wms_produtos_codigo_interno "
                  "ON wms_produtos(codigo_interno) WHERE codigo_interno IS NOT NULL")
     conn.commit()
+    # Cadastro de produto proprio (import preguicoso: nao mexe no sys.path de quem importa wms).
+    try:
+        from nucleo import cadastro_produto
+    except ModuleNotFoundError as e:
+        if e.name != "nucleo":
+            raise
+        cadastro_produto = None
+        logging.getLogger(__name__).warning(
+            "wms.conectar: pacote nucleo nao importavel; colunas do cadastro proprio nao criadas "
+            "e protecao de campos/adocao de produto da Stokki desligadas")
+    if cadastro_produto is not None:
+        cadastro_produto.garantir_colunas(conn)
     return conn
 
 
@@ -527,6 +541,22 @@ def _limpar_ean(valor) -> str | None:
     return digitos or None
 
 
+def _tem_coluna_cadastro(conn) -> bool:
+    return any(r[1] == "campos_protegidos" for r in conn.execute("PRAGMA table_info(wms_produtos)"))
+
+
+def _sem_protegidos(conn, produto_id: int, campos: dict) -> dict:
+    """Tira de `campos` o que o cadastro proprio protegeu (campos_protegidos, JSON)."""
+    if not _tem_coluna_cadastro(conn):
+        return campos
+    r = conn.execute("SELECT campos_protegidos FROM wms_produtos WHERE id = ?", (produto_id,)).fetchone()
+    try:
+        protegidos = set(json.loads(r[0])) if r and r[0] else set()
+    except (ValueError, TypeError):
+        protegidos = set()
+    return {k: v for k, v in campos.items() if k not in protegidos}
+
+
 def upsert_produto_stokki(conn, dados: dict) -> int:
     """Grava/atualiza um produto vindo da tabela do Stokki (chave stokki_id).
     Só toca os campos presentes em `dados`; campos de perfil (unidade, dun,
@@ -541,7 +571,29 @@ def upsert_produto_stokki(conn, dados: dict) -> int:
         campos["descricao"] = campos.get("sku") or f"Produto #{stokki_id}"
     campos["atualizado_em"] = agora()
     row = conn.execute("SELECT id FROM wms_produtos WHERE stokki_id = ?", (stokki_id,)).fetchone()
+    if not row and _tem_coluna_cadastro(conn):
+        # Produto criado por nos (cadastro proprio) e ja criado na Stokki: adota em vez de duplicar.
+        sku, emb_id = dados.get("sku"), dados.get("embarcador_id")
+        if sku and emb_id is not None:
+            row = conn.execute(
+                "SELECT id, cadastro_estado FROM wms_produtos WHERE stokki_id IS NULL AND embarcador_id = ? "
+                "AND UPPER(sku) = ? AND cadastro_estado IS NOT NULL",
+                (emb_id, str(sku).strip().upper())).fetchone()
+            if row:
+                # o produto ja existe na Stokki (criado pelo job ou a mao, em qualquer estado do cadastro): vira NA_STOKKI
+                # (sem mover o estado a entrada travaria pra sempre; sem adotar o pendente ficaria orfao e o stokki_id duplicaria)
+                if row["cadastro_estado"] != "NA_STOKKI":
+                    conn.execute("UPDATE wms_produtos SET stokki_id = ?, cadastro_estado = 'NA_STOKKI' WHERE id = ?",
+                                 (stokki_id, row["id"]))
+                    try:
+                        conn.execute("INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
+                                     "VALUES (?,?,?,?,?,?)", (row["id"], row["cadastro_estado"], "NA_STOKKI", "sync-stokki", "", agora()))
+                    except sqlite3.OperationalError:
+                        pass   # tabela de eventos ainda nao existe
+                else:
+                    conn.execute("UPDATE wms_produtos SET stokki_id = ? WHERE id = ?", (stokki_id, row["id"]))
     if row:
+        campos = _sem_protegidos(conn, row["id"], campos)
         sets = ", ".join(f"{k} = ?" for k in campos)
         conn.execute(f"UPDATE wms_produtos SET {sets} WHERE id = ?", (*campos.values(), row["id"]))
         return row["id"]
@@ -560,6 +612,9 @@ def atualizar_perfil_produto(conn, stokki_id: int, perfil: dict) -> None:
         campos["ean"] = _limpar_ean(campos["ean"])
     if "dun" in campos:
         campos["dun"] = _limpar_ean(campos["dun"])
+    row = conn.execute("SELECT id FROM wms_produtos WHERE stokki_id = ?", (int(stokki_id),)).fetchone()
+    if row:
+        campos = _sem_protegidos(conn, row["id"], campos)
     campos["perfil_lido_em"] = agora()
     sets = ", ".join(f"{k} = ?" for k in campos)
     conn.execute(f"UPDATE wms_produtos SET {sets} WHERE stokki_id = ?", (*campos.values(), int(stokki_id)))
@@ -663,7 +718,11 @@ def _produto_dict(row) -> dict:
 
 def obter_produto(conn, produto_id: int) -> dict | None:
     row = conn.execute("SELECT * FROM wms_produtos WHERE id = ?", (produto_id,)).fetchone()
-    return _produto_dict(row) if row else None
+    if not row:
+        return None
+    d = _produto_dict(row)
+    d.setdefault("usa_caixas", None)  # banco legado sem a coluna
+    return d
 
 
 def buscar_por_codigo(conn, codigo: str) -> list[dict]:

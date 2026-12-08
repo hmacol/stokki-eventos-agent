@@ -42,6 +42,7 @@ for _p in (_RAIZ, _AQUI):
         sys.path.insert(0, str(_p))
 
 import envio_pedidos as ep  # noqa: E402
+from nucleo import cadastro_produto as cadprod  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -192,20 +193,85 @@ def _e_caixa(unidade) -> bool:
     return u.startswith("CX") or u == "CAIXA"
 
 
-def conferir_itens(conn: sqlite3.Connection, item: dict, cfg: dict) -> list[dict] | None:
+def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos: dict) -> None:
+    """Todo SKU da nota que nao casa com o cadastro do embarcador nasce PENDENTE
+    (idempotente) e entra em `conhecidos` (o pendente e ativo=0, entao a consulta
+    do catalogo nao o devolve). Sem client_id valido nao cria: embarcador_id NULL
+    duplicaria o produto a cada analise."""
+    try:
+        emb_id = int(cfg.get("client_id") or 0)
+    except (TypeError, ValueError):
+        emb_id = 0
+    if emb_id <= 0:
+        return
+    # uma transacao so por nota: tudo ou nada (sem commit por SKU)
+    novos = {}
+    sku = ""
+    try:
+        for it in item.get("itens_lista") or []:
+            sku = str(it.get("sku") or "").strip()
+            if not sku or sku.upper() in conhecidos or sku.upper() in novos:
+                continue
+            # EAN/DUN que ja e de produto conhecido (outro SKU): nao cria duplicata, segue o erro "SKU nao cadastrado"
+            if any(str(c or "").strip().upper() in conhecidos for c in (it.get("ean"), it.get("ean_trib"))):
+                continue
+            # cEANTrib de 14 digitos e DUN; ate 13 digitos e EAN (so quando o cEAN veio vazio)
+            trib = it.get("ean_trib") or ""
+            ean = it.get("ean") or (trib if len(trib) <= 13 else "")
+            dun = trib if len(trib) == 14 and trib != ean else ""
+            pid = cadprod.criar_pendente_do_xml(
+                conn, emb_id, cfg.get("nome") or "",
+                {"sku": sku, "ean": ean, "dun": dun, "descricao": it.get("descricao"),
+                 "unidade": it.get("unidade"), "ncm": it.get("ncm")},
+                str(item.get("numero_nf") or ""), commit=False)
+            r = conn.execute("SELECT id, sku, ean, dun, descricao, unidade, qtd_por_caixa, cadastro_estado "
+                             "FROM wms_produtos WHERE id = ?", (pid,)).fetchone()
+            # so o pendente do fluxo novo entra: legado (NULL) ou NA_STOKKI inativo segue bloqueando
+            if r is not None and r["cadastro_estado"] in ("PENDENTE", "PREENCHIDO", "APROVADO"):
+                novos[sku.upper()] = r
+        conn.commit()
+    except (cadprod.ErroCadastro, sqlite3.Error) as e:
+        conn.rollback()
+        logger.warning("entradas: pendentes da nota nao criados (desfeito; falha em %s): %s", sku, e)
+        return
+    conhecidos.update(novos)
+
+
+def _tabela_produtos(conn: sqlite3.Connection) -> bool:
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wms_produtos'").fetchone())
+
+
+def conferir_itens(conn: sqlite3.Connection, item: dict, cfg: dict, criar_pendentes: bool = False) -> list[dict] | None:
     """Conferência produto por produto da nota contra o cadastro (wms_produtos)
-    do embarcador, uma linha por item de `itens_lista`. None = sem catálogo.
+    do embarcador, uma linha por item de `itens_lista`. None = sem tabela ou
+    sem como identificar o embarcador. SKU que o embarcador ainda nao tem vira
+    cadastro PENDENTE (do XML) aqui mesmo quando `criar_pendentes`; `cadastrado` so e True com o produto
+    pronto pro PE (legado sem estado, ou NA_STOKKI).
     Casa por SKU, EAN ou DUN (maiúsculas), como o Envio. A quantidade da nota
     na unidade CX é de caixas; em qualquer outra, de unidades -- a outra ponta
     sai de `qtd_por_caixa` (None quando o cadastro não tem)."""
-    rows = ep.produtos_do_embarcador(conn, cfg)
-    if not rows:
+    if not _tabela_produtos(conn):
         return None
-    conhecidos = {}
-    for r in rows:
-        for k in (r["sku"], r["ean"], r["dun"]):
-            if k:
-                conhecidos[str(k).strip().upper()] = r
+    cadprod.garantir_colunas(conn)
+
+    def _conhecidos():
+        rows = ep.produtos_do_embarcador(conn, cfg)
+        if rows is None:
+            return None
+        mapa = {}
+        for r in rows:
+            for k in (r["sku"], r["ean"], r["dun"]):
+                if k:
+                    mapa[str(k).strip().upper()] = r
+        return mapa
+
+    conhecidos = _conhecidos()
+    if conhecidos is None:
+        return None
+    if criar_pendentes:
+        _criar_pendentes(conn, item, cfg, conhecidos)
+    if not conhecidos:
+        return None
     saida = []
     for it in item.get("itens_lista") or []:
         prod = conhecidos.get(str(it["sku"]).strip().upper())
@@ -215,18 +281,35 @@ def conferir_itens(conn: sqlite3.Connection, item: dict, cfg: dict) -> list[dict
             caixas, unidades = qtd, (round(qtd * qpc, 3) if qpc else None)
         else:
             caixas, unidades = (round(qtd / qpc, 2) if qpc else None), qtd
+        estado = prod["cadastro_estado"] if prod is not None else None
         saida.append({"linha": it.get("linha"), "sku": it["sku"],
                       "descricao": (prod["descricao"] if prod is not None and prod["descricao"] else it.get("descricao")) or "",
-                      "quantidade": qtd, "unidade": it.get("unidade") or "", "cadastrado": prod is not None,
+                      "quantidade": qtd, "unidade": it.get("unidade") or "",
+                      "cadastrado": prod is not None and cadprod.pronto_para_pe({"cadastro_estado": estado}),
+                      "produto_id": prod["id"] if prod is not None else None, "cadastro_estado": estado,
                       "qtd_por_caixa": qpc, "caixas": caixas, "unidades": unidades})
+    return saida
+
+
+def _produtos_pendentes(conn: sqlite3.Connection, conferencia: list[dict]) -> list[dict]:
+    vistos, saida = set(), []
+    for c in conferencia:
+        pid = c.get("produto_id")
+        if c["cadastrado"] or pid is None or pid in vistos:
+            continue
+        vistos.add(pid)
+        r = conn.execute("SELECT * FROM wms_produtos WHERE id = ?", (pid,)).fetchone()
+        saida.append({"produto_id": pid, "sku": c["sku"], "descricao": c["descricao"],
+                      "estado": c["cadastro_estado"], "faltando": cadprod.faltando(dict(r)) if r else []})
     return saida
 
 
 def validar_entrada(conn: sqlite3.Connection, item: dict, cnpj_cliente: str, config: dict | None,
                     outras_empresas: dict[str, str] | None = None) -> dict:
-    """{ok, erros[], avisos[], existente, conferencia} -- as 5 regras da spec
-    (7.1), menos a data prevista, que só existe na confirmação. Produto fora
-    do cadastro (ou embarcador sem nenhum produto) trava (spec v2, V4)."""
+    """{ok, erros[], avisos[], existente, conferencia, produtos_pendentes} -- as 5
+    regras da spec (7.1), menos a data prevista, que só existe na confirmação.
+    Produto sem cadastro pronto (PENDENTE/PREENCHIDO/APROVADO) trava; SKU novo
+    gera o pendente a partir do XML (spec v2, V4 + cadastro proprio)."""
     erros, avisos = [], []
     emb = _so_digitos(cnpj_cliente)
     if item.get("emitente_cnpj") != emb:
@@ -259,22 +342,32 @@ def validar_entrada(conn: sqlite3.Connection, item: dict, cnpj_cliente: str, con
         erros.append(str(e))
         cfg = None
     conferencia = None
+    produtos_pendentes = []
     if cfg is not None:
-        conferencia = conferir_itens(conn, item, cfg)
+        # so a nota XML sem erro anterior escreve no cadastro (planilha tem SKU digitado; erro de
+        # emitente/chave alheia nao pode deixar produto no embarcador errado)
+        conferencia = conferir_itens(conn, item, cfg,
+                                     criar_pendentes=not erros and item.get("origem") == ORIGEM_XML)
         if conferencia is None:
             erros.append("Nenhum produto seu está no cadastro da Fresh Log ainda. Peça o cadastro à Fresh Log antes de anunciar.")
         else:
-            fora = sorted({c["sku"] for c in conferencia if not c["cadastrado"]})
+            sem_cadastro = sorted({c["sku"] for c in conferencia if c["produto_id"] is None})
+            fora = sorted({c["sku"] for c in conferencia if not c["cadastrado"] and c["produto_id"] is not None})
+            produtos_pendentes = _produtos_pendentes(conn, conferencia)
+            if sem_cadastro:
+                erros.append(f"{len(sem_cadastro)} SKU(s) não cadastrado(s): " + ", ".join(sem_cadastro[:8])
+                             + ("…" if len(sem_cadastro) > 8 else "")
+                             + ". Envie o XML da nota ou peça o cadastro à Fresh Log.")
             if fora:
-                erros.append(f"{len(fora)} produto(s) não existe(m) no cadastro: " + ", ".join(fora[:8]) + ("…" if len(fora) > 8 else "")
-                             + ". Peça o cadastro à Fresh Log.")
+                erros.append(f"{len(fora)} produto(s) ainda sem cadastro pronto: " + ", ".join(fora[:8]) + ("…" if len(fora) > 8 else "")
+                             + ". Complete o cadastro antes de anunciar.")
             else:
                 for it, c in zip(item["itens_lista"], conferencia):
                     it["descricao"] = c["descricao"]   # a descrição do cadastro vai pro portal_entrada_itens
     if not item.get("itens_lista"):
         erros.append("A nota não tem itens (<det>) -- não dá pra anunciar o que vai chegar.")
     return {"ok": not erros, "erros": erros, "avisos": avisos, "existente": dict(existente) if existente else None,
-            "conferencia": conferencia}
+            "conferencia": conferencia, "produtos_pendentes": produtos_pendentes}
 
 
 # ── Planilha de entrada ────────────────────────────────────────────────────────
