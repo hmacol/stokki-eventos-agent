@@ -1,0 +1,202 @@
+{% extends "base_cliente.html" %}
+{# Tela 2 do cadastro de produto proprio: o cliente completa o produto que veio da NF
+   de entrada e envia pra aprovacao. Conversa com /api/produtos-cadastro/* (app.py). #}
+{% block titulo %}Finalizar cadastro do produto{% endblock %}
+{% block estilo_extra %}
+<style>
+  main { max-width: 820px; margin: 0 auto; padding: 28px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
+  main h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  .sub { margin-top: 4px; font-size: 12px; color: var(--texto-suave); }
+  .grade2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grade4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: end; }
+  .rot-campo { font-size: 12px; color: var(--texto-suave); }
+  .campo label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .campo input[type=text], .campo select { width: 100%; border: 1px solid var(--borda); border-radius: 7px; padding: 9px 12px; font: inherit; background: var(--superficie); color: var(--texto); }
+  .campo input:focus, .campo select:focus { outline: 2px solid var(--acento); outline-offset: -1px; }
+  .campo.erro input, .campo.erro select, .opcoes.erro label { border-color: var(--st-falha); }
+  .msg-erro { color: var(--st-falha); font-size: 12px; margin-top: 4px; }
+  .opcoes { display: flex; gap: 12px; }
+  .opcoes label { flex: 1; border: 1px solid var(--borda); border-radius: 10px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .opcoes label:has(input:checked) { border: 2px solid var(--acento); padding: 11px 13px; }
+  .opcoes input { margin-top: 3px; accent-color: var(--acento); }
+  .opcoes small { display: block; font-size: 12px; color: var(--texto-suave); font-weight: 400; }
+  .volume { background: var(--fundo); border-radius: 7px; padding: 9px 12px; }
+  .acoes-fim { display: flex; align-items: center; gap: 12px; justify-content: flex-end; flex-wrap: wrap; }
+  .acoes-fim .nota { color: var(--texto-suave); font-size: 12px; margin-right: auto; flex: 1 1 260px; }
+  .faixa { border-radius: 10px; padding: 12px 18px; line-height: 1.5; }
+  .faixa.aviso { background: var(--interrompido-bg); color: var(--interrompido-texto); border: 1px solid var(--borda); }
+  .faixa.erro { background: var(--erro-bg); color: var(--st-falha); }
+  .faixa.ok { background: var(--sucesso-bg); color: var(--st-sucesso); }
+  .ctl { display: flex; gap: 10px; align-items: center; }
+  @media (max-width: 640px) { .grade4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .opcoes { flex-direction: column; } }
+</style>
+{% endblock %}
+{% block conteudo %}
+<main id="prod-cad" data-id="{{ produto.id }}" data-editavel="{{ 1 if produto.editavel and pode_enviar else 0 }}">
+  <a href="{{ url_for('inicio', aba='entradas') }}" id="prod-voltar" style="font-weight:600;">‹ Voltar pros pedidos de entrada</a>
+  <div>
+    <h1>{% if produto.editavel %}Finalizar cadastro{% else %}Dados do produto{% endif %}: {{ produto.descricao }}</h1>
+    <div class="sub">Esses dados definem como a equipe recebe, etiqueta e guarda o produto no galpão. Campos com * são obrigatórios.</div>
+  </div>
+
+  {% if produto.estado == 'PREENCHIDO' %}<div class="faixa aviso">Enviado pra aprovação. A equipe está revisando; por enquanto não dá pra editar.</div>
+  {% elif produto.estado in ('APROVADO', 'NA_STOKKI') %}<div class="faixa ok">{{ 'Aprovado pela equipe.' if produto.estado == 'APROVADO' else 'Cadastrado na Stokki.' }} Os dados estão travados.</div>
+  {% elif produto.motivo_devolucao %}<div class="faixa erro"><b>A equipe devolveu o cadastro:</b> {{ produto.motivo_devolucao }}</div>{% endif %}
+  <div class="faixa erro oculto" id="prod-erro" role="alert" style="display:none;"></div>
+
+  <div class="card">
+    <h3>Veio da nota fiscal</h3>
+    <div class="grade4" style="align-items:start;">
+      <div><div class="rot-campo">SKU</div><div class="mono" style="margin-top:3px;">{{ produto.sku }}</div></div>
+      <div><div class="rot-campo">EAN</div><div class="mono" style="margin-top:3px;">{{ produto.ean or '—' }}</div></div>
+      <div><div class="rot-campo">Unidade</div><div style="margin-top:3px;">{{ produto.campos.unidade or '—' }}</div></div>
+      <div><div class="rot-campo">NCM</div><div class="mono" style="margin-top:3px;">{{ produto.ncm or '—' }}</div></div>
+    </div>
+  </div>
+
+  <form id="prod-form" autocomplete="off" style="display:contents;">
+  <div class="card" style="display:flex; flex-direction:column; gap:14px;">
+    <h3 style="margin:0;">Embalagem</h3>
+    <div>
+      <div style="font-weight:600; margin-bottom:6px;">Esse produto vem em caixa fechada? *</div>
+      <div class="opcoes" data-campo="usa_caixas">
+        <label><input type="radio" name="usa_caixas" value="1"><span><b>Sim, por caixa</b><small>A equipe etiqueta e bipa cada caixa.</small></span></label>
+        <label><input type="radio" name="usa_caixas" value="0"><span><b>Não, por unidade</b><small>Conta e registra em unidades, sem etiqueta de caixa.</small></span></label>
+      </div>
+      <div class="msg-erro" data-erro="usa_caixas"></div>
+    </div>
+    <div class="grade2">
+      <div class="campo" data-campo="qtd_por_caixa"><label for="f-qtd_por_caixa">Unidades por caixa <span id="obrig-qpc">*</span></label><input type="text" id="f-qtd_por_caixa" name="qtd_por_caixa" inputmode="decimal"><div class="msg-erro" data-erro="qtd_por_caixa"></div></div>
+      <div class="campo" data-campo="dun"><label for="f-dun">Código de barras da caixa (DUN)</label><input type="text" id="f-dun" name="dun" placeholder="opcional" inputmode="numeric"><div class="msg-erro" data-erro="dun"></div></div>
+    </div>
+  </div>
+
+  <div class="card" style="display:flex; flex-direction:column; gap:14px;">
+    <h3 style="margin:0;">Peso e medidas de 1 unidade</h3>
+    <div class="grade2">
+      <div class="campo" data-campo="peso_liquido_kg"><label for="f-peso_liquido_kg">Peso líquido (kg) *</label><input type="text" id="f-peso_liquido_kg" name="peso_liquido_kg" inputmode="decimal"><div class="msg-erro" data-erro="peso_liquido_kg"></div></div>
+      <div class="campo" data-campo="peso_bruto_kg"><label for="f-peso_bruto_kg">Peso bruto (kg) *</label><input type="text" id="f-peso_bruto_kg" name="peso_bruto_kg" inputmode="decimal" placeholder="com a embalagem"><div class="msg-erro" data-erro="peso_bruto_kg"></div></div>
+    </div>
+    <div class="grade4">
+      <div class="campo" data-campo="comprimento_cm"><label for="f-comprimento_cm">Comprimento (cm) *</label><input type="text" id="f-comprimento_cm" name="comprimento_cm" inputmode="decimal" placeholder="0"><div class="msg-erro" data-erro="comprimento_cm"></div></div>
+      <div class="campo" data-campo="largura_cm"><label for="f-largura_cm">Largura (cm) *</label><input type="text" id="f-largura_cm" name="largura_cm" inputmode="decimal" placeholder="0"><div class="msg-erro" data-erro="largura_cm"></div></div>
+      <div class="campo" data-campo="altura_cm"><label for="f-altura_cm">Altura (cm) *</label><input type="text" id="f-altura_cm" name="altura_cm" inputmode="decimal" placeholder="0"><div class="msg-erro" data-erro="altura_cm"></div></div>
+      <div class="volume"><div class="rot-campo">Volume</div><div class="num" id="prod-volume" style="font-weight:600;">calculado</div></div>
+    </div>
+    <div class="faixa aviso oculto" id="prod-alertas" style="display:none;"></div>
+  </div>
+
+  <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+    <h3 style="margin:0;">Controle</h3>
+    <label class="ctl"><input type="checkbox" name="controla_lote" id="f-controla_lote"> Controla lote</label>
+    <label class="ctl"><input type="checkbox" name="controla_validade" id="f-controla_validade"> Controla validade</label>
+    <div class="ctl"><label for="f-temperatura">Temperatura de armazenagem</label>
+      <input type="text" id="f-temperatura" name="temperatura" list="prod-temps" placeholder="ex.: Ambiente" style="border:1px solid var(--borda); border-radius:7px; padding:7px 10px; font:inherit; background:var(--superficie); color:var(--texto);">
+      <datalist id="prod-temps"><option value="Ambiente"><option value="Refrigerado"><option value="Congelado"></datalist>
+    </div>
+  </div>
+
+  <div class="acoes-fim">
+    <span class="nota">Depois de enviar, a equipe revisa. Se faltar algo, ela devolve com o motivo.</span>
+    <span id="prod-status" style="font-size:12px; color:var(--texto-suave); min-width:96px; text-align:right;"></span>
+    <button type="button" class="botao-linha" id="prod-rascunho">Salvar rascunho</button>
+    <button type="button" class="botao" id="prod-enviar">Enviar pra aprovação</button>
+  </div>
+  </form>
+</main>
+{% endblock %}
+{% block script_extra %}
+<script>
+(function () {
+  const BASE = {{ request.script_root | tojson }};
+  const ROOT = document.getElementById('prod-cad');
+  const ID = ROOT.dataset.id, EDITAVEL = ROOT.dataset.editavel === '1';
+  const PRODUTO = {{ produto | tojson }};
+  const EMPRESA = new URLSearchParams(location.search).get('empresa') || '';
+  const $ = id => document.getElementById(id);
+  const form = $('prod-form');
+  const qs = EMPRESA ? `?empresa=${encodeURIComponent(EMPRESA)}` : '';
+  if (EMPRESA) { const v = $('prod-voltar'); v.href = v.href + (v.href.includes('?') ? '&' : '?') + 'empresa=' + encodeURIComponent(EMPRESA); }
+
+  const NUMS = ['qtd_por_caixa', 'peso_liquido_kg', 'peso_bruto_kg', 'comprimento_cm', 'largura_cm', 'altura_cm'];
+  const fmt = v => (v === null || v === undefined || v === '') ? '' : String(v).replace('.', ',');
+
+  // preenche o formulario com o que ja esta salvo
+  const c = PRODUTO.campos;
+  NUMS.forEach(n => { form.elements[n].value = fmt(c[n]); });
+  form.elements.dun.value = c.dun || '';
+  form.elements.temperatura.value = c.temperatura || '';
+  $('f-controla_lote').checked = c.controla_lote !== 0;
+  $('f-controla_validade').checked = c.controla_validade !== 0;
+  if (c.usa_caixas === 0 || c.usa_caixas === 1) form.querySelector(`input[name=usa_caixas][value="${c.usa_caixas}"]`).checked = true;
+  if (!EDITAVEL) form.querySelectorAll('input, select, button').forEach(e => { e.disabled = true; });
+  if (!EDITAVEL) { $('prod-rascunho').style.display = 'none'; $('prod-enviar').style.display = 'none'; document.querySelector('.acoes-fim .nota').style.display = 'none'; }
+
+  const num = s => { const n = parseFloat(String(s).replace(',', '.')); return isFinite(n) && n > 0 ? n : null; };
+  function atualizarCaixa() {
+    const porCaixa = (form.querySelector('input[name=usa_caixas]:checked') || {}).value === '1';
+    form.elements.qtd_por_caixa.disabled = !EDITAVEL || !porCaixa;
+    $('obrig-qpc').style.display = porCaixa ? '' : 'none';
+  }
+  function atualizarVolume() {
+    const [a, b, d] = ['comprimento_cm', 'largura_cm', 'altura_cm'].map(n => num(form.elements[n].value));
+    $('prod-volume').textContent = (a && b && d) ? (a * b * d / 1000000).toLocaleString('pt-BR', { maximumFractionDigits: 4 }) + ' m³' : 'calculado';
+  }
+  form.addEventListener('input', () => { atualizarCaixa(); atualizarVolume(); });
+  atualizarCaixa(); atualizarVolume();
+
+  function dados() {
+    const d = { dun: form.elements.dun.value, temperatura: form.elements.temperatura.value,
+                controla_lote: form.elements.controla_lote.checked ? 1 : 0, controla_validade: form.elements.controla_validade.checked ? 1 : 0 };
+    NUMS.forEach(n => { d[n] = form.elements[n].value; });
+    const r = form.querySelector('input[name=usa_caixas]:checked');
+    d.usa_caixas = r ? r.value : '';
+    if (d.usa_caixas === '0') d.qtd_por_caixa = '';
+    return d;
+  }
+
+  function limparErros() {
+    form.querySelectorAll('.erro').forEach(e => e.classList.remove('erro'));
+    form.querySelectorAll('[data-erro]').forEach(e => { e.textContent = ''; });
+    $('prod-erro').style.display = 'none';
+  }
+  function mostrarErros(j) {
+    limparErros();
+    Object.entries(j.erros || {}).forEach(([campo, motivo]) => {
+      const alvo = form.querySelector(`[data-erro="${campo}"]`);
+      if (alvo) { alvo.textContent = motivo; const box = alvo.closest('[data-campo]'); if (box) box.classList.add('erro'); }
+    });
+    const e = $('prod-erro'); e.textContent = j.erro || 'Confira os campos destacados.'; e.style.display = '';
+  }
+  function mostrarAlertas(p) {
+    const a = $('prod-alertas');
+    a.textContent = (p && p.alertas || []).join(' ');
+    a.style.display = (p && p.alertas && p.alertas.length) ? '' : 'none';
+  }
+
+  async function chamar(rota, corpo) {
+    const r = await fetch(`${BASE}/api/produtos-cadastro/${ID}/${rota}${qs}`, { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(EMPRESA ? { 'X-Portal-Empresa': EMPRESA } : {}) }, body: JSON.stringify(corpo) });
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    return [r, j];
+  }
+  async function agir(rota, corpo, textoOk) {
+    $('prod-rascunho').disabled = $('prod-enviar').disabled = true;
+    $('prod-status').textContent = 'Salvando…';
+    try {
+      const [r, j] = await chamar(rota, corpo);
+      if (r.status === 401) { location.href = `${BASE}/login?proximo=${encodeURIComponent(location.pathname + location.search)}`; return; }
+      if (r.status === 422) { mostrarErros(j); $('prod-status').textContent = ''; return; }
+      if (!r.ok) { mostrarErros({ erro: j.erro || 'Não foi possível salvar.' }); $('prod-status').textContent = ''; return; }
+      limparErros(); mostrarAlertas(j.produto);
+      $('prod-status').textContent = textoOk;
+      if (rota === 'enviar') setTimeout(() => location.reload(), 600);
+    } catch (e) { mostrarErros({ erro: 'Sem conexão. Tente de novo.' }); $('prod-status').textContent = ''; }
+    finally { if (EDITAVEL && document.body.contains($('prod-enviar'))) { $('prod-rascunho').disabled = $('prod-enviar').disabled = false; } }
+  }
+  $('prod-rascunho').addEventListener('click', () => agir('rascunho', dados(), 'Rascunho salvo.'));
+  $('prod-enviar').addEventListener('click', () => agir('enviar', { dados: dados() }, 'Enviado pra aprovação.'));
+  mostrarAlertas(PRODUTO);
+})();
+</script>
+{% endblock %}
