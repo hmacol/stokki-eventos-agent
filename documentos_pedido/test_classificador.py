@@ -54,6 +54,22 @@ class Classificacao(unittest.TestCase):
     def test_danfe_pelo_nome(self):
         self.assertEqual(_tipo("PS-40896_DANFE.pdf", DANFE_FATURADA), "Nota Fiscal")
 
+    def test_nota_sem_boleto_com_nome_de_boleto_e_nota_fiscal(self):
+        # Vida Veg, 08/12: cliente sem boleto -> o pedaco do PDF "DANFEs_Boletos" e so a nota
+        self.assertEqual(_tipo("123930_Freshlog - DANFEs_Boletos_2026-11-03 (1)_NF21.pdf", DANFE_FATURADA),
+                         "Nota Fiscal")
+
+    def test_boleto_depois_da_segunda_pagina_continua_boleto(self):
+        # nota de 2 paginas + boleto na 3a: as 2 primeiras paginas so mostram a DANFE
+        def texto(_caminho, max_paginas=2):
+            return DANFE_FATURADA if max_paginas else DANFE_E_BOLETO
+        with patch.object(classificador, "_texto_do_pdf", side_effect=texto):
+            tipo = classificador.classificar_documento(Path("76803_DANFEs_Boletos_2026-08-11 (1)_NF3.pdf"))["tipo"]
+        self.assertEqual(tipo, "Boleto")
+
+    def test_nome_de_boleto_sem_texto_continua_boleto(self):
+        self.assertEqual(_tipo("119050_BOLETOS_1.pdf", ""), "Boleto")
+
 
 if __name__ == "__main__":
     unittest.main()
