@@ -72,6 +72,7 @@ TELAS = [
     ("wms", "Galpão", "Galpão", [r"^/wms(?!/estoque$)(/|$)", r"^/api/wms/"]),
     ("wms_estoque", "Estoque", "Galpão", [r"^/wms/estoque$", r"^/api/wms/(pedidos|pendencias|reservas-antigas)(/|$)",
                                           r"^/api/wms/produtos(/\d+/saldo)?$"]),
+    ("cadastro_produtos_tela", "Cadastro de produtos", "Galpão", [r"^/cadastro-produtos$", r"^/api/cadastro-produtos/"]),
     ("fila_etiquetas", "Fila de etiquetas", "Galpão", [r"^/etiquetas/fila", r"^/api/etiquetas/fila"]),
     ("ondas", "Ondas", "Galpão", [r"^/ondas$", r"^/api/ondas(/|$)"]),
     ("operadores", "Operadores", "Galpão", [r"^/operadores$", r"^/api/operadores(/|$)"]),

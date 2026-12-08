@@ -20,6 +20,8 @@ CAMPOS_OBRIGATORIOS = ("unidade", "usa_caixas", "qtd_por_caixa",
                        "peso_liquido_kg", "peso_bruto_kg", "comprimento_cm",
                        "largura_cm", "altura_cm")
 
+PREFIXO_EDITADOS = "editado pela equipe: "
+
 _NUMERICOS = ("qtd_por_caixa", "peso_liquido_kg", "peso_bruto_kg",
               "comprimento_cm", "largura_cm", "altura_cm")
 _BOOLEANOS = ("usa_caixas", "controla_lote", "controla_validade")
@@ -210,7 +212,9 @@ def aprovar(conn, produto_id, por: str, dados: dict | None = None) -> dict:
     if falta:
         raise ErroCadastro("campos obrigatorios faltando: " + ", ".join(falta), "campo")
     protegidos = [c for c in CAMPOS_EDITAVEIS if not _vazio(p.get(c))]
-    _mudar(conn, produto_id, p["cadastro_estado"], "APROVADO", por,
+    # a origem "Equipe" de cada campo fica no motivo do evento (sem coluna nova)
+    editados = f"{PREFIXO_EDITADOS}{', '.join(novos)}" if novos else ""
+    _mudar(conn, produto_id, p["cadastro_estado"], "APROVADO", por, editados,
            extra={**novos, "campos_protegidos": json.dumps(protegidos)})
     conn.commit()
     return _carregar(conn, produto_id)

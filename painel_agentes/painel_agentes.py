@@ -8898,6 +8898,10 @@ import demandas
 demandas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                    carregar_config=_carregar_config)
 
+# ── Cadastro de produto proprio: fila de aprovacao da equipe ──────────────────
+import cadastro_produtos
+cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem)
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8070, debug=False)

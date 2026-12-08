@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block titulo %}Cadastro de produtos{% endblock %}
+{% block estilo_extra %}
+<style>
+  .cabecalho-pagina { margin-bottom: 16px; }
+  .cabecalho-pagina h1 { font-size: 21px; margin: 0; letter-spacing: -0.2px; }
+  .cabecalho-pagina p { margin: 5px 0 0; color: var(--texto-suave); font-size: 12.5px; max-width: 640px; line-height: 1.45; }
+  .barra { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .barra a.aba { display: inline-flex; gap: 6px; padding: 6px 14px; border-radius: 100px; border: 1px solid var(--borda); background: var(--superficie); color: var(--texto); font-size: 12.5px; font-weight: 600; text-decoration: none; }
+  .barra a.aba.ativa { background: var(--primaria); color: #fff; border-color: transparent; }
+  html.tema-escuro .barra a.aba.ativa { background: var(--acento); color: #06170F; }
+  .barra form { margin-left: auto; }
+  .barra input[type=search] { width: 260px; max-width: 100%; height: 34px; padding: 0 12px; border: 1px solid var(--borda); border-radius: 7px; background: var(--fundo); color: var(--texto); font: inherit; }
+  .colunas { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .tabela { flex: 1 1 480px; min-width: 0; background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; overflow: hidden; }
+  .tabela table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tabela th { text-align: left; padding: 10px 14px; color: var(--texto-suave); font-size: 12px; font-weight: 600; }
+  .tabela td { padding: 10px 14px; border-top: 1px solid var(--borda); }
+  .tabela tr.linha { cursor: pointer; }
+  .tabela tr.linha:hover, .tabela tr.linha.sel { background: var(--fundo); }
+  .tabela .sku { font-family: Consolas, monospace; font-size: 12px; color: var(--texto-suave); margin-top: 2px; }
+  .vazio { padding: 34px 20px; text-align: center; color: var(--texto-suave); font-size: 13px; }
+  .detalhe { flex: 1 1 420px; min-width: 0; background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .detalhe[hidden] { display: none; }
+  .detalhe h2 { font-size: 15px; margin: 0; }
+  .detalhe .sub { font-size: 12px; color: var(--texto-suave); margin-top: -6px; }
+  .chip { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; padding: 2px 9px; border-radius: 100px; background: var(--nunca-bg); color: var(--texto-suave); }
+  .grade-campos { border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
+  .grade-campos .l { display: grid; grid-template-columns: 150px 1fr 80px; border-top: 1px solid var(--borda); align-items: center; }
+  .grade-campos .l:first-child { border-top: 0; }
+  .grade-campos .l > div { padding: 7px 12px; min-width: 0; overflow-wrap: anywhere; }
+  .grade-campos .rot { color: var(--texto-suave); }
+  .grade-campos .l.falta { background: var(--teste-bg); }
+  .grade-campos .l.falta .rot { color: var(--teste-texto); }
+  .grade-campos input, .grade-campos select { width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo); color: var(--texto); font: inherit; box-sizing: border-box; }
+  .grade-campos .l.editado { background: color-mix(in srgb, var(--acento) 10%, transparent); }
+  .origem { font-size: 11px; font-weight: 700; color: var(--texto-suave); }
+  .alerta { background: var(--teste-bg); color: var(--teste-texto); border-radius: 10px; padding: 9px 13px; font-size: 12.5px; line-height: 1.5; }
+  .devolucao { font-size: 12.5px; color: var(--texto-suave); }
+  .detalhe label { display: block; font-weight: 600; margin-bottom: 5px; }
+  .detalhe textarea { width: 100%; box-sizing: border-box; min-height: 54px; border: 1px solid var(--borda); border-radius: 7px; padding: 8px 10px; font: inherit; background: var(--fundo); color: var(--texto); resize: vertical; }
+  .acoes { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+  .acoes button { height: 36px; padding: 0 16px; border-radius: 7px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid var(--borda); background: transparent; color: var(--texto); }
+  .acoes button.principal { background: var(--acento); color: #06170F; border-color: transparent; font-weight: 700; }
+  .acoes button:disabled { opacity: 0.55; cursor: default; }
+  .msg-erro { color: var(--erro); font-size: 12.5px; font-weight: 600; }
+  .nota { font-size: 12px; color: var(--texto-suave); border-top: 1px solid var(--borda); padding-top: 10px; }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<div class="cabecalho-pagina">
+  <h1>Cadastro de produtos</h1>
+  <p>Produtos que vieram de nota fiscal ainda sem cadastro completo. Aprovar libera o produto pra ser criado na Stokki.</p>
+</div>
+
+<div class="barra">
+  {% for chave, rotulo in estados %}
+  <a class="aba{% if chave == estado %} ativa{% endif %}" href="{{ url_for('cadastro_produtos_tela', estado=chave, q=q or None) }}">{{ rotulo }} · {{ contagem[chave] }}</a>
+  {% endfor %}
+  <form method="get" action="{{ url_for('cadastro_produtos_tela') }}">
+    <input type="hidden" name="estado" value="{{ estado }}">
+    <input type="search" name="q" value="{{ q }}" placeholder="Buscar SKU, EAN ou descrição" aria-label="Buscar">
+  </form>
+</div>
+
+<div class="colunas" id="area" data-detalhe="{{ url_for('api_cadastro_produto_detalhe', produto_id=0) }}">
+  <div class="tabela">
+    {% if itens %}
+    <table>
+      <thead><tr><th>Produto</th><th>Embarcador</th><th>Origem</th></tr></thead>
+      <tbody>
+      {% for it in itens %}
+        <tr class="linha" data-id="{{ it.id }}" tabindex="0"><td><b>{{ it.descricao }}</b><div class="sku">{{ it.sku }}</div></td>
+          <td>{{ it.embarcador or '' }}</td><td>{% if it.cadastro_xml_nf %}XML NF {{ it.cadastro_xml_nf }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="vazio">Nenhum produto nesta fila.</div>{% endif %}
+  </div>
+  <div class="detalhe" id="detalhe" hidden></div>
+</div>
+
+<script>
+(function () {
+  const area = document.getElementById('area');
+  const painel = document.getElementById('detalhe');
+  const base = area.dataset.detalhe.replace(/\/0$/, '');
+  let atual = null, editando = false;
+
+  function el(tag, props, ...filhos) {
+    const e = document.createElement(tag);
+    Object.entries(props || {}).forEach(([k, v]) => { if (k === 'class') e.className = v; else e.setAttribute(k, v); });
+    filhos.forEach(f => e.append(f));
+    return e;
+  }
+  function textoValor(c) {
+    if (c.valor === null || c.valor === undefined || c.valor === '') return '—';
+    if (c.booleano) return Number(c.valor) === 1 ? 'Sim' : 'Não';
+    return String(c.valor);
+  }
+  function entrada(c) {
+    if (c.booleano) {
+      const s = el('select', { 'data-chave': c.chave });
+      [['', '—'], ['1', 'Sim'], ['0', 'Não']].forEach(([v, t]) => s.append(el('option', { value: v }, t)));
+      s.value = c.valor === null || c.valor === undefined ? '' : String(Number(c.valor));
+      return s;
+    }
+    const i = el('input', { type: 'text', 'data-chave': c.chave });
+    i.value = c.valor === null || c.valor === undefined ? '' : String(c.valor);
+    return i;
+  }
+  function desenhar(d, erro) {
+    atual = d;
+    painel.hidden = false;
+    painel.replaceChildren();
+    painel.append(el('div', { style: 'display:flex;align-items:center;gap:10px' }, el('h2', {}, d.descricao || d.sku), el('span', { class: 'chip' }, d.estado_rotulo)));
+    painel.append(el('div', { class: 'sub' }, [d.sku, d.embarcador, d.nf ? 'NF ' + d.nf : ''].filter(Boolean).join(' · ')));
+    if (d.motivo_devolucao && d.estado === 'PENDENTE') painel.append(el('div', { class: 'devolucao' }, 'Devolvido ao cliente: ' + d.motivo_devolucao));
+    const grade = el('div', { class: 'grade-campos' });
+    grade.append(el('div', { class: 'l', style: 'background:var(--fundo);font-weight:600' }, el('div', { class: 'rot' }, 'Campo'), el('div', {}, 'Valor'), el('div', {}, 'Origem')));
+    d.campos.forEach(c => {
+      const falta = d.faltando.includes(c.chave);
+      const linha = el('div', { class: 'l' + (falta ? ' falta' : '') });
+      linha.append(el('div', { class: 'rot' }, c.rotulo));
+      linha.append(el('div', {}, editando && c.editavel ? entrada(c) : textoValor(c)));
+      linha.append(el('div', { class: 'origem' }, falta && !c.origem ? 'falta' : c.origem));
+      grade.append(linha);
+    });
+    painel.append(grade);
+    d.alertas.forEach(a => painel.append(el('div', { class: 'alerta', role: 'alert' }, a)));
+    if (d.pode_decidir) {
+      painel.append(el('div', {}, el('label', { for: 'f-motivo' }, 'Motivo, se for devolver ao cliente'),
+        el('textarea', { id: 'f-motivo', placeholder: 'Ex.: confirmar as medidas da caixa fechada' })));
+      const msg = el('div', { class: 'msg-erro', role: 'alert' }, erro || '');
+      const bEditar = el('button', { type: 'button', id: 'b-editar' }, editando ? 'Cancelar edição' : 'Editar campos');
+      const bDevolver = el('button', { type: 'button', id: 'b-devolver' }, 'Devolver ao cliente');
+      const bAprovar = el('button', { type: 'button', class: 'principal', id: 'b-aprovar' }, 'Aprovar');
+      if (d.estado !== 'PREENCHIDO') bDevolver.disabled = true;
+      bEditar.onclick = () => { editando = !editando; desenhar(d); };
+      bAprovar.onclick = () => aprovar(msg);
+      bDevolver.onclick = () => devolver(msg);
+      painel.append(msg, el('div', { class: 'acoes' }, bEditar, bDevolver, bAprovar));
+      painel.append(el('div', { class: 'nota' }, 'Os campos editados aqui ficam protegidos: a sincronização com a Stokki não os sobrescreve.'));
+    }
+  }
+  function editados() {
+    const dados = {};
+    painel.querySelectorAll('[data-chave]').forEach(i => {
+      const c = atual.campos.find(x => x.chave === i.dataset.chave);
+      const antes = c.valor === null || c.valor === undefined ? '' : (c.booleano ? String(Number(c.valor)) : String(c.valor));
+      if (i.value.trim() !== antes) dados[c.chave] = i.value;
+    });
+    return dados;
+  }
+  async function enviar(url, corpo, msg, botoes) {
+    botoes.forEach(b => b.disabled = true);
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { location.reload(); return; }
+      msg.textContent = j.erro || ('Erro ' + r.status);
+      if (r.status === 409) { await abrir(atual.id, j.erro); return; }
+    } catch (e) { msg.textContent = 'Falha de rede. Tente de novo.'; }
+    botoes.forEach(b => b.disabled = false);
+  }
+  function aprovar(msg) {
+    const corpo = editando ? { dados: editados() } : {};
+    enviar(base + '/' + atual.id + '/aprovar', corpo, msg, painel.querySelectorAll('.acoes button'));
+  }
+  function devolver(msg) {
+    const motivo = document.getElementById('f-motivo').value.trim();
+    if (!motivo) { msg.textContent = 'Diga o motivo da devolução ao cliente.'; return; }
+    enviar(base + '/' + atual.id + '/devolver', { motivo }, msg, painel.querySelectorAll('.acoes button'));
+  }
+  async function abrir(id, erro) {
+    editando = false;
+    const r = await fetch(base + '/' + id);
+    if (!r.ok) { painel.hidden = false; painel.textContent = 'Não consegui abrir o produto.'; return; }
+    desenhar(await r.json(), erro);
+  }
+  document.querySelectorAll('tr.linha').forEach(tr => {
+    const ir = () => {
+      document.querySelectorAll('tr.linha.sel').forEach(x => x.classList.remove('sel'));
+      tr.classList.add('sel');
+      abrir(tr.dataset.id);
+    };
+    tr.addEventListener('click', ir);
+    tr.addEventListener('keydown', e => { if (e.key === 'Enter') ir(); });
+  });
+})();
+</script>
+{% endblock %}
