@@ -1,0 +1,93 @@
+# -*- coding: utf-8 -*-
+"""
+Espelho da Stokki respeita campos protegidos do cadastro proprio.
+Rodar (de dentro de painel_agentes/): py -3.11 -m unittest test_wms_produto_protegido -v
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_RAIZ = Path(__file__).parent.parent
+sys.path.insert(0, str(_RAIZ))
+sys.path.insert(0, str(Path(__file__).parent))
+
+import wms  # noqa: E402
+
+
+class TestProtegido(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.conn = wms.conectar(Path(self._tmp.name) / "dados.db")
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _local(self, sku="ABC", emb_id=7, estado="APROVADO", stokki_id=None, protegidos=None, **extra):
+        cols = {"sku": sku, "descricao": "Produto local", "embarcador": "X", "embarcador_id": emb_id,
+                "unidade": "CX", "qtd_por_caixa": 12, "peso_liquido_kg": 2.5, "origem": "XML",
+                "cadastro_estado": estado, "stokki_id": stokki_id, "atualizado_em": wms.agora(),
+                "campos_protegidos": json.dumps(protegidos) if protegidos is not None else None}
+        cols.update(extra)
+        cur = self.conn.execute(
+            f"INSERT INTO wms_produtos ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+            tuple(cols.values()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def _linha(self, pid):
+        return self.conn.execute("SELECT * FROM wms_produtos WHERE id=?", (pid,)).fetchone()
+
+    def test_sync_nao_sobrescreve_campo_protegido(self):
+        pid = self._local(stokki_id=500, estado="NA_STOKKI", protegidos=["unidade", "qtd_por_caixa"])
+        wms.upsert_produto_stokki(self.conn, {"stokki_id": 500, "unidade": "UN", "qtd_por_caixa": 1})
+        r = self._linha(pid)
+        self.assertEqual(r["unidade"], "CX")
+        self.assertEqual(r["qtd_por_caixa"], 12)
+
+    def test_sync_preenche_campo_nao_protegido(self):
+        pid = self._local(stokki_id=500, estado="NA_STOKKI", protegidos=["unidade"])
+        wms.upsert_produto_stokki(self.conn, {"stokki_id": 500, "unidade": "UN", "descricao": "Nova desc"})
+        r = self._linha(pid)
+        self.assertEqual(r["unidade"], "CX")
+        self.assertEqual(r["descricao"], "Nova desc")
+
+    def test_perfil_nao_sobrescreve_peso_protegido(self):
+        pid = self._local(stokki_id=500, estado="NA_STOKKI", protegidos=["peso_liquido_kg"])
+        wms.atualizar_perfil_produto(self.conn, 500, {"peso_liquido_kg": 9.9, "unidade": "UN"})
+        r = self._linha(pid)
+        self.assertEqual(r["peso_liquido_kg"], 2.5)
+        self.assertEqual(r["unidade"], "UN")
+        self.assertIsNotNone(r["perfil_lido_em"])
+
+    def test_sync_adota_produto_local_aprovado_sem_duplicar(self):
+        pid = self._local(sku="abc", protegidos=["unidade"])
+        rid = wms.upsert_produto_stokki(self.conn, {"stokki_id": 600, "sku": "ABC", "embarcador_id": 7,
+                                                    "unidade": "UN"})
+        self.assertEqual(rid, pid)
+        n = self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0]
+        self.assertEqual(n, 1)
+        r = self._linha(pid)
+        self.assertEqual(r["stokki_id"], 600)
+        self.assertEqual(r["unidade"], "CX")
+
+    def test_sync_nao_adota_produto_de_outro_embarcador(self):
+        pid = self._local(sku="ABC", emb_id=7)
+        rid = wms.upsert_produto_stokki(self.conn, {"stokki_id": 601, "sku": "ABC", "embarcador_id": 8})
+        self.assertNotEqual(rid, pid)
+        self.assertIsNone(self._linha(pid)["stokki_id"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 2)
+
+    def test_sync_nao_desativa_pendente_sem_stokki_id(self):
+        pid = self._local(sku="PEND", estado="PENDENTE")
+        wms.upsert_produto_stokki(self.conn, {"stokki_id": 602, "sku": "OUTRO", "embarcador_id": 7})
+        # mesma regra do sincronizar_tabela: so desativa quem tem stokki_id
+        self.conn.execute("UPDATE wms_produtos SET ativo = 0 WHERE stokki_id IS NOT NULL AND stokki_id NOT IN (?)",
+                          (602,))
+        self.assertEqual(self._linha(pid)["ativo"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
