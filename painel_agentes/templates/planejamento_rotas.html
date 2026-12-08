@@ -4070,32 +4070,32 @@
       return marker;
     });
 
-    const renderer = new google.maps.DirectionsRenderer({
-      map: visivel ? map : null, suppressMarkers: true,
-      polylineOptions: { strokeColor: cor, strokeWeight: 4 },
-    });
+    // Trajeto vem do servidor (Routes API + cache por assinatura dos pontos, /api/planejamento/trajeto):
+    // o DirectionsService do navegador era cobrado a cada redesenho (nov/2026: R$ 320). O "renderer"
+    // mantém a interface (setMap/getDirections/setOptions/setDirections) que o resto da tela usa.
+    const linha = new google.maps.Polyline({ map: visivel ? map : null, strokeColor: cor, strokeWeight: 4, path: [] });
+    const renderer = {
+      setMap: (m) => linha.setMap(m),
+      getDirections: () => (linha.getPath().getLength() ? true : null),
+      setOptions: (o) => linha.setOptions({ strokeOpacity: 1, ...(o.polylineOptions || {}) }),
+      setDirections: () => {},
+    };
 
     gruposMapa[rascunhoId] = { renderer, markers };
 
     if (paradas.length === 1) return;  // sem trajeto pra traçar com 1 parada só
 
-    const directionsService = new google.maps.DirectionsService();
-    const waypoints = paradas.slice(0, -1).map(p => ({ location: { lat: p.lat, lng: p.lng }, stopover: true }));
-    const ultima = paradas[paradas.length - 1];
-    directionsService.route({
-      origin: BASE, destination: { lat: ultima.lat, lng: ultima.lng },
-      waypoints, optimizeWaypoints: false, travelMode: google.maps.TravelMode.DRIVING,
-    }, (result, status) => {
-      if (status === "OK" && gruposMapa[rascunhoId]) {
-        gruposMapa[rascunhoId].renderer.setDirections(result);
-        // km REAL de condução (Fase 0, Hugo 22/08) -- mesma resposta
-        // já usada pra desenhar a polyline, só soma as legs em vez de
-        // descartar; zero chamadas novas à API.
-        const kmReal = (result.routes[0].legs || []).reduce((soma, leg) => soma + (leg.distance ? leg.distance.value : 0), 0) / 1000;
-        kmReaisPorRascunho[rascunhoId] = kmReal;
-        atualizarKmRealNoCard(rascunhoId, kmReal);
+    const pontos = [[BASE.lat, BASE.lng], ...paradas.map(p => [p.lat, p.lng])];
+    postJSON("/api/planejamento/trajeto", { pontos }).then(res => {
+      // grupo trocado/limpo durante a espera (redesenho, rota removida): descarta
+      if (!res.pontos || !gruposMapa[rascunhoId] || gruposMapa[rascunhoId].renderer !== renderer) return;
+      linha.setPath(res.pontos.map(([lat, lng]) => ({ lat, lng })));
+      // km REAL de condução (Fase 0, Hugo 22/08): vem na mesma resposta do desenho
+      if (res.km !== null && res.km !== undefined) {
+        kmReaisPorRascunho[rascunhoId] = res.km;
+        atualizarKmRealNoCard(rascunhoId, res.km);
       }
-    });
+    }).catch(e => console.warn(`Trajeto da rota ${rascunhoId}: ${e.message}`));
   }
 
   function atualizarContagensTotais() {

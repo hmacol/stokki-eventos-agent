@@ -2020,6 +2020,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                                              visibilidade por pessoa/equipe, badge + som em toda tela.
                                              Substitui as Demandas do Lovable (lovable/tasks.py).
  mapa_rotas.py, mapa_util.py, laboratorio_rotas.py  Mapas e laboratório.
+                             trajeto_painel.py: desenho + km de condução dos mapas /planejamento e /mapa-rotas (Routes API, cache em
+                             trajeto_cache); POST /api/planejamento/trajeto. Substituiu o DirectionsService do navegador (cobrado, R$ 320 em nov/2026).
+                             O laboratório ainda usa o Directions legado (precisa do tempo de viagem).
  acompanhamento_rotas.py   Dados da tela /acompanhamento (21/11): so LE o nucleo (rotas, paradas,
                            eventos GPS, pedagios). Tempo por parada = conclusao da anterior ate a
                            conclusao desta x trajeto + atendimento previstos da Vuupt
@@ -2879,6 +2882,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              encerrada na torre, pedido fechado como entregue pelo painel)
    vigia_*                   vigia/banco.py (stokki_abertos, pedidos, historico, listagens, decisoes = o "Tratar" com data)
    geocache                  geocodificacao.py
+   trajeto_cache             painel_agentes/trajeto_painel.py (assinatura dos pontos -> desenho + km)
    stokki_sessao_uso         stokki/sessao_uso.py
    stokki_cancelamentos_fila stokki/fila_cancelamento.py (Cancelar Stokki da tela /pedidos:
                              NA_FILA/RODANDO/OK/ERRO, motivo, usuario, situacao, erro, tentativas)

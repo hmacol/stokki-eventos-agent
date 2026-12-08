@@ -3945,6 +3945,26 @@ def api_pool():
     })
 
 
+@app.route("/api/planejamento/trajeto", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica", "leitura", "atendimento"))
+@exige_mesma_origem
+def api_trajeto():
+    """Desenho + km de condução de uma sequência de pontos (base, paradas..., ponto final),
+    com cache por assinatura em dados.db (trajeto_painel). Substitui o DirectionsService do
+    navegador, cobrado por chamada. Sem trajeto -> {"pontos": null} e a tela cai pra linha reta."""
+    from trajeto_painel import trajeto as _trajeto
+    body = request.get_json(silent=True) or {}
+    try:
+        pontos = [(float(p[0]), float(p[1])) for p in body.get("pontos", [])]
+    except (TypeError, ValueError, IndexError):
+        return jsonify({"erro": "pontos inválidos"}), 400
+    chave = _carregar_config().get("google_maps", {}).get("api_key", "")
+    resultado = _trajeto(pontos, chave)
+    if not resultado:
+        return jsonify({"pontos": None, "km": None})
+    return jsonify(resultado)
+
+
 @app.route("/api/planejamento/sem-rota-hoje")
 @requer_auth(niveis=("total", "operador", "logistica", "leitura", "atendimento"))
 def api_planejamento_sem_rota_hoje():

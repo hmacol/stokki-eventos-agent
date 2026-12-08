@@ -184,7 +184,6 @@
     desenharRegioes();
 
     const listaEl = document.getElementById("lista-rotas");
-    const directionsService = new google.maps.DirectionsService();
     const infoWindow = new google.maps.InfoWindow();
 
     DADOS_ROTAS.forEach((rota, i) => {
@@ -200,11 +199,9 @@
         </div>`;
       listaEl.appendChild(item);
 
-      const renderer = new google.maps.DirectionsRenderer({
-        map: map,
-        suppressMarkers: true,  // marcadores próprios, numerados, com clique -- não os padrão do Google
-        polylineOptions: { strokeColor: cor, strokeWeight: 4 },
-      });
+      // trajeto vem do servidor (Routes API + cache); o DirectionsService do navegador era cobrado por chamada
+      const linha = new google.maps.Polyline({ map: map, strokeColor: cor, strokeWeight: 4, path: [] });
+      const renderer = { getMap: () => linha.getMap(), setMap: (m) => linha.setMap(m), setOptions: (o) => linha.setOptions(o.polylineOptions || {}) };
 
       const markersDaRota = rota.paradas.map((parada, idx) => {
         const marker = new google.maps.Marker({
@@ -223,24 +220,13 @@
       const grupo = { rota, cor, renderer, markers: markersDaRota, itemLegenda: item };
       grupos.push(grupo);
 
-      const waypoints = rota.paradas.slice(0, -1).map(p => ({
-        location: { lat: p.lat, lng: p.lng }, stopover: true,
-      }));
-      const ultimaParada = rota.paradas[rota.paradas.length - 1];
-
-      directionsService.route({
-        origin: BASE,
-        destination: { lat: ultimaParada.lat, lng: ultimaParada.lng },
-        waypoints: waypoints,
-        optimizeWaypoints: false,  // já está na ordem certa (vizinho mais próximo + 2-opt/or-opt, sem volta à base)
-        travelMode: google.maps.TravelMode.DRIVING,
-      }, (result, status) => {
-        if (status === "OK") {
-          renderer.setDirections(result);
-        } else {
-          console.warn(`Não consegui traçar a rota "${rota.nome}": ${status}`);
-        }
-      });
+      const pontos = [[BASE.lat, BASE.lng], ...rota.paradas.map(p => [p.lat, p.lng])];
+      fetch("{{ url_for('api_trajeto') }}", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pontos }),
+      }).then(r => r.json()).then(res => {
+        if (res.pontos) linha.setPath(res.pontos.map(([lat, lng]) => ({ lat, lng })));
+        else console.warn(`Não consegui traçar a rota "${rota.nome}"`);
+      }).catch(e => console.warn(`Não consegui traçar a rota "${rota.nome}": ${e.message}`));
 
       item.addEventListener("click", () => {
         const escondendo = renderer.getMap() !== null;

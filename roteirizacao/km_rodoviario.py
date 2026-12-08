@@ -163,6 +163,7 @@ FIELD_MASK_PEDAGIO = ("routes.distanceMeters,routes.legs.distanceMeters,"
 
 # Desenho do trajeto pras ruas (mapa do app do motorista): só a polyline.
 FIELD_MASK_POLYLINE = "routes.polyline.encodedPolyline"
+FIELD_MASK_POLYLINE_KM = "routes.polyline.encodedPolyline,routes.distanceMeters"
 
 
 @dataclass(frozen=True)
@@ -303,12 +304,24 @@ def tracar_google(pontos: list[tuple[float, float]], api_key: str,
     """Desenho (lat, lng) do trajeto passando pelos `pontos` na ordem; o
     chamador já põe origem e destino (o CD) nas pontas. Mesmo particionamento
     de calcular_km_google; a emenda entre trechos não repete ponto. Levanta em falha."""
+    return _tracar(pontos, api_key, timeout, FIELD_MASK_POLYLINE)[0]
+
+
+def tracar_google_com_km(pontos: list[tuple[float, float]], api_key: str,
+                         timeout: float = TIMEOUT_S) -> tuple[list[tuple[float, float]], float]:
+    """Como tracar_google, mas devolve também o km de condução (soma dos trechos)."""
+    desenho, metros = _tracar(pontos, api_key, timeout, FIELD_MASK_POLYLINE_KM)
+    return desenho, metros / 1000.0
+
+
+def _tracar(pontos, api_key, timeout, mascara):
     if not api_key:
         raise ValueError("Sem api_key do Google.")
     if len(pontos) < 2:
         raise ValueError("Preciso de ao menos 2 pontos pra traçar.")
     pontos = [tuple(p) for p in pontos]
     desenho: list[tuple[float, float]] = []
+    metros = 0.0
     i = 0
     while i < len(pontos) - 1:
         fim = min(i + MAX_INTERMEDIARIAS_POR_CHAMADA + 1, len(pontos) - 1)
@@ -321,7 +334,7 @@ def tracar_google(pontos: list[tuple[float, float]], api_key: str,
             "units": "METRIC",
             "languageCode": "pt-BR",
         }
-        dados = _post_com_mascara(corpo, api_key, timeout, FIELD_MASK_POLYLINE)
+        dados = _post_com_mascara(corpo, api_key, timeout, mascara)
         rotas = dados.get("routes") or []
         if not rotas:
             raise ValueError(f"Routes API sem rota na resposta: {str(dados)[:200]}")
@@ -330,5 +343,6 @@ def tracar_google(pontos: list[tuple[float, float]], api_key: str,
             raise ValueError("Routes API sem polyline na resposta.")
         trecho = decodificar_polyline(codificada)
         desenho.extend(trecho if not desenho else trecho[1:])
+        metros += float(rotas[0].get("distanceMeters") or 0)
         i = fim
-    return desenho
+    return desenho, metros
