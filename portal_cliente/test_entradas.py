@@ -1110,9 +1110,9 @@ class TestCadastroPendenteFix(BasePortal):
     def test_pendente_do_xml_padrao_tem_ean_e_dun_corretos(self):
         # cEAN valido + cEANTrib de 14 digitos: ean = cEAN, dun = cEANTrib
         entradas.validar_entrada(self.conn, entradas.ler_nfe_entrada(
-            _xml_com_fiscal(ean="7891234567890", ean_trib="17891234567897"), "n.xml"), CNPJ, self.config)
+            _xml_com_fiscal(ean="7899999999991", ean_trib="17891234567897"), "n.xml"), CNPJ, self.config)
         p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
-        self.assertEqual((p["ean"], p["dun"]), ("7891234567890", "17891234567897"))
+        self.assertEqual((p["ean"], p["dun"]), ("7899999999991", "17891234567897"))
 
     def test_sem_gtin_com_dun_de_14_digitos_vira_so_dun(self):
         entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
@@ -1120,10 +1120,10 @@ class TestCadastroPendenteFix(BasePortal):
         self.assertEqual((p["ean"], p["dun"]), (None, "17891234567897"))
 
     def test_ctrib_de_13_digitos_vira_ean(self):
-        item = entradas.ler_nfe_entrada(_xml_com_fiscal(ean="SEM GTIN", ean_trib="7891234567890"), "n.xml")
+        item = entradas.ler_nfe_entrada(_xml_com_fiscal(ean="SEM GTIN", ean_trib="7899999999991"), "n.xml")
         entradas.validar_entrada(self.conn, item, CNPJ, self.config)
         p = self.conn.execute("SELECT ean, dun FROM wms_produtos WHERE UPPER(sku)='NOVO1'").fetchone()
-        self.assertEqual((p["ean"], p["dun"]), ("7891234567890", None))
+        self.assertEqual((p["ean"], p["dun"]), ("7899999999991", None))
 
     def _item(self):
         return entradas.ler_nfe_entrada(_xml_com_fiscal(), "n.xml")
@@ -1139,6 +1139,17 @@ class TestCadastroPendenteFix(BasePortal):
         v = entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
         self.assertEqual(v["produtos_pendentes"][0]["produto_id"], r["id"])
         self.assertEqual(self._contagem(), 3)
+
+
+class TestEanDeProdutoConhecido(BasePortal):
+    def test_ean_ou_dun_de_produto_conhecido_nao_cria_pendente(self):
+        # NUU001FD ja tem o EAN 7891234567890; a nota traz outro SKU com o mesmo EAN
+        for kw in (dict(ean="7891234567890"), dict(ean="SEM GTIN", ean_trib="7891234567890")):
+            item = entradas.ler_nfe_entrada(_xml_com_fiscal(**kw), "n.xml")
+            v = entradas.validar_entrada(self.conn, item, CNPJ, self.config)
+            self.assertFalse(v["ok"])
+            self.assertIn("NOVO1", v["erros"][0])
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 2)
 
 
 class TestInativoRealBloqueia(BasePortal):

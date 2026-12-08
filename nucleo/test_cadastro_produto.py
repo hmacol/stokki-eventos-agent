@@ -137,6 +137,16 @@ class TestCadastroProduto(unittest.TestCase):
             cp.salvar_rascunho(self.conn, 9999, {}, "c")
         self.assertEqual(c.exception.codigo, "nao_encontrado")
 
+    def test_gravar_campos_nao_altera_produto_fora_de_pendente(self):
+        # rascunho em corrida com a aprovacao: o UPDATE tem que respeitar o estado
+        pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
+        cp.aprovar(self.conn, pid, "e", PREENCHIMENTO)
+        antes = self.conn.execute("SELECT peso_liquido_kg FROM wms_produtos WHERE id=?", (pid,)).fetchone()[0]
+        with self.assertRaises(cp.ErroCadastro) as c:
+            cp._gravar_campos(self.conn, pid, {"peso_liquido_kg": 99.0})
+        self.assertEqual(c.exception.codigo, "estado")
+        self.assertEqual(self.conn.execute("SELECT peso_liquido_kg FROM wms_produtos WHERE id=?", (pid,)).fetchone()[0], antes)
+
     def test_enviar_duas_vezes_nao_duplica_evento(self):
         pid = cp.criar_pendente_do_xml(self.conn, 1, "A", ITEM, "1")
         cp.salvar_rascunho(self.conn, pid, PREENCHIMENTO, "c")

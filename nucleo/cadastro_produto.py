@@ -174,8 +174,11 @@ def _gravar_campos(conn, produto_id, campos: dict) -> None:
     if not campos:
         return
     sets = ", ".join(f"{k}=?" for k in campos)
-    conn.execute(f"UPDATE wms_produtos SET {sets}, atualizado_em=? WHERE id=?",
-                 (*campos.values(), _agora(), produto_id))
+    cur = conn.execute(f"UPDATE wms_produtos SET {sets}, atualizado_em=? WHERE id=? AND cadastro_estado='PENDENTE'",
+                       (*campos.values(), _agora(), produto_id))
+    if cur.rowcount != 1:
+        conn.rollback()
+        raise ErroCadastro(f"produto {produto_id} nao esta mais em PENDENTE", "estado")
 
 
 def salvar_rascunho(conn, produto_id, dados: dict | None, por: str) -> dict:

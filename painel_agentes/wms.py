@@ -568,16 +568,17 @@ def upsert_produto_stokki(conn, dados: dict) -> int:
         if sku and emb_id is not None:
             row = conn.execute(
                 "SELECT id, cadastro_estado FROM wms_produtos WHERE stokki_id IS NULL AND embarcador_id = ? "
-                "AND UPPER(sku) = ? AND cadastro_estado IN ('APROVADO','NA_STOKKI')",
+                "AND UPPER(sku) = ? AND cadastro_estado IS NOT NULL",
                 (emb_id, str(sku).strip().upper())).fetchone()
             if row:
-                # corrida: o sync adota antes do job que marca NA_STOKKI; sem mover o estado a entrada travaria pra sempre
-                if row["cadastro_estado"] == "APROVADO":
+                # o produto ja existe na Stokki (criado pelo job ou a mao, em qualquer estado do cadastro): vira NA_STOKKI
+                # (sem mover o estado a entrada travaria pra sempre; sem adotar o pendente ficaria orfao e o stokki_id duplicaria)
+                if row["cadastro_estado"] != "NA_STOKKI":
                     conn.execute("UPDATE wms_produtos SET stokki_id = ?, cadastro_estado = 'NA_STOKKI' WHERE id = ?",
                                  (stokki_id, row["id"]))
                     try:
                         conn.execute("INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
-                                     "VALUES (?,?,?,?,?,?)", (row["id"], "APROVADO", "NA_STOKKI", "sync-stokki", "", agora()))
+                                     "VALUES (?,?,?,?,?,?)", (row["id"], row["cadastro_estado"], "NA_STOKKI", "sync-stokki", "", agora()))
                     except sqlite3.OperationalError:
                         pass   # tabela de eventos ainda nao existe
                 else:

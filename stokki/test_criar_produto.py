@@ -192,6 +192,25 @@ class TestJob(unittest.TestCase):
         r = job.processar(self.conn, SessaoFalsa(), criar=criar)
         self.assertEqual(r["falha"], 0)
 
+    def test_stokki_id_de_outra_linha_e_conflito_e_nao_falha_em_loop(self):
+        self.conn.execute("CREATE UNIQUE INDEX ux_stokki ON wms_produtos(stokki_id)")
+        self.conn.execute("INSERT INTO wms_produtos (sku, descricao, embarcador_id, stokki_id, ativo) VALUES ('A1','dup',99,555,1)")
+        self.conn.commit()
+        sess = SessaoFalsa([(555, "A1", "7890000000011", 99)])
+        for _ in range(2):
+            r = job.processar(self.conn, sess, criar=self.criador)
+            self.assertEqual((r["falha"], r["conflito"]), (0, 1))
+        self.assertEqual(self.estado("A1"), "APROVADO")
+        ev = self.conn.execute("SELECT motivo FROM wms_produto_cadastro_eventos WHERE motivo LIKE '%conflito%'").fetchall()
+        self.assertEqual(len(ev), 1)   # nao repete o mesmo evento a cada rodada
+
+    def test_falha_identica_nao_repete_evento(self):
+        def criar(s, p, i):
+            raise RuntimeError("Stokki 500")
+        for _ in range(3):
+            job.processar(self.conn, SessaoFalsa(), criar=criar)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produto_cadastro_eventos").fetchone()[0], 2)
+
     def test_modo_teste_com_produto_existente_nao_marca(self):
         r = job.processar(self.conn, SessaoFalsa([(555, "A1", "7890000000011", 99)]), modo_teste=True)
         self.assertEqual(r["ja_existia"], 1)

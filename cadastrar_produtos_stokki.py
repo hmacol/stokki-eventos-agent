@@ -41,17 +41,22 @@ def ativo(config: dict) -> bool:
 
 
 def _registrar_falha(conn, produto_id: int, motivo: str) -> None:
+    motivo = f"falha na Stokki: {motivo}"[:500]
+    ultimo = conn.execute("SELECT por, motivo FROM wms_produto_cadastro_eventos WHERE produto_id=? "
+                          "ORDER BY id DESC LIMIT 1", (produto_id,)).fetchone()
+    if ultimo and ultimo[0] == POR and ultimo[1] == motivo:
+        return   # mesma falha da rodada anterior: nao acumula evento a cada 10 min
     conn.execute(
         "INSERT INTO wms_produto_cadastro_eventos (produto_id, de, para, por, motivo, criado_em) "
         "VALUES (?,?,?,?,?,?)",
-        (produto_id, "APROVADO", "APROVADO", POR, f"falha na Stokki: {motivo}"[:500],
+        (produto_id, "APROVADO", "APROVADO", POR, motivo,
          datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     conn.commit()
 
 
 def processar(conn, sess, modo_teste: bool = False, criar=None) -> dict:
     cp.garantir_colunas(conn)
-    resumo = {"criado": 0, "ja_existia": 0, "simulado": 0, "falha": 0}
+    resumo = {"criado": 0, "ja_existia": 0, "simulado": 0, "falha": 0, "conflito": 0}
     produtos = [dict(r) for r in conn.execute(
         "SELECT * FROM wms_produtos WHERE cadastro_estado='APROVADO' ORDER BY id")]
     for p in produtos:
@@ -61,9 +66,18 @@ def processar(conn, sess, modo_teste: bool = False, criar=None) -> dict:
                 try:
                     cp.marcar_na_stokki(conn, p["id"], r["stokki_id"], POR)
                 except cp.ErroCadastro as e:
-                    if e.codigo != "estado":
+                    if e.codigo == "estado":
+                        logger.info("produto %s ja resolvido por outro caminho", p["id"])
+                    elif e.codigo == "campo" and "stokki_id" in str(e):
+                        # o stokki_id ja pertence a outra linha local (duplicata): conflito registrado, nao falha em loop
+                        logger.warning("produto %s: stokki_id %s ja pertence a outra linha: %s",
+                                       p["id"], r["stokki_id"], e)
+                        conn.rollback()
+                        _registrar_falha(conn, p["id"], f"stokki_id {r['stokki_id']} ja pertence a outra linha (conflito, revisar)")
+                        resumo["conflito"] += 1
+                        continue
+                    else:
                         raise
-                    logger.info("produto %s ja resolvido por outro caminho", p["id"])
             resumo[r["acao"]] += 1
             logger.info("produto %s (%s): %s", p["id"], p.get("sku"), r["acao"])
         except Exception as e:  # noqa: BLE001 -- um produto ruim nao para o lote

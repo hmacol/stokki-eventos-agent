@@ -208,6 +208,9 @@ def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos
         sku = str(it.get("sku") or "").strip()
         if not sku or sku.upper() in conhecidos:
             continue
+        # EAN/DUN que ja e de produto conhecido (outro SKU): nao cria duplicata, segue o erro "SKU nao cadastrado"
+        if any(str(c or "").strip().upper() in conhecidos for c in (it.get("ean"), it.get("ean_trib"))):
+            continue
         # cEANTrib de 14 digitos e DUN; ate 13 digitos e EAN (so quando o cEAN veio vazio)
         trib = it.get("ean_trib") or ""
         ean = it.get("ean") or (trib if len(trib) <= 13 else "")
@@ -224,6 +227,7 @@ def _criar_pendentes(conn: sqlite3.Connection, item: dict, cfg: dict, conhecidos
             if r is not None and r["cadastro_estado"] in ("PENDENTE", "PREENCHIDO", "APROVADO"):
                 conhecidos[sku.upper()] = r
         except (cadprod.ErroCadastro, sqlite3.Error) as e:
+            conn.rollback()
             logger.warning("entradas: pendente de %s nao criado: %s", sku, e)
 
 

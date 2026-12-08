@@ -100,15 +100,16 @@ class TestCaixas(BaseCaixas):
         self.assertTrue(cx.produto_usa_caixas({"embarcador_id": 48}, 48))
         self.assertFalse(cx.produto_usa_caixas({"embarcador_id": 7}, 48))
 
-    def test_usa_caixas_do_produto_vale_sobre_o_embarcador(self):
+    def test_usa_caixas_do_produto_nao_muda_a_regra_ate_a_fase_2(self):
+        # override por produto fica inerte: a coluna e gravada, mas a regra segue por embarcador
         self.conn.execute("UPDATE wms_produtos SET usa_caixas = 0 WHERE id = 1")
         self.conn.execute("UPDATE wms_produtos SET usa_caixas = 1, embarcador_id = 7 WHERE id = 2")
         self.conn.commit()
         p1 = wms.obter_produto(self.conn, 1)
         p2 = wms.obter_produto(self.conn, 2)
         self.assertEqual(p1["usa_caixas"], 0)
-        self.assertFalse(cx.produto_usa_caixas(p1, 48))
-        self.assertTrue(cx.produto_usa_caixas(p2, 48))
+        self.assertTrue(cx.produto_usa_caixas(p1, 48))
+        self.assertFalse(cx.produto_usa_caixas(p2, 48))
 
     def test_usa_caixas_nulo_cai_na_regra_do_embarcador(self):
         p = wms.obter_produto(self.conn, 1)

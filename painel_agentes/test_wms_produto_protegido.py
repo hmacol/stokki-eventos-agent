@@ -84,6 +84,17 @@ class TestProtegido(unittest.TestCase):
         self.assertEqual(self._linha(pid)["cadastro_estado"], "NA_STOKKI")
         self.assertEqual(self._eventos(pid), [("APROVADO", "NA_STOKKI", "sync-stokki")])
 
+    def test_adocao_move_pendente_e_preenchido_para_na_stokki_sem_orfao(self):
+        # equipe criou o produto na Stokki a mao antes de aprovar: nao pode sobrar pendente orfao
+        for estado in ("PENDENTE", "PREENCHIDO"):
+            sku = "P-" + estado
+            pid = self._local(sku=sku, estado=estado)
+            rid = wms.upsert_produto_stokki(self.conn, {"stokki_id": 800 + len(estado), "sku": sku, "embarcador_id": 7})
+            self.assertEqual(rid, pid)
+            self.assertEqual(self._linha(pid)["cadastro_estado"], "NA_STOKKI")
+            self.assertEqual(self._eventos(pid), [(estado, "NA_STOKKI", "sync-stokki")])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_produtos").fetchone()[0], 2)
+
     def test_adocao_de_na_stokki_nao_duplica_evento(self):
         pid = self._local(sku="ABC", estado="NA_STOKKI")
         wms.upsert_produto_stokki(self.conn, {"stokki_id": 701, "sku": "ABC", "embarcador_id": 7})

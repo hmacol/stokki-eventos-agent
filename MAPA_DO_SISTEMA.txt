@@ -339,7 +339,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                             Stokki fora/sem resposta = envio segue (aviso no log). A listagem da aba NÃO consulta.
  Pedidos de Entrada (aba do portal, v2) .... portal_cliente/entradas.py + _entradas.html + enviar_entradas_stokki.py.
                                              Cliente (ou equipe pelo /equipe) anuncia a NF de remessa (XML/planilha) com data
-                                             prevista; conferencia produto a produto TRAVA SKU fora do cadastro; o worker cria
+                                             prevista; conferencia produto a produto TRAVA SKU fora do cadastro (so de XML: o SKU novo
+                                             vira cadastro PENDENTE pra o cliente completar; planilha segue bloqueando); o worker cria
                                              o #PE na Stokki; o /wms recebe e o botao Encerrar leva o portal a Encerrado ou
                                              Com divergencia (rota /api/wms/recebimentos/<id>/encerrar chama
                                              entradas.sincronizar_status). So liga por cliente: gerenciar_clientes.py entradas
@@ -2846,9 +2847,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    wms_*                     painel_agentes/wms*.py
    wms_caixas, wms_caixa_eventos, wms_contadores   painel_agentes/wms_caixas.py
    wms_produtos (colunas do cadastro)  nucleo/cadastro_produto.py garantir_colunas: cadastro_estado (NULL = legado),
-                             campos_protegidos, cadastro_motivo, cadastro_xml_nf, usa_caixas, qtd_por_caixa, dun, ncm,
-                             peso_liquido_kg, peso_bruto_kg, comprimento_cm, largura_cm, altura_cm, controla_lote,
-                             controla_validade, temperatura (unidade já existia)
+                             usa_caixas, ncm, peso_bruto_kg, comprimento_cm, largura_cm, altura_cm, campos_protegidos,
+                             cadastro_motivo, cadastro_xml_nf (as demais colunas do cadastro já existiam em wms_produtos)
    wms_produto_cadastro_eventos   nucleo/cadastro_produto.py (trilha de transições: produto_id, de, para, por, motivo)
    wms_fila_impressao        painel_agentes/wms_fila_impressao.py
    wms_produtos.codigo_interno  código interno do produto (QR da etiqueta, wms.py)
@@ -3225,7 +3225,11 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
 
  - Cadastro de produto próprio (ramo cadastro-produto; chave cadastro_produtos.stokki_ativo DESLIGADA):
      * Sync da Stokki (sincronizar_produtos_stokki.py) NÃO sobrescreve campos listados em wms_produtos.campos_protegidos
-       e adota a linha local APROVADO/NA_STOKKI por embarcador_id + SKU (não duplica).
+       e adota a linha local de qualquer estado do cadastro (PENDENTE/PREENCHIDO/APROVADO) sem stokki_id por
+       embarcador_id + SKU (não duplica), movendo-a pra NA_STOKKI com evento por='sync-stokki'.
+     * usa_caixas por produto é só gravado: a regra de caixa continua POR EMBARCADOR (wms_caixas.produto_usa_caixas);
+       o campo do produto só passa a valer na Fase 2 (recebimento por contagem).
+     * A entrada não cria pendente quando o EAN/DUN do item já é de produto conhecido do embarcador (outro SKU).
      * Produto pendente nasce ativo=0; marcar_na_stokki põe ativo=1. Produto legado (cadastro_estado NULL) inativo
        continua bloqueando a nota.
      * O espelho wms_produtos é compartilhado com o timer wms-sincronizar-produtos: mudança de coluna/regra vale pros dois.
