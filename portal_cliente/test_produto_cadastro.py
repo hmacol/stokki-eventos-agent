@@ -198,6 +198,40 @@ class ProdutoCadastroApiTest(unittest.TestCase):
         html = self.cli.get("/?aba=entradas", base_url=HTTPS).get_data(as_text=True)
         for texto in ("EM APROVAÇÃO", "PENDENTE", "NA STOKKI", "Criar pedido de entrada", "Preencher", "produto-cadastro"):
             self.assertIn(texto, html)
+        # o botao nasce travado, usa produtos_pendentes e os links abrem em nova aba (a analise da nota so vive na pagina)
+        self.assertIn('<button type="button" class="botao" disabled>Criar pedido de entrada</button>', html)
+        self.assertIn("r.produtos_pendentes", html)
+        self.assertIn("target=\"_blank\" rel=\"noopener\"", html)
+        self.assertIn("Falta: ", html)
+        self.assertIn("usa caixa?", html)
+
+    def test_produto_legado_sem_estado_404(self):
+        self.conn.execute("UPDATE wms_produtos SET cadastro_estado = NULL WHERE id = ?", (self.pid,))
+        self.conn.commit()
+        self.assertEqual(self._get().status_code, 404)
+        self.assertEqual(self._post("rascunho", self.COMPLETO).status_code, 404)
+        self.assertEqual(self.cli.get(f"/produto-cadastro/{self.pid}", base_url=HTTPS).status_code, 404)
+
+    def test_corpo_que_nao_e_objeto_400(self):
+        for rota in ("rascunho", "enviar"):
+            self.assertEqual(self._post(rota, [1, 2]).status_code, 400, rota)
+        self.assertEqual(self._post("enviar", {"dados": [1]}).status_code, 400)
+        self.assertEqual(self._estado(), "PENDENTE")
+
+    def test_embarcador_fora_da_tabela_interno_404_sem_500(self):
+        with mock.patch.object(self.portal.envios, "config_stokki_cliente", side_effect=ep.ErroEnvio("sem interno")):
+            self.assertEqual(self._get().status_code, 404)
+            self.assertEqual(self._post("enviar", {"dados": self.COMPLETO}).status_code, 404)
+
+    def test_409_de_corrida_devolve_o_estado_atual(self):
+        def corrida(conn, pid, por):
+            conn.execute("UPDATE wms_produtos SET cadastro_estado='APROVADO' WHERE id=?", (pid,))
+            conn.commit()
+            raise cp.ErroCadastro("nao esta em PENDENTE", "estado")
+        with mock.patch.object(self.portal.prod_cad.cadprod, "enviar_para_aprovacao", side_effect=corrida):
+            r = self._post("enviar", {"dados": self.COMPLETO})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["estado"], "APROVADO")
 
 
 if __name__ == "__main__":

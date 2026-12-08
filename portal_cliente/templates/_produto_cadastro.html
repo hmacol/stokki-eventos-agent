@@ -185,7 +185,7 @@
     $('prod-status').textContent = 'Salvando…';
     try {
       const [r, j] = await chamar(rota, corpo);
-      if (r.status === 401) { location.href = `${BASE}/login?proximo=${encodeURIComponent(location.pathname)}`; return; }
+      if (r.status === 401) { location.href = `${BASE}/login?proximo=${encodeURIComponent(location.pathname + location.search)}`; return; }
       if (r.status === 422) { mostrarErros(j); $('prod-status').textContent = ''; return; }
       if (!r.ok) { mostrarErros({ erro: j.erro || 'Não foi possível salvar.' }); $('prod-status').textContent = ''; return; }
       limparErros(); mostrarAlertas(j.produto);

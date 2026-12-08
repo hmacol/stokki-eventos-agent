@@ -80,7 +80,10 @@ def _erros_de_campo(dados: dict) -> dict:
     return erros
 
 
-def _resp_estado(produto: dict) -> tuple[int, dict]:
+def _resp_estado(produto: dict, conn=None) -> tuple[int, dict]:
+    if conn is not None:   # corrida: o estado lido no inicio ficou velho, devolve o atual
+        r = conn.execute("SELECT * FROM wms_produtos WHERE id = ?", (produto["id"],)).fetchone()
+        produto = dict(r) if r else produto
     return 409, {"erro": _MSG_ESTADO.get(produto["cadastro_estado"], "Esse produto não pode mais ser editado."),
                  "estado": produto["cadastro_estado"]}
 
@@ -107,7 +110,7 @@ def salvar_rascunho(conn, produto: dict, dados: dict | None, por: str) -> tuple[
         novo = cadprod.salvar_rascunho(conn, produto["id"], dados, por)
     except cadprod.ErroCadastro as e:
         if e.codigo == "estado":
-            return _resp_estado(produto)
+            return _resp_estado(produto, conn)
         return 422, {"erro": str(e), "faltando": [], "erros": {}}
     return 200, {"ok": True, "produto": serializar(novo)}
 
@@ -126,7 +129,7 @@ def enviar(conn, produto: dict, dados: dict | None, por: str) -> tuple[int, dict
         novo = cadprod.enviar_para_aprovacao(conn, produto["id"], por)
     except cadprod.ErroCadastro as e:
         if e.codigo == "estado":
-            return _resp_estado(produto)
+            return _resp_estado(produto, conn)
         return _resp_422(produto)
     return 200, {"ok": True, "produto": serializar(novo),
                  "mensagem": "Enviado pra aprovação. A equipe revisa e cadastra na Stokki."}

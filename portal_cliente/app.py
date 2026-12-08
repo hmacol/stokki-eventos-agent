@@ -2009,7 +2009,10 @@ def api_entradas_arquivo(entrada_id):
 def _produto_do_login(conn, produto_id: int) -> dict:
     """Aborta 403 (aba desligada) / 404 (nao e do cliente); devolve o produto."""
     _exige_entradas_ativas(conn)
-    cfg = envios.config_stokki_cliente(conn, _empresa_envio()["cnpj"], _CONFIG)
+    try:
+        cfg = envios.config_stokki_cliente(conn, _empresa_envio()["cnpj"], _CONFIG)
+    except envios.ErroEnvio:   # embarcador fora da tabela interno: pro cliente, o produto simplesmente nao existe
+        cfg = {}
     produto = prod_cad.produto_do_cliente(conn, produto_id, cfg)
     if produto is None:
         abort(Response(jsonify({"erro": "Produto não encontrado."}).get_data(), status=404, mimetype="application/json"))
@@ -2047,7 +2050,10 @@ def api_produto_cadastro_rascunho(produto_id):
     conn = entradas_mod.conectar()
     try:
         produto = _produto_do_login(conn, produto_id)
-        status, corpo = prod_cad.salvar_rascunho(conn, produto, request.get_json(silent=True), _quem_envia())
+        corpo_req = request.get_json(silent=True)
+        if corpo_req is not None and not isinstance(corpo_req, dict):
+            return jsonify({"erro": "Corpo inválido."}), 400
+        status, corpo = prod_cad.salvar_rascunho(conn, produto, corpo_req, _quem_envia())
     finally:
         conn.close()
     logger.info(f"produto_cadastro.rascunho cnpj={_empresa_envio()['cnpj']} produto={produto_id} por={_quem_envia()} -> {status}")
@@ -2062,7 +2068,12 @@ def api_produto_cadastro_enviar(produto_id):
     conn = entradas_mod.conectar()
     try:
         produto = _produto_do_login(conn, produto_id)
-        status, corpo = prod_cad.enviar(conn, produto, (request.get_json(silent=True) or {}).get("dados"), _quem_envia())
+        corpo_req = request.get_json(silent=True)
+        if corpo_req is None:
+            corpo_req = {}
+        if not isinstance(corpo_req, dict) or not isinstance(corpo_req.get("dados") or {}, dict):
+            return jsonify({"erro": "Corpo inválido."}), 400
+        status, corpo = prod_cad.enviar(conn, produto, corpo_req.get("dados"), _quem_envia())
     finally:
         conn.close()
     logger.info(f"produto_cadastro.enviar cnpj={_empresa_envio()['cnpj']} produto={produto_id} por={_quem_envia()} -> {status}")
