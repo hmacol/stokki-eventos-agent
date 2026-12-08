@@ -37,7 +37,7 @@ def _carregar_config() -> dict:
 
 
 def ativo(config: dict) -> bool:
-    return bool(((config or {}).get("cadastro_produtos") or {}).get("stokki_ativo"))
+    return (((config or {}).get("cadastro_produtos") or {}).get("stokki_ativo")) is True
 
 
 def _registrar_falha(conn, produto_id: int, motivo: str) -> None:
