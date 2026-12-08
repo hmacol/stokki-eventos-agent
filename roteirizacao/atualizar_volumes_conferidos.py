@@ -191,6 +191,7 @@ def codigos_etiquetados_sem_destino(db_path=DB_PATH, limite: int = 80) -> list[s
                 "SELECT v.codigo FROM expedicao_volumes v "
                 "LEFT JOIN expedicao_pedido_stokki p ON p.codigo = v.codigo "
                 "WHERE v.anulado_em IS NULL AND p.codigo IS NULL "
+                "AND v.codigo IN (SELECT codigo FROM vigia_stokki_abertos) "
                 "AND v.criado_em >= datetime('now','localtime','-3 days') "
                 "GROUP BY v.codigo ORDER BY MAX(v.criado_em) DESC LIMIT ?", (int(limite),))]
         finally:
