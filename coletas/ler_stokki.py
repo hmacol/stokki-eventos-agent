@@ -66,12 +66,13 @@ def _limpar(texto) -> str:
 
 def _listar_stokki(config, conta):
     from stokki.auth import StokkiSession
-    from stokki.pedidos import STATUS_AGUARDANDO_TRANSPORTADOR, extrair_id_da_linha, iterar_todos_pedidos
+    from stokki.pedidos import (STATUS_AGUARDANDO_TRANSPORTADOR, extrair_id_da_linha,
+                                extrair_referencia_da_linha, iterar_todos_pedidos)
     sessao = StokkiSession(config, conta=conta)
     for linha in iterar_todos_pedidos(sessao, status=STATUS_AGUARDANDO_TRANSPORTADOR):
         id_ = extrair_id_da_linha(linha)
         if id_:
-            yield id_, _limpar(linha.get("client")), _limpar(linha.get("carrier"))
+            yield id_, _limpar(linha.get("client")), _limpar(linha.get("carrier")), extrair_referencia_da_linha(linha)
 
 
 def _catalogo_padrao():
@@ -101,7 +102,7 @@ def _soltar_padrao():
 
 def ler(conn, config, listar=None, catalogo=None, agora=None, travar=None, soltar=None) -> str:
     """Uma leitura. Devolve "ok" | "ocupada" | "erro". listar(config, conta)
-    entrega (id_stokki, embarcador, transportadora) de TODA a listagem."""
+    entrega (id_stokki, embarcador, transportadora, referencia) de TODA a listagem."""
     agora = agora or datetime.now()
     quando = agora.strftime(banco.FMT)
     if travar is None:
@@ -112,8 +113,8 @@ def ler(conn, config, listar=None, catalogo=None, agora=None, travar=None, solta
         return "ocupada"
     try:
         vistos = {}
-        for id_, embarcador, transportadora in (listar or _listar_stokki)(config, conta):
-            vistos[int(id_)] = (embarcador, transportadora)
+        for id_, embarcador, transportadora, referencia in (listar or _listar_stokki)(config, conta):
+            vistos[int(id_)] = (embarcador, transportadora, referencia)
     except Exception as e:
         logger.exception("leitura da listagem falhou")
         _registrar(conn, agora, "erro", str(e))
@@ -124,16 +125,18 @@ def ler(conn, config, listar=None, catalogo=None, agora=None, travar=None, solta
     catalogo = catalogo if catalogo is not None else _catalogo_padrao()
     conhecidos = {r["id_stokki"]: r for r in conn.execute("SELECT id_stokki, saiu_em FROM expedicao_coletas_fila")}
     primeira = not conn.execute("SELECT 1 FROM expedicao_coletas_leituras WHERE resultado = 'ok' LIMIT 1").fetchone()
-    for id_, (embarcador, transportadora) in vistos.items():
+    for id_, (embarcador, transportadora, referencia) in vistos.items():
         retirada = int(eh_retirada(transportadora, catalogo))
         if id_ in conhecidos:   # se tinha saido, voltou
             conn.execute("UPDATE expedicao_coletas_fila SET embarcador = ?, transportadora = ?, retirada = ?,"
-                         " visto_ultimo_em = ?, saiu_em = NULL WHERE id_stokki = ?",
-                         (embarcador, transportadora, retirada, quando, id_))
+                         " referencia = ?, visto_ultimo_em = ?, saiu_em = NULL WHERE id_stokki = ?",
+                         (embarcador, transportadora, retirada, referencia, quando, id_))
         else:
             conn.execute("INSERT INTO expedicao_coletas_fila (id_stokki, codigo, embarcador, transportadora,"
-                         " retirada, carga_inicial, visto_primeiro_em, visto_ultimo_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                         (id_, f"PS-{id_}", embarcador, transportadora, retirada, int(primeira), quando, quando))
+                         " retirada, referencia, carga_inicial, visto_primeiro_em, visto_ultimo_em)"
+                         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (id_, f"PS-{id_}", embarcador, transportadora, retirada, referencia, int(primeira),
+                          quando, quando))
     sumidos = [i for i, r in conhecidos.items() if i not in vistos and not r["saiu_em"]]
     conn.executemany("UPDATE expedicao_coletas_fila SET saiu_em = ? WHERE id_stokki = ?",
                      [(quando, i) for i in sumidos])

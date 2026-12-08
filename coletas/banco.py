@@ -12,6 +12,9 @@ foto obrigatorios.
                              carga_inicial = ja estava la na 1a leitura (pode
                              sair pelo botao antigo da /pedidos, sem foto);
                              saiu_em = sumiu da listagem (virou Enviado).
+                             referencia = referencia do pedido na Stokki
+                             (numero da NF); documentos_pedido usa pra nao
+                             mandar documento de retirada pra revisao manual.
   expedicao_coletas          Uma folha de coleta (COL-<id>).
                              status ABERTA | CONFIRMADA | CONCLUIDA | CANCELADA.
   expedicao_coletas_pedidos  Pedidos da folha. estado NA_FOLHA | NAO_SAIU |
@@ -48,7 +51,8 @@ def garantir_esquema(conn: sqlite3.Connection) -> None:
             carga_inicial     INTEGER DEFAULT 0,
             visto_primeiro_em TEXT,
             visto_ultimo_em   TEXT,
-            saiu_em           TEXT
+            saiu_em           TEXT,
+            referencia        TEXT
         );
         CREATE TABLE IF NOT EXISTS expedicao_coletas_leituras (
             quando    TEXT PRIMARY KEY,
@@ -86,6 +90,8 @@ def garantir_esquema(conn: sqlite3.Connection) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS ux_expedicao_coletas_pedido_vivo
             ON expedicao_coletas_pedidos (id_stokki) WHERE estado IN ('NA_FOLHA', 'EXPEDINDO', 'FALHOU');
     """)
+    if "referencia" not in {r[1] for r in conn.execute("PRAGMA table_info(expedicao_coletas_fila)")}:
+        conn.execute("ALTER TABLE expedicao_coletas_fila ADD COLUMN referencia TEXT")
     conn.commit()
 
 

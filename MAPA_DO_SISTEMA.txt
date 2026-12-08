@@ -2690,6 +2690,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                             "Aguardando Transportador"), expedicao_coletas (folha
                             COL-n), expedicao_coletas_pedidos, expedicao_coletas_leituras.
                             (galpao_coletas é outra coisa: log do coletor do Galpão 3D.)
+                            A fila guarda a referencia do pedido (número da NF, 08/12):
+                            documentos_pedido usa pra descartar documento de pedido de
+                            retirada em vez de mandar pra revisão manual
+                            (fingerprint_documentos.pedido_de_retirada_da_nf).
    ler_stokki.py            Timer expedicao-coletas-ler (10 min). O coletor do Galpão
                             3D NÃO acompanha "Aguardando Transportador"; este sim, com
                             a transportadora. eh_retirada() = a regra única (CLIENTE

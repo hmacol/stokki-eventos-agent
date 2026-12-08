@@ -90,11 +90,61 @@ class Fingerprint(_BancoTemp):
         con.close()
 
 
+class PedidoDeRetiradaDaNf(_BancoTemp):
+    """08/12: documento cuja NF é referência de um pedido de retirada do mesmo embarcador."""
+    DANFE = "LATICINIOS DOURADO CNPJ 66.259.821/0001-55 ... DEST CARLOS 48.294.448/0001-91"
+
+    def setUp(self):
+        super().setUp()
+        con = fp._conectar()
+        con.executescript("""
+            CREATE TABLE interno (cnpj_embarcador TEXT, stkkc_id INTEGER);
+            INSERT INTO interno VALUES ('66259821000155', 18), ('41347735000173', 22);
+            CREATE TABLE expedicao_coletas_fila (id_stokki INTEGER PRIMARY KEY, codigo TEXT, embarcador TEXT,
+                transportadora TEXT, retirada INTEGER, referencia TEXT);
+            INSERT INTO expedicao_coletas_fila VALUES
+                (46085, 'PS-46085', 'LATICINIOS DOURADO LTDA #stkkc-18', 'TRANSPORTE ANTONIO NEGRI', 1, '154480'),
+                (46076, 'PS-46076', 'LATICINIOS DOURADO LTDA #stkkc-18', 'FRESHLOG', 0, '154445'),
+                (50001, 'PS-50001', 'MOMBAK #stkkc-22', 'CLIENTE RETIRA', 1, '000646');
+        """)
+        con.commit()
+        con.close()
+
+    def test_nf_de_retirada_do_mesmo_embarcador(self):
+        self.assertEqual(fp.pedido_de_retirada_da_nf("154480", self.DANFE),
+                         {"codigo": "PS-46085", "transportadora": "TRANSPORTE ANTONIO NEGRI"})
+        self.assertEqual(fp.pedido_de_retirada_da_nf("000154480", self.DANFE)["codigo"], "PS-46085")
+
+    def test_entrega_normal_nao_e_retirada(self):
+        self.assertIsNone(fp.pedido_de_retirada_da_nf("154445", self.DANFE))
+
+    def test_mesmo_numero_de_outro_embarcador_nao_conta(self):
+        # NF 646 é retirada da Mombak; o documento é da Dourado
+        self.assertIsNone(fp.pedido_de_retirada_da_nf("646", self.DANFE))
+        self.assertEqual(fp.pedido_de_retirada_da_nf("646", "MOMBAK 41.347.735/0001-73")["codigo"], "PS-50001")
+
+    def test_sem_numero_de_nf(self):
+        self.assertIsNone(fp.pedido_de_retirada_da_nf(None, self.DANFE))
+        self.assertIsNone(fp.pedido_de_retirada_da_nf("", self.DANFE))
+
+    def test_banco_sem_a_fila_ou_sem_a_coluna(self):
+        con = fp._conectar()
+        con.execute("ALTER TABLE expedicao_coletas_fila DROP COLUMN referencia")
+        con.commit()
+        con.close()
+        self.assertIsNone(fp.pedido_de_retirada_da_nf("154480", self.DANFE))
+        con = fp._conectar()
+        con.execute("DROP TABLE expedicao_coletas_fila")
+        con.commit()
+        con.close()
+        self.assertIsNone(fp.pedido_de_retirada_da_nf("154480", self.DANFE))
+
+
 class ProcessarUmDocumento(unittest.TestCase):
     """Bordas mockadas: hash, classificação, texto, casamento, GCS, banco."""
 
     def _rodar(self, tipo="Nota Fiscal", casou="PS-12345", texto="", gcs_erro=None, ja_rev=False,
-               casar_erro=None, nome="PS-12345_DANFE.pdf"):
+               casar_erro=None, nome="PS-12345_DANFE.pdf", retirada=None, modo_teste=False):
         item = {"caminho_local": Path(nome), "nome_arquivo": nome, "assunto_email": None}
         with patch.object(pdoc, "calcular_hash", return_value="hX"), \
              patch.object(pdoc, "ja_processado", return_value=False), \
@@ -107,8 +157,9 @@ class ProcessarUmDocumento(unittest.TestCase):
                                         "motivo_falha": None if casou else "não casou"}), \
              patch.object(pdoc.storage_gcs, "enviar_documento", side_effect=gcs_erro, return_value="gs://x"), \
              patch.object(pdoc, "ja_em_revisao", return_value=ja_rev), \
+             patch.object(pdoc, "pedido_de_retirada_da_nf", return_value=retirada), \
              patch.object(pdoc, "marcar_processado") as marcar:
-            status = pdoc.processar_um_documento(item, MagicMock(), {}, modo_teste=False)
+            status = pdoc.processar_um_documento(item, MagicMock(), {}, modo_teste=modo_teste)
         return status, marcar
 
     def test_placeholder_grava_codigo_do_pedido(self):
@@ -120,6 +171,32 @@ class ProcessarUmDocumento(unittest.TestCase):
         status, marcar = self._rodar(texto="CHAVE DE ACESSO 9908 2623 0000", ja_rev=True)
         self.assertEqual(status, "REVISAO_MANUAL")
         marcar.assert_not_called()
+
+    RETIRADA = {"codigo": "PS-46085", "transportadora": "TRANSPORTE ANTONIO NEGRI"}
+
+    def test_documento_de_retirada_e_descartado_sem_revisao(self):
+        status, marcar = self._rodar(casou=None, nome="130154_nfe.pdf", retirada=self.RETIRADA)
+        self.assertEqual(status, "DESCARTADO")
+        marcar.assert_called_once()
+        self.assertEqual(marcar.call_args.args[5], "DESCARTADO")
+        self.assertIsNone(marcar.call_args.args[4])
+        self.assertIn("PS-46085", marcar.call_args.kwargs["motivo"])
+        self.assertEqual(marcar.call_args.kwargs["numero_nf"], "24944")
+
+    def test_documento_de_retirada_em_modo_teste_nao_grava(self):
+        status, marcar = self._rodar(casou=None, nome="130154_nfe.pdf", retirada=self.RETIRADA, modo_teste=True)
+        self.assertEqual(status, "DESCARTADO")
+        marcar.assert_not_called()
+
+    def test_sem_retirada_continua_indo_pra_revisao(self):
+        status, marcar = self._rodar(casou=None, nome="130154_nfe.pdf")
+        self.assertEqual(status, "REVISAO_MANUAL")
+        self.assertEqual(marcar.call_args.args[5], "REVISAO_MANUAL")
+
+    def test_documento_que_casou_nao_consulta_retirada(self):
+        status, marcar = self._rodar(retirada=self.RETIRADA)
+        self.assertEqual(status, "ENVIADO")
+        self.assertEqual(marcar.call_args.args[5], "ENVIADO")
 
     def test_falha_no_gcs_vira_revisao_com_pedido(self):
         status, marcar = self._rodar(gcs_erro=RuntimeError("403"))
@@ -158,6 +235,9 @@ class RetentarRevisao(unittest.TestCase):
 
     def test_modo_teste_nao_marca(self):
         self._rodar("hNovo", modo_teste=True).assert_not_called()
+
+    def test_descartado_por_retirada_nao_marca_substituido(self):
+        self._rodar("hNovo", status="DESCARTADO").assert_not_called()
 
 
 if __name__ == "__main__":
