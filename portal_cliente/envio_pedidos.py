@@ -378,11 +378,19 @@ def ler_nfe(conteudo: bytes, nome_arquivo: str = "", permitir_entrada: bool = Fa
             vu = float(_texto(prod, "nfe:vUnCom") or 0)
         except ValueError:
             vu = 0.0
+        ean_trib = _texto(prod, "nfe:cEANTrib")
+        try:
+            qtd_trib = float(_texto(prod, "nfe:qTrib") or 0)
+        except ValueError:
+            qtd_trib = 0.0
         itens_lista.append({
             "linha": int(det.get("nItem") or i), "sku": _texto(prod, "nfe:cProd"),
             "ean": _so_digitos(ean) if ean.upper() != "SEM GTIN" else "",
             "descricao": _texto(prod, "nfe:xProd"), "quantidade": qtd,
             "unidade": _texto(prod, "nfe:uCom"), "valor_unitario": vu,
+            "ncm": _so_digitos(_texto(prod, "nfe:NCM")),
+            "ean_trib": _so_digitos(ean_trib) if ean_trib.upper() != "SEM GTIN" else "",
+            "unidade_trib": _texto(prod, "nfe:uTrib"), "qtd_trib": qtd_trib,
         })
     volumes = 0
     peso = 0.0
@@ -1042,7 +1050,7 @@ def ler_planilha(conteudo: bytes, nome: str, cnpj_embarcador: str,
 
 def produtos_do_embarcador(conn: sqlite3.Connection, cfg: dict) -> list[sqlite3.Row] | None:
     """Produtos ativos do embarcador no catálogo local (wms_produtos), com as
-    colunas sku, ean, dun, descricao, unidade, qtd_por_caixa (NULL pra coluna
+    colunas id, sku, ean, dun, descricao, unidade, qtd_por_caixa, cadastro_estado (NULL pra coluna
     que o banco não tenha). None = sem tabela, ou cfg sem client_id nem nome."""
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(wms_produtos)")}
@@ -1061,7 +1069,7 @@ def produtos_do_embarcador(conn: sqlite3.Connection, cfg: dict) -> list[sqlite3.
         args.append(nome)
     if not cond:
         return None
-    sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in ("sku", "ean", "dun", "descricao", "unidade", "qtd_por_caixa"))
+    sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in ("id", "sku", "ean", "dun", "descricao", "unidade", "qtd_por_caixa", "cadastro_estado"))
     return conn.execute(f"SELECT {sel} FROM wms_produtos WHERE ativo = 1 AND ({' OR '.join(cond)})", args).fetchall()
 
 
