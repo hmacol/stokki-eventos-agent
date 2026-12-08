@@ -1,0 +1,11 @@
+# NAO habilitar antes de cadastro_produtos.stokki_ativo e homologacao do roteiro Playwright
+[Unit]
+Description=Dispara cadastrar-produtos-stokki.service a cada 10 min (deslocado do sync de produtos)
+
+[Timer]
+OnCalendar=*-*-* *:03/10:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -877,6 +877,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  a cada 15 min               wms-reservar-pedidos            sincronizar_pedidos_wms.py
  xx:09 e xx:39               wms-recebimentos                sincronizar_recebimentos_wms.py
  xx:07 e xx:37               wms-sincronizar-produtos        sincronizar_produtos_stokki.py
+ a cada 10 min               cadastrar-produtos-stokki       cadastrar_produtos_stokki.py (infra/cadastrar-produtos-stokki.*; NÃO habilitado,
+                                                             espera a chave cadastro_produtos.stokki_ativo)
  06h40                       wms-checar-caixas               checar_caixas_wms.py
  a cada minuto               atendimento-reenviar-pendentes  atendimento/reenviar_pendentes.py
  a cada 5 min                atendimento-monitorar-saude-ev. atendimento/monitorar_saude_evolution.py
@@ -1185,6 +1187,14 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                                  fecha sozinho aqui (ENDERECADO, encerrado_por 'Stokki'), salvo com
                                  conferência ou checklist de chegada em andamento.
  sincronizar_produtos_stokki.py  Catálogo -> wms_produtos.
+ cadastrar_produtos_stokki.py    Job: cria na Stokki o produto APROVADO e marca NA_STOKKI (stokki/criar_produto.py).
+                                 Chave cadastro_produtos.stokki_ativo (padrão desligada); aceita --modo-teste.
+                                 Usa os cookies da StokkiSession (sem login próprio).
+ nucleo/cadastro_produto.py      Cadastro de produto próprio: estados PENDENTE -> PREENCHIDO -> APROVADO -> NA_STOKKI
+                                 (PREENCHIDO volta a PENDENTE se devolvido; cadastro_estado NULL = produto legado).
+                                 Rotas do portal: /produto-cadastro/<id> (tela), /api/produtos-cadastro/<id>[/rascunho|/enviar].
+                                 Rotas do painel (painel_agentes/cadastro_produtos.py): /cadastro-produtos,
+                                 /api/cadastro-produtos/<id>[/aprovar|/devolver].
  checar_caixas_wms.py            Caixas x saldo da Stokki (divergências; 06h40).
                                  Só age com wms.caixas_ativo: true (padrão desligado;
                                  ativo também trava movimento avulso do piloto, liga
@@ -2835,6 +2845,11 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    painel_execucoes          painel_agentes/executor.py
    wms_*                     painel_agentes/wms*.py
    wms_caixas, wms_caixa_eventos, wms_contadores   painel_agentes/wms_caixas.py
+   wms_produtos (colunas do cadastro)  nucleo/cadastro_produto.py garantir_colunas: cadastro_estado (NULL = legado),
+                             campos_protegidos, cadastro_motivo, cadastro_xml_nf, usa_caixas, qtd_por_caixa, dun, ncm,
+                             peso_liquido_kg, peso_bruto_kg, comprimento_cm, largura_cm, altura_cm, controla_lote,
+                             controla_validade, temperatura (unidade já existia)
+   wms_produto_cadastro_eventos   nucleo/cadastro_produto.py (trilha de transições: produto_id, de, para, por, motivo)
    wms_fila_impressao        painel_agentes/wms_fila_impressao.py
    wms_produtos.codigo_interno  código interno do produto (QR da etiqueta, wms.py)
    volumes_conferidos        roteirizacao/atualizar_volumes_conferidos.py (volume conferido na Stokki, por pedido)
@@ -3207,3 +3222,14 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    Gerar link e renomear grupo não chamam a Vuupt; excluir também não (agente antigo sai da Vuupt à mão).
    Motorista sem CPF na tabela não entra no envio (só "Copiar link"). Só o nível total vê o bloco WhatsApp
    e exclui. Teste local: gateway falso (OpenWA) e banco temporário; link de produção só com a chave ligada.
+
+ - Cadastro de produto próprio (ramo cadastro-produto; chave cadastro_produtos.stokki_ativo DESLIGADA):
+     * Sync da Stokki (sincronizar_produtos_stokki.py) NÃO sobrescreve campos listados em wms_produtos.campos_protegidos
+       e adota a linha local APROVADO/NA_STOKKI por embarcador_id + SKU (não duplica).
+     * Produto pendente nasce ativo=0; marcar_na_stokki põe ativo=1. Produto legado (cadastro_estado NULL) inativo
+       continua bloqueando a nota.
+     * O espelho wms_produtos é compartilhado com o timer wms-sincronizar-produtos: mudança de coluna/regra vale pros dois.
+     * Stokki: login concorrente derruba a sessão (401). O job cadastrar_produtos_stokki.py usa os cookies da
+       StokkiSession, não faz login próprio. Unit/timer infra/cadastrar-produtos-stokki.* NÃO habilitar antes da
+       chave e da homologação do roteiro Playwright (stokki/criar_produto.py).
+
