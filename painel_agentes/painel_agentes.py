@@ -2209,15 +2209,8 @@ def adesao_portal():
 @app.route("/adesao-motoristas")
 @requer_auth(niveis=("total", "operador", "logistica", "leitura"))
 def adesao_motoristas():
-    """Adesão dos motoristas ao app novo e leva de cada um (23/11, saída da Vuupt).
-    Só leitura; a página se recarrega a cada 2h."""
-    import adesao_motoristas as _adesao
-    linhas = _adesao.listar()
-    return render_template("adesao_motoristas.html", linhas=linhas, resumo=_adesao.resumo(linhas),
-                           levas=_adesao.resumo_levas(linhas), dias=_adesao.DIAS_RECENTE,
-                           versao_alvo=".".join(map(str, _adesao.VERSAO_ALVO)),
-                           pode_pin=g.nivel_acesso == "total",   # mesma trava da rota resetar-pin
-                           gerado_em=datetime.now().strftime("%d/%m %H:%M"))
+    """Antiga tela de adesao: virou a aba "Adesao ao app" de /motoristas."""
+    return redirect(url_for("motoristas", aba="adesao"))
 
 
 _NIVEIS_EDITA_TRANSPORTADORAS = ("total", "operador", "logistica")
@@ -4589,8 +4582,18 @@ def motoristas():
         logging.getLogger(__name__).exception("Falha ao montar dados da tela de motoristas")
         dados = None
         erro = str(e)
+    aba = "adesao" if request.args.get("aba") == "adesao" else "cadastro"
+    adesao = {}
+    if aba == "adesao":
+        # Adesao dos motoristas ao app novo e leva de cada um (23/11, saida da Vuupt); so leitura
+        import adesao_motoristas as _adesao
+        linhas = _adesao.listar()
+        adesao = dict(linhas=linhas, resumo=_adesao.resumo(linhas), levas=_adesao.resumo_levas(linhas),
+                      dias=_adesao.DIAS_RECENTE, versao_alvo=".".join(map(str, _adesao.VERSAO_ALVO)),
+                      pode_pin=g.nivel_acesso == "total",   # mesma trava da rota resetar-pin
+                      gerado_em=datetime.now().strftime("%d/%m %H:%M"))
     return render_template("motoristas.html", dados=dados, erro=erro, pode_editar=g.nivel_acesso in ("total", "operador", "logistica"),
-                           pode_aprovar=g.nivel_acesso == "total")
+                           pode_aprovar=g.nivel_acesso == "total", aba=aba, **adesao)
 
 
 # ── Auto-cadastro pelo app (Hugo, 08/10): aprovação só do nível total ────────

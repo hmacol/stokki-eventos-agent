@@ -2,6 +2,9 @@
 {% block titulo %}Motoristas{% endblock %}
 {% block estilo_extra %}
 <style>
+  .abas-motoristas { display: flex; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--borda); }
+  .abas-motoristas a { padding: 8px 14px; font-size: 13px; font-weight: 600; color: var(--texto-suave); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .abas-motoristas a.ativa { color: var(--texto); border-bottom-color: var(--acento); }
   .cabecalho-pagina { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
   .cabecalho-pagina h1 { font-size: 20px; margin: 0; }
   table.tabela-motoristas { width: 100%; border-collapse: collapse; background: var(--superficie); border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
@@ -101,6 +104,14 @@
 {% endblock %}
 
 {% block conteudo %}
+<nav class="abas-motoristas">
+  <a href="{{ url_for('motoristas') }}" class="{{ '' if aba == 'adesao' else 'ativa' }}">Cadastro</a>
+  <a href="{{ url_for('motoristas', aba='adesao') }}" class="{{ 'ativa' if aba == 'adesao' else '' }}"
+     title="Motoristas que já operam pelo app novo, quem falta entrar e a leva de cada um">Adesão ao app</a>
+</nav>
+{% if aba == 'adesao' %}
+{% include "_adesao_motoristas_corpo.html" %}
+{% else %}
 <div class="cabecalho-pagina">
   <h1>Motoristas</h1>
   {% if pode_editar %}
@@ -1128,5 +1139,6 @@ const putJSON = (url, body) => postJSON(url, body, "PUT");
   {% endif %}
 })();
 </script>
+{% endif %}
 {% endif %}
 {% endblock %}

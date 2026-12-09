@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Tela /adesao-motoristas (adesão ao app novo, 23/11).
+Aba "Adesao ao app" de /motoristas (antiga /adesao-motoristas) (adesão ao app novo, 23/11).
 
     py -3.11 -m unittest test_adesao_motoristas      (de dentro de painel_agentes/)
 """
@@ -100,7 +100,7 @@ class TestTela(TestAdesaoMotoristas):
             with cliente.session_transaction() as sess:
                 sess["nivel_acesso"] = "leitura"
                 sess["usuario"] = "teste"
-            resp = cliente.get("/adesao-motoristas")
+            resp = cliente.get("/motoristas?aba=adesao")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("Na ponte", html)
@@ -122,7 +122,7 @@ class TestTela(TestAdesaoMotoristas):
             with cliente.session_transaction() as sess:
                 sess["nivel_acesso"] = "total"
                 sess["usuario"] = "teste"
-            html = cliente.get("/adesao-motoristas").get_data(as_text=True)
+            html = cliente.get("/motoristas?aba=adesao").get_data(as_text=True)
         self.assertIn(">Criar acesso ao app</button>", html)
         self.assertIn(">Resetar PIN</button>", html)
         self.assertRegex(html, r'data-url="[^"]*/api/motoristas/\d+/resetar-pin"')
