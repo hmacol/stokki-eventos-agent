@@ -77,7 +77,7 @@ from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
     buscar_dados_planejamento, buscar_pool_e_agendados, sincronizar_pool_agora, gerar_romaneio_pdf,
     carregar_documentos_do_rascunho, roteirizar_selecionados, incrementar_rascunhos_com_selecionados,
-    alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, cancelar_pedido, reagendar_pedido,
+    alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, avisar_escala_motoristas, avisar_escala_motoristas, cancelar_pedido, reagendar_pedido,
     reagendar_pedidos, checar_reagendamento_dia_fixo, editar_endereco_pedido, editar_endereco_pedidos,
     editar_nivel_horario_pedido, dias_atendimento_pedido, editar_transportadora_pedidos, listar_transportadoras_terceiros,
     marcar_dedicados, remover_dedicados,
@@ -4348,6 +4348,25 @@ def api_renomear_rota():
     except (KeyError, ValueError) as e:
         return jsonify({"erro": str(e)}), 400
     return jsonify({"ok": True, "rascunho": _rascunho_ou_404(body["rascunho_id"])})
+
+
+@app.route("/api/planejamento/avisar-escala", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+@bloqueia_planejamento_passado
+def api_avisar_escala():
+    """Botão "Avisar motoristas escalados" (Hugo, 09/12): informativo por WhatsApp no privado de cada
+    motorista com rota na data. Destino travado por escala_motoristas.forcar_destino_whatsapp."""
+    body = request.get_json(force=True)
+    try:
+        data_alvo = datetime.strptime(body["data_alvo"], "%Y-%m-%d").date()
+        resultado = avisar_escala_motoristas(data_alvo)
+    except (KeyError, ValueError) as e:
+        return jsonify({"erro": str(e)}), 400
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao avisar a escala dos motoristas")
+        return jsonify({"erro": f"{type(e).__name__}: {e}"}), 500
+    return jsonify({"ok": True, **resultado})
 
 
 @app.route("/api/planejamento/alocar-motoristas", methods=["POST"])

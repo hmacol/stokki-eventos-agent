@@ -102,6 +102,11 @@
  Documentos (NF, boleto) por pedido ........ documentos_pedido/processar_documentos.py
  Tela de planejamento (dados) .............. painel_agentes/planejamento_rotas.py
  Tela de planejamento (HTML/JS) ............ painel_agentes/templates/planejamento_rotas.html
+ Informativo da escala (botao Motoristas ->
+   'Avisar motoristas escalados') ......... POST /api/planejamento/avisar-escala -> planejamento_rotas.avisar_escala_motoristas ->
+                                             notificar_whatsapp.avisar_motorista_escala (WhatsApp privado, 1 por motorista;
+                                             trava escala_motoristas.forcar_destino_whatsapp: ausente = clientes.forcar_destino
+                                             ou desligado, numero = piloto, '' = real; teto escala_motoristas.teto_diario, padrao 60)
  Rascunhos de rota (tabelas) ............... painel_agentes/rascunhos_rota.py
  Torre de Controle ......................... painel_agentes/torre_controle.py
  NF ao lado do PS (23/11) .................. nucleo/nf_pedido.py (fonte unica: documentos_pedido + apoio documentos_processados

@@ -3011,6 +3011,7 @@
           <button id="botao-alocar-motoristas" type="button" title="Sugere motorista pras rotas que ainda estão sem — mesma alocação do criador de rotas: disponibilidade no dia, zonas preferidas, viagens, rodízio de placa e equilíbrio de carga. Rota que já tem motorista não é alterada.">Alocar motoristas</button>
           <button id="botao-desalocar-motoristas" type="button" class="perigo" title="Remove o motorista de todas as rotas ainda não enviadas -- rota já enviada à VUUPT não é alterada.">Desalocar motoristas</button>
           <button id="botao-copiar-escala" type="button" title="Copia a lista de quem está escalado no dia (Nome do motorista - Rota X), já formatada pra colar no grupo de WhatsApp dos motoristas. Rotas da Lalamove e sem motorista ficam de fora.">Copiar escala pro WhatsApp</button>
+          <button id="botao-avisar-escala" type="button" title="Manda no WhatsApp particular de cada motorista escalado no dia (rotas, paradas e horário de saída). Rotas da Lalamove e sem motorista ficam de fora. Enquanto escala_motoristas.forcar_destino_whatsapp não estiver liberado no config, nada sai.">Avisar motoristas escalados (WhatsApp)</button>
         </div>
       </div>
       <div class="menu-rotas" id="menu-lote">
@@ -7788,6 +7789,33 @@
     return { texto: linhas.join("\n"), qtdMotoristas: motoristas.length, semMotorista, lalamove };
   }
 
+  const ROTULO_SITUACAO_ESCALA = {
+    enviado: "enviado", desligado: "desligado (envio não liberado no config)", modo_teste: "teste",
+    nao_enviado: "não enviado (repetido, teto do dia ou canal em pausa)", falhou: "falhou",
+    numero_sem_whatsapp: "número sem WhatsApp", indeterminado: "gateway não confirmou o número",
+  };
+
+  async function avisarEscalaMotoristas(botao) {
+    const { qtdMotoristas } = montarTextoEscalaMotoristas();
+    if (!qtdMotoristas) { alert("Nenhum motorista escalado nessa data."); return; }
+    if (!confirm(`Enviar o informativo da escala de ${DATA_ALVO_ISO.split("-").reverse().join("/")} no WhatsApp de ${qtdMotoristas} motorista(s)?`)) return;
+    const original = botao.textContent;
+    botao.disabled = true;
+    botao.textContent = "Enviando...";
+    try {
+      const resp = await postJSON("/api/planejamento/avisar-escala", { data_alvo: DATA_ALVO_ISO });
+      const linhas = resp.motoristas.map(m => `• ${m.nome}: ${ROTULO_SITUACAO_ESCALA[m.situacao] || m.situacao}`);
+      if (resp.sem_telefone.length) linhas.push(`Sem telefone cadastrado: ${resp.sem_telefone.join(", ")}.`);
+      if (resp.sem_motorista) linhas.push(`${resp.sem_motorista} rota(s) ainda sem motorista (fora do aviso).`);
+      alert(linhas.length ? linhas.join("\n") : "Ninguém para avisar.");
+    } catch (e) {
+      alert(`Falha ao avisar a escala: ${e.message}`);
+    } finally {
+      botao.disabled = false;
+      botao.textContent = original;
+    }
+  }
+
   async function copiarEscalaMotoristas() {
     const { texto, qtdMotoristas, semMotorista, lalamove } = montarTextoEscalaMotoristas();
     const ok = await copiarTextoParaClipboard(texto);
@@ -8132,7 +8160,7 @@
       // menu-risco some inteiro (só tem ações de escrita); menu-lote
       // fica -- Salvar PDF/Imprimir são leitura; menu-motoristas fica
       // só com "Copiar escala pro WhatsApp" (leitura, Hugo 09/09).
-      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-desalocar-motoristas", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
+      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
       });
@@ -8651,6 +8679,7 @@
     document.getElementById("botao-alocar-motoristas").addEventListener("click", (e) => alocarMotoristas(e.target));
     document.getElementById("botao-desalocar-motoristas").addEventListener("click", (e) => desalocarMotoristas(e.target));
     document.getElementById("botao-copiar-escala").addEventListener("click", () => copiarEscalaMotoristas());
+    document.getElementById("botao-avisar-escala").addEventListener("click", (e) => avisarEscalaMotoristas(e.target));
     document.getElementById("botao-publicar-ofertas-lote").addEventListener("click", (e) => publicarOfertasLote(e.target));
     document.getElementById("botao-despublicar-ofertas-lote").addEventListener("click", (e) => despublicarOfertasLote(e.target));
     document.getElementById("botao-disponibilidade-motoristas").addEventListener("click", abrirModalDisponibilidade);

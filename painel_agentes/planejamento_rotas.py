@@ -1890,6 +1890,55 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
             "ja_tinham": ja_tinham, "sem_paradas": sem_paradas}
 
 
+def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
+    """Botao "Avisar motoristas escalados" (Hugo, 09/12): manda no WhatsApp particular de cada motorista
+    com rota no dia (rascunhos com motorista, fora a Lalamove) um informativo com as rotas dele. Um envio
+    por motorista, juntando as rotas. A trava de destino mora em notificar_whatsapp.avisar_motorista_escala
+    (escala_motoristas.forcar_destino_whatsapp): sem ela o resultado e "desligado" e nada sai.
+    Retorna {"motoristas": [{agent_id, nome, rotas, situacao}], "sem_telefone": [nomes],
+    "sem_motorista": N, "lalamove": N}."""
+    import notificar_whatsapp as nw
+    config = _carregar_config()
+    agent_lalamove = _dados_lalamove(config)["agent_id"]
+    cfg_motoristas = config.get("motoristas", {})
+    catalogo = CatalogoMotoristas.carregar(cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""))
+    cadastro = {m.agent_id: m for m in catalogo.motoristas}
+
+    por_agente: dict[int, dict] = {}
+    sem_motorista = lalamove = 0
+    for r in rascunhos_rota.listar_rascunhos_do_dia(data_alvo):
+        if not r["paradas"]:
+            continue
+        if agent_lalamove and r.get("agent_id") == agent_lalamove:
+            lalamove += 1
+            continue
+        if not r.get("agent_id"):
+            sem_motorista += 1
+            continue
+        m = cadastro.get(r["agent_id"])
+        nome = r.get("motorista_nome") or (m.nome if m else f"Motorista {r['agent_id']}")
+        numero = re.search(r"#(\d+)", r["nome"] or "")
+        hora = hora_saida_de_start_at(r.get("start_at"))
+        por_agente.setdefault(r["agent_id"], {"nome": nome, "telefone": m.telefone if m else None, "rotas": []})
+        por_agente[r["agent_id"]]["rotas"].append({
+            "rotulo": f"Rota {numero.group(1)}" if numero else "Rota", "zona": r.get("zona"),
+            "paradas": len(r["paradas"]), "saida": f"{int(hora):02d}:{round((hora % 1) * 60):02d}" if hora is not None else None,
+        })
+
+    motoristas, sem_telefone = [], []
+    for agent_id, info in sorted(por_agente.items(), key=lambda kv: kv[1]["nome"].lower()):
+        if not info["telefone"]:
+            sem_telefone.append(info["nome"])
+            continue
+        texto = nw.texto_escala_motorista(info["nome"].split(" ")[0], data_alvo, info["rotas"])
+        situacao = nw.avisar_motorista_escala(data_alvo, agent_id, info["telefone"], texto, config,
+                                              modo_teste=modo_teste)
+        motoristas.append({"agent_id": agent_id, "nome": info["nome"], "rotas": len(info["rotas"]),
+                           "situacao": situacao})
+    return {"motoristas": motoristas, "sem_telefone": sem_telefone,
+            "sem_motorista": sem_motorista, "lalamove": lalamove}
+
+
 def desalocar_motoristas_rascunhos(data_alvo: date) -> dict:
     """
     Botão "Desalocar motoristas" da tela (Hugo, 15\08): oposto do

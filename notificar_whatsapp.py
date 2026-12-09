@@ -154,6 +154,10 @@ TETO_PAGAMENTO_PADRAO = 30
 # teto proprio (api_motorista.rota_sem_aceite.teto_mensagens), nao gasta o dos outros avisos
 ORIGEM_OFERTA_MOTORISTA = "oferta_rota_motorista"
 TETO_OFERTA_MOTORISTA_PADRAO = 60
+# informativo da escala do dia seguinte, enviado pelo botao do /planejamento: teto proprio
+# (escala_motoristas.teto_diario), nao gasta o dos outros avisos
+ORIGEM_ESCALA_MOTORISTA = "escala_motorista"
+TETO_ESCALA_MOTORISTA_PADRAO = 60
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS notificacoes_whatsapp (
@@ -754,13 +758,13 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
         filtro, args = "origem = ?", (ORIGEM_CLIENTE,)
     elif origem == ORIGEM_MOTORISTA:
         filtro, args = "origem = ?", (ORIGEM_MOTORISTA,)
-    elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA) or origem in ORIGENS_AVISO_APP:
+    elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ESCALA_MOTORISTA) or origem in ORIGENS_AVISO_APP:
         filtro, args = "origem = ?", (origem,)
     elif origem in ORIGENS_PILOTO:
         filtro, args = f"origem IN ({marcas})", ORIGENS_PILOTO
     else:
         proprias = (ORIGEM_CLIENTE, ORIGEM_MOTORISTA, *ORIGENS_ATUALIZACAO, ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA,
-                    *ORIGENS_AVISO_APP)
+                    ORIGEM_ESCALA_MOTORISTA, *ORIGENS_AVISO_APP)
         filtro, args = (f"origem NOT IN ({','.join('?' * len(proprias))}) AND origem NOT IN ({marcas})",
                         (*proprias, *ORIGENS_PILOTO))
     return conn.execute(
@@ -779,6 +783,8 @@ def _teto(cfg: dict, origem: str, config: dict | None = None) -> int:
         return _inteiro((config or {}).get("atualizacao_motoristas") or {}, "teto_diario", TETO_ATUALIZACAO_PADRAO)
     if origem == ORIGEM_PAGAMENTO:
         return _inteiro((config or {}).get("pagamentos_pontuais") or {}, "teto_diario", TETO_PAGAMENTO_PADRAO)
+    if origem == ORIGEM_ESCALA_MOTORISTA:
+        return _inteiro((config or {}).get("escala_motoristas") or {}, "teto_diario", TETO_ESCALA_MOTORISTA_PADRAO)
     if origem == ORIGEM_OFERTA_MOTORISTA:
         return _inteiro(((config or {}).get("api_motorista") or {}).get("rota_sem_aceite") or {}, "teto_mensagens",
                         TETO_OFERTA_MOTORISTA_PADRAO)
@@ -1572,6 +1578,66 @@ def avisar_motorista_oferta(oferta_id: int, agent_id: int, telefone: str, texto:
             if not existe:
                 return "numero_sem_whatsapp"
         return despachar(config, ORIGEM_OFERTA_MOTORISTA, "rota_disponivel", texto, f"oferta_rota:{oferta_id}:{agent_id}",
+                         modo_teste=modo_teste, grupo_id=f"{destino}@c.us", **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
+
+
+def texto_escala_motorista(nome: str, data_alvo, rotas: list[dict], hoje=None) -> str:
+    """Informativo ao motorista escalado no dia (botao do /planejamento). `rotas`: [{rotulo, zona,
+    paradas, saida}] (saida "HH:MM" ou None). `hoje` so existe pra teste."""
+    from datetime import date as _date
+    hoje = hoje or _date.today()
+    dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+    quando = {1: "amanhã", 0: "hoje"}.get((data_alvo - hoje).days, dias[data_alvo.weekday()])
+    linhas = [f"Olá, {_uma_linha(nome, 30) or 'motorista'}! Você está escalado {quando} "
+              f"({dias[data_alvo.weekday()]}, {data_alvo:%d/%m}) na Fresh Log:"]
+    for r in rotas:
+        partes = [r["rotulo"]]
+        if r.get("zona"):
+            partes.append(str(r["zona"]))
+        partes.append(_plural(r["paradas"], "parada", "paradas"))
+        if r.get("saida"):
+            partes.append(f"saída {r['saida']}")
+        linhas.append("• " + " · ".join(partes))
+    linhas.append("O roteiro completo aparece no app. Responda ✅ para confirmar que viu.")
+    return "\n".join(linhas)
+
+
+def avisar_motorista_escala(data_alvo, agent_id: int, telefone: str, texto: str, config: dict,
+                            modo_teste: bool = False, **kw) -> str:
+    """Informativo de escala, mensagem particular ao motorista (assinatura escala:<data>:<agente>:<hash do
+    texto>, entao o mesmo texto nao sai duas vezes na janela e uma rota alterada pode ser reavisada).
+    Trava: escala_motoristas.forcar_destino_whatsapp (numero = piloto, so pra la, com o destino real na
+    1a linha; "" = envio real); ausente vale clientes.forcar_destino e, sem ele, devolve "desligado"
+    (esquecer a chave nao libera o envio). Devolve: desligado | modo_teste | enviado | falhou |
+    nao_enviado | numero_sem_whatsapp | indeterminado."""
+    try:
+        telefone = re.sub(r"\D", "", str(telefone or ""))
+        if not telefone or not gateway_clientes_ok(config):
+            return "desligado"
+        if len(telefone) in (10, 11):
+            telefone = "55" + telefone
+        cfg_escala = (config or {}).get("escala_motoristas") or {}
+        if "forcar_destino_whatsapp" in cfg_escala:
+            destino = re.sub(r"\D", "", str(cfg_escala["forcar_destino_whatsapp"] or ""))
+        else:
+            destino = re.sub(r"\D", "", str(_cfg_clientes(config).get("forcar_destino") or ""))
+            if not destino:
+                return "desligado"
+        if destino:
+            texto = f"[teste → +{telefone}]\n{texto}"
+        else:
+            destino = telefone
+        if not modo_teste:
+            existe = integracao_openwa.numero_existe(_cfg(config), destino)
+            if existe is None:
+                return "indeterminado"
+            if not existe:
+                return "numero_sem_whatsapp"
+        assinatura = f"escala:{data_alvo.isoformat()}:{agent_id}:{hashlib.md5(texto.encode('utf-8')).hexdigest()[:8]}"
+        return despachar(config, ORIGEM_ESCALA_MOTORISTA, "escala", texto, assinatura,
                          modo_teste=modo_teste, grupo_id=f"{destino}@c.us", **kw)
     except Exception as exc:
         logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
