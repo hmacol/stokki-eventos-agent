@@ -12,6 +12,7 @@ Chave de identidade: hash SHA-256 do conteúdo do arquivo (não do nome
 pela Stokki, mas o CONTEÚDO é idêntico).
 """
 import hashlib
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -118,6 +119,37 @@ def marcar_processado(hash_conteudo: str, origem: str, nome_arquivo: str, tipo: 
           numero_nf, numero_parcela, total_parcelas, cnpj_contraparte, cobranca, agora))
     conn.commit()
     conn.close()
+
+
+def pedido_de_retirada_da_nf(numero_nf: str | None, texto_pdf: str) -> dict | None:
+    """Pedido de retirada cuja referência na Stokki é esta NF e cujo
+    embarcador aparece no documento: {"codigo", "transportadora"}, ou None.
+
+    08/12 (Hugo): documento de pedido de retirada não é anexado e não vai
+    pra revisão manual. A retirada não sobe pra Vuupt, então quem diz é a
+    fila de coletas (expedicao_coletas_fila, coletas/ler_stokki.py); o
+    "#stkkc-N" do embarcador de lá vira CNPJ pelo cadastro interno, e esse
+    CNPJ tem que estar no PDF (o número de NF se repete entre embarcadores)."""
+    nf = re.sub(r"\D", "", numero_nf or "").lstrip("0")
+    if not nf:
+        return None
+    digitos = re.sub(r"\D", "", texto_pdf or "")
+    conn = _conectar()
+    try:
+        linhas = conn.execute(
+            "SELECT f.codigo, f.transportadora, i.cnpj_embarcador FROM expedicao_coletas_fila f "
+            "JOIN interno i ON i.stkkc_id = CAST(substr(f.embarcador, instr(f.embarcador, '#stkkc-') + 7) AS INTEGER) "
+            "WHERE f.retirada = 1 AND instr(f.embarcador, '#stkkc-') > 0 AND ltrim(trim(f.referencia), '0') = ? "
+            "ORDER BY f.id_stokki DESC", (nf,)).fetchall()
+    except sqlite3.OperationalError:
+        return None     # banco sem a fila de coletas ou sem a coluna referencia
+    finally:
+        conn.close()
+    for linha in linhas:
+        cnpj = re.sub(r"\D", "", linha["cnpj_embarcador"] or "")
+        if cnpj and cnpj in digitos:
+            return {"codigo": linha["codigo"], "transportadora": linha["transportadora"] or ""}
+    return None
 
 
 def carregar_indice_nf() -> list[dict]:

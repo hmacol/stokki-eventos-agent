@@ -28,7 +28,7 @@ class TestLerStokki(unittest.TestCase):
             for l in linhas:
                 if isinstance(l, Exception):
                     raise l
-                yield l
+                yield l if len(l) == 4 else (*l, "")
 
         def soltar():
             self.soltou += 1
@@ -58,6 +58,20 @@ class TestLerStokki(unittest.TestCase):
         self._ler([(1, "NONNA", "J3 FLEX"), (2, "NONNA", "J3 FLEX")], hora=11)
         self.assertIsNone(self._fila()[1]["saiu_em"])
         self.assertEqual(self._fila()[1]["carga_inicial"], 1)
+
+    def test_guarda_a_referencia_do_pedido(self):
+        self._ler([(1, "DOURADO #stkkc-18", "J3 FLEX", "154480"), (2, "ATW", "FRESHLOG")])
+        self.assertEqual([self._fila()[i]["referencia"] for i in (1, 2)], ["154480", ""])
+        self._ler([(1, "DOURADO #stkkc-18", "J3 FLEX", "154481")], hora=9)   # corrigida na Stokki
+        self.assertEqual(self._fila()[1]["referencia"], "154481")
+
+    def test_banco_antigo_ganha_a_coluna_referencia(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE expedicao_coletas_fila (id_stokki INTEGER PRIMARY KEY, codigo TEXT)")
+        banco.garantir_esquema(conn)
+        banco.garantir_esquema(conn)
+        self.assertIn("referencia", {r[1] for r in conn.execute("PRAGMA table_info(expedicao_coletas_fila)")})
 
     def test_erro_no_meio_nao_grava_nada(self):
         self._ler([(1, "NONNA", "J3 FLEX"), (2, "NONNA", "J3 FLEX")])

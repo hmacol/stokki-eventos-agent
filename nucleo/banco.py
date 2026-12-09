@@ -462,6 +462,7 @@ _COLUNAS_MOTORISTAS_NOVAS = [
     ("plataforma", "TEXT"),           # 22/11: web | android | ios, informado pelo app (header X-App-Plataforma); web = PWA no iPhone, avisa por WhatsApp
     ("app_versao", "TEXT"),           # 22/11: versao do APK que o app informa (header X-App-Versao); NULL = nunca informou (APK antigo)
     ("ve_financeiro", "INTEGER NOT NULL DEFAULT 1"),   # 0 = não é dono do carro: sem extrato no app (Hugo, 08/10)
+    ("responsavel_agent_id", "INTEGER"),  # 08/12: agent_id do dono do carro; so ele decide a disponibilidade deste motorista (pelo app)
 ]
 
 # Cadastro pelo app (08/10): histórico das edições e fila de auto-cadastro.

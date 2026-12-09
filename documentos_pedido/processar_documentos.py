@@ -83,7 +83,7 @@ from regras_documentos import cobranca_da_danfe
 from fingerprint_documentos import (calcular_hash, ja_processado, marcar_processado,
                                     pedidos_nf_pendentes, atualizar_nf_pedido,
                                     listar_pendentes_revisao, pedidos_com_documento_enviado,
-                                    ja_em_revisao, marcar_substituido)
+                                    ja_em_revisao, marcar_substituido, pedido_de_retirada_da_nf)
 import email_documentos
 from email_documentos import buscar_pdfs_por_email
 from localizar_arquivos import resolver_arquivo_local
@@ -245,6 +245,20 @@ def _processar_um_documento(item: dict, vuupt, config: dict, modo_teste: bool,
     origem = "email" if assunto_email is not None else "stokki"
 
     if not codigo_pedido:
+        # 08/12 (Hugo): documento de pedido de retirada não é anexado nem
+        # fica na revisão manual (a retirada não tem serviço na Vuupt).
+        retirada = pedido_de_retirada_da_nf(numero_nf, texto_completo)
+        if retirada:
+            motivo = (f"Documento de pedido de retirada: a NF {numero_nf} é a referência do "
+                      f"{retirada['codigo']} na Stokki ({retirada['transportadora']}). "
+                      f"Retirada não recebe documento.")
+            logger.info(f"  {nome_arquivo}: {motivo}")
+            if not modo_teste:
+                marcar_processado(hash_conteudo, origem, nome_arquivo, classificacao["tipo"], None,
+                                  "DESCARTADO", motivo=motivo, numero_nf=numero_nf,
+                                  numero_parcela=numero_parcela, total_parcelas=total_parcelas,
+                                  cnpj_contraparte=cnpj_contraparte)
+            return "DESCARTADO"
         logger.warning(f"  {nome_arquivo}: não casou com nenhum pedido -- {correspondencia['motivo_falha']}")
         _registrar_revisao(hash_conteudo, origem, nome_arquivo, classificacao["tipo"], None,
                            correspondencia["motivo_falha"], modo_teste,
@@ -319,7 +333,7 @@ def processar_um_documento(item: dict, vuupt, config: dict, modo_teste: bool,
     reprocessa um hash que já está no banco (com status REVISAO_MANUAL)
     de propósito, em vez de pular como "já visto".
     Retorna o status final: "JA_PROCESSADO", "ENVIADO", "REVISAO_MANUAL",
-    "FORA_DE_ESCOPO", "ERRO".
+    "DESCARTADO" (documento de pedido de retirada), "FORA_DE_ESCOPO", "ERRO".
 
     Nunca levanta exceção (05/10): erro inesperado (Vuupt fora, PDF
     estranho) vira REVISAO_MANUAL e devolve "ERRO" -- antes abortava a
@@ -399,7 +413,7 @@ def retentar_revisao_manual(vuupt, config: dict, modo_teste: bool, indexador_nf:
     """
     pendentes = listar_pendentes_revisao(limite=10_000)
 
-    contadores = {"resolvidos": 0, "sem_arquivo": 0, "ainda_pendente": 0}
+    contadores = {"resolvidos": 0, "sem_arquivo": 0, "ainda_pendente": 0, "descartados_retirada": 0}
     for row in pendentes:
         caminho = resolver_arquivo_local(row["nome_arquivo"])
         if not caminho:
@@ -417,6 +431,8 @@ def retentar_revisao_manual(vuupt, config: dict, modo_teste: bool, indexador_nf:
             if not modo_teste and calcular_hash(caminho) != row["hash_conteudo"]:
                 marcar_substituido(row["hash_conteudo"])
             logger.info(f"  [retentativa] {row['nome_arquivo']} ({row['tipo']}): revisão manual resolvida.")
+        elif status == "DESCARTADO":
+            contadores["descartados_retirada"] += 1
         else:
             contadores["ainda_pendente"] += 1
 

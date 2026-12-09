@@ -1321,6 +1321,35 @@ def cancelar_escolha_oferta(conn: sqlite3.Connection, agent_id: int | None, rasc
 
 # ── Disponibilidade ────────────────────────────────────────────────────────────
 
+def motoristas_gerenciados(conn: sqlite3.Connection, agent_id: int | None) -> list[dict]:
+    """Motoristas ativos que dirigem carro deste dono (motoristas.responsavel_agent_id)."""
+    if agent_id is None:
+        return []
+    try:
+        rows = conn.execute("SELECT agent_id, nome FROM motoristas WHERE responsavel_agent_id = ? "
+                            "AND ativo = 1 AND agent_id IS NOT NULL ORDER BY nome", (agent_id,)).fetchall()
+    except sqlite3.OperationalError:  # banco sem a coluna ainda
+        return []
+    return [{"agent_id": r["agent_id"], "nome": r["nome"]} for r in rows]
+
+
+def alvo_disponibilidade(conn: sqlite3.Connection, solicitante: int | None, alvo: int | None, escrita: bool) -> int | None:
+    """Quem tera a disponibilidade lida/gravada. O dono do carro decide pelo motorista
+    dele (Hugo, 08/12: o dono sempre vale); quem tem responsavel so le a propria agenda."""
+    if alvo is None or alvo == solicitante:
+        if escrita and solicitante is not None:
+            try:
+                r = conn.execute("SELECT responsavel_agent_id FROM motoristas WHERE agent_id = ?", (solicitante,)).fetchone()
+            except sqlite3.OperationalError:
+                r = None
+            if r and r["responsavel_agent_id"]:
+                raise OperacaoInvalida("A disponibilidade do seu carro é definida pelo dono do veículo.", 403)
+        return solicitante
+    if alvo not in {m["agent_id"] for m in motoristas_gerenciados(conn, solicitante)}:
+        raise OperacaoInvalida("Você não responde pela disponibilidade desse motorista.", 403)
+    return alvo
+
+
 def listar_disponibilidade(conn: sqlite3.Connection, agent_id: int | None, de: date, ate: date) -> list[dict]:
     if agent_id is None or not _tem_tabela(conn, "disponibilidade_motoristas"):
         return []

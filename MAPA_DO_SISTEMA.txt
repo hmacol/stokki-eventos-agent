@@ -2344,7 +2344,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               ponte vem do config; total/operador/logistica/leitura;
                               nível total tem o botão Criar acesso ao app / Resetar PIN,
                               que chama /api/motoristas/<id>/resetar-pin)
-   /financeiro/pedagios       pedagios.html
+   /financeiro/pedagios       pedagios.html (abas por situacao + "Aguardando fotos" = lancamento incompleto, so leitura)
    /financeiro/pagamentos     pagamentos_pontuais.html (Adiantamento/Descarga/Frete avulso)
   /financeiro/esporadicos    relatorio_esporadicos.html (+ .csv ?tipo=resumo|detalhe): fechamento dos motoristas
                              (fixos e esporadicos; ?quem=todos|esporadicos|fixos) por periodo (data da rota) = nucleo/financeiro.extrato_motorista
@@ -2714,6 +2714,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                             "Aguardando Transportador"), expedicao_coletas (folha
                             COL-n), expedicao_coletas_pedidos, expedicao_coletas_leituras.
                             (galpao_coletas é outra coisa: log do coletor do Galpão 3D.)
+                            A fila guarda a referencia do pedido (número da NF, 08/12):
+                            documentos_pedido usa pra descartar documento de pedido de
+                            retirada em vez de mandar pra revisão manual
+                            (fingerprint_documentos.pedido_de_retirada_da_nf).
    ler_stokki.py            Timer expedicao-coletas-ler (10 min). O coletor do Galpão
                             3D NÃO acompanha "Aguardando Transportador"; este sim, com
                             a transportadora. eh_retirada() = a regra única (CLIENTE

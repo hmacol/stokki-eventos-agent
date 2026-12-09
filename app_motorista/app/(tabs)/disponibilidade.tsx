@@ -13,20 +13,24 @@ export default function Disponibilidade() {
   const [carregando, setCarregando] = useState(true);
   const [selecionados, setSelecionados] = useState<string[]>([]);
   const [motivo, setMotivo] = useState('');
+  const [gerenciados, setGerenciados] = useState<api.Gerenciado[]>([]);
+  const [alvo, setAlvo] = useState<number | null>(null); // null = eu mesmo
+  const nomeAlvo = gerenciados.find((g) => g.agent_id === alvo)?.nome;
   const h = hoje();
   const de = h;
   const ate = somarDias(h, 27);
 
   const carregar = useCallback(async () => {
     try {
-      const lista = await api.disponibilidade(de, ate);
-      setAjustes(Object.fromEntries(lista.map((a) => [a.data, a])));
+      const r = await api.disponibilidade(de, ate, alvo);
+      setAjustes(Object.fromEntries(r.ajustes.map((a) => [a.data, a])));
+      setGerenciados(r.gerenciados ?? []);
     } catch (e) {
       if (!(e instanceof api.ErroRede)) Alert.alert('Erro', (e as Error).message);
     } finally {
       setCarregando(false);
     }
-  }, [de, ate]);
+  }, [de, ate, alvo]);
   useFocusEffect(useCallback(() => { void carregar(); }, [carregar]));
 
   const dias = Array.from({ length: 28 }, (_, i) => somarDias(h, i));
@@ -35,7 +39,7 @@ export default function Disponibilidade() {
   const aplicar = async (disponivel: boolean | null) => {
     if (selecionados.length === 0) return;
     try {
-      for (const d of selecionados) await api.definirDisponibilidade({ de: d, ate: d, disponivel, motivo: motivo || null });
+      for (const d of selecionados) await api.definirDisponibilidade({ de: d, ate: d, disponivel, motivo: motivo || null, agent_id: alvo });
       setSelecionados([]);
       setMotivo('');
       await carregar();
@@ -48,7 +52,7 @@ export default function Disponibilidade() {
   const respAmanha = ajustes[amanha];
   const confirmarAmanha = async (disponivel: boolean) => {
     try {
-      await api.definirDisponibilidade({ de: amanha, ate: amanha, disponivel, motivo: null });
+      await api.definirDisponibilidade({ de: amanha, ate: amanha, disponivel, motivo: null, agent_id: alvo });
       await carregar();
     } catch (e) {
       Alert.alert('Não deu', e instanceof api.ErroRede ? 'Sem conexão.' : (e as Error).message);
@@ -58,8 +62,18 @@ export default function Disponibilidade() {
   return (
     <ScrollView style={s.tela} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={carregando} onRefresh={carregar} />}>
+      {gerenciados.length > 0 ? (
+        <View style={s.seletor}>
+          {[{ agent_id: null as number | null, nome: 'Eu' }, ...gerenciados].map((g) => (
+            <Pressable key={String(g.agent_id)} onPress={() => { setSelecionados([]); setAlvo(g.agent_id); }}
+              style={[s.aba, alvo === g.agent_id && s.abaAtiva]}>
+              <Text style={[s.abaTexto, alvo === g.agent_id && { color: '#fff' }]}>{g.nome}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <Cartao>
-        <Text style={s.selTitulo}>Amanhã, {formatarData(amanha)}: você vai rodar?</Text>
+        <Text style={s.selTitulo}>Amanhã, {formatarData(amanha)}: {nomeAlvo ? `${nomeAlvo} vai rodar?` : 'você vai rodar?'}</Text>
         <Text style={s.ajuda}>
           {respAmanha ? (respAmanha.disponivel ? 'Confirmado: seu nome está na lista pra receber rota.' : 'Você marcou que não vai rodar.')
             : 'Sem resposta ainda. Quem não confirmar fica sem rota.'}
@@ -107,6 +121,10 @@ export default function Disponibilidade() {
 const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: cores.fundo },
   ajuda: { color: cores.textoSuave, marginBottom: 12 },
+  seletor: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  aba: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: cores.borda, backgroundColor: '#fff' },
+  abaAtiva: { backgroundColor: cores.primaria, borderColor: cores.primaria },
+  abaTexto: { fontWeight: '700', color: cores.texto },
   grade: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   dia: { width: '12.5%', flexGrow: 1, aspectRatio: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   diaSemana: { fontSize: 11, color: cores.textoSuave },
