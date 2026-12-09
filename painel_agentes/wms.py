@@ -676,6 +676,10 @@ def definir_temperatura_produto(conn, produto_id: int, temperatura: str,
     return obter_produto(conn, produto_id)
 
 
+# Produto pesado na entrada: diferenca de ate 2% entre a soma dos pesos e os kg da NF nao e falta nem sobra
+TOLERANCIA_PESO = 0.02
+
+
 def formatar_peso(kg: float) -> str:
     """1.25 -> '1,250 kg' (3 casas, virgula): como o peso aparece na etiqueta e na fila."""
     return f"{float(kg):.3f}".replace(".", ",") + " kg"
