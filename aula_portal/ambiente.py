@@ -21,7 +21,7 @@ from pathlib import Path
 
 from aula_portal import RAIZ, dados_teste as dt
 
-ESTADOS = ("primeiro_acesso", "padrao", "status")
+ESTADOS = ("primeiro_acesso", "padrao", "status", "fluxos")
 PORTA_PADRAO = 8097
 MARCA_CONFIG = "# aula_portal: config de gravacao (ficticio, sem segredos)"
 TABELA_MARCA = "aula_gravacao"
@@ -176,6 +176,12 @@ def semear_banco(raiz: Path, estado: str, esquema: Path | None | str = "padrao")
                      "atualizado_em, email, notificar_email, sender_id, stkkc_id) VALUES (?, 'SECO', ?, ?, ?, ?, ?, 1, ?, ?)",
                      (dt.CNPJ, dt.RAZAO, dt.NOME, agora, agora, dt.EMAIL, dt.SENDER_ID, dt.STKKC_ID))
         conn.commit()
+        if estado == "fluxos":   # video Enviar pedidos: dois fluxos liberados (Cross precisa do produto XD no catalogo)
+            conn.execute("DROP TABLE IF EXISTS wms_produtos")   # banco ficticio: tabela minima, sem as colunas obrigatorias do esquema real
+            conn.execute("CREATE TABLE wms_produtos (sku TEXT, embarcador_id INTEGER, ativo INTEGER)")
+            conn.execute("INSERT INTO wms_produtos (sku, embarcador_id, ativo) VALUES ('XDMERCADOEXEMPLO', ?, 1)",
+                         (dt.STKKC_ID,))
+            fluxo_embarcador.definir_fluxos(conn, dt.CNPJ, ["armazenagem", "cross"])
         auth.definir_pin(conn, dt.CNPJ, dt.PIN_GRAVACAO, trocar_pin=(estado == "primeiro_acesso"))
         if estado == "primeiro_acesso":
             cad_emb.registrar(conn, dt.CNPJ, dt.STKKC_ID, cad_emb.PENDENTE, celular="11999990000", email=dt.EMAIL)
