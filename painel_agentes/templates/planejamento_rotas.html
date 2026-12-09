@@ -6346,10 +6346,15 @@
   function renderizarTabelaDisponibilidade() {
     const dia = diaDaSemanaIso(DATA_ALVO_ISO);
     const container = document.getElementById("tabela-disponibilidade-motoristas");
-    container.innerHTML = motoristasAtivosOrdenados().map(m => {
+    // Quem está disponível/confirmou sobe pro topo; dentro de cada grupo, ordem alfabética.
+    const estaDisponivel = (m) => {
+      const aj = DISPONIBILIDADE_AJUSTES[m.agent_id];
+      return aj ? !!aj.disponivel : (!EXIGE_CONFIRMACAO && (m.dias_disponiveis || []).includes(dia));
+    };
+    const lista = motoristasAtivosOrdenados().sort((a, b) => Number(estaDisponivel(b)) - Number(estaDisponivel(a)));
+    container.innerHTML = lista.map(m => {
       const ajuste = DISPONIBILIDADE_AJUSTES[m.agent_id];
-      const padrao = !EXIGE_CONFIRMACAO && (m.dias_disponiveis || []).includes(dia);
-      const disponivel = ajuste ? ajuste.disponivel : padrao;
+      const disponivel = estaDisponivel(m);
       const badge = ajuste
         ? `<span class="ajuste-badge">${ajuste.motivo ? escaparHtml(ajuste.motivo) + " — " : ""}${EXIGE_CONFIRMACAO && ajuste.disponivel ? "confirmou" : "ajustado"} <a href="#" class="link-redefinir" data-agent-id="${m.agent_id}">redefinir</a></span>`
         : (EXIGE_CONFIRMACAO ? `<span class="ajuste-badge">não confirmou</span>` : "");
