@@ -101,6 +101,13 @@ def conectar(caminho=None) -> sqlite3.Connection:
             parada_id   INTEGER PRIMARY KEY,
             alertado_em TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS retornos_encerrados (
+            parada_id    INTEGER PRIMARY KEY,
+            codigo       TEXT,
+            motivo       TEXT NOT NULL,
+            usuario      TEXT,
+            encerrado_em TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS retornos_config (
             chave TEXT PRIMARY KEY,
             valor TEXT NOT NULL
@@ -273,7 +280,8 @@ def _retornos_pendentes(conn, hoje: date, dias: int, agent_ids_excluir=frozenset
     ids_nc = _ids_nao_coletado(conn)
     nomes = _nomes_agentes(conn)
     desde = max((hoje - timedelta(days=dias)).isoformat(), inicio(conn))
-    rows = conn.execute(_SQL_RETORNOS + " AND rr.id IS NULL").fetchall()
+    rows = conn.execute(_SQL_RETORNOS + " AND rr.id IS NULL"
+                        " AND p.id NOT IN (SELECT parada_id FROM retornos_encerrados)").fetchall()
     # Retirado (Retornando) esta no carro e segura o pedido ate ser recebido:
     # nao some pela janela de dias nem pelo filtro da Lalamove.
     pedidos = [_pedido(r, nomes) for r in rows
@@ -288,6 +296,18 @@ def _retornos_pendentes(conn, hoje: date, dias: int, agent_ids_excluir=frozenset
 def listar_pendentes(conn, hoje: date, dias: int = JANELA_DIAS, agent_ids_excluir=frozenset()) -> list[dict]:
     """Retornos esperados ainda nao recebidos, agrupados por motorista."""
     return _agrupar(_retornos_pendentes(conn, hoje, dias, agent_ids_excluir), hoje)
+
+
+def encerrar_sem_recebimento(conn, itens: list[tuple[int, str]], motivo: str, usuario: str) -> int:
+    """Tira da lista retornos que nao serao recebidos (ex.: o pedido foi entregue
+    depois em reentrega). Baixa administrativa: nao cria descarga, foto nem
+    assinatura. itens = [(parada_id, codigo)]. Devolve quantos foram encerrados."""
+    n = 0
+    for parada_id, codigo in itens:
+        n += conn.execute("INSERT OR IGNORE INTO retornos_encerrados (parada_id, codigo, motivo, usuario, encerrado_em) "
+                          "VALUES (?, ?, ?, ?, ?)", (parada_id, codigo, motivo, usuario, _agora())).rowcount
+    conn.commit()
+    return n
 
 
 def reservar_descarga(conn) -> int:

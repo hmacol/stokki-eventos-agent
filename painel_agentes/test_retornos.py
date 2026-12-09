@@ -554,3 +554,28 @@ class BaseNoNucleo(Base):
         self.baixa(pid, "INSUCESSO")
         self.sumir_da_vuupt(pid)
         self.assertEqual(self.codigos(), [])
+
+
+class Encerrar(Base):
+    def test_encerrar_tira_da_lista_e_do_atraso(self):
+        pid = self.parada("Fábio", "PS-1", dia=HOJE - timedelta(days=3))
+        self.assertEqual(len(retornos.listar_pendentes(self.conn, HOJE)), 1)
+        n = retornos.encerrar_sem_recebimento(self.conn, [(pid, "PS-1")], "entregue depois", "teste")
+        self.assertEqual(n, 1)
+        self.assertEqual(retornos.listar_pendentes(self.conn, HOJE), [])
+        self.assertEqual(retornos.pendentes_atrasados(self.conn, HOJE), [])
+
+    def test_encerrar_duas_vezes_nao_duplica(self):
+        pid = self.parada("Fábio", "PS-1")
+        retornos.encerrar_sem_recebimento(self.conn, [(pid, "PS-1")], "x", "t")
+        self.assertEqual(retornos.encerrar_sem_recebimento(self.conn, [(pid, "PS-1")], "x", "t"), 0)
+
+    def test_candidatos_so_antigos_entregues_depois(self):
+        import encerrar_retornos_antigos as enc
+        velho = HOJE - timedelta(days=20)
+        a = self.parada("Fábio", "PS-1", dia=velho)                       # entregue depois em R1
+        self.parada("Fábio", "PS-1-R1", dia=velho + timedelta(days=2), situacao="ENTREGUE")
+        self.parada("Fábio", "PS-2", dia=velho)                           # nunca entregue
+        self.parada("Fábio", "PS-3", dia=velho, failed_reason_id=5744, motivo="Não coletado")
+        self.parada("Fábio", "PS-4", dia=HOJE - timedelta(days=2))       # dentro da janela
+        self.assertEqual([p["parada_id"] for p in enc.candidatos(self.conn, HOJE)], [a])
