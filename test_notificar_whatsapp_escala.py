@@ -18,7 +18,7 @@ class TextoEscala(unittest.TestCase):
 
 
 class TravaEscala(unittest.TestCase):
-    CFG = {"whatsapp_notificacoes": {"ativo": True}, "escala_motoristas": {"ativo": True}}
+    CFG = {"whatsapp_notificacoes": {"ativo": True}}
 
     def _enviar(self, extra):
         cfg = {**self.CFG, **extra}
@@ -27,25 +27,28 @@ class TravaEscala(unittest.TestCase):
             r = nw.avisar_motorista_escala(date(2026, 12, 10), 7, "(11) 98888-7777", "oi", cfg, modo_teste=True)
         return r, d
 
-    def test_sem_chave_nao_envia(self):
-        r, d = self._enviar({})
-        self.assertEqual(r, "desligado")
-        d.assert_not_called()
+    def test_piloto_sem_numero_de_teste_nao_envia(self):
+        for extra in ({}, {"escala_motoristas": {"forcar_destino_whatsapp": ""}},
+                      {"escala_motoristas": {"envio_real": False}}):
+            r, d = self._enviar(extra)
+            self.assertEqual(r, "desligado", extra)
+            d.assert_not_called()
 
-    def test_chave_da_tela_desligada_nao_envia(self):
-        r, d = self._enviar({"escala_motoristas": {"ativo": False, "forcar_destino_whatsapp": ""}})
-        self.assertEqual(r, "desligado")
-        d.assert_not_called()
+    def test_piloto_cai_no_destino_forcado_dos_clientes(self):
+        r, d = self._enviar({"whatsapp_notificacoes": {"ativo": True, "clientes": {"forcar_destino": "11966660000"}}})
+        self.assertEqual(d.call_args.kwargs["grupo_id"], "11966660000@c.us")
 
     def test_piloto_vai_so_pro_numero_forcado(self):
-        r, d = self._enviar({"escala_motoristas": {"ativo": True, "forcar_destino_whatsapp": "11 97777-0000"}})
+        r, d = self._enviar({"escala_motoristas": {"forcar_destino_whatsapp": "11 97777-0000"}})
         self.assertEqual(r, "enviado")
         self.assertEqual(d.call_args.kwargs["grupo_id"], "11977770000@c.us")
         self.assertTrue(d.call_args.args[3].startswith("[teste → +5511988887777]"))
 
     def test_real_vai_pro_motorista(self):
-        r, d = self._enviar({"escala_motoristas": {"ativo": True, "forcar_destino_whatsapp": ""}})
+        # chave ligada vence o numero de teste: vai pro telefone do motorista, sem o prefixo de teste
+        r, d = self._enviar({"escala_motoristas": {"envio_real": True, "forcar_destino_whatsapp": "11 97777-0000"}})
         self.assertEqual(d.call_args.kwargs["grupo_id"], "5511988887777@c.us")
+        self.assertEqual(d.call_args.args[3], "oi")
 
 
 if __name__ == "__main__":

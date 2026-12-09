@@ -1896,10 +1896,10 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
 def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
     """Botao "Avisar motoristas escalados" (Hugo, 09/12): manda no WhatsApp particular de cada motorista
     com rota no dia (rascunhos com motorista, fora a Lalamove) um informativo com as rotas dele. Um envio
-    por motorista, juntando as rotas. A trava de destino mora em notificar_whatsapp.avisar_motorista_escala
-    (escala_motoristas.forcar_destino_whatsapp): sem ela o resultado e "desligado" e nada sai.
+    por motorista, juntando as rotas. Piloto ou real quem decide e a chave escala_motoristas.envio_real
+    da /liberacoes (ver notificar_whatsapp.avisar_motorista_escala): desligada, vai so pro numero de teste.
     Retorna {"motoristas": [{agent_id, nome, rotas, situacao}], "sem_telefone": [nomes],
-    "sem_motorista": N, "lalamove": N}."""
+    "sem_motorista": N, "lalamove": N, "envio_real": bool}."""
     import notificar_whatsapp as nw
     config = _carregar_config()
     agent_lalamove = _dados_lalamove(config)["agent_id"]
@@ -1939,7 +1939,8 @@ def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
         motoristas.append({"agent_id": agent_id, "nome": info["nome"], "rotas": len(info["rotas"]),
                            "situacao": situacao})
     return {"motoristas": motoristas, "sem_telefone": sem_telefone,
-            "sem_motorista": sem_motorista, "lalamove": lalamove}
+            "sem_motorista": sem_motorista, "lalamove": lalamove,
+            "envio_real": nw.chaves_sistema.ligado(config, "escala_motoristas.envio_real")}
 
 
 def desalocar_motoristas_rascunhos(data_alvo: date) -> dict:

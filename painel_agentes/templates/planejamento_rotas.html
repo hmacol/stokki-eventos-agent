@@ -3015,7 +3015,7 @@
           <button id="botao-alocar-motoristas" type="button" title="Sugere motorista pras rotas que ainda estão sem — mesma alocação do criador de rotas: disponibilidade no dia, zonas preferidas, viagens, rodízio de placa e equilíbrio de carga. Rota que já tem motorista não é alterada.">Alocar motoristas</button>
           <button id="botao-desalocar-motoristas" type="button" class="perigo" title="Remove o motorista de todas as rotas ainda não enviadas -- rota já enviada à VUUPT não é alterada.">Desalocar motoristas</button>
           <button id="botao-copiar-escala" type="button" title="Copia a lista de quem está escalado no dia (Nome do motorista - Rota X), já formatada pra colar no grupo de WhatsApp dos motoristas. Rotas da Lalamove e sem motorista ficam de fora.">Copiar escala pro WhatsApp</button>
-          <button id="botao-avisar-escala" type="button" title="Manda no WhatsApp particular de cada motorista escalado no dia (rotas, paradas e horário de saída). Rotas da Lalamove e sem motorista ficam de fora. Enquanto escala_motoristas.forcar_destino_whatsapp não estiver liberado no config, nada sai.">Avisar motoristas escalados (WhatsApp)</button>
+          <button id="botao-avisar-escala" type="button" title="Manda no WhatsApp particular de cada motorista escalado no dia (rotas, paradas e horário de saída). Rotas da Lalamove e sem motorista ficam de fora. Com a chave Escala do dia: envio real aos motoristas desligada na tela Liberações, é teste: vai só para o número de teste.">Avisar motoristas escalados (WhatsApp)</button>
         </div>
       </div>
       <div class="menu-rotas" id="menu-lote">
@@ -7810,7 +7810,7 @@
   }
 
   const ROTULO_SITUACAO_ESCALA = {
-    enviado: "enviado", desligado: "desligado (envio não liberado no config)", modo_teste: "teste",
+    enviado: "enviado", desligado: "desligado (WhatsApp desligado ou sem número de teste no config)", modo_teste: "teste",
     nao_enviado: "não enviado (repetido, teto do dia ou canal em pausa)", falhou: "falhou",
     numero_sem_whatsapp: "número sem WhatsApp", indeterminado: "gateway não confirmou o número",
   };
@@ -7827,6 +7827,7 @@
       const linhas = resp.motoristas.map(m => `• ${m.nome}: ${ROTULO_SITUACAO_ESCALA[m.situacao] || m.situacao}`);
       if (resp.sem_telefone.length) linhas.push(`Sem telefone cadastrado: ${resp.sem_telefone.join(", ")}.`);
       if (resp.sem_motorista) linhas.push(`${resp.sem_motorista} rota(s) ainda sem motorista (fora do aviso).`);
+      if (!resp.envio_real && linhas.length) linhas.unshift("TESTE: nada foi para os motoristas, só para o número de teste. O envio real se liga na tela Liberações.", "");
       alert(linhas.length ? linhas.join("\n") : "Ninguém para avisar.");
     } catch (e) {
       alert(`Falha ao avisar a escala: ${e.message}`);

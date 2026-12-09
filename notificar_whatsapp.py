@@ -1609,28 +1609,26 @@ def avisar_motorista_escala(data_alvo, agent_id: int, telefone: str, texto: str,
                             modo_teste: bool = False, **kw) -> str:
     """Informativo de escala, mensagem particular ao motorista (assinatura escala:<data>:<agente>:<hash do
     texto>, entao o mesmo texto nao sai duas vezes na janela e uma rota alterada pode ser reavisada).
-    Trava: escala_motoristas.forcar_destino_whatsapp (numero = piloto, so pra la, com o destino real na
-    1a linha; "" = envio real); ausente vale clientes.forcar_destino e, sem ele, devolve "desligado"
-    (esquecer a chave nao libera o envio). Devolve: desligado | modo_teste | enviado | falhou |
-    nao_enviado | numero_sem_whatsapp | indeterminado."""
+    Quem decide piloto ou real e a chave escala_motoristas.envio_real da tela /liberacoes: ligada = vai
+    pro telefone do motorista; desligada (padrao) = piloto, so pro numero de teste
+    (escala_motoristas.forcar_destino_whatsapp, senao clientes.forcar_destino), com o destino real na
+    1a linha. Piloto sem numero de teste devolve "desligado" (nunca vira envio real por engano).
+    Devolve: desligado | modo_teste | enviado | falhou | nao_enviado | numero_sem_whatsapp | indeterminado."""
     try:
         telefone = re.sub(r"\D", "", str(telefone or ""))
-        if (not telefone or not chaves_sistema.ligado(config, "escala_motoristas.ativo")
-                or not gateway_clientes_ok(config)):
+        if not telefone or not gateway_clientes_ok(config):
             return "desligado"
         if len(telefone) in (10, 11):
             telefone = "55" + telefone
-        cfg_escala = (config or {}).get("escala_motoristas") or {}
-        if "forcar_destino_whatsapp" in cfg_escala:
-            destino = re.sub(r"\D", "", str(cfg_escala["forcar_destino_whatsapp"] or ""))
+        if chaves_sistema.ligado(config, "escala_motoristas.envio_real"):
+            destino = telefone
         else:
-            destino = re.sub(r"\D", "", str(_cfg_clientes(config).get("forcar_destino") or ""))
+            cfg_escala = (config or {}).get("escala_motoristas") or {}
+            destino = (re.sub(r"\D", "", str(cfg_escala.get("forcar_destino_whatsapp") or ""))
+                       or re.sub(r"\D", "", str(_cfg_clientes(config).get("forcar_destino") or "")))
             if not destino:
                 return "desligado"
-        if destino:
             texto = f"[teste → +{telefone}]\n{texto}"
-        else:
-            destino = telefone
         if not modo_teste:
             existe = integracao_openwa.numero_existe(_cfg(config), destino)
             if existe is None:

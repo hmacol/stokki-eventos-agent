@@ -105,9 +105,9 @@
  Informativo da escala (botao Motoristas ->
    'Avisar motoristas escalados') ......... POST /api/planejamento/avisar-escala -> planejamento_rotas.avisar_escala_motoristas ->
                                              notificar_whatsapp.avisar_motorista_escala (WhatsApp privado, 1 por motorista;
-                                             chave na /liberacoes escala_motoristas.ativo (padrao desligada) +
-                                             trava escala_motoristas.forcar_destino_whatsapp: ausente = clientes.forcar_destino
-                                             ou desligado, numero = piloto, '' = real; teto escala_motoristas.teto_diario, padrao 60)
+                                             chave na /liberacoes escala_motoristas.envio_real (padrao desligada): ligada = telefone do
+                                             motorista; desligada = piloto, so pro numero de teste (escala_motoristas.forcar_destino_whatsapp,
+                                             senao clientes.forcar_destino; sem numero = desligado); teto escala_motoristas.teto_diario, padrao 60)
  Rascunhos de rota (tabelas) ............... painel_agentes/rascunhos_rota.py
  Torre de Controle ......................... painel_agentes/torre_controle.py
  NF ao lado do PS (23/11) .................. nucleo/nf_pedido.py (fonte unica: documentos_pedido + apoio documentos_processados
