@@ -196,7 +196,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              A ponte roda no PC do galpão (config local fora do git, criar_tarefa_ponte_galpao.ps1);
                                              token e nome da impressora ficam no navegador/PC, nunca no servidor.
                                              Falta (etapa 2): balança Urano por RS-232 -> ponte_galpao/balanca.py (precisa do
-                                             manual do protocolo). Testes: test_wms_pesagem_dados, test_wms_pesada,
+                                             manual do protocolo). Tolerancia: produto com pesar_entrada aceita +-2% da
+                                             quantidade da NF (wms.TOLERANCIA_PESO; wms_pedidos._folga_un) em faltas_do_recebimento
+                                             e resumo_encerramento -- dentro disso nao e falta nem sobra.
+                                             Testes: test_wms_tolerancia_peso, test_wms_pesagem_dados, test_wms_pesada,
                                              test_wms_pesada_rotas, test_wms_pesada_tela, ponte_galpao/test_ponte_galpao;
                                              ensaio no navegador: painel_agentes/ensaio_pesagem.py.
  Peso do pedido no portal do cliente ....... portal_cliente/pesos_pedido.py (soma wms_caixas.peso_kg por pedido e SKU, só

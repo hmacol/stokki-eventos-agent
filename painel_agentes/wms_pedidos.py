@@ -919,7 +919,7 @@ def itens_do_recebimento(conn, recebimento_id: int) -> list[dict]:
     tela mostrava "undefined" no rotulo da quantidade.
     """
     rows = conn.execute("""
-        SELECT i.*, COALESCE(p.unidade, 'UN') AS unidade
+        SELECT i.*, COALESCE(p.unidade, 'UN') AS unidade, COALESCE(p.pesar_entrada, 0) AS pesar_entrada
           FROM wms_recebimento_itens i
           LEFT JOIN wms_produtos p ON p.id = i.produto_id
          WHERE i.recebimento_id = ? ORDER BY i.linha""", (int(recebimento_id),)).fetchall()
@@ -1026,6 +1026,14 @@ def contabilizar_enderecamento(conn, recebimento_id: int, item_id: int, qtd: flo
     }
 
 
+def _folga_un(item: dict) -> float:
+    """Diferenca aceita (em kg) no item: produto pesado na entrada tem tolerancia de 2% da quantidade da NF
+    (a soma dos pesos reais quase nunca bate com os kg da NF); os demais seguem exatos."""
+    if not dict(item).get("pesar_entrada"):
+        return 0.0
+    return round(float(item["qtd_un"]) * wms.TOLERANCIA_PESO, 3)
+
+
 def faltas_do_recebimento(conn, recebimento_id: int) -> list[dict]:
     """
     O que foi anunciado e nao foi enderecado, linha a linha.
@@ -1043,7 +1051,7 @@ def faltas_do_recebimento(conn, recebimento_id: int) -> list[dict]:
     dois criterios espelhados que possam divergir numa mexida futura.
     """
     rows = conn.execute("""
-        SELECT i.*, COALESCE(p.unidade, 'UN') AS unidade
+        SELECT i.*, COALESCE(p.unidade, 'UN') AS unidade, COALESCE(p.pesar_entrada, 0) AS pesar_entrada
           FROM wms_recebimento_itens i
           LEFT JOIN wms_produtos p ON p.id = i.produto_id
          WHERE i.recebimento_id = ? AND i.produto_id IS NOT NULL AND i.qtd_un IS NOT NULL
@@ -1051,7 +1059,7 @@ def faltas_do_recebimento(conn, recebimento_id: int) -> list[dict]:
     faltas = []
     for r in rows:
         falta = round(round(float(r["qtd_un"]), 3) - round(float(r["qtd_enderecada"] or 0), 3), 3)
-        if falta <= 0:
+        if falta <= _folga_un(r):
             continue
         d = dict(r)
         d["falta_un"] = falta
@@ -1139,7 +1147,8 @@ def resumo_encerramento(conn, recebimento_id: int, rascunho: dict | None = None)
         else:
             anunciado = round(float(it["qtd_un"]), 3)
             diferenca = round(recebido - anunciado, 3)
-            situacao = "OK" if diferenca == 0 else ("FALTA" if diferenca < 0 else "SOBRA")
+            folga = _folga_un(it)
+            situacao = "OK" if abs(diferenca) <= folga else ("FALTA" if diferenca < 0 else "SOBRA")
         linhas.append({"item_id": it["id"], "linha": it["linha"], "sku": it.get("sku") or "",
                        "descricao": it.get("descricao") or "", "unidade": it.get("unidade") or "UN",
                        "anunciado": anunciado, "recebido": recebido, "diferenca": diferenca,
