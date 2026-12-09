@@ -500,6 +500,11 @@ class TestRodar(BaseRotina):
         self.assertFalse(any("/show/" in url for url, _ in sess2.chamadas))
 
 
+def _aberta(id_recebimento, stkkc_id, nome_truncado="MARIA DOLORES IND ...", situacao="Aguardando recebimento"):
+    """#PE ainda aberto na Stokki (Recebido la ja nao e pendencia aqui: fecha sozinho)."""
+    return _linha(id_recebimento, stkkc_id, nome_truncado, situacao)
+
+
 class TestTodosOsEmbarcadores(BaseRotina):
     """02/12 (Hugo): com o Receber liberado pra todos, a rodada traz os #PE de todos os embarcadores
     (os da Fabenne, stkkc 100, nao apareciam: a rotina so rodava os pilotos). piloto_id None = todos."""
@@ -516,7 +521,7 @@ class TestTodosOsEmbarcadores(BaseRotina):
         return tuple(r) if r else None
 
     def test_grava_o_recebimento_de_qualquer_embarcador_com_o_stkkc_dele(self):
-        res, sess = self._rodar([_linha(2675, "100", "NONNA DISTRIBUICAO ..."), _linha(2629, "48")])
+        res, sess = self._rodar([_aberta(2675, "100", "NONNA DISTRIBUICAO ..."), _aberta(2629, "48")])
         self.assertEqual((res["lidos"], res["do_piloto"], res["gravados"], res["ignorados_outro_embarcador"]), (2, 2, 2, 0))
         linhas = {r["id_stokki"]: r["stkkc_id"] for r in self.conn.execute("SELECT id_stokki, stkkc_id FROM wms_recebimentos")}
         self.assertEqual(linhas, {2675: "100", 2629: "48"})
@@ -525,13 +530,13 @@ class TestTodosOsEmbarcadores(BaseRotina):
         self.assertLessEqual(params["length"], 100, "a Stokki recusa mais de 100 por pagina (422)")
 
     def test_linha_sem_stkkc_continua_barrada(self):
-        sem = _linha(2676, "100")
+        sem = _aberta(2676, "100")
         sem["client"] = "SEM MARCACAO NENHUMA"
         res, _ = self._rodar([sem])
         self.assertEqual((res["gravados"], res["ignorados_outro_embarcador"]), (0, 1))
 
     def test_listagem_com_mais_de_100_linhas_e_paginada(self):
-        paginas = {0: [_linha(2000 + i, "100") for i in range(100)], 1: [_linha(2100, "79")]}
+        paginas = {0: [_aberta(2000 + i, "100") for i in range(100)], 1: [_aberta(2100, "79")]}
 
         class SessaoPaginada(SessaoFalsa):
             def get(self, url, params=None, headers=None):
@@ -545,33 +550,41 @@ class TestTodosOsEmbarcadores(BaseRotina):
         self.assertEqual([p["start"] for u, p in sess.chamadas if u.endswith("/table")], [0, 100])
 
     def test_em_transito_que_continua_em_transito_nao_e_relido(self):
-        linhas = [_linha(2667, "100", situacao="Em trânsito")]
+        linhas = [_aberta(2667, "100", situacao="Em trânsito")]
         res, _ = self._rodar(linhas)
         self.assertEqual(res["gravados"], 1)
         res, sess = self._rodar(linhas)
         self.assertEqual((res["sem_mudanca"], res["gravados"]), (1, 0))
         self.assertFalse(any("/show/" in url for url, _ in sess.chamadas))
-        res, sess = self._rodar([_linha(2667, "100", situacao="Aguardando recebimento")])   # mudou: rele
+        res, sess = self._rodar([_aberta(2667, "100", situacao="Aguardando recebimento")])   # mudou: rele
         self.assertEqual(res["gravados"], 1)
         self.assertEqual(self.conn.execute("SELECT situacao FROM wms_recebimentos").fetchone()[0], "Aguardando recebimento")
 
     def test_pe_de_nao_piloto_que_saiu_dos_abertos_da_stokki_fecha_sozinho(self):
-        self._rodar([_linha(2675, "100"), _linha(2629, "48"), _linha(2700, "79")])
-        res, _ = self._rodar([_linha(2700, "79")])   # 2675 (Fabenne) e 2629 (piloto) sairam da listagem
+        self._rodar([_aberta(2675, "100"), _aberta(2629, "48"), _aberta(2700, "79")])
+        res, _ = self._rodar([_aberta(2700, "79")])   # 2675 (Fabenne) e 2629 (piloto) sairam da listagem
         self.assertEqual(res["fechados_na_stokki"], 1)
         self.assertEqual(self._estado(2675), ("ENDERECADO", "Stokki"))
         self.assertEqual(self._estado(2629), ("ESPERADO", ""), "piloto fecha pelo nosso app, nunca sozinho")
         self.assertEqual(self._estado(2700), ("ESPERADO", ""))
-        res, sess = self._rodar([_linha(2700, "79"), _linha(2675, "100")])   # fechado nao e relido nem reabre
+        res, sess = self._rodar([_aberta(2700, "79"), _aberta(2675, "100")])   # fechado nao e relido nem reabre
         self.assertEqual((res["ja_fechados"], self._estado(2675)), (1, ("ENDERECADO", "Stokki")))
 
+    def test_recebido_na_stokki_nao_e_pendencia_para_quem_nao_e_piloto(self):
+        res, _ = self._rodar([_linha(2675, "100", situacao="Recebido"), _linha(2629, "48", situacao="Recebido"),
+                              _aberta(2700, "79")])
+        self.assertEqual(res["fechados_recebidos"], 1)
+        self.assertEqual(self._estado(2675), ("ENDERECADO", "Stokki"))
+        self.assertEqual(self._estado(2629), ("ESPERADO", ""), "piloto recebe pelo nosso app")
+        self.assertEqual(self._estado(2700), ("ESPERADO", ""))
+
     def test_listagem_vazia_nao_fecha_nada(self):
-        self._rodar([_linha(2675, "100")])
+        self._rodar([_aberta(2675, "100")])
         res, _ = self._rodar([])
         self.assertEqual((res["fechados_na_stokki"], self._estado(2675)), (0, ("ESPERADO", "")))
 
     def test_nao_fecha_quem_tem_conferencia_ou_checklist_em_andamento(self):
-        self._rodar([_linha(2675, "100"), _linha(2676, "100"), _linha(2700, "79")])
+        self._rodar([_aberta(2675, "100"), _aberta(2676, "100"), _aberta(2700, "79")])
         ids = {r["id_stokki"]: r["id"] for r in self.conn.execute("SELECT id, id_stokki FROM wms_recebimentos")}
         self.conn.execute("UPDATE wms_recebimento_itens SET qtd_enderecada = 1 WHERE recebimento_id = ?", (ids[2675],))
         self.conn.executescript("""
@@ -581,24 +594,24 @@ class TestTodosOsEmbarcadores(BaseRotina):
             INSERT INTO wms_chegadas (id, estado) VALUES (901, 'AGUARDANDO_ESCRITORIO');""")
         self.conn.execute("INSERT INTO wms_chegada_recebimentos VALUES (901, ?)", (ids[2676],))
         self.conn.commit()
-        res, _ = self._rodar([_linha(2700, "79")])
+        res, _ = self._rodar([_aberta(2700, "79")])
         self.assertEqual(res["fechados_na_stokki"], 0)
         self.assertEqual((self._estado(2675), self._estado(2676)), (("ESPERADO", ""), ("ESPERADO", "")))
         self.conn.execute("UPDATE wms_chegadas SET estado = 'LIBERADA' WHERE id = 901")   # checklist concluido: fecha
         self.conn.commit()
-        res, _ = self._rodar([_linha(2700, "79")])
+        res, _ = self._rodar([_aberta(2700, "79")])
         self.assertEqual((res["fechados_na_stokki"], self._estado(2676)), (1, ("ENDERECADO", "Stokki")))
 
     def test_modo_teste_nao_grava_nem_fecha(self):
-        self._rodar([_linha(2675, "100"), _linha(2700, "79")])
-        res, _ = self._rodar([_linha(2700, "79"), _linha(2701, "79")], modo_teste=True)
+        self._rodar([_aberta(2675, "100"), _aberta(2700, "79")])
+        res, _ = self._rodar([_aberta(2700, "79"), _aberta(2701, "79")], modo_teste=True)
         self.assertNotIn("fechados_na_stokki", res)
         self.assertEqual(self._estado(2675), ("ESPERADO", ""))
         self.assertIsNone(self._estado(2701))
 
     def test_rodada_de_um_piloto_so_nao_fecha_ninguem(self):
-        self._rodar([_linha(2675, "100")])
-        sess = SessaoFalsa([_linha(2629, "48")], {"2629": _HTML_ITENS})
+        self._rodar([_aberta(2675, "100")])
+        sess = SessaoFalsa([_aberta(2629, "48")], {"2629": _HTML_ITENS})
         res = mod.rodar(self.conn, sess, PILOTO_NOME, PILOTO_ID, limite=50, modo_teste=False)
         self.assertNotIn("fechados_na_stokki", res)
         self.assertEqual(self._estado(2675), ("ESPERADO", ""))

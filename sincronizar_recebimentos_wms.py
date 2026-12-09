@@ -165,6 +165,33 @@ def fechar_finalizados_na_stokki(conn, abertos_na_stokki: set, ids_pilotos: set)
     return fechados
 
 
+def fechar_recebidos_na_stokki(conn, ids_pilotos: set) -> int:
+    """Fecha (ENDERECADO, por 'Stokki') o recebimento ESPERADO cujo #PE ja esta 'Recebido' na Stokki:
+    recebido la nao e pendencia aqui (Hugo, 08/12). Mesmas guardas do fechamento acima: nao fecha
+    piloto (recebe pelo nosso app), item ja enderecado nem checklist de chegada em andamento."""
+    tem_chegadas = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wms_chegada_recebimentos'").fetchone()
+    fechados = 0
+    for r in conn.execute("SELECT id, situacao, stkkc_id FROM wms_recebimentos WHERE estado = 'ESPERADO'").fetchall():
+        if _sem_acento(r["situacao"] or "").strip().upper() != "RECEBIDO" or not r["stkkc_id"] or r["stkkc_id"] in ids_pilotos:
+            continue
+        if conn.execute("SELECT 1 FROM wms_recebimento_itens WHERE recebimento_id = ? AND COALESCE(qtd_enderecada, 0) > 0",
+                        (r["id"],)).fetchone():
+            continue
+        if tem_chegadas and conn.execute(
+                "SELECT 1 FROM wms_chegada_recebimentos cr JOIN wms_chegadas c ON c.id = cr.chegada_id "
+                "WHERE cr.recebimento_id = ? AND c.estado IN ('RASCUNHO', 'AGUARDANDO_ESCRITORIO')", (r["id"],)).fetchone():
+            continue
+        agora = wms_pedidos.wms.agora()
+        conn.execute(
+            "UPDATE wms_recebimentos SET estado = 'ENDERECADO', observacao_divergencia = ?, encerrado_em = ?, "
+            "encerrado_por = 'Stokki', atualizado_em = ? WHERE id = ? AND estado = 'ESPERADO'",
+            ("Recebido na Stokki: nao e pendencia no app.", agora, agora, r["id"]))
+        conn.commit()
+        fechados += 1
+    return fechados
+
+
 def rodar(conn, sess, piloto_nome: str, piloto_id: str | None, limite: int, modo_teste: bool,
           ids_pilotos: set | None = None) -> dict:
     """piloto_id None = todos os embarcadores (wms.receber_todos); ids_pilotos so vale nesse caso
@@ -298,6 +325,8 @@ def rodar(conn, sess, piloto_nome: str, piloto_id: str | None, limite: int, modo
     else:
         if piloto_id is None:
             res["fechados_na_stokki"] = fechar_finalizados_na_stokki(conn, abertos_na_stokki, ids_pilotos or set())
+        if piloto_id is None:
+            res["fechados_recebidos"] = fechar_recebidos_na_stokki(conn, ids_pilotos or set())
         try:
             res["status_portal"] = portal_entradas.sincronizar_status(conn)
         except Exception as e:  # noqa: BLE001
