@@ -1428,6 +1428,10 @@
   .linha-disponibilidade:hover { background: var(--fundo); }
   .linha-disponibilidade .nome-motorista { flex: 1; }
   .linha-disponibilidade .ajuste-badge { font-size: 11px; color: var(--texto-suave); }
+  .linha-disponibilidade .tag-disp { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--borda); color: var(--texto-suave); white-space: nowrap; }
+  .linha-disponibilidade .tag-fixo { color: var(--acento); border-color: var(--acento); }
+  .linha-disponibilidade .tag-rodizio { color: #E8A33D; border-color: #E8A33D; }
+  .linha-disponibilidade .tag-alocado { color: var(--texto); background: var(--fundo); }
   .linha-disponibilidade .ajuste-badge a { margin-left: 4px; }
   .periodo-disponibilidade { border-top: 1px solid var(--borda); margin-top: 14px; padding-top: 12px; }
   .periodo-disponibilidade > label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
@@ -6351,6 +6355,10 @@
       const aj = DISPONIBILIDADE_AJUSTES[m.agent_id];
       return aj ? !!aj.disponivel : (!EXIGE_CONFIRMACAO && (m.dias_disponiveis || []).includes(dia));
     };
+    const rotasPorMotorista = {};
+    RASCUNHOS.forEach(r => {
+      if (r.agent_id && r.status !== "DESCARTADO") rotasPorMotorista[r.agent_id] = (rotasPorMotorista[r.agent_id] || 0) + 1;
+    });
     const lista = motoristasAtivosOrdenados().sort((a, b) => Number(estaDisponivel(b)) - Number(estaDisponivel(a)));
     container.innerHTML = lista.map(m => {
       const ajuste = DISPONIBILIDADE_AJUSTES[m.agent_id];
@@ -6358,9 +6366,16 @@
       const badge = ajuste
         ? `<span class="ajuste-badge">${ajuste.motivo ? escaparHtml(ajuste.motivo) + " — " : ""}${EXIGE_CONFIRMACAO && ajuste.disponivel ? "confirmou" : "ajustado"} <a href="#" class="link-redefinir" data-agent-id="${m.agent_id}">redefinir</a></span>`
         : (EXIGE_CONFIRMACAO ? `<span class="ajuste-badge">não confirmou</span>` : "");
+      const nRotas = rotasPorMotorista[m.agent_id] || 0;
+      const tags = [
+        m.posicao === "FIXO" ? `<span class="tag-disp tag-fixo">FIXO</span>` : `<span class="tag-disp">ESPORÁDICO</span>`,
+        m.rodizio_no_dia ? `<span class="tag-disp tag-rodizio" title="Placa ${escaparHtml(m.placa || "")} restrita no rodízio de SP nesse dia">RODÍZIO</span>` : "",
+        nRotas ? `<span class="tag-disp tag-alocado">${nRotas === 1 ? "em 1 rota" : "em " + nRotas + " rotas"}</span>` : "",
+      ].join("");
       return `<label class="linha-disponibilidade">
         <input type="checkbox" data-agent-id="${m.agent_id}" ${disponivel ? "checked" : ""}>
         <span class="nome-motorista">${escaparHtml(m.nome)}</span>
+        ${tags}
         ${badge}
       </label>`;
     }).join("");

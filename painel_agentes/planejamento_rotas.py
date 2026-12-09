@@ -1393,9 +1393,12 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
 
     cfg_motoristas = config.get("motoristas", {})
     catalogo = CatalogoMotoristas.carregar(cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""))
+    from rodizio_sp import placa_restrita_no_dia
     motoristas = [
         {"agent_id": m.agent_id, "vehicle_id": m.vehicle_id, "nome": m.nome, "tipo_veiculo": m.tipo_veiculo,
-         "ativo": m.ativo, "dias_disponiveis": m.dias_disponiveis}
+         "ativo": m.ativo, "dias_disponiveis": m.dias_disponiveis,
+         "posicao": m.posicao, "placa": m.placa,
+         "rodizio_no_dia": placa_restrita_no_dia(m.placa, data_alvo.weekday())}
         for m in catalogo.motoristas
     ]
     disponibilidade_ajustes = carregar_ajustes_dia(data_alvo)
