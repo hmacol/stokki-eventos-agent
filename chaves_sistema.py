@@ -76,6 +76,7 @@ _LINHAS = (
      "motorista não inicia a rota sem informar a chegada"),
     (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False,
      "cria agente e veículo na Vuupt e manda boas-vindas com PIN ao motorista"),
+    (_G_MOT, "Escala do dia: avisar motoristas", "escala_motoristas.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Atualização de cadastro", "atualizacao_motoristas.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Renomear grupos de WhatsApp dos motoristas", "atualizacao_motoristas.renomear_grupos", False,
      "renomeia de verdade os grupos de WhatsApp dos motoristas"),
@@ -127,6 +128,8 @@ _LINHAS = (
 _DESCRICOES = {
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
+    "escala_motoristas.ativo":
+        "Libera o botão Avisar motoristas escalados do planejamento: WhatsApp particular a cada motorista com rota no dia. O destino (piloto ou real) continua em escala_motoristas.forcar_destino_whatsapp no config.",
     "api_motorista.rota_sem_aceite.todos":
         "Desligada, só motoristas da ponte (agentes) recebem a oferta de rota; ligada, todos com login ativo.",
     "api_motorista.ponte_vuupt.ativo":

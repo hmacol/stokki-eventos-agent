@@ -105,6 +105,7 @@
  Informativo da escala (botao Motoristas ->
    'Avisar motoristas escalados') ......... POST /api/planejamento/avisar-escala -> planejamento_rotas.avisar_escala_motoristas ->
                                              notificar_whatsapp.avisar_motorista_escala (WhatsApp privado, 1 por motorista;
+                                             chave na /liberacoes escala_motoristas.ativo (padrao desligada) +
                                              trava escala_motoristas.forcar_destino_whatsapp: ausente = clientes.forcar_destino
                                              ou desligado, numero = piloto, '' = real; teto escala_motoristas.teto_diario, padrao 60)
  Rascunhos de rota (tabelas) ............... painel_agentes/rascunhos_rota.py

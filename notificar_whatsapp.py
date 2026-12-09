@@ -1615,7 +1615,8 @@ def avisar_motorista_escala(data_alvo, agent_id: int, telefone: str, texto: str,
     nao_enviado | numero_sem_whatsapp | indeterminado."""
     try:
         telefone = re.sub(r"\D", "", str(telefone or ""))
-        if not telefone or not gateway_clientes_ok(config):
+        if (not telefone or not chaves_sistema.ligado(config, "escala_motoristas.ativo")
+                or not gateway_clientes_ok(config)):
             return "desligado"
         if len(telefone) in (10, 11):
             telefone = "55" + telefone

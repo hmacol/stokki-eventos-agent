@@ -33,8 +33,8 @@ class Base(unittest.TestCase):
 
 
 class TesteSemBanco(Base):
-    def test_catalogo_tem_36_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 36)
+    def test_catalogo_tem_37_chaves_e_campos(self):
+        self.assertEqual(len(cs.CATALOGO), 37)
         for caminho, item in cs.CATALOGO.items():
             self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
                                          "confirma_ligar", "confirma_desligar", "leitura", "efeito_desligar"})
