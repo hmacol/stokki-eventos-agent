@@ -4053,12 +4053,24 @@ def api_mover_parada():
 @exige_mesma_origem
 @bloqueia_planejamento_passado
 def api_reordenar():
+    """Rota ENVIADA (09/12): a ordem nova vai pra Vuupt antes de gravar; parada que o
+    motorista ja iniciou ou finalizou nao muda de posicao (rascunhos_rota.reordenar_rota_enviada)."""
     body = request.get_json(force=True)
     try:
-        rascunhos_rota.reordenar_paradas(body["rascunho_id"], body["ordem_service_ids"])
-    except (KeyError, ValueError) as e:
+        aviso = None
+        rascunho = rascunhos_rota.buscar_rascunho(body["rascunho_id"])
+        if rascunho and rascunho["status"] == rascunhos_rota.STATUS_ENVIADO:
+            aviso = rascunhos_rota.reordenar_rota_enviada(
+                body["rascunho_id"], body["ordem_service_ids"],
+                _carregar_config().get("vuupt_api", {}).get("token", ""), session.get("usuario", "")).get("aviso")
+        else:
+            rascunhos_rota.reordenar_paradas(body["rascunho_id"], body["ordem_service_ids"])
+    except (KeyError, ValueError, TypeError) as e:
         return jsonify({"erro": str(e)}), 400
-    return jsonify({"ok": True, "rascunho": _rascunho_ou_404(body["rascunho_id"])})
+    resposta = {"ok": True, "rascunho": _rascunho_ou_404(body["rascunho_id"])}
+    if aviso:
+        resposta["aviso"] = aviso
+    return jsonify(resposta)
 
 
 @app.route("/api/planejamento/inverter-rota", methods=["POST"])

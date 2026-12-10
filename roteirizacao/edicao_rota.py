@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Regra unica de edicao de rota ja enviada a Vuupt: quem pode sair da rota,
-se a rota ja comecou, trocar motorista/carro e adicionar pedidos.
+se a rota ja comecou, trocar motorista/carro, adicionar pedidos e mudar a ordem.
 
 Sempre le a rota AO VIVO (GET /routes/{id}?include=services): o card da tela
 pode estar velho. A Vuupt aceita tirar ate pedido entregue (e ele perde o
@@ -182,6 +182,49 @@ def trocar_motorista_veiculo(token: str, route_id: int, agent_id, vehicle_id) ->
     except Exception as e:
         return {"ok": False, "erro": str(e)}
     return {"ok": True, "rota": nova}
+
+
+def conferir_reordenacao(token: str, route_id: int, nova_ordem: list[int], ordem_anterior: list[int],
+                         travados_extra=()) -> dict:
+    """Confere AO VIVO se a ordem nova das paradas pode valer (rota enviada, inclusive
+    iniciada). Nao escreve nada. Pedido que o motorista ja iniciou ou finalizou (status fora
+    de STATUS_PODE_SAIR, ou em `travados_extra`: comecado no app e ainda nao copiado pra
+    Vuupt) tem que ficar na mesma posicao de `ordem_anterior` (a ordem que a tela mostrava).
+    `mandar_vuupt`: so rota que ninguem comecou e que ainda nao esta nessa ordem -- o PUT com
+    a lista em rota iniciada nunca foi provado e a ordem que vale e a do nucleo (Hugo, 09/12)."""
+    try:
+        rota = ler_rota(token, route_id)
+    except ErroEdicao as e:
+        return {"ok": False, "erro": str(e)}
+    erro = _recusa_rota_encerrada(rota)
+    if erro:
+        return {"ok": False, "erro": erro}
+
+    vivos = {s["id"]: s for s in rota["servicos"]}
+    if (len(set(nova_ordem)) != len(nova_ordem) or set(nova_ordem) != set(vivos)
+            or sorted(ordem_anterior) != sorted(nova_ordem)):
+        # rota_mudou: o card esta velho (pedido entrou ou saiu por outra tela)
+        return {"ok": False, "rota_mudou": True,
+                "erro": f"Os pedidos da rota #{route_id} mudaram. Recarregue a tela e tente de novo."}
+
+    travados = {sid for sid, s in vivos.items() if s["status"] not in STATUS_PODE_SAIR} | set(travados_extra)
+    for posicao, sid in enumerate(ordem_anterior):
+        if sid in travados and nova_ordem[posicao] != sid:
+            return {"ok": False, "erro": f"Pedido {vivos[sid].get('code') or sid} já foi iniciado ou "
+                                         f"finalizado pelo motorista e não pode mudar de posição."}
+
+    comecou = rota_iniciada(rota) or bool(travados)
+    return {"ok": True, "mandar_vuupt": not comecou and nova_ordem != [s["id"] for s in rota["servicos"]]}
+
+
+def mandar_ordem(token: str, route_id: int, nova_ordem: list[int]) -> dict:
+    """PUT /routes/{id} com a lista inteira na ordem nova. Nunca levanta: a ordem que vale
+    ja esta no nucleo, a Vuupt so acompanha (dela sai o romaneio)."""
+    try:
+        rotas_client.atualizar_rota(token, route_id, nova_ordem)
+    except Exception as e:
+        return {"ok": False, "erro": str(e)}
+    return {"ok": True}
 
 
 def adicionar_pedidos(token: str, route_id: int, service_ids: list[int], position="end") -> dict:

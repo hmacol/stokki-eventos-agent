@@ -593,6 +593,9 @@ _COLUNAS_ROTAS_NOVAS = [
     # 12/11: rota da Vuupt operada pelo NOSSO app (nucleo/ponte_vuupt.py). O sync
     # da Vuupt deixa de sobrescrever resultado e horarios que o app registrou.
     ("operada_app", "INTEGER NOT NULL DEFAULT 0"),
+    # 09/12: a logistica mudou a ordem das paradas da rota enviada pelo painel. A ordem que
+    # vale e a do nucleo (app do motorista); o sync da Vuupt deixa de sobrescrever.
+    ("ordem_manual", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

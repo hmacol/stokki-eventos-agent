@@ -2326,6 +2326,55 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     return {"ok": True, "rascunho_id": rascunho_id, "vuupt_route_id": route_id, "service_id": service_id}
 
 
+def reordenar_rota_enviada(rascunho_id: int, ordem_service_ids: list[int], token: str, usuario: str) -> dict:
+    """Muda a ordem das paradas de uma rota ja enviada, inclusive iniciada (Hugo, 09/12).
+    Pedido que o motorista ja iniciou ou finalizou (Vuupt ao vivo ou app proprio) fica na
+    posicao em que esta. A ordem que vale e a do nucleo (o app do motorista le de la): grava
+    nucleo e card; a Vuupt so acompanha em rota nao iniciada e a recusa dela nao desfaz nada
+    (vira `aviso`, porque o romaneio sai na ordem da Vuupt). Recusa da regra = ValueError."""
+    import edicao_rota
+    from nucleo import banco as nucleo_banco
+    from nucleo.rotas import reordenar_paradas_por_vuupt_route_id
+
+    rascunho = _rascunho_enviado(rascunho_id)
+    route_id = rascunho["vuupt_route_id"]
+    nova = [int(sid) for sid in ordem_service_ids]
+    anterior = [p["service_id"] for p in rascunho["paradas"]]
+    conferencia = edicao_rota.conferir_reordenacao(
+        token, route_id, nova, anterior, travados_extra=espelho_rota_enviada(route_id)["comecadas_app"])
+    if not conferencia["ok"]:
+        raise ValueError(conferencia["erro"])
+
+    try:
+        conn = nucleo_banco.conectar(DB_PATH)
+        try:
+            no_nucleo = reordenar_paradas_por_vuupt_route_id(route_id, nova, conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        raise ValueError(f"Não deu pra gravar a ordem nova no sistema dos motoristas: {e}")
+    if not no_nucleo:
+        raise ValueError("A rota ainda não chegou ao sistema dos motoristas. Tente de novo em 1 minuto.")
+    reordenar_paradas(rascunho_id, nova)
+    logger.info(f"Rota {route_id} (rascunho {rascunho_id}): ordem das paradas alterada por {usuario}")
+
+    retorno = {"ok": True, "rascunho_id": rascunho_id, "vuupt_route_id": route_id}
+    if not conferencia["mandar_vuupt"]:
+        return retorno
+    envio = edicao_rota.mandar_ordem(token, route_id, nova)
+    if not envio["ok"]:
+        logger.warning(f"Rota {route_id}: ordem nova gravada no nucleo, mas a Vuupt recusou: {envio['erro']}")
+        retorno["aviso"] = ("Ordem atualizada no app do motorista, mas a Vuupt não aceitou a ordem nova: "
+                            "o romaneio em PDF pode sair na ordem antiga.")
+        return retorno
+    try:
+        from documentacao_rota import agendar as _agendar_documentacao
+        _agendar_documentacao(route_id, rascunho["data_alvo"], motivo="ordem da rota alterada")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Romaneio da rota {route_id} nao reagendado apos mudar a ordem: {e}")
+    return retorno
+
+
 def _marcar_retornando_com_retry(*, service_id: int, codigo: str, vuupt_route_id: int, agent_id,
                                  motorista_nome, motivo: str, observacao: str, usuario: str) -> bool:
     """Grava o Retornando (pedido no carro). Sem ele o pedido fica roteavel no pool: 1 nova
@@ -2479,9 +2528,10 @@ def remover_de_rota_enviada(rascunho_id: int, service_id: int, motivo: str, obse
 
 def espelho_rota_enviada(vuupt_route_id: int) -> dict:
     """Status bruto da Vuupt no espelho do nucleo (sincronizado a cada 15 min), so pra
-    exibir no card: {"status_rota": str | None, "paradas": {service_id: status}}. Falha
-    ou rota ainda fora do espelho = vazio."""
-    vazio = {"status_rota": None, "paradas": {}}
+    exibir no card: {"status_rota": str | None, "paradas": {service_id: status},
+    "comecadas_app": {service_id}}. `comecadas_app` = parada que nao esta mais PENDENTE no
+    nucleo (o app proprio anda na frente da Vuupt). Falha ou rota fora do espelho = vazio."""
+    vazio = {"status_rota": None, "paradas": {}, "comecadas_app": set()}
     try:
         conn = sqlite3.connect(DB_PATH)
         try:
@@ -2489,11 +2539,12 @@ def espelho_rota_enviada(vuupt_route_id: int) -> dict:
                                 (vuupt_route_id,)).fetchone()
             if not rota:
                 return vazio
-            paradas = conn.execute("SELECT service_id, status_provedor FROM nucleo_paradas "
+            paradas = conn.execute("SELECT service_id, status_provedor, situacao FROM nucleo_paradas "
                                    "WHERE rota_id = ? AND service_id IS NOT NULL", (rota[0],)).fetchall()
         finally:
             conn.close()
     except sqlite3.Error as e:
         logger.warning(f"Espelho da rota {vuupt_route_id} nao lido ({e}); card sem status da Vuupt")
         return vazio
-    return {"status_rota": rota[1], "paradas": {sid: st for sid, st in paradas}}
+    return {"status_rota": rota[1], "paradas": {sid: st for sid, st, _ in paradas},
+            "comecadas_app": {sid for sid, _, situacao in paradas if situacao != "PENDENTE"}}

@@ -233,10 +233,16 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
     started_min = None
     paradas_existentes = {
         r["service_id"]: r for r in conn.execute(
-            "SELECT id, service_id, situacao, status_provedor, completed_at FROM nucleo_paradas WHERE rota_id = ?",
+            "SELECT id, service_id, situacao, status_provedor, completed_at, ordem FROM nucleo_paradas WHERE rota_id = ?",
             (rota_id,)
         ).fetchall()
     }
+    # Ordem manual (painel, 09/12): a logistica reordenou a rota enviada. A ordem que vale e
+    # a do nucleo (app do motorista) -- a da Vuupt nao sobrescreve; parada nova entra no fim.
+    if existente and existente["ordem_manual"]:
+        conhecidos = sorted((s for s in servicos if s.get("id") in paradas_existentes),
+                            key=lambda s: paradas_existentes[s.get("id")]["ordem"])
+        servicos = conhecidos + [s for s in servicos if s.get("id") not in paradas_existentes]
     # Rota da Vuupt operada pelo NOSSO app (nucleo/ponte_vuupt.py, 12/11): o
     # resultado e os horarios reais sao os do aparelho. A Vuupt so recebe a
     # copia depois (fila da ponte), com o horario da copia -- sobrescrever

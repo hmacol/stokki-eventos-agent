@@ -1613,6 +1613,10 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            activities; rota iniciada: so o carro, "Rota já começou: só o
                            carro pode mudar."), adicionar_pedidos. Rota iniciada = algum
                            servico on_route/arrived/done ou rota started/finished.
+                           conferir_reordenacao (09/12): so confere ao vivo -- pedido fora
+                           de not_assigned/assigned/accepted (ou comecado no app) tem que
+                           ficar na posicao que a tela mostrava; mandar_vuupt so em rota nao
+                           iniciada. mandar_ordem: PUT /routes/{id} com a lista, nunca levanta.
  pedidos_retornando.py     Tabela pedidos_retornando: pedido tirado de rota INICIADA fica
                            retido (selo "Retornando — no carro de {motorista}" no pool) ate
                            a /retornos receber; pool, rascunho e incremento pulam. Chave =
@@ -2065,6 +2069,17 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            so oferece enviada se a selecao for so do pool). Mover parada entre
                            rotas enviadas NAO existe. Troca de motorista/carro em
                            rota enviada passa pela trava de carro (planejamento.trava_sem_carro).
+                           Mudar a ordem de rota enviada (09/12): arrastar dentro do card ->
+                           /api/planejamento/reordenar -> rascunhos_rota.reordenar_rota_enviada.
+                           A ordem que VALE e a do nucleo (app do motorista): grava
+                           nucleo_paradas.ordem + nucleo_rotas.ordem_manual=1 (nucleo/rotas
+                           .reordenar_paradas_por_vuupt_route_id) e rascunhos_parada. Com
+                           ordem_manual o sincronizar_vuupt NAO copia mais a ordem da Vuupt
+                           (parada nova entra no fim). A Vuupt so recebe a ordem em rota NAO
+                           iniciada (dela sai o romaneio, que e reagendado); recusa dela vira
+                           aviso na tela e nao desfaz nada. Parada iniciada/finalizada (Vuupt
+                           ao vivo ou situacao != PENDENTE no nucleo) nao muda de posicao; no
+                           card ela ganha a classe "travada" (comecada_app + status_vuupt).
                            Torre "Excluir da Rota" (painel_agentes/expedicao.py,
                            excluir_pedido_da_rota) usa a mesma regra (edicao_rota).
                            nucleo.pedidos.marcar_aberto_por_service_ids devolve o pedido a

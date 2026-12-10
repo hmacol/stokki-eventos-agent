@@ -33,6 +33,7 @@ class _Rotas:
         self.erro_busca = erro_busca
         self.erro_escrita = erro_escrita
         self.deletes, self.cancelamentos, self.puts, self.adds = [], [], [], []
+        self.ordens = []
         self.kwargs = []          # kwargs extras de cada chamada (interativo so quando pedido)
         self.resp_add = {"data": {"info": {"failed": []}}}
 
@@ -62,6 +63,12 @@ class _Rotas:
     def adicionar_atividades(self, token, route_id, service_ids, position="optimize"):
         self.adds.append((route_id, list(service_ids), position))
         return self.resp_add
+
+    def atualizar_rota(self, token, route_id, service_ids):
+        if self.erro_escrita:
+            raise self.erro_escrita
+        self.ordens.append((route_id, list(service_ids)))
+        return {"id": route_id}
 
 
 class TestEdicaoRota(unittest.TestCase):
@@ -250,6 +257,67 @@ class TestEdicaoRota(unittest.TestCase):
         r = self._com(_Rotas(_corpo([_servico(1), _servico(2)], agent_id=10)))
         self.assertTrue(edicao_rota.tirar_pedido("t", 7, 1, agent_id_esperado=10)["ok"])
         self.assertEqual(r.deletes, [(7, 1)])
+
+    # --- mudar a ordem de rota enviada (09/12): conferir ao vivo, sem escrever ---
+
+    def test_conferir_rota_nao_iniciada_manda_pra_vuupt(self):
+        r = self._com(_Rotas(_corpo([_servico(1), _servico(2), _servico(3)])))
+        self.assertEqual(edicao_rota.conferir_reordenacao("t", 7, [3, 1, 2], [1, 2, 3]),
+                         {"ok": True, "mandar_vuupt": True})
+        self.assertEqual(r.ordens, [])     # conferir nao escreve
+
+    def test_conferir_rota_iniciada_aceita_os_pendentes_e_nao_manda_pra_vuupt(self):
+        servicos = [_servico(1, "done"), _servico(2, "on_route"), _servico(3), _servico(4, "accepted")]
+        self._com(_Rotas(_corpo(servicos, status="started")))
+        self.assertEqual(edicao_rota.conferir_reordenacao("t", 7, [1, 2, 4, 3], [1, 2, 3, 4]),
+                         {"ok": True, "mandar_vuupt": False})
+
+    def test_conferir_recusa_mexer_em_iniciado_ou_finalizado(self):
+        for status in ("on_route", "arrived", "done"):
+            self._com(_Rotas(_corpo([_servico(1, status), _servico(2), _servico(3)], status="started")))
+            res = edicao_rota.conferir_reordenacao("t", 7, [2, 1, 3], [1, 2, 3])
+            self.assertFalse(res["ok"], status)
+            self.assertIn("#PS-1 já foi iniciado ou finalizado", res["erro"])
+
+    def test_conferir_respeita_comecado_no_app(self):
+        # a Vuupt ainda mostra assigned, mas o app do motorista ja comecou o pedido 1
+        self._com(_Rotas(_corpo([_servico(1), _servico(2), _servico(3)])))
+        self.assertFalse(edicao_rota.conferir_reordenacao("t", 7, [2, 1, 3], [1, 2, 3], travados_extra={1})["ok"])
+        # mexendo so nos pendentes passa, e a Vuupt fica de fora (a rota ja comecou no app)
+        self.assertEqual(edicao_rota.conferir_reordenacao("t", 7, [1, 3, 2], [1, 2, 3], travados_extra={1}),
+                         {"ok": True, "mandar_vuupt": False})
+
+    def test_conferir_trava_pela_ordem_que_a_tela_mostrava(self):
+        # card velho (o incremento reordenou so na Vuupt): vale a posicao que a tela mostrava
+        self._com(_Rotas(_corpo([_servico(2), _servico(1, "done"), _servico(3)], status="started")))
+        self.assertTrue(edicao_rota.conferir_reordenacao("t", 7, [1, 3, 2], [1, 2, 3])["ok"])
+
+    def test_conferir_recusa_lista_diferente_da_rota_viva(self):
+        self._com(_Rotas(_corpo([_servico(1), _servico(2), _servico(3)])))
+        for nova, anterior in (([2, 1], [1, 2]), ([1, 2, 3, 4], [1, 2, 3, 4]), ([1, 1, 2], [1, 2, 3]),
+                               ([3, 2, 1], [1, 2])):
+            res = edicao_rota.conferir_reordenacao("t", 7, nova, anterior)
+            self.assertTrue(res.get("rota_mudou"), (nova, anterior))
+            self.assertIn("Recarregue a tela", res["erro"])
+
+    def test_conferir_recusa_rota_encerrada(self):
+        for status in ("finished", "canceled"):
+            self._com(_Rotas(_corpo([_servico(1, "done"), _servico(2, "done")], status=status)))
+            res = edicao_rota.conferir_reordenacao("t", 7, [1, 2], [1, 2])
+            self.assertFalse(res["ok"])
+            self.assertIn("já foi encerrada", res["erro"])
+
+    def test_conferir_nao_manda_quando_a_vuupt_ja_esta_na_ordem(self):
+        self._com(_Rotas(_corpo([_servico(2), _servico(1)])))
+        self.assertEqual(edicao_rota.conferir_reordenacao("t", 7, [2, 1], [1, 2]),
+                         {"ok": True, "mandar_vuupt": False})
+
+    def test_mandar_ordem_faz_o_put_e_nunca_levanta(self):
+        r = self._com(_Rotas(_corpo([_servico(1), _servico(2)])))
+        self.assertEqual(edicao_rota.mandar_ordem("t", 7, [2, 1]), {"ok": True})
+        self.assertEqual(r.ordens, [(7, [2, 1])])
+        self._com(_Rotas(_corpo([_servico(1), _servico(2)]), erro_escrita=RuntimeError("409 orders.cannot_update")))
+        self.assertEqual(edicao_rota.mandar_ordem("t", 7, [2, 1]), {"ok": False, "erro": "409 orders.cannot_update"})
 
     def test_rota_iniciada(self):
         self.assertFalse(edicao_rota.rota_iniciada({"status": "not_started", "servicos": [{"status": "assigned"}]}))

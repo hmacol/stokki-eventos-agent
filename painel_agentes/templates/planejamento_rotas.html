@@ -580,6 +580,8 @@
     color: var(--texto-suave);
   }
   .item-parada .badge-status-vuupt.comecado { font-weight: 700; color: var(--texto); }
+  /* rota enviada (09/12): parada já iniciada/finalizada não muda de posição */
+  .item-parada.travada { cursor: default; }
   /* resumo da situação na Stokki no card da rota (Hugo, 09/11) */
   .card-rota .situacao-stokki-rota:not(:empty) {
     display: inline-block;
@@ -3385,6 +3387,12 @@
     // Retornando (10/11): pedido no carro do motorista -- no pool fica sem
     // seleção e sem arraste (o filtro do Sortable pega a classe)
     if (p.retornando) { li.dataset.retornando = "1"; li.classList.add("retornando"); }
+    // rota enviada (09/12): parada que o motorista já iniciou ou finalizou
+    // (VUUPT ou app próprio) não arrasta nem muda de posição
+    if (opts.enviada && (p.comecada_app || (p.status_vuupt && !STATUS_PODE_SAIR.has(p.status_vuupt)))) {
+      li.classList.add("travada");
+      li.title = "Já iniciada ou finalizada pelo motorista: não muda de posição.";
+    }
     // nível de dificuldade / horário de atendimento do CLIENTE (Hugo,
     // 22/08 -- editável pelo menu de contexto, ver abrirModalNivelHorario)
     li.dataset.nivelDificuldade = p.nivel_dificuldade || "1";
@@ -5771,7 +5779,9 @@
 
     try {
       if (fromId === toId) {
-        if (fromId !== "pool") {
+        if (fromId !== "pool" && rascunhoEnviado(Number(fromId))) {
+          await reordenarRotaEnviada(Number(fromId), evt);
+        } else if (fromId !== "pool") {
           const ordem = Array.from(evt.to.children).map(li => Number(li.dataset.serviceId));
           const resp = await postJSON("/api/planejamento/reordenar", { rascunho_id: Number(fromId), ordem_service_ids: ordem });
           atualizarCardComResposta(resp.rascunho);
@@ -5832,17 +5842,17 @@
     if (!PODE_EDITAR) return;  // leitura: sem arrastar-e-soltar
     new Sortable(ul, {
       // rota já enviada (10/11): só recebe pedido do pool -- a parada dela
-      // não sai arrastando (tirar pede motivo) nem muda de ordem por aqui
+      // não sai arrastando (tirar pede motivo). Desde 09/12 muda de ordem
+      // dentro do card (reordenarRotaEnviada), menos a já iniciada/finalizada.
       group: soRecebe
         ? { name: "paradas", pull: false, put: (_para, de) => de.el.dataset.listId === "pool" }
         : "paradas",
       animation: 150,
-      sort: !soRecebe,
       // clicar no campo de posição (modo "digitando a posição") ou no
       // "x" de cancelar não pode iniciar um drag -- preventOnFilter:false
       // deixa o clique neles funcionar normalmente. Pedido Retornando
-      // (10/11) não arrasta; na rota enviada nenhuma parada arrasta.
-      filter: soRecebe ? ".item-parada" : "input, .botao-cancelar-pedido, .botao-menu-parada, .retornando", preventOnFilter: false,
+      // (10/11) não arrasta; na rota enviada a parada travada também não.
+      filter: "input, .botao-cancelar-pedido, .botao-menu-parada, .retornando, .travada", preventOnFilter: false,
       // touch: segurar 250ms pra começar a arrastar (senão não dá pra
       // rolar a lista); no mouse continua imediato
       delay: 250, delayOnTouchOnly: true, touchStartThreshold: 5,
@@ -7552,6 +7562,35 @@
     }
   }
 
+  // Mudar a ordem de rota enviada (09/12). Parada já iniciada/finalizada fica
+  // na casa dela; as outras ocupam as casas livres na ordem em que ficaram
+  // depois do arraste. Recusa do servidor (confere ao vivo) desfaz o gesto.
+  // A ordem que vale é a do app do motorista; a VUUPT só acompanha.
+  async function reordenarRotaEnviada(rascunhoId, evt) {
+    const ul = evt.to;
+    const porId = {};
+    Array.from(ul.children).forEach(li => { porId[li.dataset.serviceId] = li; });
+    const depois = Array.from(ul.children).map(li => Number(li.dataset.serviceId));
+    const anterior = depois.slice();
+    anterior.splice(evt.oldIndex, 0, anterior.splice(evt.newIndex, 1)[0]);
+    const travada = id => porId[id].classList.contains("travada");
+    const soltas = depois.filter(id => !travada(id));
+    const ordem = anterior.map(id => travada(id) ? id : soltas.shift());
+    const aplicar = ids => ids.forEach(id => ul.appendChild(porId[id]));
+    aplicar(ordem);
+    if (ordem.every((id, i) => id === anterior[i])) { renumerarRota(rascunhoId); return; }
+    try {
+      const resp = await postJSON("/api/planejamento/reordenar", { rascunho_id: rascunhoId, ordem_service_ids: ordem });
+      atualizarCardComResposta(mesclarRascunho(rascunhoId, resp.rascunho));
+      if (resp.aviso) alert(resp.aviso);
+      else mostrarToastPlanejamento("Ordem da rota atualizada.");
+    } catch (e) {
+      aplicar(anterior);
+      renumerarRota(rascunhoId);
+      alert(`Não deu pra mudar a ordem da rota: ${e.message}`);
+    }
+  }
+
   let tirarDaRotaPendente = null;  // { rascunhoId, serviceId, li }
 
   function abrirModalTirarDaRota(li, serviceId, rascunhoId) {
@@ -8412,7 +8451,8 @@
         const card = criarCardRota(rascunho, coresPorRascunho[rascunho.id]);
         listaRotas.appendChild(card);
         // rota já ENVIADA (10/11): só recebe pedido do pool (o servidor
-        // inclui na VUUPT antes de gravar); Lalamove com corrida não edita
+        // inclui na VUUPT antes de gravar) e muda de ordem dentro do card
+        // (09/12); Lalamove com corrida não edita
         if (rascunho.status !== "ENVIADO") {
           iniciarSortable(card.querySelector(".lista-paradas"));
         } else if (!rascunho.lalamove_order_id) {

@@ -154,6 +154,31 @@ def marcar_cancelada_por_vuupt_route_id(vuupt_route_id: int, origem: str = banco
             conn.close()
 
 
+def reordenar_paradas_por_vuupt_route_id(vuupt_route_id: int, service_ids: list[int],
+                                         conn: sqlite3.Connection | None = None) -> bool:
+    """Ordem nova das paradas de uma rota enviada (painel, 09/12), 1..N. É a ordem que o
+    app do motorista mostra; `ordem_manual` faz o sync da Vuupt parar de sobrescrever
+    (a Vuupt pode ficar em outra ordem). False = rota ainda não está no núcleo."""
+    fechar = conn is None
+    conn = conn or banco.conectar()
+    try:
+        row = conn.execute("SELECT id FROM nucleo_rotas WHERE vuupt_route_id = ?", (vuupt_route_id,)).fetchone()
+        if not row:
+            return False
+        agora = banco.agora()
+        for ordem, service_id in enumerate(service_ids, start=1):
+            conn.execute("UPDATE nucleo_paradas SET ordem = ?, atualizado_em = ? WHERE rota_id = ? AND service_id = ?",
+                         (ordem, agora, row["id"], service_id))
+        conn.execute("UPDATE nucleo_rotas SET ordem_manual = 1, atualizado_em = ? WHERE id = ?", (agora, row["id"]))
+        registrar_evento(conn, "ROTA_REORDENADA", banco.ORIGEM_PAINEL, rota_id=row["id"],
+                         dados={"ordem_service_ids": list(service_ids)})
+        conn.commit()
+        return True
+    finally:
+        if fechar:
+            conn.close()
+
+
 # ── Consultas ──────────────────────────────────────────────────────────────────
 
 def _montar_rota(conn: sqlite3.Connection, row: sqlite3.Row, com_paradas: bool) -> dict:

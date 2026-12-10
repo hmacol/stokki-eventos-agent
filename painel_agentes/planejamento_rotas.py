@@ -1229,6 +1229,8 @@ def _anotar_rota_enviada(rascunho: dict) -> None:
     espelho = rascunhos_rota.espelho_rota_enviada(rascunho["vuupt_route_id"])
     for p in rascunho["paradas"]:
         p["status_vuupt"] = espelho["paradas"].get(p["service_id"])
+        # ja iniciada/finalizada no app proprio (anda na frente da Vuupt): nao muda de posicao
+        p["comecada_app"] = p["service_id"] in espelho["comecadas_app"]
     rascunho["rota_iniciada"] = edicao_rota.rota_iniciada({
         "status": espelho["status_rota"],
         "servicos": [{"status": p["status_vuupt"]} for p in rascunho["paradas"]],

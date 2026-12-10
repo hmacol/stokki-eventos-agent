@@ -581,7 +581,7 @@ class StatusVuuptCardTestCase(_Base):
             conn.execute("CREATE TABLE nucleo_rotas (id INTEGER PRIMARY KEY, vuupt_route_id INTEGER, "
                          "status_provedor TEXT)")
             conn.execute("CREATE TABLE nucleo_paradas (id INTEGER PRIMARY KEY, rota_id INTEGER, "
-                         "service_id INTEGER, status_provedor TEXT)")
+                         "service_id INTEGER, status_provedor TEXT, situacao TEXT NOT NULL DEFAULT 'PENDENTE')")
             conn.execute("INSERT INTO nucleo_rotas (id, vuupt_route_id, status_provedor) VALUES (1, ?, ?)",
                          (ROTA_ID, status_rota))
             for sid, st in paradas:
@@ -605,6 +605,141 @@ class StatusVuuptCardTestCase(_Base):
         planejamento_rotas._anotar_rota_enviada(r)
         self.assertEqual(r["paradas"][0]["status_vuupt"], None)
         self.assertFalse(r["rota_iniciada"])
+
+    def test_card_marca_parada_comecada_no_app(self):
+        # app proprio na frente da Vuupt: o espelho ainda diz assigned, o nucleo ja diz ENTREGUE
+        rid = self._inserir_rascunho([_parada(101, "#PS-1"), _parada(102, "#PS-2"), _parada(103, "#PS-3")])
+        self._espelho("assigned", [(101, "assigned"), (102, "assigned")])
+        conn = sqlite3.connect(self.db)
+        try:
+            conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE' WHERE service_id = 101")
+            conn.commit()
+        finally:
+            conn.close()
+        r = self._rascunho(rid)
+        planejamento_rotas._anotar_rota_enviada(r)
+        self.assertEqual([p["comecada_app"] for p in r["paradas"]], [True, False, False])
+
+
+class ReordenarEnviadaTestCase(_Base):
+    """Mudar a ordem das paradas de rota ja enviada (Hugo, 09/12): parada iniciada ou
+    finalizada pelo motorista (Vuupt ao vivo ou app proprio) nao muda de posicao. A ordem
+    que vale e a do nucleo (app do motorista); a Vuupt so acompanha em rota nao iniciada."""
+
+    def setUp(self):
+        super().setUp()
+        self.ordens = []
+        p = mock.patch("rotas_client.atualizar_rota", self._put_ordem)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _put_ordem(self, token, route_id, service_ids):
+        self.ordens.append(list(service_ids))
+        return {"id": route_id}
+
+    def _tres(self, status_rota="assigned", status=("assigned", "assigned", "assigned"),
+              situacoes=("PENDENTE", "PENDENTE", "PENDENTE")):
+        """Rascunho enviado com 3 paradas, a rota ao vivo na Vuupt e a rota no nucleo."""
+        from nucleo import banco as nucleo_banco
+        rid = self._inserir_rascunho([_parada(101, "#PS-1"), _parada(102, "#PS-2"), _parada(103, "#PS-3")])
+        self._rota_viva(status_rota, [{"id": 101 + i, "code": f"#PS-{i + 1}", "status": st}
+                                      for i, st in enumerate(status)])
+        if situacoes is not None:
+            conn = nucleo_banco.conectar(self.db)
+            try:
+                conn.execute("INSERT INTO nucleo_rotas (id, data_rota, vuupt_route_id) VALUES (1, ?, ?)",
+                             (DATA_ROTA, ROTA_ID))
+                for i, situacao in enumerate(situacoes):
+                    conn.execute("INSERT INTO nucleo_paradas (rota_id, ordem, service_id, situacao) "
+                                 "VALUES (1, ?, ?, ?)", (i + 1, 101 + i, situacao))
+                conn.commit()
+            finally:
+                conn.close()
+        return rid
+
+    def _ordem_nucleo(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            return [r[0] for r in conn.execute("SELECT service_id FROM nucleo_paradas WHERE rota_id = 1 ORDER BY ordem")]
+        finally:
+            conn.close()
+
+    def _ordem_manual(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            return conn.execute("SELECT ordem_manual FROM nucleo_rotas WHERE id = 1").fetchone()[0]
+        finally:
+            conn.close()
+
+    def _ordem_card(self, rid):
+        return [p["service_id"] for p in self._rascunho(rid)["paradas"]]
+
+    def test_rota_nao_iniciada_grava_nucleo_card_vuupt_e_refaz_romaneio(self):
+        rid = self._tres()
+        resultado = rascunhos_rota.reordenar_rota_enviada(rid, [103, 101, 102], "tk", "hugo")
+        self.assertTrue(resultado["ok"])
+        self.assertNotIn("aviso", resultado)
+        self.assertEqual(self._ordem_nucleo(), [103, 101, 102])
+        self.assertEqual(self._ordem_manual(), 1)
+        self.assertEqual(self._ordem_card(rid), [103, 101, 102])
+        self.assertEqual(self.ordens, [[103, 101, 102]])
+        self.agendar.assert_called_once_with(ROTA_ID, DATA_ROTA, motivo="ordem da rota alterada")
+
+    def test_rota_iniciada_reordena_os_pendentes_sem_tocar_na_vuupt(self):
+        rid = self._tres("started", ("done", "assigned", "assigned"), ("ENTREGUE", "PENDENTE", "PENDENTE"))
+        resultado = rascunhos_rota.reordenar_rota_enviada(rid, [101, 103, 102], "tk", "hugo")
+        self.assertNotIn("aviso", resultado)
+        self.assertEqual(self._ordem_nucleo(), [101, 103, 102])
+        self.assertEqual(self._ordem_card(rid), [101, 103, 102])
+        self.assertEqual(self.ordens, [])
+        self.agendar.assert_not_called()
+
+    def test_recusa_mexer_em_finalizado_e_nao_grava_nada(self):
+        rid = self._tres("started", ("done", "assigned", "assigned"), ("ENTREGUE", "PENDENTE", "PENDENTE"))
+        with self.assertRaises(ValueError) as cm:
+            rascunhos_rota.reordenar_rota_enviada(rid, [102, 101, 103], "tk", "hugo")
+        self.assertIn("#PS-1 já foi iniciado ou finalizado", str(cm.exception))
+        self.assertEqual(self._ordem_nucleo(), [101, 102, 103])
+        self.assertEqual(self._ordem_manual(), 0)
+        self.assertEqual(self._ordem_card(rid), [101, 102, 103])
+        self.assertEqual(self.ordens, [])
+
+    def test_recusa_mexer_em_iniciado_no_app_que_a_vuupt_ainda_nao_sabe(self):
+        rid = self._tres(situacoes=("EM_DESLOCAMENTO", "PENDENTE", "PENDENTE"))
+        with self.assertRaises(ValueError):
+            rascunhos_rota.reordenar_rota_enviada(rid, [102, 101, 103], "tk", "hugo")
+        self.assertEqual(self._ordem_nucleo(), [101, 102, 103])
+        rascunhos_rota.reordenar_rota_enviada(rid, [101, 103, 102], "tk", "hugo")
+        self.assertEqual(self._ordem_nucleo(), [101, 103, 102])
+        self.assertEqual(self.ordens, [])     # comecou no app: a Vuupt fica de fora
+
+    def test_recusa_da_vuupt_nao_desfaz_a_ordem_e_vira_aviso(self):
+        rid = self._tres()
+        with mock.patch("rotas_client.atualizar_rota", side_effect=RuntimeError("409 orders.cannot_update")):
+            resultado = rascunhos_rota.reordenar_rota_enviada(rid, [103, 101, 102], "tk", "hugo")
+        self.assertTrue(resultado["ok"])
+        self.assertIn("romaneio", resultado["aviso"])
+        self.assertEqual(self._ordem_nucleo(), [103, 101, 102])
+        self.assertEqual(self._ordem_card(rid), [103, 101, 102])
+        self.agendar.assert_not_called()
+
+    def test_rota_fora_do_nucleo_recusa_e_nao_grava(self):
+        rid = self._tres(situacoes=None)
+        with self.assertRaises(ValueError) as cm:
+            rascunhos_rota.reordenar_rota_enviada(rid, [102, 101, 103], "tk", "hugo")
+        self.assertIn("ainda não chegou ao sistema dos motoristas", str(cm.exception))
+        self.assertEqual(self._ordem_card(rid), [101, 102, 103])
+        self.assertEqual(self.ordens, [])
+
+    def test_rascunho_nao_enviado_e_lalamove_com_corrida_recusam(self):
+        rid = self._inserir_rascunho([_parada(101, "#PS-1"), _parada(102, "#PS-2")], status="RASCUNHO")
+        with self.assertRaises(ValueError):
+            rascunhos_rota.reordenar_rota_enviada(rid, [102, 101], "tk", "hugo")
+        rid = self._inserir_rascunho([_parada(201, "#PS-7"), _parada(202, "#PS-8")], lalamove_order_id="L1")
+        with self.assertRaises(ValueError) as cm:
+            rascunhos_rota.reordenar_rota_enviada(rid, [202, 201], "tk", "hugo")
+        self.assertIn("Lalamove", str(cm.exception))
+        self.assertEqual(self.ordens, [])
 
 
 class CentroExpandidoCardTestCase(unittest.TestCase):

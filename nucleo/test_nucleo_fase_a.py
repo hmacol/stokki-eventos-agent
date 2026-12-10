@@ -296,6 +296,44 @@ class TestSincronizarVuupt(_BaseTemp):
         conn.close()
 
 
+class TestOrdemManual(_BaseTemp):
+    """Rota enviada reordenada pelo painel (09/12): a ordem que vale e a do nucleo (app do
+    motorista); o sync da Vuupt nao sobrescreve e parada nova entra no fim."""
+
+    def _ordem(self, conn):
+        return [r["service_id"] for r in conn.execute("SELECT service_id FROM nucleo_paradas ORDER BY ordem")]
+
+    def _servico(self, sid, status="accepted"):
+        return {"id": sid, "code": f"PS-{sid}", "title": f"Cliente {sid}", "status": status, "status_done": None}
+
+    def test_sem_ordem_manual_o_sync_segue_a_vuupt(self):
+        conn = banco.conectar()
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], conn)
+        invertida = _rota_vuupt(servicos=[self._servico(9002), self._servico(9001)])
+        sincronizar_vuupt.sincronizar_rotas([invertida], conn)
+        self.assertEqual(self._ordem(conn), [9002, 9001])
+
+    def test_sync_nao_desfaz_a_ordem_manual_e_poe_parada_nova_no_fim(self):
+        conn = banco.conectar()
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], conn)          # Vuupt: 9001, 9002
+        self.assertTrue(rotas.reordenar_paradas_por_vuupt_route_id(777001, [9002, 9001], conn))
+        self.assertEqual(self._ordem(conn), [9002, 9001])
+
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], conn)          # Vuupt segue 9001, 9002
+        self.assertEqual(self._ordem(conn), [9002, 9001])
+
+        # pedido novo no MEIO da lista da Vuupt: no nucleo entra no fim, numeracao 1..N
+        com_novo = _rota_vuupt(servicos=[self._servico(9001), self._servico(9003), self._servico(9002)])
+        sincronizar_vuupt.sincronizar_rotas([com_novo], conn)
+        self.assertEqual(self._ordem(conn), [9002, 9001, 9003])
+        self.assertEqual([r["ordem"] for r in conn.execute("SELECT ordem FROM nucleo_paradas ORDER BY ordem")],
+                         [1, 2, 3])
+
+    def test_reordenar_rota_que_nao_esta_no_nucleo_devolve_false(self):
+        conn = banco.conectar()
+        self.assertFalse(rotas.reordenar_paradas_por_vuupt_route_id(123, [1, 2], conn))
+
+
 class TestPedidos(_BaseTemp):
     def test_registrar_importacao_e_coalesce(self):
         payload = {"title": "Cliente A", "code": "PS-10", "type": "delivery",
