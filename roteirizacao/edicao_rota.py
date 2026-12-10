@@ -7,7 +7,9 @@ Sempre le a rota AO VIVO (GET /routes/{id}?include=services): o card da tela
 pode estar velho. A Vuupt aceita tirar ate pedido entregue (e ele perde o
 route_id, estragando romaneio/km/financeiro), entao quem trava e este modulo.
 """
+import logging
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -16,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import requests
 
 import rotas_client
+
+logger = logging.getLogger(__name__)
 
 STATUS_PODE_SAIR = frozenset({"not_assigned", "assigned", "accepted"})
 STATUS_COMECADO = frozenset({"on_route", "arrived", "done"})
@@ -63,6 +67,22 @@ def _servicos_do_corpo(rota: dict) -> list[dict]:
     if isinstance(sv, list):
         return sv
     return []
+
+
+def _espelhar_no_nucleo(token: str, route_id: int) -> threading.Thread:
+    """A Vuupt aceitou a alteracao: refaz o espelho dessa rota no nucleo ja (10/12), porque e de
+    la que o app do motorista le e a rodada so passa a cada 15/30 min. Em outra linha de execucao
+    (nao atrasa o clique nem o checklist do app) e sem nunca levantar: falhou, a rodada cobre.
+    Nao e daemon: script de lote espera o espelho terminar antes de sair."""
+    def _rodar():
+        try:
+            from nucleo.sincronizar_vuupt import espelhar_rota_agora
+            espelhar_rota_agora(token, route_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Rota {route_id}: espelho imediato no nucleo falhou ({e}); fica pra rodada.")
+    linha = threading.Thread(target=_rodar, name=f"espelhar-rota-{route_id}")
+    linha.start()
+    return linha
 
 
 def ler_rota(token: str, route_id: int, interativo: bool = False) -> dict:
@@ -163,6 +183,7 @@ def tirar_pedido(token: str, route_id: int, service_id: int, agent_id_esperado=N
         if curto:
             return {"ok": False, "erro": curto, "vuupt_indisponivel": True}
         return {"ok": False, "erro": str(e)}
+    _espelhar_no_nucleo(token, route_id)
     return {"ok": True, "rota_cancelada": cancelar, "rota_iniciada": iniciada, "servico": alvo}
 
 
@@ -181,6 +202,7 @@ def trocar_motorista_veiculo(token: str, route_id: int, agent_id, vehicle_id) ->
         nova = rotas_client.atualizar_motorista_veiculo(token, route_id, agent_id, vehicle_id)
     except Exception as e:
         return {"ok": False, "erro": str(e)}
+    _espelhar_no_nucleo(token, route_id)
     return {"ok": True, "rota": nova}
 
 
@@ -233,5 +255,6 @@ def adicionar_pedidos(token: str, route_id: int, service_ids: list[int], positio
         corpo = rotas_client.adicionar_atividades(token, route_id, service_ids, position=position)
     except Exception as e:
         return {"ok": False, "erro": str(e)}
+    _espelhar_no_nucleo(token, route_id)
     falhas = ((corpo or {}).get("data") or {}).get("info", {}).get("failed") or []
     return {"ok": True, "falharam": [f.get("id") if isinstance(f, dict) else f for f in falhas]}

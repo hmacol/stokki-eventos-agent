@@ -1637,6 +1637,11 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            de not_assigned/assigned/accepted (ou comecado no app) tem que
                            ficar na posicao que a tela mostrava; mandar_vuupt so em rota nao
                            iniciada. mandar_ordem: PUT /routes/{id} com a lista, nunca levanta.
+                           10/12: toda alteracao aceita pela Vuupt refaz o espelho da rota no
+                           nucleo NA HORA (_espelhar_no_nucleo -> nucleo/sincronizar_vuupt.
+                           espelhar_rota_agora, em outra linha de execucao, nunca levanta): e
+                           do nucleo que o app do motorista le, e esperando a rodada a mudanca
+                           levava de 0 a 23 min. Vale pra painel, lote e checklist do app.
  pedidos_retornando.py     Tabela pedidos_retornando: pedido tirado de rota INICIADA fica
                            retido (selo "Retornando — no carro de {motorista}" no pool) ate
                            a /retornos receber; pool, rascunho e incremento pulam. Chave =
@@ -1794,7 +1799,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            app nos últimos 7 dias. Rota sem vuupt_route_id fica fora.
 
  Espelhamento e conferência
- sincronizar_vuupt.py      Rotas/paradas da Vuupt -> núcleo (30 min).
+ sincronizar_vuupt.py      Rotas/paradas da Vuupt -> núcleo (30 min). espelhar_rota_agora(token,
+                           vuupt_route_id) refaz UMA rota na hora (chamado por roteirizacao/
+                           edicao_rota.py depois de tirar/incluir pedido ou trocar motorista);
+                           só rota que o núcleo já conhece, nunca levanta.
  sincronizar_servicos_vuupt.py  Pedidos fora de rota -> núcleo (15 min).
  ponte_vuupt.py            Núcleo -> Vuupt (12/11): rota da Vuupt operada pelo NOSSO app. O app
                            grava no núcleo e enfileira em nucleo_ponte_vuupt; a ponte repete lá

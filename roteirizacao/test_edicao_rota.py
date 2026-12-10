@@ -76,6 +76,10 @@ class TestEdicaoRota(unittest.TestCase):
         p = mock.patch.object(edicao_rota, "rotas_client", rotas)
         p.start()
         self.addCleanup(p.stop)
+        # o espelho imediato do nucleo roda em outra linha de execucao: aqui so se confere a chamada
+        e = mock.patch.object(edicao_rota, "_espelhar_no_nucleo")
+        self.espelho = e.start()
+        self.addCleanup(e.stop)
         return rotas
 
     def test_ler_rota_formato(self):
@@ -188,6 +192,50 @@ class TestEdicaoRota(unittest.TestCase):
         res = edicao_rota.adicionar_pedidos("t", 7, [8])
         self.assertFalse(res["ok"])
         self.assertIn("boom", res["erro"])
+
+    # ── 10/12: alteracao aceita pela Vuupt reflete no nucleo (app do motorista) na hora ──
+
+    def test_alteracao_aceita_espelha_a_rota_no_nucleo(self):
+        self._com(_Rotas(_corpo([_servico(1), _servico(2)])))
+        edicao_rota.tirar_pedido("t", 7, 1)
+        self.espelho.assert_called_once_with("t", 7)
+
+        self._com(_Rotas(_corpo([_servico(1)], agent_id=10)))
+        edicao_rota.trocar_motorista_veiculo("t", 7, 11, 30)
+        self.espelho.assert_called_once_with("t", 7)
+
+        self._com(_Rotas())
+        edicao_rota.adicionar_pedidos("t", 7, [8])
+        self.espelho.assert_called_once_with("t", 7)
+
+    def test_ultimo_pedido_cancela_a_rota_e_espelha(self):
+        self._com(_Rotas(_corpo([_servico(1)])))
+        edicao_rota.tirar_pedido("t", 7, 1)
+        self.espelho.assert_called_once_with("t", 7)
+
+    def test_recusa_ou_falha_na_vuupt_nao_espelha(self):
+        self._com(_Rotas(_corpo([_servico(1, "done"), _servico(2)], status="started")))
+        edicao_rota.tirar_pedido("t", 7, 1)                       # recusado pelo status
+        self.espelho.assert_not_called()
+
+        self._com(_Rotas(_corpo([_servico(1), _servico(2)]), erro_escrita=RuntimeError("boom")))
+        edicao_rota.tirar_pedido("t", 7, 1)                       # DELETE falhou
+        self.espelho.assert_not_called()
+
+        self._com(_Rotas(_corpo([_servico(1, "on_route")], status="started", agent_id=10)))
+        edicao_rota.trocar_motorista_veiculo("t", 7, 11, 30)      # rota iniciada: motorista nao troca
+        self.espelho.assert_not_called()
+
+        r = self._com(_Rotas())
+        r.adicionar_atividades = mock.Mock(side_effect=RuntimeError("boom"))
+        edicao_rota.adicionar_pedidos("t", 7, [8])
+        self.espelho.assert_not_called()
+
+    def test_espelho_roda_fora_da_chamada_e_nunca_levanta(self):
+        from nucleo import sincronizar_vuupt
+        with mock.patch.object(sincronizar_vuupt, "espelhar_rota_agora", side_effect=RuntimeError("banco travado")) as f:
+            edicao_rota._espelhar_no_nucleo("t", 7).join(timeout=10)
+        f.assert_called_once_with("t", 7)
 
     # ── M1/M2 (revisao de seguranca 22/11): checklist de carregamento ─────────
 

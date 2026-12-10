@@ -606,6 +606,39 @@ def reconciliar_rotas_sumidas(conn: sqlite3.Connection, token: str, dias: list[d
     return stats
 
 
+def espelhar_rota_agora(token: str, vuupt_route_id: int) -> bool:
+    """Rota que acabou de ser alterada na VUUPT por nós (tirar/incluir pedido,
+    trocar motorista ou carro -- roteirizacao/edicao_rota.py): refaz o espelho
+    só dela, na hora. É do núcleo que o app do motorista lê; esperando a
+    rodada, a mudança levava de 0 a 23 min pra aparecer lá (medido em 10/12).
+    Só rota que o núcleo já conhece (a enviada nasce aqui no envio); o resto
+    fica pra rodada. Nunca levanta: devolve se espelhou."""
+    try:
+        conn = banco.conectar()
+    except sqlite3.Error as e:
+        logger.warning(f"rota {vuupt_route_id}: espelho imediato sem banco ({e}).")
+        return False
+    try:
+        conhecida = conn.execute("SELECT 1 FROM nucleo_rotas WHERE vuupt_route_id = ? AND provedor = ?",
+                                 (vuupt_route_id, banco.PROVEDOR_VUUPT)).fetchone()
+        if not conhecida:
+            return False
+        stats = reconciliar_rotas_sumidas(conn, token, [], set(), nomes=None, ids=[int(vuupt_route_id)])
+        # Sem a lista de nomes, motorista TROCADO fica sem nome até a rodada: pega o do cadastro.
+        conn.execute("""UPDATE nucleo_rotas SET motorista_nome =
+                            (SELECT m.nome FROM motoristas m WHERE m.agent_id = nucleo_rotas.agent_id LIMIT 1)
+                        WHERE vuupt_route_id = ? AND motorista_nome IS NULL AND agent_id IS NOT NULL""",
+                     (vuupt_route_id,))
+        conn.commit()
+        logger.info(f"rota {vuupt_route_id}: espelho imediato {stats}")
+        return not stats["erros"]
+    except sqlite3.Error as e:
+        logger.warning(f"rota {vuupt_route_id}: espelho imediato falhou ({e}); fica pra rodada.")
+        return False
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Espelha rotas da VUUPT no núcleo próprio.")
     # 15/09: era 2 (hoje e ontem) e mudança feita DEPOIS disso nunca chegava
