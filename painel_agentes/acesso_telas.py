@@ -79,6 +79,7 @@ TELAS = [
     ("atendimento", "Atendimento", "Clientes", [r"^/atendimento(/|$)", r"^/api/atendimento/"]),
     ("adesao_portal", "Adesão ao portal", "Clientes", [r"^/adesao-portal$"]),
     ("motoristas", "Motoristas", "Motoristas", [r"^/motoristas$", r"^/adesao-motoristas$", r"^/api/motoristas(/|$)"]),
+    ("veiculos", "Veículos", "Motoristas", [r"^/veiculos$"]),
     ("pedagios", "Pedágios", "Motoristas", [r"^/financeiro/pedagios(/|$)", r"^/api/financeiro/pedagios/"]),
     ("compras_tela", "Compras", "", [r"^/compras$", r"^/api/compras(/|$)"]),
     ("pagamentos", "Pagamentos", "Motoristas", [r"^/financeiro/pagamentos(/|$)", r"^/api/financeiro/pagamentos(/|$)"]),

@@ -2134,6 +2134,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e /api/pedidos/acao/cancelar-finalizacao {service_id, motivo} -> acha a baixa
                            mais recente do servico em nucleo_paradas e cai no mesmo modulo (24/11).
  motoristas.py             Tela de motoristas.
+                           /veiculos (10/12, veiculos.html): carros da Vuupt (cache 10 min) + motorista de cada
+                           um (vehicle_id do cadastro) + rodizio de hoje; so leitura, busca/filtros no navegador;
+                           dados_pagina_veiculos() aqui; tela "veiculos" em acesso_telas.py.
  pedidos_parados_triagem.py  Pedidos parados (24/10: registro e triagem no próprio
                            painel, sem Lovable). Aba Registrar grava em
                            pedidos_parados_registros (foto em dados/pedidos_parados/<id>/;

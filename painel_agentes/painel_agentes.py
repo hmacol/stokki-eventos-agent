@@ -4615,6 +4615,22 @@ def motoristas():
                            pode_aprovar=g.nivel_acesso == "total", aba=aba, **adesao)
 
 
+@app.route("/veiculos")
+@requer_auth(niveis=("total", "operador", "logistica", "leitura"))
+def veiculos():
+    """Tela "Veículos" (Hugo, 10/12): carros da Vuupt com o motorista de cada um,
+    busca e filtros no navegador. Só leitura; lista da Vuupt com cache de 10 min."""
+    from motoristas import dados_pagina_veiculos
+    linhas, erro = [], None
+    try:
+        from planejamento_rotas import listar_veiculos_vuupt
+        linhas = dados_pagina_veiculos(listar_veiculos_vuupt(_carregar_config()), dados_pagina_motoristas()["motoristas"])
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao montar a tela de veiculos")
+        erro = str(e)
+    return render_template("veiculos.html", linhas=linhas, erro=erro, hoje=date.today().strftime("%d/%m"))
+
+
 # ── Auto-cadastro pelo app (Hugo, 08/10): aprovação só do nível total ────────
 def _cadastro_conn():
     from nucleo import banco as nucleo_banco
