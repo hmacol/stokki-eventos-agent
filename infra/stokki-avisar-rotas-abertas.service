@@ -1,0 +1,9 @@
+[Unit]
+Description=Stokki Eventos - Avisar o motorista das rotas de dias anteriores com pedido sem baixa (avisar_rotas_abertas.py)
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos/roteirizacao
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/roteirizacao/avisar_rotas_abertas.py

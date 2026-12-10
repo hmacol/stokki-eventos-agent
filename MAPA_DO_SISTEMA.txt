@@ -162,7 +162,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                             serviço na linha ("42967", "PS-TESTE-..."; antes ficava ABERTA pra
                                             sempre = fantasma no pool lido do núcleo), 28/11.
  Pedido preso em rota de dia anterior ...... roteirizacao/cancelar_rotas_sem_motorista.py (só avisa, 28/10)
- Rota entregue que ficou aberta na Vuupt ... roteirizacao/finalizar_rotas_entregues.py (timer 23h30, 11/11)
+ Rota entregue que ficou aberta na Vuupt ... roteirizacao/finalizar_rotas_entregues.py (timers 23h30 e 01h, 11/11 e 09/12)
+ Rota de dia anterior com pedido sem baixa . roteirizacao/avisar_rotas_abertas.py (04h, WhatsApp privado do motorista por 3 dias, 09/12)
  Botões "agentes" do painel ................ painel_agentes/agentes.py (lista AGENTES)
  Menu lateral do painel .................... painel_agentes/templates/_menu_lateral_nav.html
  Aviso de pendências no topo (faixas) ...... painel_agentes/templates/_aviso_pendencias.html (incluído no <main> de base.html/base_mobile.html;
@@ -1585,6 +1586,18 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            Vuupt não deixa fechar pela conta: só sai no log. Exceção (16/11):
                            rota da Lalamove fecha pela troca de agente (passa pro agente do
                            token, accept + start, devolve, finish).
+                           09/12: timer extra a 01h (stokki-finalizar-rotas-entregues-1h.timer, mesmo service),
+                           janela de 45 dias, e fecha pela troca tambem a rota de motorista de verdade, fora do
+                           nosso app, nunca iniciada, de dia ANTERIOR (chave chaves.yaml
+                           finalizar_rotas_entregues.fechar_nao_iniciada, DESLIGADA; soma com as do app no
+                           limite de 15 trocas por rodada).
+ avisar_rotas_abertas.py   04h (infra/stokki-avisar-rotas-abertas.*, 09/12): WhatsApp PRIVADO pro motorista com rota
+                           dos ultimos 3 dias (ontem pra tras) nao encerrada e com pedido sem baixa; 1 mensagem por
+                           motorista por dia, sempre dizendo que sem a baixa a rota nao entra no financeiro. Sem
+                           tabela: a janela de 3 dias e o limite de lembretes; depois segue so o aviso interno das
+                           15h45. Canal/teto de notificar_whatsapp.avisar_motorista_app_privado; trava propria
+                           avisos_rotas_abertas.forcar_destino_whatsapp (ausente = DESLIGADO, numero = piloto,
+                           "" = real). --modo-teste so lista.
  cancelar_servico.py       Cancela 1 serviço na Vuupt onde estiver (pool, rascunho,
                            rota enviada) fora do painel; sempre PUT /cancel. Usado
                            pelo portal. O Planejamento NÃO usa (escopo B, 06/10).

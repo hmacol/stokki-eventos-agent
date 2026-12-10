@@ -27,6 +27,12 @@ que fica "not_started" na Vuupt. Pela troca, devolvendo agente E veiculo e confe
 dois. Atras da chave finalizar_rotas_entregues.fechar_app_nao_iniciada do chaves.yaml (raiz; desligada
 por padrao se faltar). Nao medido: se a troca manda aviso no app Vuupt do motorista.
 
+09/12 (Hugo): o mesmo vale pra rota de motorista de verdade, fora do nosso app, que ele
+nunca iniciou: de dia ANTERIOR e com tudo finalizado, fecha pela troca. Atras da chave
+finalizar_rotas_entregues.fechar_nao_iniciada do chaves.yaml (desligada se faltar). Timer
+novo a 01h (stokki-finalizar-rotas-entregues-1h.timer, mesmo service); o das 23h30 segue.
+A rota com pedido aberto e do avisar_rotas_abertas.py (04h).
+
 Uso: python finalizar_rotas_entregues.py [--modo-teste]
 """
 import argparse
@@ -48,11 +54,12 @@ if hasattr(sys.stderr, "reconfigure"):
 
 import yaml
 
+from nucleo.normalizacao import vuupt_para_local
 from rotas_client import buscar_rota, comando_rota, finalizar_rota, listar_rotas, trocar_agente_rota
 
 logger = logging.getLogger("finalizar_rotas_entregues")
 
-DIAS_ATRAS = 14
+DIAS_ATRAS = 45
 STATUS_SERVICO_CANCELADO = {"canceled", "cancelled"}
 STATUS_ROTA_NAO_INICIADA = ("assigned", "not_started")
 AGENTE_LALAMOVE = 50258
@@ -100,6 +107,23 @@ def rotas_app_para_finalizar(rotas: list[dict], ids_app: set[int]) -> list[dict]
     return [r for r in rotas if r.get("status") in STATUS_ROTA_NAO_INICIADA
             and r.get("id") in ids_app
             and r.get("agent_id") not in (None, 0, AGENTE_LALAMOVE, AGENTE_DO_TOKEN)
+            and _tudo_entregue(r)]
+
+
+def data_local_da_rota(rota: dict) -> date | None:
+    """Dia da rota na hora local (o start_at da Vuupt vem em UTC). None se ausente ou ilegivel."""
+    try:
+        return date.fromisoformat(str(vuupt_para_local(rota.get("start_at")))[:10])
+    except ValueError:
+        return None
+
+
+def rotas_motorista_para_finalizar(rotas: list[dict], ids_app: set[int], hoje: date) -> list[dict]:
+    """Rota de motorista de verdade, fora do nosso app, nunca iniciada, de dia ANTERIOR."""
+    return [r for r in rotas if r.get("status") in STATUS_ROTA_NAO_INICIADA
+            and r.get("id") not in ids_app
+            and r.get("agent_id") not in (None, 0, AGENTE_LALAMOVE, AGENTE_DO_TOKEN)
+            and (data_local_da_rota(r) or hoje) < hoje
             and _tudo_entregue(r)]
 
 
@@ -163,7 +187,9 @@ def main(modo_teste: bool = False, hoje: date | None = None) -> int:
     hoje = hoje or date.today()
     config = _carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
-    chave_app = bool((_carregar_chaves().get("finalizar_rotas_entregues") or {}).get("fechar_app_nao_iniciada"))
+    chaves = _carregar_chaves().get("finalizar_rotas_entregues") or {}
+    chave_app = bool(chaves.get("fechar_app_nao_iniciada"))
+    chave_mot = bool(chaves.get("fechar_nao_iniciada"))
     if not token:
         raise RuntimeError("config.yaml sem vuupt_api.token.")
 
@@ -175,15 +201,22 @@ def main(modo_teste: bool = False, hoje: date | None = None) -> int:
     rotas = listar_rotas(token, include=["services"], filtro=filtro)
 
     lalamove = rotas_lalamove_para_finalizar(rotas)
-    app = rotas_app_para_finalizar(rotas, _ids_rotas_do_app()) if (chave_app or modo_teste) else []
+    ids_app = _ids_rotas_do_app() if (chave_app or chave_mot or modo_teste) else set()
+    app = rotas_app_para_finalizar(rotas, ids_app) if (chave_app or modo_teste) else []
     if modo_teste and not chave_app and app:
         logger.info(f"{prefixo}chave fechar_app_nao_iniciada DESLIGADA: em producao estas {len(app)} so ficariam no log")
+    motorista = rotas_motorista_para_finalizar(rotas, ids_app, hoje) if (chave_mot or modo_teste) else []
+    if modo_teste and not chave_mot and motorista:
+        logger.info(f"{prefixo}chave fechar_nao_iniciada DESLIGADA: em producao estas {len(motorista)} so ficariam no log")
     presas = [r for r in rotas if r.get("status") in STATUS_ROTA_NAO_INICIADA and _tudo_entregue(r)
-              and r not in lalamove and r not in app]
-    if app and not modo_teste and len(app) > MAX_TROCAS_POR_RODADA:
-        logger.info(f"{len(app)} rota(s) do app: so as {MAX_TROCAS_POR_RODADA} primeiras nesta rodada")
-        presas += app[MAX_TROCAS_POR_RODADA:]
-        app = app[:MAX_TROCAS_POR_RODADA]
+              and r not in lalamove and r not in app and r not in motorista]
+    if not modo_teste and len(app) + len(motorista) > MAX_TROCAS_POR_RODADA:
+        logger.info(f"{len(app)} rota(s) do app e {len(motorista)} de motorista: "
+                    f"so as {MAX_TROCAS_POR_RODADA} primeiras nesta rodada")
+        fila = app + motorista
+        presas += fila[MAX_TROCAS_POR_RODADA:]
+        app = [r for r in app if r in fila[:MAX_TROCAS_POR_RODADA]]
+        motorista = [r for r in motorista if r in fila[:MAX_TROCAS_POR_RODADA]]
     if presas:
         logger.info(f"{len(presas)} rota(s) com tudo entregue que o motorista nunca iniciou (a Vuupt nao deixa "
                     f"fechar pela conta): {', '.join(str(r.get('id')) for r in presas)}")
@@ -201,15 +234,17 @@ def main(modo_teste: bool = False, hoje: date | None = None) -> int:
         except Exception as e:
             falhas += 1
             logger.error(f"falha ao finalizar {descricao}: {e}")
-    ids_app = {r["id"] for r in app}
-    for origem, rota in [("Lalamove", r) for r in lalamove] + [("app", r) for r in app]:
+    elegiveis = {"Lalamove": rotas_lalamove_para_finalizar,
+                 "app": lambda rs: rotas_app_para_finalizar(rs, ids_app),
+                 "motorista": lambda rs: rotas_motorista_para_finalizar(rs, ids_app, hoje)}
+    for origem, rota in ([("Lalamove", r) for r in lalamove] + [("app", r) for r in app]
+                         + [("motorista", r) for r in motorista]):
         descricao = f"{rota.get('id')} {rota.get('name')} ({len(_servicos(rota))} servico(s))"
         if modo_teste:
             logger.info(f"{prefixo}finalizaria ({origem}, pela troca) {descricao}")
             continue
-        elegivel = (lambda rs: rotas_app_para_finalizar(rs, ids_app)) if origem == "app" else rotas_lalamove_para_finalizar
         try:
-            if finalizar_rota_pela_troca(token, rota["id"], elegivel):
+            if finalizar_rota_pela_troca(token, rota["id"], elegiveis[origem]):
                 logger.info(f"finalizada ({origem}, pela troca) {descricao}")
             else:
                 logger.info(f"pulada, mudou desde a listagem: {descricao}")
@@ -220,8 +255,8 @@ def main(modo_teste: bool = False, hoje: date | None = None) -> int:
         except Exception as e:
             falhas += 1
             logger.error(f"falha ao finalizar ({origem}) {descricao}: {e}")
-    logger.info(f"{prefixo}{len(alvo)} rota(s) iniciada(s), {len(lalamove)} da Lalamove e {len(app)} do app "
-                f"com tudo entregue, {falhas} falha(s).")
+    logger.info(f"{prefixo}{len(alvo)} rota(s) iniciada(s), {len(lalamove)} da Lalamove, {len(app)} do app e "
+                f"{len(motorista)} de motorista (nunca iniciada) com tudo entregue, {falhas} falha(s).")
     return falhas
 
 
