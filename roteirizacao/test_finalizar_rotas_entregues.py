@@ -188,7 +188,7 @@ class ChavesTest(unittest.TestCase):
     def test_chaves_yaml_do_repo_liga_so_a_chave_combinada(self):
         chaves = f._carregar_chaves()
         self.assertIs(chaves["finalizar_rotas_entregues"]["fechar_app_nao_iniciada"], True)
-        self.assertIs(chaves["finalizar_rotas_entregues"]["fechar_nao_iniciada"], False)
+        self.assertIs(chaves["finalizar_rotas_entregues"]["fechar_nao_iniciada"], True)
 
 
 class MainTest(unittest.TestCase):

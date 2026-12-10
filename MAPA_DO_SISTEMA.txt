@@ -1589,7 +1589,7 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            09/12: timer extra a 01h (stokki-finalizar-rotas-entregues-1h.timer, mesmo service),
                            janela de 45 dias, e fecha pela troca tambem a rota de motorista de verdade, fora do
                            nosso app, nunca iniciada, de dia ANTERIOR (chave chaves.yaml
-                           finalizar_rotas_entregues.fechar_nao_iniciada, DESLIGADA; soma com as do app no
+                           finalizar_rotas_entregues.fechar_nao_iniciada, LIGADA 09/12; soma com as do app no
                            limite de 15 trocas por rodada).
  avisar_rotas_abertas.py   04h (infra/stokki-avisar-rotas-abertas.*, 09/12): WhatsApp PRIVADO pro motorista com rota
                            dos ultimos 3 dias (ontem pra tras) nao encerrada e com pedido sem baixa; 1 mensagem por
