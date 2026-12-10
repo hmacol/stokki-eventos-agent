@@ -1003,6 +1003,36 @@ def processar_cancelamentos_painel_do_ciclo(conn, config: dict, simular: bool = 
         sessao_uso.liberar(DONO_TRAVA)
 
 
+def processar_reenvios_painel_do_ciclo(conn, config: dict, simular: bool = False) -> dict:
+    """Fila do Reenvio da tela /pedidos (stokki/fila_reenvio.py): reenvios que chegaram com a Stokki ocupada.
+    Sem nada na fila não abre sessão; Stokki ocupada = espera o próximo ciclo."""
+    from stokki import fila_reenvio as fr
+    vazio = {"ok": 0, "erro": 0, "de_novo": 0}
+    n = fr.pendentes(conn)
+    if not n:
+        return vazio
+    if simular:
+        logger.info(f"SIMULAÇÃO: {n} reenvio(s) do painel ficam na fila.")
+        return vazio
+    conta = sessao_uso.adquirir(DONO_TRAVA, ttl_segundos=10 * 60, esperar_segundos=60, alternativa=True)
+    if not conta:
+        logger.info(f"Stokki ocupada por '{sessao_uso.em_uso()}' -- {n} reenvio(s) do painel esperam o próximo ciclo.")
+        return vazio
+    try:
+        pasta = str(_RAIZ / "painel_agentes")
+        if pasta not in sys.path:
+            sys.path.append(pasta)   # no fim: não deixa painel_agentes.py ganhar do pacote
+        import acoes_pedidos
+        import tratativas
+        sessao = StokkiSession(config, conta=conta)
+        return fr.processar(
+            conn, registrar_evento=tratativas.registrar_evento,
+            reenviar=lambda service_id, motivo, usuario: acoes_pedidos.reenviar(
+                service_id, motivo, usuario, stokki=lambda codigo: acoes_pedidos.situacao_na_sessao(sessao, codigo)))
+    finally:
+        sessao_uso.liberar(DONO_TRAVA)
+
+
 def processar_retomadas_do_ciclo(conn, config: dict, simular: bool = False) -> dict:
     """Retoma o que o cliente pediu (status RETOMANDO): data na Vuupt e fecha a
     pausa. NÃO usa a Stokki, então não pega a trava de sessão."""
@@ -1245,6 +1275,10 @@ def ciclo(config: dict, simular: bool = False, headless: bool = True) -> dict:
             total["cancelamentos_painel"] = processar_cancelamentos_painel_do_ciclo(conn, config, simular=simular)
         except Exception as e:  # noqa: BLE001 -- a fila do painel não derruba a fila de envios
             logger.error(f"cancelamentos do painel falharam: {e}\n{traceback.format_exc()}")
+        try:
+            total["reenvios_painel"] = processar_reenvios_painel_do_ciclo(conn, config, simular=simular)
+        except Exception as e:  # noqa: BLE001 -- a fila do painel não derruba a fila de envios
+            logger.error(f"reenvios do painel falharam: {e}\n{traceback.format_exc()}")
         try:
             total["retomadas"] = processar_retomadas_do_ciclo(conn, config, simular=simular)
         except Exception as e:  # noqa: BLE001 -- retomada não derruba a fila de envios

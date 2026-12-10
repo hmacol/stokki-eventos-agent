@@ -188,6 +188,20 @@ class TestReenvio(unittest.TestCase):
         self.assertIn("não deu pra conferir a Stokki", r["erro"])
         self.dup.assert_not_called()
 
+    def test_stokki_ocupada_entra_na_fila_sem_duplicar(self):
+        def ocupada(_codigo):
+            raise acoes_pedidos.StokkiOcupada()
+        with mock.patch.object(acoes_pedidos.tratativas, "registrar_evento") as ev:
+            r1 = acoes_pedidos.reenviar(101, "motivo ok", "hugo", vuupt=self._vuupt(s101="done"), stokki=ocupada)
+            r2 = acoes_pedidos.reenviar(101, "motivo ok", "hugo", vuupt=self._vuupt(s101="done"), stokki=ocupada)
+        self.assertTrue(r1["ok"], r1)
+        self.assertTrue(r1["na_fila"])
+        self.assertEqual(r1["fila_id"], r2["fila_id"])
+        self.dup.assert_not_called()
+        self.assertEqual(ev.call_count, 1)   # a tratativa so no 1o pedido
+        a = acoes_pedidos.andamento_reenvio([r1["fila_id"]])[0]
+        self.assertEqual(a["status"], "NA_FILA")
+
     def test_motivo_curto_ou_longo(self):
         v = self._vuupt(s101="done")
         for motivo in ("abc", "x" * 201, "   ab   "):

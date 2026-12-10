@@ -70,22 +70,37 @@ def servicos_do_grupo(conn, service_id: int) -> list[dict]:
     return [dict(l) for l in linhas if _codigo_base(l["codigo"]) == base]
 
 
-def situacao_stokki(codigo: str) -> str | None:
-    """Situacao do pedido na Stokki (primeiro PS-<id> do codigo), pela conta admin.
-    None se a Stokki estiver ocupada ou a consulta falhar."""
-    from stokki import sessao_uso
+class StokkiOcupada(Exception):
+    """Outra rotina esta com a conta da Stokki: o reenvio entra na fila (stokki/fila_reenvio.py)."""
+
+
+_ESPERA_STOKKI_SEGUNDOS = 15   # espera a vez so um pouco; passou disso, vai pra fila do worker
+
+
+def situacao_na_sessao(sessao, codigo: str) -> str | None:
+    """Situacao do pedido na Stokki (primeiro PS-<id> do codigo) por uma sessao ja aberta.
+    None se o codigo nao tem PS-<id>; falha de rede/sessao levanta."""
+    from stokki.cancelar import situacao_e_token
     m = re.search(r"PS-(\d+)", codigo or "", re.I)
     if not m:
         return None
-    dono = f"painel-pedidos-acao-{uuid.uuid4().hex[:8]}"  # dono unico: o mesmo dono nao trava a si mesmo
-    conta = sessao_uso.adquirir(dono, ttl_segundos=300, esperar_segundos=60, alternativa=True)
-    if not conta:
+    return situacao_e_token(sessao, int(m.group(1)))[0]
+
+
+def situacao_stokki(codigo: str) -> str | None:
+    """Situacao do pedido na Stokki (primeiro PS-<id> do codigo), pela conta admin.
+    None se a consulta falhar; StokkiOcupada se a Stokki nao liberar a vez em _ESPERA_STOKKI_SEGUNDOS."""
+    from stokki import sessao_uso
+    if not re.search(r"PS-(\d+)", codigo or "", re.I):
         return None
+    dono = f"painel-pedidos-acao-{uuid.uuid4().hex[:8]}"  # dono unico: o mesmo dono nao trava a si mesmo
+    conta = sessao_uso.adquirir(dono, ttl_segundos=300, esperar_segundos=_ESPERA_STOKKI_SEGUNDOS, alternativa=True)
+    if not conta:
+        raise StokkiOcupada()
     try:
         from stokki.auth import StokkiSession
-        from stokki.cancelar import situacao_e_token
         sessao = StokkiSession(torre_controle._carregar_config(), conta=conta)
-        return situacao_e_token(sessao, int(m.group(1)))[0]
+        return situacao_na_sessao(sessao, codigo)
     except Exception as e:
         logger.warning(f"[acoes_pedidos] situacao na Stokki de {codigo} falhou: {e}")
         return None
@@ -144,9 +159,36 @@ def reenviar(service_id: int, motivo: str, usuario: str, *, vuupt=None, stokki=s
     sender_id = grupo[0]["sender_id"] if grupo else None
     # Conferir e criar sob a trava do pedido: o segundo clique so entra depois que o primeiro criou
     # (e o duplicar_pedido_manual, aqui dentro, confere o fingerprint ja_duplicado).
-    with _trava_reenvio((sender_id, base)):
-        return _conferir_e_criar(service_id, codigo, base, servico, grupo, insucesso, motivo, usuario,
-                                 vuupt, stokki)
+    try:
+        with _trava_reenvio((sender_id, base)):
+            return _conferir_e_criar(service_id, codigo, base, servico, grupo, insucesso, motivo, usuario,
+                                     vuupt, stokki)
+    except StokkiOcupada:
+        return _enfileirar_reenvio(service_id, codigo, motivo, usuario)
+
+
+def _enfileirar_reenvio(service_id, codigo, motivo, usuario) -> dict:
+    """Stokki ocupada: o worker do portal cria o reenvio quando ela liberar (stokki/fila_reenvio.py)."""
+    from stokki import fila_reenvio
+    conn = banco.conectar()
+    try:
+        item = fila_reenvio.enfileirar(conn, service_id, codigo, motivo, usuario)
+    finally:
+        conn.close()
+    if item["novo"]:
+        tratativas.registrar_evento(codigo, "PEDIDOS", "REENVIO_NA_FILA",
+                                    texto=f"{usuario}: Stokki ocupada, reenvio entrou na fila: {motivo}")
+    return {"ok": True, "novo_code": "", "erro": "", "na_fila": True, "fila_id": item["fila_id"]}
+
+
+def andamento_reenvio(fila_ids) -> list[dict]:
+    """Estado das linhas da fila de reenvio (fila_id devolvido por reenviar)."""
+    from stokki import fila_reenvio
+    conn = banco.conectar()
+    try:
+        return fila_reenvio.andamento(conn, fila_ids)
+    finally:
+        conn.close()
 
 
 def _conferir_e_criar(service_id, codigo, base, servico, grupo, insucesso, motivo, usuario, vuupt, stokki) -> dict:

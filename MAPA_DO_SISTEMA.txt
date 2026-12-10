@@ -1334,6 +1334,13 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                       NA_FILA -> RODANDO -> OK | ERRO; rede: 3 tentativas; RODANDO >15 min
                       volta pra fila; até 10 por ciclo. Tratativas: CANCELAMENTO_STOKKI_NA_FILA,
                       CANCELADO_STOKKI, CANCELAMENTO_STOKKI_FALHOU. Testes: stokki/test_fila_cancelamento.py.
+ fila_reenvio.py      Fila do Reenvio da /pedidos quando a Stokki está ocupada (10/12): acoes_pedidos.
+                      situacao_stokki espera 15 s e levanta StokkiOcupada; reenviar() grava NA_FILA em
+                      reenvios_fila e responde {na_fila, fila_id}. O worker do portal
+                      (enviar_stokki.processar_reenvios_painel_do_ciclo) roda o reenviar() inteiro sob a
+                      trava; a tela acompanha em /api/pedidos/acao/reenvio/andamento. Stokki livre =
+                      síncrono como antes. NA_FILA -> RODANDO -> OK | ERRO (regra recusou = ERRO; exceção:
+                      3 tentativas). Tratativas: REENVIO_NA_FILA, REENVIO_FALHOU. Testes: stokki/test_fila_reenvio.py.
  trocar_nf.py         Troca o XML da NF de um pedido ("Informar Nota Fiscal":
                       POST outbound/nfe/store com order_id_nfe, action=invoice,
                       nfe=chave, file_nfe). Idempotente: confere chave + cProd do

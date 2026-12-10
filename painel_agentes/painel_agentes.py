@@ -3565,6 +3565,17 @@ def api_pedidos_acao_cancelar_stokki_andamento():
     return jsonify({"ok": True, "itens": acoes_pedidos.andamento_cancelamento(ids)})
 
 
+@app.route("/api/pedidos/acao/reenvio/andamento")
+@requer_auth(niveis=acoes_pedidos.NIVEIS_ACAO)
+def api_pedidos_acao_reenvio_andamento():
+    """Andamento do Reenvio que entrou na fila (Stokki ocupada): ?ids=1,2 (fila_id devolvidos pelo POST)."""
+    try:
+        ids = [int(x) for x in request.args.get("ids", "").split(",") if x.strip()][:50]
+    except ValueError:
+        return jsonify({"erro": "ids inválidos."}), 400
+    return jsonify({"ok": True, "itens": acoes_pedidos.andamento_reenvio(ids)})
+
+
 @app.route("/api/pedidos/acao/endereco", methods=["POST"])
 @requer_auth(niveis=acoes_pedidos.NIVEIS_ACAO)
 @exige_mesma_origem
