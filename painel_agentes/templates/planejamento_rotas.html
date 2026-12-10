@@ -3044,7 +3044,7 @@
       <button type="button" class="aba-rotas" data-aba="enviadas">Enviadas</button>
       <button type="button" class="aba-rotas" data-aba="lalamove">Lalamove</button>
     </div>
-    <input type="text" id="busca-rotas" class="campo-busca" placeholder="Buscar rota, código, NF, remetente ou destinatário...">
+    <input type="text" id="busca-rotas" class="campo-busca" placeholder="Buscar rota, motorista, código, NF, remetente ou destinatário...">
     <label class="modo-ordenacao" title="Como reordenar as paradas dentro de cada rota">
       Reordenar:
       <select id="modo-ordenacao">
@@ -8801,7 +8801,11 @@
           card.querySelectorAll(".item-parada").forEach(li => li.classList.remove("busca-oculta"));
           return;
         }
-        const nomeRotaBate = card.dataset.busca.includes(texto);
+        // motorista lido na hora (a atribuição muda sem recriar o card)
+        const rascunhoCard = RASCUNHOS.find(x => `card-rota-${x.id}` === card.id);
+        const motoristaBate = !!rascunhoCard && rascunhoCard.agent_id
+          && motoristaDaRota(rascunhoCard).toLowerCase().includes(texto);
+        const nomeRotaBate = motoristaBate || card.dataset.busca.includes(texto);
         const itens = card.querySelectorAll(".item-parada");
         let algumaParadaBate = false;
         itens.forEach(li => {
