@@ -45,13 +45,29 @@
 <p class="nota">Leva 1 = já tem login, fora da ponte · Leva 2 = tem PIN e nunca entrou, ou é Fixo sem login ·
   Leva 3 = esporádico sem login que rodou nos últimos {{ dias }} dias · Leva 4 = sem login e sem rota recente.</p>
 
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px;">
+  <input type="search" id="adesao-busca" placeholder="Buscar motorista..." style="min-width:240px;flex:1;">
+  <select id="adesao-situacao">
+    <option value="">Todas as situações</option>
+    {% for r in linhas | map(attribute='rotulo') | unique | sort %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+  </select>
+  <select id="adesao-leva">
+    <option value="">Todas as levas</option>
+    {% for l in linhas | map(attribute='leva') | unique | sort %}<option value="{{ l }}">Leva {{ l }}</option>{% endfor %}
+  </select>
+  <select id="adesao-posicao">
+    <option value="">Fixo e esporádico</option>
+    {% for p in linhas | map(attribute='posicao') | select | unique | sort %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+  </select>
+  <span id="adesao-contador" class="nota" style="align-self:center;"></span>
+</div>
 <div class="tabela-wrap">
   <table>
     <thead><tr><th>Motorista</th><th>Leva</th><th>Situação</th><th>Plataforma</th><th>Último login</th><th>Versão</th>
       <th class="num">Rotas ({{ dias }}d)</th><th class="num">Pelo app</th><th>Mensagem</th>{% if pode_pin %}<th>Acesso</th>{% endif %}</tr></thead>
     <tbody>
     {% for m in linhas %}
-      <tr>
+      <tr data-nome="{{ m.nome | lower }}" data-rotulo="{{ m.rotulo }}" data-leva="{{ m.leva }}" data-posicao="{{ m.posicao or '' }}">
         <td>{{ m.nome }}<div class="nota">{{ m.posicao }}</div></td>
         <td class="mono">{{ m.leva }}</td>
         <td><span class="pilula {{ m.situacao }}">{{ m.rotulo }}</span></td>
@@ -73,6 +89,28 @@
 
 <script>
   setTimeout(function () { window.location.reload(); }, 2 * 60 * 60 * 1000);
+
+  // Busca e filtros (no navegador)
+  (function () {
+    const busca = document.getElementById("adesao-busca");
+    const sel = { rotulo: document.getElementById("adesao-situacao"), leva: document.getElementById("adesao-leva"), posicao: document.getElementById("adesao-posicao") };
+    const contador = document.getElementById("adesao-contador");
+    const aplicar = () => {
+      const texto = busca.value.trim().toLowerCase();
+      let vistos = 0, total = 0;
+      document.querySelectorAll("#aba-adesao tbody tr[data-nome]").forEach(tr => {
+        total++;
+        const d = tr.dataset;
+        const mostra = (!texto || d.nome.includes(texto))
+          && Object.keys(sel).every(k => !sel[k].value || d[k] === sel[k].value);
+        tr.hidden = !mostra;
+        if (mostra) vistos++;
+      });
+      contador.textContent = vistos === total ? "" : `${vistos} de ${total}`;
+    };
+    busca.addEventListener("input", aplicar);
+    Object.values(sel).forEach(el => el.addEventListener("change", aplicar));
+  })();
 
   // Criar acesso / resetar PIN (só nível total): o PIN provisório aparece uma vez, no lugar do botão
   document.querySelectorAll(".botao-pin").forEach(function (botao) {
