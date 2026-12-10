@@ -66,7 +66,7 @@ TELAS = [
     ("mapa_rotas", "Mapa", "Rotas", [r"^/mapa-rotas$"]),
     ("acompanhamento", "Acompanhamento", "Rotas", [r"^/acompanhamento$", r"^/api/acompanhamento/"]),
     ("laboratorio_rotas", "Laboratório", "Rotas", [r"^/laboratorio-rotas$"]),
-    ("expedicao", "Expedição", "Galpão", [r"^/expedicao$", r"^/api/expedicao/(romaneio|excluir-pedido)(/|$)"]),
+    ("expedicao", "Expedição", "Galpão", [r"^/expedicao$", r"^/api/expedicao/(romaneio|separacao|excluir-pedido)(/|$)"]),
     ("expedicao_consulta", "Consultar pedido", "Galpão", [r"^/expedicao/consulta$", r"^/api/expedicao/consulta$"]),
     ("expedicao_coletas", "Coletas", "Galpão", [r"^/expedicao/coletas(/|$)", r"^/api/expedicao/coletas(/|$)"]),
     ("wms", "Galpão", "Galpão", [r"^/wms(?!/estoque$)(/|$)", r"^/api/wms/"]),
