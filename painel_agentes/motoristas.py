@@ -128,7 +128,7 @@ def dados_pagina_veiculos(veiculos_vuupt: list, motoristas: list, data=None) -> 
         usuarios = donos.get(v.get("id"), [])
         linhas.append({
             "vehicle_id": v.get("id"), "placa": placa,
-            "descricao": " ".join(str(v[c]) for c in ("name", "model", "brand") if v.get(c)).strip(),
+            "descricao": str(v.get("code") or "").strip(),   # campo "code" da Vuupt (ex.: "FIO-RENATOFORTE")
             "excluido": bool(v.get("deleted_at")), "generico": eh_generico(placa),
             "motoristas": [{"nome": m["nome"], "ativo": bool(m["ativo"]), "posicao": m["posicao"]} for m in usuarios],
             "tipo_veiculo": next((m["tipo_veiculo"] for m in usuarios if m.get("tipo_veiculo")), ""),
