@@ -872,6 +872,7 @@
 
 {% set urls_acao = {
   "reenvio": url_for('api_pedidos_acao_reenvio'),
+  "reenvio_andamento": url_for('api_pedidos_acao_reenvio_andamento'),
   "cancelar_vuupt": url_for('api_pedidos_acao_cancelar_vuupt'),
   "cancelar_stokki": url_for('api_pedidos_acao_cancelar_stokki'),
   "cancelar_stokki_andamento": url_for('api_pedidos_acao_cancelar_stokki_andamento'),
@@ -1471,7 +1472,22 @@
     const sid = Number(it.serviceId);
     if (acao === "reenvio") {
       const d = await enviar(URLS.reenvio, { service_id: sid, motivo: p.motivo });
-      return { selo: `Reenvio → ${String(d.novo_code || "").replace(/^#/, "")}` };
+      if (!d.na_fila) return { selo: `Reenvio → ${String(d.novo_code || "").replace(/^#/, "")}` };
+      // Stokki ocupada: o pedido entrou na fila do worker. Acompanha até 3 min; depois segue sozinho.
+      $("modal-progresso-texto").textContent = `${it.codigo}: na fila, cria o reenvio quando a Stokki estiver livre...`;
+      const url = `${URLS.reenvio_andamento}?ids=${encodeURIComponent(d.fila_id)}`;
+      const limite = Date.now() + 3 * 60 * 1000;
+      while (Date.now() < limite) {
+        await new Promise((r) => setTimeout(r, 4000));
+        let x;
+        try {
+          x = ((await lerResposta(await fetch(url, { credentials: "same-origin" }))).itens || [])[0];
+        } catch (e) { continue; }
+        if (!x) continue;
+        if (x.status === "OK") return { selo: `Reenvio → ${String(x.novo_code || "").replace(/^#/, "")}` };
+        if (x.status === "ERRO") throw new Error(x.erro || "o reenvio não foi criado.");
+      }
+      return { selo: "Reenvio na fila da Stokki", aviso: "ainda na fila; cria sozinho quando a Stokki liberar (resultado no histórico do pedido)" };
     }
     if (acao === "cancelar_vuupt") {
       const d = await enviar(URLS.cancelar_vuupt, { service_id: sid });

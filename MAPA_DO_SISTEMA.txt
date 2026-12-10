@@ -162,7 +162,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                             serviço na linha ("42967", "PS-TESTE-..."; antes ficava ABERTA pra
                                             sempre = fantasma no pool lido do núcleo), 28/11.
  Pedido preso em rota de dia anterior ...... roteirizacao/cancelar_rotas_sem_motorista.py (só avisa, 28/10)
- Rota entregue que ficou aberta na Vuupt ... roteirizacao/finalizar_rotas_entregues.py (timer 23h30, 11/11)
+ Rota entregue que ficou aberta na Vuupt ... roteirizacao/finalizar_rotas_entregues.py (timers 23h30 e 01h, 11/11 e 09/12)
+ Rota de dia anterior com pedido sem baixa . roteirizacao/avisar_rotas_abertas.py (04h, WhatsApp privado do motorista por 3 dias, 09/12)
  Botões "agentes" do painel ................ painel_agentes/agentes.py (lista AGENTES)
  Menu lateral do painel .................... painel_agentes/templates/_menu_lateral_nav.html
  Aviso de pendências no topo (faixas) ...... painel_agentes/templates/_aviso_pendencias.html (incluído no <main> de base.html/base_mobile.html;
@@ -1333,6 +1334,13 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                       NA_FILA -> RODANDO -> OK | ERRO; rede: 3 tentativas; RODANDO >15 min
                       volta pra fila; até 10 por ciclo. Tratativas: CANCELAMENTO_STOKKI_NA_FILA,
                       CANCELADO_STOKKI, CANCELAMENTO_STOKKI_FALHOU. Testes: stokki/test_fila_cancelamento.py.
+ fila_reenvio.py      Fila do Reenvio da /pedidos quando a Stokki está ocupada (10/12): acoes_pedidos.
+                      situacao_stokki espera 15 s e levanta StokkiOcupada; reenviar() grava NA_FILA em
+                      reenvios_fila e responde {na_fila, fila_id}. O worker do portal
+                      (enviar_stokki.processar_reenvios_painel_do_ciclo) roda o reenviar() inteiro sob a
+                      trava; a tela acompanha em /api/pedidos/acao/reenvio/andamento. Stokki livre =
+                      síncrono como antes. NA_FILA -> RODANDO -> OK | ERRO (regra recusou = ERRO; exceção:
+                      3 tentativas). Tratativas: REENVIO_NA_FILA, REENVIO_FALHOU. Testes: stokki/test_fila_reenvio.py.
  trocar_nf.py         Troca o XML da NF de um pedido ("Informar Nota Fiscal":
                       POST outbound/nfe/store com order_id_nfe, action=invoice,
                       nfe=chave, file_nfe). Idempotente: confere chave + cProd do
@@ -1585,6 +1593,18 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            Vuupt não deixa fechar pela conta: só sai no log. Exceção (16/11):
                            rota da Lalamove fecha pela troca de agente (passa pro agente do
                            token, accept + start, devolve, finish).
+                           09/12: timer extra a 01h (stokki-finalizar-rotas-entregues-1h.timer, mesmo service),
+                           janela de 45 dias, e fecha pela troca tambem a rota de motorista de verdade, fora do
+                           nosso app, nunca iniciada, de dia ANTERIOR (chave chaves.yaml
+                           finalizar_rotas_entregues.fechar_nao_iniciada, LIGADA 09/12; soma com as do app no
+                           limite de 15 trocas por rodada).
+ avisar_rotas_abertas.py   04h (infra/stokki-avisar-rotas-abertas.*, 09/12): WhatsApp PRIVADO pro motorista com rota
+                           dos ultimos 3 dias (ontem pra tras) nao encerrada e com pedido sem baixa; 1 mensagem por
+                           motorista por dia, sempre dizendo que sem a baixa a rota nao entra no financeiro. Sem
+                           tabela: a janela de 3 dias e o limite de lembretes; depois segue so o aviso interno das
+                           15h45. Canal/teto de notificar_whatsapp.avisar_motorista_app_privado; trava propria
+                           avisos_rotas_abertas.forcar_destino_whatsapp (ausente = DESLIGADO, numero = piloto,
+                           "" = real). --modo-teste so lista.
  cancelar_servico.py       Cancela 1 serviço na Vuupt onde estiver (pool, rascunho,
                            rota enviada) fora do painel; sempre PUT /cancel. Usado
                            pelo portal. O Planejamento NÃO usa (escopo B, 06/10).
@@ -2136,6 +2156,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e /api/pedidos/acao/cancelar-finalizacao {service_id, motivo} -> acha a baixa
                            mais recente do servico em nucleo_paradas e cai no mesmo modulo (24/11).
  motoristas.py             Tela de motoristas.
+                           /veiculos (10/12, veiculos.html): carros da Vuupt (cache 10 min) + motorista de cada
+                           um (vehicle_id do cadastro) + rodizio de hoje; so leitura, busca/filtros no navegador;
+                           dados_pagina_veiculos() aqui; tela "veiculos" em acesso_telas.py.
  pedidos_parados_triagem.py  Pedidos parados (24/10: registro e triagem no próprio
                            painel, sem Lovable). Aba Registrar grava em
                            pedidos_parados_registros (foto em dados/pedidos_parados/<id>/;

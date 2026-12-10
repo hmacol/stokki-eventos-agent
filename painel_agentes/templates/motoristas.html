@@ -272,6 +272,20 @@
   <strong id="contador-pendentes">{{ dados.total_pendentes }} motorista{{ "s" if dados.total_pendentes != 1 }} com pendência</strong>
   <label><input type="checkbox" id="so-pendentes"> só pendentes</label>
 </div>
+<div class="barra-pendentes barra-filtros-motoristas" style="gap:8px;flex-wrap:wrap;">
+  <input type="search" id="busca-motoristas" placeholder="Buscar nome, telefone, placa ou agent ID..." style="min-width:260px;flex:1;">
+  <select id="filtro-ativo" title="Situação">
+    <option value="">Ativos e inativos</option><option value="1">Só ativos</option><option value="0">Só inativos</option>
+  </select>
+  <select id="filtro-posicao" title="Posição">
+    <option value="">Fixo e esporádico</option><option value="FIXO">Só fixos</option><option value="ESPORADICO">Só esporádicos</option>
+  </select>
+  <select id="filtro-veiculo" title="Veículo">
+    <option value="">Todos os veículos</option>
+    {% for v in dados.motoristas | map(attribute='tipo_veiculo') | select | unique | sort %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+  </select>
+  <span id="contador-filtro" class="pendentes-ajuda"></span>
+</div>
 {% set ROTULO_DOC = {"cnh": "CNH", "crlv": "CRLV", "selfie": "Selfie", "antt": "ANTT", "residencia": "Residência"} %}
 <div class="tabela-rolagem">
 <table class="tabela-motoristas">
@@ -283,7 +297,7 @@
   <tbody>
     {% for m in dados.motoristas %}
     {% set p = m.pendencias or {} %}
-    <tr data-pendente="{{ 1 if m.tem_pendencia else 0 }}">
+    <tr data-pendente="{{ 1 if m.tem_pendencia else 0 }}" data-ativo="{{ 1 if m.ativo else 0 }}" data-posicao="{{ 'FIXO' if m.posicao == 'FIXO' else 'ESPORADICO' }}" data-veiculo="{{ m.tipo_veiculo or '' }}" data-busca="{{ [m.nome, m.telefone, m.placa, m.agent_id] | select | join(' ') | lower }}">
       <td>{{ m.nome }}</td>
       <td class="col-pendencias">
         {%- for t in p.documentos or [] %}<span class="badge badge-erro">{{ ROTULO_DOC.get(t, t) }}</span>{% endfor %}
@@ -339,15 +353,31 @@
 {% endif %}
 
 <script>
-// Filtro "só pendentes" (no navegador; a escolha fica neste aparelho)
+// Filtros da tabela (no navegador): só pendentes (lembrado neste aparelho), busca, ativo, posição e veículo
 (function () {
   const caixa = document.getElementById("so-pendentes");
   if (!caixa) return;
   const CHAVE = "motoristas_so_pendentes";
+  const busca = document.getElementById("busca-motoristas");
+  const fAtivo = document.getElementById("filtro-ativo");
+  const fPosicao = document.getElementById("filtro-posicao");
+  const fVeiculo = document.getElementById("filtro-veiculo");
+  const contador = document.getElementById("contador-filtro");
   const aplicar = () => {
+    const texto = busca.value.trim().toLowerCase();
+    let vistos = 0, total = 0;
     for (const tr of document.querySelectorAll(".tabela-motoristas tbody tr[data-pendente]")) {
-      tr.hidden = caixa.checked && tr.dataset.pendente !== "1";
+      total++;
+      const d = tr.dataset;
+      const mostra = !(caixa.checked && d.pendente !== "1")
+        && (!texto || d.busca.includes(texto))
+        && (!fAtivo.value || d.ativo === fAtivo.value)
+        && (!fPosicao.value || d.posicao === fPosicao.value)
+        && (!fVeiculo.value || d.veiculo === fVeiculo.value);
+      tr.hidden = !mostra;
+      if (mostra) vistos++;
     }
+    contador.textContent = vistos === total ? "" : `${vistos} de ${total}`;
   };
   try { caixa.checked = localStorage.getItem(CHAVE) === "1"; } catch (e) {}
   aplicar();
@@ -355,6 +385,8 @@
     try { localStorage.setItem(CHAVE, caixa.checked ? "1" : "0"); } catch (e) {}
     aplicar();
   });
+  busca.addEventListener("input", aplicar);
+  [fAtivo, fPosicao, fVeiculo].forEach(el => el.addEventListener("change", aplicar));
 })();
 </script>
 

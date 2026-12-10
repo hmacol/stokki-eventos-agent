@@ -109,6 +109,35 @@ def dados_pagina_motoristas() -> dict:
     }
 
 
+def dados_pagina_veiculos(veiculos_vuupt: list, motoristas: list, data=None) -> list[dict]:
+    """Linhas da tela "Veículos" (só leitura): cada veículo da Vuupt com o motorista
+    que o usa (vehicle_id do cadastro) e se a placa está no rodízio na data.
+    `motoristas` é a lista de dados_pagina_motoristas()["motoristas"]."""
+    from datetime import date as _date
+    from regras.veiculos import eh_generico
+    from rodizio_sp import placa_restrita_no_dia
+    dia = (data or _date.today()).weekday()
+    donos = {}
+    for m in motoristas:
+        vid = (m.get("form") or {}).get("vehicle_id")
+        if vid not in (None, ""):
+            donos.setdefault(vid, []).append(m)
+    linhas = []
+    for v in veiculos_vuupt or []:
+        placa = (v.get("license_plate") or "").strip()
+        usuarios = donos.get(v.get("id"), [])
+        linhas.append({
+            "vehicle_id": v.get("id"), "placa": placa,
+            "descricao": str(v.get("code") or "").strip(),   # campo "code" da Vuupt (ex.: "FIO-RENATOFORTE")
+            "excluido": bool(v.get("deleted_at")), "generico": eh_generico(placa),
+            "motoristas": [{"nome": m["nome"], "ativo": bool(m["ativo"]), "posicao": m["posicao"]} for m in usuarios],
+            "tipo_veiculo": next((m["tipo_veiculo"] for m in usuarios if m.get("tipo_veiculo")), ""),
+            "rodizio_hoje": placa_restrita_no_dia(placa, dia),
+        })
+    linhas.sort(key=lambda l: (l["excluido"], l["generico"], not l["motoristas"], l["placa"]))
+    return linhas
+
+
 def _registros_do_banco() -> list[dict]:
     """Linhas da tabela bd_motoristas (com id); vazio se a tabela está vazia ou o banco falha."""
     try:

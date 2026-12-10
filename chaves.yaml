@@ -4,6 +4,9 @@
 finalizar_rotas_entregues:
   # 22/11 (Hugo): timer 23h30 fecha pela troca de agente a rota do app que ficou "nao iniciada" na Vuupt.
   fechar_app_nao_iniciada: true
+  # 09/12 (Hugo): fecha tambem a rota de motorista de verdade, fora do nosso app, nunca iniciada,
+  # de dia anterior e com tudo finalizado (timers 23h30 e 01h). LIGADA em 09/12 a pedido do Hugo.
+  fechar_nao_iniciada: true
 
 expedicao:
   # 28/11 (Hugo): reentrega automatica PAUSADA. A expedicao (30 min) nao cria mais sozinha o servico -R

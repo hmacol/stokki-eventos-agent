@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block titulo %}Veículos{% endblock %}
+{% block estilo_extra %}
+<style>
+  .cabecalho-pagina { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .cabecalho-pagina h1 { font-size: 20px; margin: 0; }
+  .sub-veiculos { color: var(--texto-suave); font-size: 13px; margin: 0 0 16px; line-height: 1.5; }
+  .erro-caixa { background: var(--erro-bg); color: var(--erro); border: 1px solid var(--erro); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+  .barra-filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .barra-filtros input[type="search"] { min-width: 260px; flex: 1; }
+  .barra-filtros label { font-size: 13px; }
+  .tabela-rolagem { overflow-x: auto; }
+  table.tabela-veiculos { width: 100%; border-collapse: collapse; background: var(--superficie); border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
+  table.tabela-veiculos th, table.tabela-veiculos td { padding: 10px 12px; text-align: left; font-size: 13px; border-bottom: 1px solid var(--borda); vertical-align: top; }
+  table.tabela-veiculos th { background: var(--fundo); color: var(--texto-suave); font-weight: 600; text-transform: uppercase; font-size: 12px; letter-spacing: 0.4px; }
+  table.tabela-veiculos tr:last-child td { border-bottom: none; }
+  table.tabela-veiculos .mono { font-size: 12px; white-space: nowrap; }
+  table.tabela-veiculos .nota { font-size: 12px; color: var(--texto-suave); }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<div class="cabecalho-pagina"><h1>Veículos</h1></div>
+<p class="sub-veiculos">
+  Veículos cadastrados na Vuupt e o motorista que usa cada um (pelo cadastro de motoristas). Só consulta.
+  Veículos genéricos (placa começando com ".") e excluídos ficam escondidos até você marcar a caixa.
+  Rodízio considera hoje, {{ hoje }}. A lista da Vuupt é atualizada a cada 10 minutos.
+</p>
+{% if erro %}<div class="erro-caixa">Não foi possível carregar os veículos: {{ erro }}</div>{% else %}
+<div class="barra-filtros">
+  <input type="search" id="busca-veiculos" placeholder="Buscar placa, descrição ou motorista...">
+  <select id="filtro-vinculo" title="Vínculo">
+    <option value="">Com e sem motorista</option><option value="1">Com motorista</option><option value="0">Sem motorista</option>
+  </select>
+  <select id="filtro-tipo" title="Tipo de veículo">
+    <option value="">Todos os tipos</option>
+    {% for t in linhas | map(attribute='tipo_veiculo') | select | unique | sort %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+  </select>
+  <select id="filtro-rodizio" title="Rodízio hoje">
+    <option value="">Rodízio: todos</option><option value="1">No rodízio hoje</option><option value="0">Livres hoje</option>
+  </select>
+  <label><input type="checkbox" id="filtro-escondidos"> incluir genéricos e excluídos</label>
+  <span id="contador-veiculos" class="nota"></span>
+</div>
+<div class="tabela-rolagem">
+<table class="tabela-veiculos">
+  <thead><tr><th>Placa</th><th>Descrição</th><th>Motorista</th><th>Tipo</th><th>Rodízio hoje</th><th>ID Vuupt</th></tr></thead>
+  <tbody>
+  {% for v in linhas %}
+    <tr data-escondido="{{ 1 if (v.excluido or v.generico) else 0 }}" data-vinculo="{{ 1 if v.motoristas else 0 }}"
+        data-tipo="{{ v.tipo_veiculo }}" data-rodizio="{{ 1 if v.rodizio_hoje else 0 }}"
+        data-busca="{{ ([v.placa, v.descricao] + (v.motoristas | map(attribute='nome') | list)) | select | join(' ') | lower }}">
+      <td class="mono">{{ v.placa or "—" }}
+        {%- if v.excluido %} <span class="nota">(excluído)</span>{% elif v.generico %} <span class="nota">(genérico)</span>{% endif %}</td>
+      <td>{{ v.descricao or "—" }}</td>
+      <td>{% for m in v.motoristas %}<div>{{ m.nome }} <span class="nota">{{ "Fixo" if m.posicao == "FIXO" else "Esporádico" }}{% if not m.ativo %} · inativo{% endif %}</span></div>{% else %}—{% endfor %}</td>
+      <td>{{ v.tipo_veiculo or "—" }}</td>
+      <td>{{ "Restrito" if v.rodizio_hoje else "Livre" }}</td>
+      <td class="mono">{{ v.vehicle_id }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">Nenhum veículo encontrado na Vuupt.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<script>
+(function () {
+  const busca = document.getElementById("busca-veiculos");
+  const fVinculo = document.getElementById("filtro-vinculo");
+  const fTipo = document.getElementById("filtro-tipo");
+  const fRodizio = document.getElementById("filtro-rodizio");
+  const fEsc = document.getElementById("filtro-escondidos");
+  const contador = document.getElementById("contador-veiculos");
+  const aplicar = () => {
+    const texto = busca.value.trim().toLowerCase();
+    let vistos = 0, total = 0;
+    for (const tr of document.querySelectorAll(".tabela-veiculos tbody tr[data-busca]")) {
+      const d = tr.dataset;
+      if (d.escondido !== "1" || fEsc.checked) total++;
+      const mostra = (fEsc.checked || d.escondido !== "1")
+        && (!texto || d.busca.includes(texto))
+        && (!fVinculo.value || d.vinculo === fVinculo.value)
+        && (!fTipo.value || d.tipo === fTipo.value)
+        && (!fRodizio.value || d.rodizio === fRodizio.value);
+      tr.hidden = !mostra;
+      if (mostra) vistos++;
+    }
+    contador.textContent = vistos === total ? `${total} veículos` : `${vistos} de ${total}`;
+  };
+  busca.addEventListener("input", aplicar);
+  [fVinculo, fTipo, fRodizio, fEsc].forEach(el => el.addEventListener("change", aplicar));
+  aplicar();
+})();
+</script>
+{% endif %}
+{% endblock %}

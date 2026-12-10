@@ -3565,6 +3565,17 @@ def api_pedidos_acao_cancelar_stokki_andamento():
     return jsonify({"ok": True, "itens": acoes_pedidos.andamento_cancelamento(ids)})
 
 
+@app.route("/api/pedidos/acao/reenvio/andamento")
+@requer_auth(niveis=acoes_pedidos.NIVEIS_ACAO)
+def api_pedidos_acao_reenvio_andamento():
+    """Andamento do Reenvio que entrou na fila (Stokki ocupada): ?ids=1,2 (fila_id devolvidos pelo POST)."""
+    try:
+        ids = [int(x) for x in request.args.get("ids", "").split(",") if x.strip()][:50]
+    except ValueError:
+        return jsonify({"erro": "ids inválidos."}), 400
+    return jsonify({"ok": True, "itens": acoes_pedidos.andamento_reenvio(ids)})
+
+
 @app.route("/api/pedidos/acao/endereco", methods=["POST"])
 @requer_auth(niveis=acoes_pedidos.NIVEIS_ACAO)
 @exige_mesma_origem
@@ -4625,6 +4636,22 @@ def motoristas():
                       gerado_em=datetime.now().strftime("%d/%m %H:%M"))
     return render_template("motoristas.html", dados=dados, erro=erro, pode_editar=g.nivel_acesso in ("total", "operador", "logistica"),
                            pode_aprovar=g.nivel_acesso == "total", aba=aba, **adesao)
+
+
+@app.route("/veiculos")
+@requer_auth(niveis=("total", "operador", "logistica", "leitura"))
+def veiculos():
+    """Tela "Veículos" (Hugo, 10/12): carros da Vuupt com o motorista de cada um,
+    busca e filtros no navegador. Só leitura; lista da Vuupt com cache de 10 min."""
+    from motoristas import dados_pagina_veiculos
+    linhas, erro = [], None
+    try:
+        from planejamento_rotas import listar_veiculos_vuupt
+        linhas = dados_pagina_veiculos(listar_veiculos_vuupt(_carregar_config()), dados_pagina_motoristas()["motoristas"])
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao montar a tela de veiculos")
+        erro = str(e)
+    return render_template("veiculos.html", linhas=linhas, erro=erro, hoje=date.today().strftime("%d/%m"))
 
 
 # ── Auto-cadastro pelo app (Hugo, 08/10): aprovação só do nível total ────────

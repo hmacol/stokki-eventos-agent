@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 import unittest
+from datetime import date
 from unittest import mock
 
 import finalizar_rotas_entregues as f
 
 
-def _rota(status="started", servicos=("done", "done"), rid=1, agente=31828):
-    return {"id": rid, "status": status, "name": f"Planejamento - #{rid}", "agent_id": agente,
+HOJE = date(2026, 12, 9)
+
+
+def _rota(status="started", servicos=("done", "done"), rid=1, agente=31828, inicio="2026-12-08 12:00:00"):
+    return {"id": rid, "status": status, "name": f"Planejamento - #{rid}", "agent_id": agente, "start_at": inicio,
             "services": {"data": [{"id": i, "status": s} for i, s in enumerate(servicos, 1)]}}
 
 
@@ -154,6 +158,28 @@ class RotaDoAppTest(unittest.TestCase):
         self.assertEqual(chamadas, [])
 
 
+class RotaDeMotoristaTest(unittest.TestCase):
+    def test_so_nao_iniciada_de_dia_anterior_fora_do_app_com_motorista_real(self):
+        pega = lambda rid=9, **kw: f.rotas_motorista_para_finalizar([_rota(rid=rid, **kw)], {7}, HOJE)
+        self.assertEqual(len(pega(status="assigned")), 1)
+        self.assertEqual(len(pega(status="not_started")), 1)
+        self.assertEqual(pega(status="started"), [])                       # vai pelo finish
+        self.assertEqual(pega(status="assigned", servicos=("done", "assigned")), [])
+        self.assertEqual(pega(status="assigned", servicos=("canceled",)), [])
+        self.assertEqual(pega(status="assigned", agente=None), [])
+        self.assertEqual(pega(status="assigned", agente=f.AGENTE_LALAMOVE), [])
+        self.assertEqual(pega(status="assigned", agente=f.AGENTE_DO_TOKEN), [])
+        self.assertEqual(pega(rid=7, status="assigned"), [])                # do app: vai pelo outro caso
+        self.assertEqual(pega(status="assigned", inicio="2026-12-09 12:00:00"), [])   # rota de hoje
+        self.assertEqual(pega(status="assigned", inicio=None), [])
+
+    def test_data_da_rota_e_a_local(self):
+        # 01:30 UTC de 09/12 = 22:30 de 08/12 em Sao Paulo
+        self.assertEqual(f.data_local_da_rota({"start_at": "2026-12-09 01:30:00"}), date(2026, 12, 8))
+        self.assertIsNone(f.data_local_da_rota({"start_at": "lixo"}))
+        self.assertIsNone(f.data_local_da_rota({}))
+
+
 class ChavesTest(unittest.TestCase):
     def test_arquivo_ausente_e_tudo_desligado(self):
         with mock.patch.object(f, "_RAIZ_PROJETO", f.Path("/nao/existe")):
@@ -162,18 +188,19 @@ class ChavesTest(unittest.TestCase):
     def test_chaves_yaml_do_repo_liga_so_a_chave_combinada(self):
         chaves = f._carregar_chaves()
         self.assertIs(chaves["finalizar_rotas_entregues"]["fechar_app_nao_iniciada"], True)
+        self.assertIs(chaves["finalizar_rotas_entregues"]["fechar_nao_iniciada"], True)
 
 
 class MainTest(unittest.TestCase):
-    def _main(self, chave, modo_teste, rotas, ids=frozenset({7, 8})):
+    def _main(self, chave, modo_teste, rotas, ids=frozenset({7, 8}), chave_mot=False):
         chamadas = []
         config = {"vuupt_api": {"token": "t"}}
-        chaves = {"finalizar_rotas_entregues": {"fechar_app_nao_iniciada": chave}}
+        chaves = {"finalizar_rotas_entregues": {"fechar_app_nao_iniciada": chave, "fechar_nao_iniciada": chave_mot}}
         with mock.patch.multiple(f, _carregar_config=lambda: config, _carregar_chaves=lambda: chaves, listar_rotas=lambda *a, **k: rotas,
                                  _ids_rotas_do_app=lambda: set(ids),
                                  finalizar_rota_pela_troca=lambda t, rid, el: chamadas.append(rid) or True,
                                  finalizar_rota=lambda t, rid: chamadas.append(("finish", rid))):
-            falhas = f.main(modo_teste=modo_teste)
+            falhas = f.main(modo_teste=modo_teste, hoje=HOJE)
         return falhas, chamadas
 
     def test_chave_desligada_nao_troca_nada(self):
@@ -192,6 +219,24 @@ class MainTest(unittest.TestCase):
         rotas = [_rota("not_started", rid=i) for i in range(1, 30)]
         _, chamadas = self._main(True, False, rotas, ids=range(1, 30))
         self.assertEqual(len(chamadas), f.MAX_TROCAS_POR_RODADA)
+
+    def test_chave_do_motorista_desligada_nao_troca(self):
+        _, chamadas = self._main(True, False, [_rota("assigned", rid=99)])
+        self.assertEqual(chamadas, [])
+
+    def test_chave_do_motorista_ligada_troca(self):
+        _, chamadas = self._main(True, False, [_rota("assigned", rid=99)], chave_mot=True)
+        self.assertEqual(chamadas, [99])
+
+    def test_rota_de_hoje_nao_iniciada_fica_de_fora(self):
+        _, chamadas = self._main(True, False, [_rota("assigned", rid=99, inicio="2026-12-09 12:00:00")], chave_mot=True)
+        self.assertEqual(chamadas, [])
+
+    def test_limite_vale_pra_soma(self):
+        rotas = [_rota("not_started", rid=i) for i in range(1, 21)]
+        _, chamadas = self._main(True, False, rotas, ids=range(1, 11), chave_mot=True)
+        self.assertEqual(len(chamadas), f.MAX_TROCAS_POR_RODADA)
+        self.assertEqual(chamadas[:10], list(range(1, 11)))                 # as do app primeiro
 
 
 if __name__ == "__main__":
