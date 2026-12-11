@@ -1,10 +1,13 @@
 [Unit]
-Description=Dispara stokki-comparar-pool.service de hora em hora (07h-20h, :25 -- depois do sync das :20, que ja absorveu o pipeline das :00)
+Description=Dispara stokki-comparar-pool.service de hora em hora (07h-20h, :45 -- depois da carga do freshhub das :25 e do sync das :35)
 
 [Timer]
 # Sombra 25-30/09: em :10 o comparador pegava o pedido entre o pipeline (:00)
 # e o sync (:20) -- toda "divergencia real" era desse intervalo.
-OnCalendar=*-*-* 07..20:25:00
+# 10/12: as :25 era o mesmo minuto da carga do freshhub (freshhub-carga@prod), e o comparador lia o pool
+# da carga ANTERIOR (60 a 75 min de idade, contra os 30 que a classe 'atraso' supoe). As :45 a carga das
+# :25 (snapshot das :10) ja terminou e o pool do freshhub tem ~35 min.
+OnCalendar=*-*-* 07..20:45:00
 Persistent=false
 AccuracySec=1min
 

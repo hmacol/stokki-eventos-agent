@@ -183,6 +183,14 @@ def comparar(pool_vuupt: list[dict], pool_nucleo: list[dict], dados_de=None, bus
             "total_divergencias": proprias + len(duplicados) + len(atraso) + len(fora_do_escopo)}
 
 
+def sem_pedido_em_rota(conn: sqlite3.Connection, pool_vuupt: list[dict]) -> list[dict]:
+    """Tira do pool da Vuupt o serviço `not_assigned` que o nosso banco já põe em rota de hoje em diante
+    (nucleo/em_rota.py; parada cancelada não conta, então pedido tirado da rota continua no pool)."""
+    ids_em_rota = em_rota.service_ids_em_rota(conn)
+    return [s for s in pool_vuupt if s.get("id") not in ids_em_rota
+            and not em_rota.rota_segura_o_pedido(conn, s.get("route_id"))]
+
+
 def resumir(r: dict, exemplos: int = 5, fonte: str = "nucleo") -> str:
     nome = _nome_fonte(fonte)
     linhas = [f"Pool: Vuupt {r['total_vuupt']} código(s) em {r.get('total_vuupt_bruto', r['total_vuupt'])} "
@@ -370,6 +378,10 @@ def main(argv=None) -> int:
         vuupt = VuuptClient(token)
         pool_vuupt = vuupt.listar_servicos([{"field": "status", "operator": "eq", "value": "not_assigned"}],
                                            per_page=100, include=["customer"])
+        # 01/12 (núcleo) e 10/12 (todas as fontes): `not_assigned` que já está em rota enviada sem aceite
+        # não é pool de nenhum dos lados -- o núcleo e o freshhub o deixam fora, então sai da Vuupt também.
+        # Sem isso, a rodada da noite (rotas enviadas pro dia seguinte) virava 91 a 127 "só na Vuupt".
+        pool_vuupt = sem_pedido_em_rota(conn, pool_vuupt)
         if cliente is not None:
             corpo = cliente.obter_pool()
             logger.info("pool do freshhub: %d item(ns), dados de %s", len(corpo.get("itens") or []),
@@ -380,11 +392,6 @@ def main(argv=None) -> int:
                          buscar_servico=vuupt.buscar_servico_por_id)
         else:
             pool_fonte = pool.listar_pool(conn, incluir_sem_servico=(args.fonte == FONTE_STOKKI))
-            # 01/12: `not_assigned` que já está em rota (enviada sem aceite) não é pool de nenhum
-            # dos lados -- o núcleo já o deixa fora (nucleo/em_rota.py), então sai da Vuupt também.
-            ids_em_rota = em_rota.service_ids_em_rota(conn)
-            pool_vuupt = [s for s in pool_vuupt if s.get("id") not in ids_em_rota
-                          and not em_rota.rota_segura_o_pedido(conn, s.get("route_id"))]
             r = comparar(pool_vuupt, pool_fonte)
         if args.salvar:
             salvar(r, conn, fonte=args.fonte)

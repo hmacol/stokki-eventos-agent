@@ -9,6 +9,7 @@ Task 5): o mesmo comparador roda com `--fonte freshhub`; as rodadas das duas fon
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -92,6 +93,36 @@ class TestFonteFreshhub(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertIn("freshhub_api", logs.output[0])
         self.assertEqual(cp.historico(self.conn, 10, fonte="freshhub"), [])  # nada gravado
+
+    def _parada(self, service_id, situacao):
+        dia = date.today().isoformat()
+        rota = self.conn.execute("INSERT INTO nucleo_rotas (data_rota, nome, vuupt_route_id, status) VALUES (?, 'R', 777, ?)",
+                                 (dia, banco.ROTA_PLANEJADA)).lastrowid
+        self.conn.execute("INSERT INTO nucleo_paradas (rota_id, ordem, service_id, codigo, situacao) VALUES (?, 0, ?, 'PS-1', ?)",
+                          (rota, service_id, situacao))
+        self.conn.commit()
+
+    def _rodar_freshhub(self, pool_vuupt):
+        cliente = mock.Mock()
+        cliente.obter_pool.return_value = {"itens": [], "dados_de": None}
+        vuupt = mock.Mock()
+        vuupt.listar_servicos.return_value = pool_vuupt
+        config = {"vuupt_api": {"token": "t"}, "freshhub_api": {"url": "http://127.0.0.1:8100", "token": "fhs_x"}}
+        with mock.patch.object(cp, "_carregar_config", return_value=config), \
+                mock.patch("vuupt_client.VuuptClient", return_value=vuupt), \
+                mock.patch.object(cp.freshhub_client, "de_config", return_value=cliente), \
+                mock.patch("sys.stdout"):
+            return cp.main(["--fonte", "freshhub", "--db", str(self.db)])
+
+    def test_fonte_freshhub_ignora_not_assigned_em_rota_enviada(self):
+        # 07/12 18h e 09/12 19h: rota enviada sem aceite deixa o servico not_assigned na Vuupt; o freshhub o tira do pool
+        self._parada(1, banco.PARADA_PENDENTE)
+        self.assertEqual(self._rodar_freshhub([_s()]), 0)
+
+    def test_fonte_freshhub_continua_apontando_pedido_tirado_da_rota(self):
+        # parada cancelada = o pedido voltou ao pool; o freshhub que o segura fora e defeito DELE, nao do filtro
+        self._parada(1, banco.PARADA_CANCELADA)
+        self.assertEqual(self._rodar_freshhub([_s()]), 2)
 
     def test_resumo_nomeia_a_fonte(self):
         r = cp.comparar([_s()], [])
