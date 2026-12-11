@@ -1449,6 +1449,48 @@
   .modal-disponibilidade .acoes button.confirmar:hover { background: #26C49A; }
   .modal-disponibilidade .acoes button.cancelar { background: var(--superficie); color: var(--texto); border: 1px solid var(--borda); }
   .modal-disponibilidade .acoes button.cancelar:hover { background: var(--fundo); }
+  /* no desktop o grupo de selos/badge nao existe visualmente (layout de sempre) */
+  .linha-disponibilidade .meta-disp { display: contents; }
+  /* Celular: folha ocupando a largura, uma linha por motorista (nome em cima,
+     selos embaixo), alvos de toque de 44px e campos a 16px (iOS nao da zoom). */
+  @media (max-width: 760px) {
+    .modal-overlay-disponibilidade { align-items: flex-end; }
+    .modal-disponibilidade {
+      width: 100%; max-width: 100%; border-radius: 14px 14px 0 0; border-width: 1px 0 0;
+      padding: 16px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+      max-height: 92vh; max-height: 92dvh;
+    }
+    .modal-disponibilidade h2 { font-size: 17px; }
+    .modal-disponibilidade .subtitulo { font-size: 13px; }
+    .tabela-disponibilidade { max-height: 42vh; max-height: 42dvh; -webkit-overflow-scrolling: touch; }
+    .linha-disponibilidade {
+      display: grid; grid-template-columns: 24px 1fr; column-gap: 12px; row-gap: 4px;
+      align-items: center; min-height: 44px; padding: 10px 12px; font-size: 14.5px;
+    }
+    .linha-disponibilidade input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
+    .linha-disponibilidade .nome-motorista { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+    .linha-disponibilidade .meta-disp {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      grid-column: 2; font-size: 12px;
+    }
+    .linha-disponibilidade .tag-disp { font-size: 11px; padding: 2px 8px; }
+    .linha-disponibilidade .ajuste-badge { font-size: 12px; }
+    .linha-disponibilidade .ajuste-badge a { padding: 8px 6px; margin-left: 0; display: inline-block; }
+    .linha-periodo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .linha-periodo > select, .linha-periodo > input[type="text"], .linha-periodo > .botao-mini { grid-column: 1 / -1; }
+    .linha-periodo > span { display: none; }
+    .linha-periodo select, .linha-periodo input[type="date"], .linha-periodo input[type="text"] {
+      width: 100%; min-height: 44px; font-size: 16px; padding: 8px 10px; box-sizing: border-box;
+    }
+    .linha-periodo input[type="text"] { flex: none; }
+    .linha-periodo .botao-mini { min-height: 44px; font-size: 14px; }
+    .modal-disponibilidade .acoes {
+      gap: 10px; position: sticky; bottom: calc(-14px - env(safe-area-inset-bottom, 0px));
+      margin: 14px -14px calc(-14px - env(safe-area-inset-bottom, 0px)); padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+      background: var(--superficie); border-top: 1px solid var(--borda);
+    }
+    .modal-disponibilidade .acoes button { flex: 1; min-height: 46px; font-size: 15px; }
+  }
 
   /* Modal "Agendar / reagendar pedido" do menu de contexto (Hugo, 16/08)
      -- mesmo esqueleto visual dos outros modais, só que compacto. */
@@ -6385,8 +6427,7 @@
       return `<label class="linha-disponibilidade">
         <input type="checkbox" data-agent-id="${m.agent_id}" ${disponivel ? "checked" : ""}>
         <span class="nome-motorista">${escaparHtml(m.nome)}</span>
-        ${tags}
-        ${badge}
+        <span class="meta-disp">${tags}${badge}</span>
       </label>`;
     }).join("");
     container.querySelectorAll(".link-redefinir").forEach(a => {
