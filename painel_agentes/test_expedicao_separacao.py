@@ -103,3 +103,34 @@ class TestTela(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NfNaFolha(unittest.TestCase):
+    """A NF aparece sempre na linha do pedido (Quatro Estrelas: documento ou, sem ele, o numero do titulo)."""
+
+    def _itens(self, mapa_nf):
+        servicos = [
+            {"code": "#PS-1", "sender_id": 21785428, "title": "#PS-1 - 183179 / QUATRO ESTRELAS / ANA"},
+            {"code": "#PS-2-R1", "sender_id": 21785428, "title": "#PS-2 - 183180 / QUATRO ESTRELAS / BIA"},
+            {"code": "#PS-3", "sender_id": 999, "title": "#PS-3 - 777 / OUTRO / CIA"},
+        ]
+        with mock.patch.object(gfs.rom.volumes_conferidos, "carregar", return_value={}), \
+                mock.patch.object(gfs.rom, "_volumes_do_pedido", return_value=(True, 1, True)), \
+                mock.patch.object(gfs.nf_pedido, "nf_por_codigo", return_value=mapa_nf):
+            return gfs.montar_itens(servicos, {}, {})
+
+    def test_nf_do_documento_vale_e_reentrega_usa_a_do_original(self):
+        itens = self._itens({"PS-1": "5001", "PS-2": "5002", "PS-3": "6001"})
+        self.assertEqual([i["nf"] for i in itens], ["5001", "5002", "6001"])
+
+    def test_quatro_estrelas_sem_documento_usa_o_numero_do_titulo(self):
+        itens = self._itens({})
+        self.assertEqual([i["nf"] for i in itens], ["183179", "183180", ""])   # outro embarcador sem doc fica vazio ("—")
+
+    def test_varias_nfs_e_sem_nf_desenham_sem_quebrar(self):
+        itens = [{"posicao": 1, "codigo": "PS-1", "embarcador": "X", "cliente": "Y", "volumes": 1,
+                  "volumes_conferidos": True, "nf": "183179, 183180, 183181, 183182"},
+                 {"posicao": 2, "codigo": "PS-2", "embarcador": "X", "cliente": "Y", "volumes": 1,
+                  "volumes_conferidos": True, "nf": ""}]
+        paginas = gfs.gerar_folha({"id": 1, "name": "Planejamento - #1"}, itens, "JOAO", DIA)
+        self.assertEqual(len(paginas), 1)

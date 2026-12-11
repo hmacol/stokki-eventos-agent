@@ -1,9 +1,9 @@
 """Folha de separacao por rota (PDF) para a expedicao do galpao.
 
 Uma folha por rota, na ordem de visita do romaneio: parada, pedido,
-embarcador, cliente, caixas e caixas de conferencia (separado / conferido)
+NF, embarcador, cliente, caixas e caixas de conferencia (separado / conferido)
 a preencher a caneta. Reusa a identidade visual e as leituras do romaneio
-(gerar_pdf_romaneios.py); nao abre NF nem boleto.
+(gerar_pdf_romaneios.py); a NF vem de nucleo/nf_pedido (nao abre o PDF da nota).
 
 Uso:
   py -3.11 roteirizacao/gerar_folha_separacao.py --data hoje|amanha|DD/MM/AAAA [--rota ID] [--modo-teste]
@@ -17,6 +17,7 @@ from datetime import date
 from PIL import ImageDraw
 
 import gerar_pdf_romaneios as rom
+from nucleo import nf_pedido
 from gerar_pdf_romaneios import (
     A4_PAISAGEM, CINZA_LINHA, CINZA_TXT, CINZA_ZEBRA, DIAS_SEMANA_PT, MARGEM, NAVY,
     _cabecalho, _fonte, _pagina_branca, _truncar,
@@ -25,7 +26,9 @@ from gerar_pdf_romaneios import (
 logger = rom.logger
 
 # Colunas (x em px, pagina paisagem de 1754)
-_C_N, _C_PED, _C_EMB, _C_CLI, _C_CX = 118, 160, 385, 725, 1115
+_C_N, _C_PED, _C_NF, _C_EMB, _C_CLI, _C_CX = 118, 160, 345, 480, 790, 1115
+_LARG_NF = _C_EMB - _C_NF - 10
+SENDER_QUATRO_ESTRELAS = 21785428   # o titulo do servico traz a NF: 'PS-1 - 183179 / QUATRO ESTRELAS / CLIENTE'
 _C_SEP, _C_CONF, _C_OBS = 1190, 1345, 1500
 _ALTURA_LINHA = 56
 
@@ -37,12 +40,28 @@ def _caixinha(draw, cx: int, cy: int):
 def _cabecalho_tabela(draw, y: int) -> int:
     draw.rectangle([(MARGEM, y), (A4_PAISAGEM[0] - MARGEM, y + 48)], fill=NAVY)
     f, meio = _fonte(22, True), y + 24
-    for x, txt, anc in ((_C_N, "#", "lm"), (_C_PED, "PEDIDO", "lm"), (_C_EMB, "EMBARCADOR", "lm"),
+    for x, txt, anc in ((_C_N, "#", "lm"), (_C_PED, "PEDIDO", "lm"), (_C_NF, "NF", "lm"), (_C_EMB, "EMBARCADOR", "lm"),
                         (_C_CLI, "CLIENTE", "lm"), (_C_CX, "CAIXAS", "mm"),
                         (_C_SEP + 50, "SEPARADO", "mm"), (_C_CONF + 50, "CONFERIDO", "mm"),
                         (_C_OBS, "OBS.", "lm")):
         draw.text((x, meio), txt, font=f, fill="white", anchor=anc)
     return y + 48
+
+
+def _escrever_nf(draw, x: int, meio: int, nf: str):
+    """NF na linha do pedido: nunca some. Varias NFs ou numero comprido
+    diminuem a letra e, se ainda nao couber, quebram em duas linhas."""
+    texto = nf or "—"
+    for tam in (22, 18):
+        fonte = _fonte(tam)
+        if draw.textlength(texto, font=fonte) <= _LARG_NF:
+            draw.text((x, meio), texto, font=fonte, fill=NAVY, anchor="lm")
+            return
+    fonte = _fonte(16)
+    partes = [p for p in texto.split(", ") if p]
+    linhas = [", ".join(partes[:(len(partes) + 1) // 2]), ", ".join(partes[(len(partes) + 1) // 2:])]
+    for i, linha in enumerate(l for l in linhas if l):
+        draw.text((x, meio - 11 + 22 * i), linha, font=fonte, fill=NAVY, anchor="lm")
 
 
 def _campo(draw, x: int, y: int, rotulo: str, largura: int):
@@ -98,7 +117,8 @@ def gerar_folha(rota: dict, itens: list[dict], nome_motorista: str, data_alvo: d
         meio = y + _ALTURA_LINHA // 2
         draw.text((_C_N, meio), str(item["posicao"]), font=f_txt, fill=CINZA_TXT, anchor="lm")
         draw.text((_C_PED, meio), item["codigo"], font=f_ped, fill=NAVY, anchor="lm")
-        draw.text((_C_EMB, meio), _truncar(draw, item["embarcador"], f_txt, _C_CLI - _C_EMB - 20),
+        _escrever_nf(draw, _C_NF, meio, item.get("nf") or "")
+        draw.text((_C_EMB, meio), _truncar(draw, item["embarcador"], f_txt, _C_CLI - _C_EMB - 15),
                   font=f_txt, fill=NAVY, anchor="lm")
         draw.text((_C_CLI, meio), _truncar(draw, item["cliente"], f_txt, _C_CX - _C_CLI - 60),
                   font=f_txt, fill=NAVY, anchor="lm")
@@ -124,6 +144,13 @@ def gerar_folha(rota: dict, itens: list[dict], nome_motorista: str, data_alvo: d
     return paginas
 
 
+def _nf_do_titulo(servico: dict) -> str:
+    """Numero da NF no titulo da Quatro Estrelas ('#PS-1 - 183179 / QUATRO ESTRELAS / ...')."""
+    codigo = nf_pedido.codigo_base(servico.get("code"))   # reentrega (-R1) mantem o titulo do original
+    ref = rom._limpar_titulo(codigo, servico.get("title")).split("/")[0].strip()
+    return ref if ref.isdigit() else ""
+
+
 def montar_itens(servicos: list[dict], embarcadores: dict, fatores: dict) -> list[dict]:
     conferidos = rom.volumes_conferidos.carregar(
         {i for s in servicos for i in rom.volumes_conferidos.ids_do_codigo(s.get("code") or "")}, rom.DB_PATH)
@@ -139,7 +166,12 @@ def montar_itens(servicos: list[dict], embarcadores: dict, fatores: dict) -> lis
             "embarcador": embarcadores.get(sender) or rom.SENDERS_CANHOTEIRA.get(sender) or "",
             "cliente": rom._nome_cliente(rom._limpar_titulo(codigo, s.get("title"))),
             "volumes": volumes, "volumes_conferidos": conferido,
+            "sender_id": sender, "titulo_nf": _nf_do_titulo(s),
         })
+    nf_pedido.anotar_nf(itens, "codigo", "nf")
+    for item in itens:   # Quatro Estrelas: sem documento ainda, vale o numero do titulo
+        if not item["nf"] and item["sender_id"] == SENDER_QUATRO_ESTRELAS:
+            item["nf"] = item["titulo_nf"]
     return itens
 
 
