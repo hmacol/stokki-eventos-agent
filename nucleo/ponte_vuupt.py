@@ -58,6 +58,11 @@ CAMPO_NOTA_RETORNO = 15349   # vuupt_checklist.CAMPO_NOTA_RETORNO
 _CAMPO_DO_TIPO = {"CANHOTO": CAMPO_CANHOTO, "NF_DEVOLUCAO": CAMPO_NOTA_RETORNO}
 
 STATUS_FECHADO = {"done", "canceled", "cancelled"}
+
+# Motivos que a Vuupt apagou do cadastro (check-out dava 404 "Nao Encontrado - Motivo";
+# ultimo uso com sucesso em 22/07): "Nao Coletado - Nao Coube" (6829) e "- Nao Encontrado"
+# (6830). A Vuupt segue aceitando o motivo pai "Nao coletado" (5744).
+MOTIVO_VUUPT_APOSENTADO = {6829: 5744, 6830: 5744}
 FMT = "%Y-%m-%d %H:%M:%S"
 MAX_TENTATIVAS = 10
 RECUO_MIN = (1, 2, 5, 10, 15, 30, 30, 60, 60)   # minutos ate a proxima tentativa
@@ -259,6 +264,7 @@ def _executar(conn: sqlite3.Connection, vuupt, cfg: dict, item, raiz: Path, agor
             m = conn.execute("SELECT vuupt_failed_reason_id FROM motivos_ocorrencia WHERE id = ?",
                              (dados["motivo_id"],)).fetchone()
             failed_reason_id = m["vuupt_failed_reason_id"] if m else None
+            failed_reason_id = MOTIVO_VUUPT_APOSENTADO.get(failed_reason_id, failed_reason_id)
         info: dict = {}
         try:
             r = baixa_sem_app.concluir_servico(vuupt, service_id, sucesso, failed_reason_id, None,

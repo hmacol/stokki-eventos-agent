@@ -182,6 +182,15 @@ class TestPonteVuupt(unittest.TestCase):
         self._processar()
         self.assertEqual(self.vuupt.chamadas, [("concluir", 9001, False, 5431, []), ("concluir", 9002, True, None, [])])
 
+    def test_motivo_que_a_vuupt_apagou_vai_como_nao_coletado(self):
+        conn = banco.conectar()
+        conn.execute("INSERT INTO motivos_ocorrencia VALUES (12, 6829, 'Não Coletado - Não Coube', 'OPERACIONAL')")
+        conn.commit()
+        conn.close()
+        self._evento(self.p1, "INSUCESSO", "u1", motivo_id=12)
+        self._processar()
+        self.assertEqual(self.vuupt.chamadas, [("concluir", 9001, False, 5744, [])])
+
     def test_vuupt_fora_do_ar_tenta_de_novo_em_ordem_e_desiste_com_aviso(self):
         self._evento(self.p1, "CHEGADA", "u1")
         self._evento(self.p1, "ENTREGUE", "u2")
