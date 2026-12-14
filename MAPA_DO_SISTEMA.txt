@@ -2352,7 +2352,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               5/2 min); POST só mesma origem; fora do
                               catálogo de telas por nível = só total)
    /liberacoes                liberacoes.html + chaves_sistema.py (só total: liga e
-                              desliga as 35 chaves do catálogo em 5 grupos, com
+                              desliga as 40 chaves do catálogo em 5 grupos, com
                               confirmação nas que têm efeito fora; mostra origem
                               (tela/config/padrão), aviso "config diz o contrário",
                               "Voltar a seguir o config" e histórico; grava nas

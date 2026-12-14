@@ -7,10 +7,12 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from notificacao_entregas import fingerprint_notificacao_entrega as fp
 from notificacao_entregas import notificar_entrega_concluida as n
 from notificacao_entregas import regras_entrega as r
+from notificacao_entregas import situacao_canhoto as sc
 
 AGORA = datetime(2026, 9, 17, 15, 0, 0, tzinfo=timezone.utc)
 EMBARCADORES = {900: {"nome": "Fruta Boa", "emails": ["log@frutaboa.com", "fin@frutaboa.com"],
@@ -54,7 +56,15 @@ class Base(unittest.TestCase):
         p.write_bytes(b"%PDF-1.4 fake")
         return p
 
-    def _rodar(self, servicos, cfg=None, embarcadores=None, **kw):
+    def _arquivo(self, nome) -> Path:
+        p = self.pasta / nome
+        p.write_bytes(b"%PDF-1.4 manual")
+        return p
+
+    def _rodar(self, servicos, cfg=None, embarcadores=None, sit=None, canhoto_manual=None, **kw):
+        if sit is not None:
+            kw["situacao_canhoto"] = lambda s: sit
+            kw["canhoto_manual"] = canhoto_manual or (lambda cod: None)
         return n.processar(
             servicos, embarcadores=embarcadores or EMBARCADORES,
             cfg=cfg or r.ConfigEntregas(ativo=True, forcar_destino=""), agora=AGORA, conn=self.conn,
@@ -180,6 +190,107 @@ class TestProcessar(Base):
     def test_mais_antigo_primeiro(self):
         self._rodar([_servico(31, minutos_atras=5), _servico(32, minutos_atras=50)])
         self.assertIn("PS-32", self.enviados[0]["assunto"])
+
+
+class TestValidacaoCanhoto(Base):
+    """Chave notificacao_entregas.validacao_canhoto.ativo: so age com situacao_canhoto dado."""
+
+    def test_chave_desligada_fica_identico(self):
+        # mesma entrega sem foto depois do prazo: sem os dois argumentos, o e-mail e o de hoje e nada fica pendente
+        c = self._rodar([_servico(1, fotos=0, minutos_atras=45)])
+        self.assertIn("ainda não foi processado", self.enviados[-1]["html"])
+        self.assertNotIn("enviamos em outro e-mail", self.enviados[-1]["html"])
+        self.assertEqual((c["sem_canhoto"], fp.pendencias_canhoto(self.conn)), (1, []))
+
+    def test_em_validacao_sai_sem_anexo_e_fica_pendente(self):
+        c = self._rodar([_servico(1)], sit=sc.EM_VALIDACAO)
+        e = self.enviados[-1]
+        self.assertEqual((e["anexos"], c["sem_canhoto"], self.baixados), ([], 1, []))        # nem tenta baixar
+        self.assertIn("em validação", e["html"])
+        self.assertEqual([r["service_id"] for r in fp.pendencias_canhoto(self.conn)], [1])
+        self.assertEqual(self._estado(1), r.ESTADO_ENVIADO)
+
+    def test_em_validacao_nao_espera_os_30_minutos(self):
+        c = self._rodar([_servico(1, fotos=0, minutos_atras=2)], sit=sc.EM_VALIDACAO)
+        self.assertEqual((c["enviados"], c["aguardando_canhoto"]), (1, 0))
+
+    def test_saida_antecipada_respeita_o_teto_de_envios(self):
+        servicos = [_servico(1, fotos=0, minutos_atras=3), _servico(2, fotos=0, minutos_atras=2)]
+        c = self._rodar(servicos, sit=sc.EM_VALIDACAO, max_envios=1)
+        self.assertEqual((c["enviados"], c["adiados"], c["aguardando_canhoto"]), (1, 1, 0))
+        self.assertEqual((self._estado(1), self._estado(2)), (r.ESTADO_ENVIADO, None))
+        c = self._rodar(servicos, sit=sc.EM_VALIDACAO, max_envios=10)
+        self.assertEqual((c["enviados"], len(self.enviados)), (1, 2))
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), 2)
+
+    def test_manual_vai_anexado_no_primeiro_email(self):
+        pdf = self._arquivo("m.pdf")
+        c = self._rodar([_servico(1, fotos=0)], sit=sc.MANUAL, canhoto_manual=lambda cod: pdf)
+        self.assertEqual((self.enviados[-1]["anexos"], c["com_canhoto"]), ([(pdf, "Canhoto_PS-1.pdf")], 1))
+        self.assertEqual(self.baixados, [])
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_manual_recebe_o_codigo_sem_o_jogo_da_velha(self):
+        pedidos = []
+        pdf = self._arquivo("m.pdf")
+        self._rodar([_servico(1)], sit=sc.MANUAL, canhoto_manual=lambda cod: pedidos.append(cod) or pdf)
+        self.assertEqual(pedidos, ["PS-1"])
+
+    def test_manual_sem_arquivo_segue_o_fluxo_de_hoje(self):
+        c = self._rodar([_servico(1, fotos=0, minutos_atras=5)], sit=sc.MANUAL)
+        self.assertEqual((self.enviados, c["aguardando_canhoto"]), ([], 1))
+        self._rodar([_servico(2)], sit=sc.MANUAL)
+        self.assertEqual([nome for _, nome in self.enviados[-1]["anexos"]], ["Canhoto_PS-2.pdf"])
+        self.assertEqual(self.baixados, [20])
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_ok_com_foto_anexa_como_hoje_sem_pendencia(self):
+        c = self._rodar([_servico(1)], sit=sc.OK)
+        self.assertEqual(([nome for _, nome in self.enviados[-1]["anexos"]], c["com_canhoto"]),
+                         (["Canhoto_PS-1.pdf"], 1))
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_sem_foto_dentro_do_prazo_continua_esperando(self):
+        c = self._rodar([_servico(1, fotos=0, minutos_atras=10)], sit=sc.SEM_FOTO)
+        self.assertEqual((self.enviados, c["aguardando_canhoto"]), ([], 1))
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_sem_foto_depois_do_prazo_usa_o_outro_texto_e_fica_pendente(self):
+        self._rodar([_servico(1, fotos=0, minutos_atras=45)], sit=sc.SEM_FOTO)
+        self.assertIn("ainda não está disponível", self.enviados[-1]["html"])
+        self.assertNotIn("ainda não foi processado", self.enviados[-1]["html"])
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), 1)
+
+    def test_download_falho_depois_do_prazo_fica_pendente(self):
+        self.canhoto_ok = False                                   # o _baixar da Base devolve None
+        self._rodar([_servico(1, minutos_atras=45)], sit=sc.OK)
+        self.assertIn("ainda não está disponível", self.enviados[-1]["html"])
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), 1)
+
+    def test_pdf_grande_demais_nao_vira_pendencia(self):
+        with mock.patch.object(n, "MAX_BYTES_ANEXO", 5):
+            self._rodar([_servico(1)], sit=sc.OK)
+        self.assertIn("ainda não foi processado", self.enviados[-1]["html"])
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_falha_de_entrega_e_retirada_nao_mudam(self):
+        self._rodar([_servico(1, status_done="failed")], sit=sc.EM_VALIDACAO)
+        self._rodar([_servico(33, fotos=0, minutos_atras=1, title="[RETIRADA] #PS-33 / X",
+                              note="Quem retira: TRANSP X. Destinatário final: LOJA Y. Fechado automaticamente")],
+                    sit=sc.EM_VALIDACAO)
+        self.assertEqual(len(self.enviados), 2)
+        for e in self.enviados:
+            self.assertNotIn("em validação", e["html"])
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_smtp_falhando_nao_grava_pendencia(self):
+        self.smtp_ok = False
+        self._rodar([_servico(1)], sit=sc.EM_VALIDACAO)
+        self.assertEqual((self._estado(1), fp.pendencias_canhoto(self.conn)), (r.ESTADO_FALHA_ENVIO, []))
+
+    def test_modo_teste_nao_grava_pendencia(self):
+        self._rodar([_servico(1)], sit=sc.EM_VALIDACAO, modo_teste=True)
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
 
 
 class TestModoTeste(Base):

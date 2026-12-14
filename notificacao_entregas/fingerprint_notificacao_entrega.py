@@ -17,6 +17,12 @@ from notificacao_entregas.regras_entrega import (
 
 _RAIZ = Path(__file__).parent.parent
 DB_PATH = _RAIZ / "dados" / "dados.db"
+_COLUNAS_CANHOTO = (
+    ("canhoto_pendente", "INTEGER NOT NULL DEFAULT 0"),
+    ("canhoto_tentativas", "INTEGER NOT NULL DEFAULT 0"),
+    ("canhoto_fechado_em", "TEXT"),
+    ("canhoto_motivo", "TEXT"),
+)
 
 
 def conectar(db_path: Path | None = None) -> sqlite3.Connection:
@@ -42,6 +48,17 @@ def conectar(db_path: Path | None = None) -> sqlite3.Connection:
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notificacoes_entrega_estado ON notificacoes_entrega(estado)")
+    # Pendencia do canhoto (chave notificacao_entregas.validacao_canhoto.ativo): fora do
+    # INSERT/UPDATE de registrar(), entao sobrevive a regravacao da linha.
+    colunas = {r[1] for r in conn.execute("PRAGMA table_info(notificacoes_entrega)")}
+    for nome, tipo in _COLUNAS_CANHOTO:
+        if nome not in colunas:
+            try:
+                conn.execute(f"ALTER TABLE notificacoes_entrega ADD COLUMN {nome} {tipo}")
+            except sqlite3.OperationalError as e:
+                # Outro processo (portal, via comprovante_entrega) criou no mesmo instante.
+                if "duplicate column" not in str(e):
+                    raise
     conn.commit()
     return conn
 
@@ -94,3 +111,33 @@ def registrar_falha_envio(conn: sqlite3.Connection, servico: dict) -> str:
                  (tentativas, servico.get("id")))
     conn.commit()
     return estado
+
+
+# ── Pendencia do canhoto ───────────────────────────────────────────────────────
+
+def marcar_canhoto_pendente(conn: sqlite3.Connection, service_id: int) -> None:
+    """E-mail de entregue saiu sem o canhoto (em validacao ou indisponivel): o
+    segundo e-mail ("Canhoto do pedido") fica devendo."""
+    conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 1 WHERE service_id = ?", (service_id,))
+    conn.commit()
+
+
+def pendencias_canhoto(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM notificacoes_entrega WHERE canhoto_pendente = 1 "
+                        "ORDER BY service_id").fetchall()
+
+
+def fechar_canhoto(conn: sqlite3.Connection, service_id: int, motivo: str) -> None:
+    conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 0, canhoto_fechado_em = ?, "
+                 "canhoto_motivo = ? WHERE service_id = ?", (_agora(), motivo, service_id))
+    conn.commit()
+
+
+def contar_falha_canhoto(conn: sqlite3.Connection, service_id: int) -> int:
+    """Soma 1 tentativa falha do segundo e-mail e devolve o total."""
+    conn.execute("UPDATE notificacoes_entrega SET canhoto_tentativas = canhoto_tentativas + 1 "
+                 "WHERE service_id = ?", (service_id,))
+    conn.commit()
+    row = conn.execute("SELECT canhoto_tentativas FROM notificacoes_entrega WHERE service_id = ?",
+                       (service_id,)).fetchone()
+    return row["canhoto_tentativas"] if row else 0

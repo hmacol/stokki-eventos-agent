@@ -126,6 +126,9 @@ _LINHAS = (
      "aviso em grupo interno de WhatsApp"),
     (_G_AVI, "Alerta de falha de rotina", "alertas_jobs.ativo", True, "e-mail interno"),
     (_G_AVI, "Aviso de execução", "notificacao_execucao.ativo", True, "e-mail interno"),
+    (_G_AVI, "Canhoto reprovado espera a validação antes de ir ao cliente",
+     "notificacao_entregas.validacao_canhoto.ativo", False,
+     "muda o e-mail de entregue ao cliente: canhoto reprovado ou de baixa em grupo deixa de ir anexado"),
 )
 
 
@@ -209,6 +212,8 @@ _DESCRICOES = {
         "E-mail de resumo ao fim de cada rotina do agente (etapas, duração e erros).",
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
+    "notificacao_entregas.validacao_canhoto.ativo":
+        "E-mail de entregue ao cliente: canhoto reprovado (pela IA ou pela equipe) ou de baixa em grupo ainda sem conferência deixa de ir anexado; o e-mail sai na hora dizendo que o canhoto está em validação e o pedido fica pendente até o canhoto ser aprovado na página Canhotos, quando vai em outro e-mail. Sem foto depois da espera, o e-mail diz que o canhoto ainda não está disponível e também fica pendente. Canhoto manual passa a ir anexado já no primeiro e-mail. Só ligue com a equipe revisando a página Canhotos todo dia: senão o cliente fica sem o canhoto.",
 }
 
 

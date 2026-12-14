@@ -80,7 +80,9 @@ def motivo_para_cliente(servico: dict) -> str:
     return descricao or MOTIVO_NAO_INFORMADO
 
 
-def dados_do_servico(servico: dict, embarcador: dict, nf: str, com_canhoto: bool) -> dict:
+def dados_do_servico(servico: dict, embarcador: dict, nf: str, com_canhoto: bool, aviso_canhoto: str = "") -> dict:
+    """aviso_canhoto (so com a chave notificacao_entregas.validacao_canhoto.ativo): "validacao" ou
+    "indisponivel" trocam o texto do canhoto sem anexo; "" = texto de hoje."""
     sucesso = servico.get("status_done") != "failed"
     codigo = codigo_limpo(servico.get("code"))
     cliente = _desembrulhar(servico, "customer")
@@ -113,6 +115,7 @@ def dados_do_servico(servico: dict, embarcador: dict, nf: str, com_canhoto: bool
         "observacoes": (servico.get("note") or "").strip(),
         "motivo": "" if sucesso else motivo_para_cliente(servico),
         "com_canhoto": bool(com_canhoto) and sucesso,
+        "aviso_canhoto": aviso_canhoto,
     }
 
 
@@ -178,6 +181,14 @@ def montar_html(dados: dict, portal_url: str, promete_email_reenvio: bool = Fals
         if dados["com_canhoto"]:
             destaque = _bloco("O <strong>canhoto assinado</strong> segue em anexo neste e-mail (PDF).",
                               COR_ACENTO, COR_PRIMARIA_CLARA)
+        elif dados.get("aviso_canhoto") == "validacao":
+            destaque = _bloco("O canhoto desta entrega está <strong>em validação</strong> pela nossa equipe. "
+                              "Assim que for validado, enviamos em outro e-mail.",
+                              COR_DESTAQUE, "#FFFBEB")
+        elif dados.get("aviso_canhoto") == "indisponivel":
+            destaque = _bloco("O canhoto desta entrega <strong>ainda não está disponível</strong>. "
+                              "Assim que estiver, enviamos em outro e-mail.",
+                              COR_DESTAQUE, "#FFFBEB")
         else:
             destaque = _bloco("O canhoto desta entrega <strong>ainda não foi processado</strong>. "
                               "Assim que estiver disponível, ele aparece no portal do cliente.",

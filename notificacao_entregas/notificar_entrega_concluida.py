@@ -48,10 +48,14 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+import chaves_sistema  # noqa: E402
 import controle_notificacoes  # noqa: E402
 from notificacao_entregas import fingerprint_notificacao_entrega as fp  # noqa: E402
 from notificacao_entregas import regras_entrega as regras  # noqa: E402
+from notificacao_entregas import situacao_canhoto as sc  # noqa: E402
 from notificacao_entregas.montar_email_entrega import dados_do_servico, montar_assunto, montar_html  # noqa: E402
+from nucleo import canhotos_manuais  # noqa: E402
+from retiradas.regras_retirada import eh_servico_retirada  # noqa: E402
 
 logger = logging.getLogger("notificar_entregas")
 
@@ -179,7 +183,7 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
               agora: datetime, conn: sqlite3.Connection, enviar, baixar_canhoto, buscar_nf,
               portal_url: str, promete_email_reenvio: bool, modo_teste: bool = False,
               max_envios: int = MAX_ENVIOS_POR_RODADA, forcar_pedido: bool = False,
-              dormir=time.sleep, db_path=None) -> dict:
+              dormir=time.sleep, db_path=None, situacao_canhoto=None, canhoto_manual=None) -> dict:
     """
     Decide e envia. Dependências injetadas (testável sem rede):
       enviar(destinatarios, assunto, corpo_html, cc=, anexos=, cabecalhos_extra=) -> bool
@@ -188,6 +192,8 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
     forcar_pedido (só com modo_teste, --pedido): ignora a idade da entrega
     e a espera do canhoto.
     db_path: banco do controle da tela de Notificacoes (None = dados.db).
+    situacao_canhoto(servico) -> str e canhoto_manual(codigo) -> Path | None: só com a chave
+    notificacao_entregas.validacao_canhoto.ativo (os dois None = desligada, e-mail de hoje).
     """
     c = {"vistos": len(servicos), "enviados": 0, "com_canhoto": 0, "sem_canhoto": 0, "falhas_de_entrega": 0,
          "retiradas": 0,
@@ -242,11 +248,26 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
             _registrar(servico, regras.ESTADO_SEM_DESTINATARIO, motivo=d.motivo)
             continue
 
+        # Chave validacao_canhoto: canhoto manual vai anexado e o em validacao sai sem
+        # anexo, os dois sem esperar o prazo do canhoto (e dentro do teto da rodada).
+        situacao, pdf_manual = None, None
+        if (situacao_canhoto is not None and d.acao in (regras.ENVIAR, regras.ESPERAR)
+                and servico.get("status_done") != "failed" and not eh_servico_retirada(servico)):
+            situacao = situacao_canhoto(servico)
+            if situacao == sc.MANUAL:
+                pdf_manual = canhoto_manual(codigo)
+            if pdf_manual is not None:
+                d = regras.Decisao(regras.ENVIAR, "canhoto manual")
+            elif situacao == sc.EM_VALIDACAO:
+                d = regras.Decisao(regras.ENVIAR, "canhoto em validacao")
+
         if d.acao == regras.ENVIAR and c["enviados"] + c["pilotos"] + c["falhas_envio"] >= max_envios:
             c["adiados"] += 1
             continue
 
         anexos: list[tuple[Path, str]] = []
+        if pdf_manual is not None:
+            anexos = [(pdf_manual, f"Canhoto_{codigo}.pdf")]
         if d.acao == regras.ENVIAR and d.com_canhoto:
             pdf = baixar_canhoto(regras.checklist_id_com_foto(servico), codigo)
             if pdf is None:
@@ -266,7 +287,12 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
             continue
 
         com_canhoto = bool(anexos)
-        dados = dados_do_servico(servico, embarcador, buscar_nf(codigo), com_canhoto)
+        # Sem anexo com a chave ligada: avisa que o canhoto vem em outro e-mail (fica
+        # pendente). PDF grande demais nao: tentar de novo daria no mesmo.
+        aviso_canhoto = ""
+        if situacao is not None and not com_canhoto and d.motivo != "canhoto grande demais":
+            aviso_canhoto = "validacao" if situacao == sc.EM_VALIDACAO else "indisponivel"
+        dados = dados_do_servico(servico, embarcador, buscar_nf(codigo), com_canhoto, aviso_canhoto=aviso_canhoto)
         originais = list(embarcador.get("emails") or [])
         destinos, cc = regras.destinos_finais(embarcador, cfg_item)
         assunto = montar_assunto(dados)
@@ -307,6 +333,8 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
             c["falhas_envio"] += 1
             if not modo_teste and fp.registrar_falha_envio(conn, servico) == regras.ESTADO_ERRO_ENVIO:
                 c["erros_definitivos"].append(codigo)
+        if ok and aviso_canhoto and not modo_teste:
+            fp.marcar_canhoto_pendente(conn, sid)
 
     return c
 
@@ -348,6 +376,13 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
 
     por_checklist = {regras.checklist_id_com_foto(s): s for s in servicos}
     conn = fp.conectar()
+    validacao_canhoto = {}
+    if chaves_sistema.ligado(config, "notificacao_entregas.validacao_canhoto.ativo"):
+        validacao_canhoto = {
+            "situacao_canhoto": lambda s: sc.situacao(conn, s.get("id"), regras.codigo_limpo(s.get("code")),
+                                                      regras.checklist_id_com_foto(s) is not None),
+            "canhoto_manual": canhotos_manuais.caminho_canhoto_manual,
+        }
     try:
         c = processar(
             servicos, embarcadores=aplicar_preferencias(carregar_embarcadores(conn), fp.DB_PATH), cfg=cfg, agora=agora, conn=conn,
@@ -362,6 +397,7 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
             promete_email_reenvio=notificacoes_automaticas_ativas(config),
             modo_teste=modo_teste, forcar_pedido=bool(pedido), db_path=fp.DB_PATH,
             max_envios=limite if modo_teste else MAX_ENVIOS_POR_RODADA,
+            **validacao_canhoto,
         )
     finally:
         conn.close()

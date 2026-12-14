@@ -93,6 +93,17 @@ class TestHtml(unittest.TestCase):
         self.assertIn("ainda não foi processado", h)
         self.assertNotIn("segue em anexo", h)
 
+    def test_textos_do_canhoto(self):
+        def corpo(aviso):
+            return m.montar_html(m.dados_do_servico(_servico(), EMBARCADOR, "123", False, aviso_canhoto=aviso), PORTAL)
+        self.assertIn("está <strong>em validação</strong> pela nossa equipe. Assim que for validado, "
+                      "enviamos em outro e-mail.", corpo("validacao"))
+        self.assertIn("<strong>ainda não está disponível</strong>. Assim que estiver, enviamos em outro e-mail.",
+                      corpo("indisponivel"))
+        self.assertIn("ainda não foi processado", corpo(""))                      # sem a chave, texto de hoje
+        self.assertNotIn("ainda não foi processado", corpo("validacao"))
+        self.assertNotIn("ainda não foi processado", corpo("indisponivel"))
+
     def test_linhas_vazias_somem(self):
         d = m.dados_do_servico(_servico(note="", dimension_3=None), EMBARCADOR, "", True)
         h = m.montar_html(d, PORTAL)

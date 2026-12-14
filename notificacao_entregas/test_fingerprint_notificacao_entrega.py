@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """py -3.11 -m unittest notificacao_entregas.test_fingerprint_notificacao_entrega"""
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,49 @@ class TestFingerprint(unittest.TestCase):
     def test_muitos_ids_passam_do_limite_de_parametros_do_sqlite(self):
         fp.registrar(self.conn, SERVICO, "ENVIADO")
         self.assertEqual(fp.estados(self.conn, list(range(1, 2500))), {111: "ENVIADO"})
+
+    def test_pendencia_sobrevive_ao_registrar_e_fecha(self):
+        fp.registrar(self.conn, SERVICO, "ENVIADO", destinatarios="a@x.com")
+        fp.marcar_canhoto_pendente(self.conn, SERVICO["id"])
+        fp.registrar(self.conn, SERVICO, "ENVIADO", destinatarios="a@x.com")   # regrava a linha inteira
+        self.assertEqual([r["service_id"] for r in fp.pendencias_canhoto(self.conn)], [SERVICO["id"]])
+        fp.fechar_canhoto(self.conn, SERVICO["id"], "enviado")
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+        linha = self.conn.execute("SELECT canhoto_fechado_em, canhoto_motivo FROM notificacoes_entrega").fetchone()
+        self.assertIsNotNone(linha["canhoto_fechado_em"])
+        self.assertEqual(linha["canhoto_motivo"], "enviado")
+
+    def test_contar_falha_canhoto_soma_e_sobrevive_ao_registrar(self):
+        fp.registrar(self.conn, SERVICO, "ENVIADO")
+        fp.marcar_canhoto_pendente(self.conn, SERVICO["id"])
+        self.assertEqual(fp.contar_falha_canhoto(self.conn, SERVICO["id"]), 1)
+        fp.registrar(self.conn, SERVICO, "ENVIADO")
+        self.assertEqual(fp.contar_falha_canhoto(self.conn, SERVICO["id"]), 2)
+
+    def test_banco_antigo_ganha_as_colunas(self):
+        arquivo = Path(self._tmp.name) / "antigo.db"
+        antigo = sqlite3.connect(arquivo)
+        antigo.execute("""
+            CREATE TABLE notificacoes_entrega (
+                service_id INTEGER PRIMARY KEY, codigo TEXT, sender_id INTEGER, status_done TEXT,
+                completed_at TEXT, estado TEXT NOT NULL, motivo_estado TEXT,
+                com_canhoto INTEGER NOT NULL DEFAULT 0, destinatarios TEXT,
+                tentativas_envio INTEGER NOT NULL DEFAULT 0, primeira_vista_em TEXT NOT NULL,
+                atualizado_em TEXT NOT NULL, enviado_em TEXT)""")
+        antigo.execute("INSERT INTO notificacoes_entrega (service_id, estado, primeira_vista_em, atualizado_em) "
+                       "VALUES (5, 'ENVIADO', 'x', 'x')")
+        antigo.commit()
+        antigo.close()
+        conn = fp.conectar(arquivo)
+        try:
+            self.assertTrue({"canhoto_pendente", "canhoto_tentativas", "canhoto_fechado_em", "canhoto_motivo"}
+                            <= {r[1] for r in conn.execute("PRAGMA table_info(notificacoes_entrega)")})
+            linha = conn.execute("SELECT canhoto_pendente, canhoto_tentativas FROM notificacoes_entrega").fetchone()
+            self.assertEqual((linha[0], linha[1]), (0, 0))
+            conn.close()
+            conn = fp.conectar(arquivo)   # segunda vez nao tenta ALTER de novo
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

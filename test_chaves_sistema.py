@@ -33,8 +33,9 @@ class Base(unittest.TestCase):
 
 
 class TesteSemBanco(Base):
-    def test_catalogo_tem_38_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 38)
+    def test_catalogo_tem_40_chaves_e_campos(self):
+        self.assertEqual(len(cs.CATALOGO), 40)
+        self.assertFalse(cs.ligado({}, "notificacao_entregas.validacao_canhoto.ativo"))
         for caminho, item in cs.CATALOGO.items():
             self.assertEqual(set(item), {"grupo", "rotulo", "descricao", "padrao", "efeito_externo",
                                          "confirma_ligar", "confirma_desligar", "leitura", "efeito_desligar"})

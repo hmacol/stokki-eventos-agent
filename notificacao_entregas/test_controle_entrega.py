@@ -6,8 +6,10 @@
 import unittest
 
 import controle_notificacoes as cn
+from notificacao_entregas import fingerprint_notificacao_entrega as fp
 from notificacao_entregas import notificar_entrega_concluida as n
 from notificacao_entregas import regras_entrega as r
+from notificacao_entregas import situacao_canhoto as sc
 from notificacao_entregas.test_notificar_entrega_concluida import Base, _servico
 
 try:
@@ -57,6 +59,12 @@ class TestControleEntrega(Base):
         self._tela("LIGADO")
         self._rodar_tela([_servico(2)])
         self.assertEqual(len(self.enviados), 1)
+
+    def test_piloto_pela_tela_tambem_gera_pendencia(self):
+        self._tela("PILOTO")
+        c = self._rodar_tela([_servico(1)], sit=sc.EM_VALIDACAO)
+        self.assertEqual((c["pilotos"], self._estado(1), len(fp.pendencias_canhoto(self.conn))),
+                         (1, r.ESTADO_PILOTO, 1))
 
     def test_ligado_pela_tela_ignora_embarcadores_piloto_do_config(self):
         self._tela("LIGADO")
