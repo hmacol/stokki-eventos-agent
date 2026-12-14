@@ -4428,6 +4428,26 @@ def api_alocar_motoristas():
     return jsonify({"ok": True, **resultado})
 
 
+@app.route("/api/planejamento/alocar-confirmados", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+@bloqueia_planejamento_passado
+def api_alocar_confirmados():
+    """Botão "Alocar confirmados" (Hugo, 14/12): mesma alocação do
+    "Alocar motoristas", mas só com quem confirmou presença na data
+    (disponibilidade_motoristas) -- ver alocar_motoristas_rascunhos."""
+    body = request.get_json(force=True)
+    try:
+        data_alvo = datetime.strptime(body["data_alvo"], "%Y-%m-%d").date()
+        resultado = alocar_motoristas_rascunhos(data_alvo, so_confirmados=True)
+    except (KeyError, ValueError) as e:
+        return jsonify({"erro": str(e)}), 400
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao alocar os motoristas confirmados nos rascunhos")
+        return jsonify({"erro": str(e)}), 500
+    return jsonify({"ok": True, **resultado})
+
+
 @app.route("/api/planejamento/desalocar-motoristas", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem

@@ -81,7 +81,13 @@
  Criar rotas do dia (16h, rascunho) ........ roteirizacao/criar_rotas_diarias.py
  Algoritmos de agrupamento/sequência ....... roteirizacao/otimizacao_rotas.py,
                                              selecao_modelo.py, polimento_rotas.py
- Alocação de motorista ..................... roteirizacao/alocacao_motoristas.py
+ Alocação de motorista ..................... roteirizacao/alocacao_motoristas.py (regras). Desde 14/12 a rota NASCE SEM
+                                            motorista (rodada das 16h e botao Roteirizar); quem aloca e o /planejamento,
+                                            menu Motoristas: "Alocar confirmados" (POST /api/planejamento/alocar-confirmados:
+                                            so quem tem disponivel = 1 em disponibilidade_motoristas na data, fixo primeiro,
+                                            depois quem rodou menos, rota com menos opcoes recebe antes, rota da tarde fora)
+                                            ou "Alocar motoristas" (escala semanal). Os dois caem em
+                                            planejamento_rotas.alocar_motoristas_rascunhos(data, so_confirmados)
  Rodízio SP / zonas SP ..................... roteirizacao/rodizio_sp.py, zonas_sp.py
  Dia fixo por região ....................... roteirizacao/regioes_dia_fixo.py, fora_dia_fixo.py
  Feriados / dia útil ....................... regras/feriados.py (único lugar); reagendar_feriado.py
@@ -652,7 +658,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  4) 16h: roteirizacao/criar_rotas_diarias.py --gerar-rascunho
     pool (nucleo/pool.py) -> dia fixo / dedicados / área não atendida ->
     partição por carga -> agrupamento + seleção de modelo + polimento ->
-    alocação de motorista -> grava RASCUNHOS (rascunhos_rota/parada).
+    grava RASCUNHOS sem motorista (rascunhos_rota/parada); a alocação é
+    no /planejamento (Motoristas > Alocar confirmados), desde 14/12.
  5) Operador revisa no /planejamento e clica "Confirmar e Enviar"
     -> rotas_client.criar_rota (POST /routes na Vuupt)
     -> nucleo/rotas.registrar_rota_enviada.

@@ -76,7 +76,7 @@ from retiradas.regras_retirada import (PREFIXO_TITULO, STATUSES_ABERTOS, config_
 # listar_motoristas_elegiveis (marketplace, Hugo 22/08) importado sob
 # demanda dentro de publicar_oferta_rascunho -- mesmo motivo do
 # ofertas_rota/resumo_oferta acima, ainda não deployado.
-from alocacao_motoristas import selecionar_motorista_equitativo
+from alocacao_motoristas import selecionar_motorista_equitativo, contar_motoristas_elegiveis
 from otimizacao_rotas import pedido_cabe_no_trajeto
 from mapa_util import carregar_remetentes_por_sender_id
 from executor import buscar_ultima_execucao, progresso_execucao
@@ -1459,8 +1459,8 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
                             max_paradas_por_rota: int | None = TAMANHO_MAXIMO_ROTA) -> dict:
     """
     Roda o criador de rotas (criar_rotas_diarias.roteirizar_para_
-    rascunhos: partição Seco/Frio, seleção de modelo + 2-opt, motorista
-    equitativo) SÓ com os pedidos selecionados no pool -- botão
+    rascunhos: partição Seco/Frio, seleção de modelo + 2-opt; as rotas
+    nascem sem motorista desde 14/12) SÓ com os pedidos selecionados no pool -- botão
     "Roteirizar" da tela (pedido do Hugo, 12/08). Os rascunhos gerados
     entram no lote ATIVO da data (não num lote novo, que esconderia os
     rascunhos já em edição -- a tela mostra sempre só o lote mais
@@ -1484,8 +1484,8 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
     que outra aba já colocou em rascunho, fica de fora e é contado em
     "pedidos_indisponiveis".
 
-    Numeração '#N' e equilíbrio de motoristas continuam do lote ativo
-    (rascunhos ENVIADOS inclusive -- já são rotas reais do dia).
+    Numeração '#N' continua do lote ativo (rascunhos ENVIADOS inclusive
+    -- já são rotas reais do dia).
 
     Retorna {"rotas_criadas", "pedidos_roteirizados", "pedidos_indisponiveis"}.
     """
@@ -1523,13 +1523,10 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
                          "Atualize a página e tente de novo.")
 
     indice_inicial = 1
-    contagem_alocacoes_dia: dict[int, int] = {}
     for r in rascunhos_ativos:
         m = _PADRAO_INDICE_ROTA.search(r["nome"] or "")
         if m:
             indice_inicial = max(indice_inicial, int(m.group(1)) + 1)
-        if r.get("agent_id"):
-            contagem_alocacoes_dia[r["agent_id"]] = contagem_alocacoes_dia.get(r["agent_id"], 0) + 1
 
     # import tardio de propósito: puxa o pipeline inteiro (selecao_modelo,
     # alocacao_motoristas, notificadores...) -- só paga esse custo quando
@@ -1539,7 +1536,6 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
     rascunhos_novos = criar_rotas_diarias.roteirizar_para_rascunhos(
         selecionados, data_alvo, config,
         indice_inicial=indice_inicial,
-        contagem_alocacoes_dia=contagem_alocacoes_dia,
         sufixo_label=" (seleção manual)",
         modelo_forcado=modelo_forcado,
         tamanho_maximo=max_paradas_por_rota,
@@ -1813,7 +1809,7 @@ def incrementar_rascunhos_com_selecionados(data_alvo: date, paradas: list[dict],
     }
 
 
-def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
+def alocar_motoristas_rascunhos(data_alvo: date, so_confirmados: bool = False) -> dict:
     """
     Botão "Alocar motoristas" da tela (Hugo, 13/08): roda a MESMA
     alocação equitativa do pipeline (alocacao_motoristas.
@@ -1834,12 +1830,28 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
     Retorna {"alocados": [{rascunho_id, nome, agent_id, vehicle_id,
     motorista_nome}], "sem_elegivel": [nomes], "ja_tinham": N,
     "sem_paradas": N}.
+
+    `so_confirmados` -- botão "Alocar confirmados" (Hugo, 14/12; as rotas
+    passaram a nascer sem motorista na roteirização): só entra motorista
+    ATIVO com linha disponivel = 1 em disponibilidade_motoristas na data
+    (confirmou no app ou a equipe marcou na Disponibilidade); a escala
+    semanal não conta. Rota da tarde fica de fora (nasce sem motorista de
+    propósito, 23/10) e a rota com MENOS confirmados possíveis recebe
+    primeiro, no empate a mais longa -- regra de 20/08 (caso Zona Sul),
+    que antes ficava na rodada das 16h. A escolha em cada rota é a de
+    sempre (fixo antes de esporádico, depois quem rodou menos). O retorno
+    ganha "confirmados" (quantos), "confirmados_sem_rota" (nomes de quem
+    terminou sem nenhuma rota no dia) e "tarde" (rotas puladas).
     """
     config = _carregar_config()
     gmaps_key = config.get("google_maps", {}).get("api_key", "")
     cfg_motoristas = config.get("motoristas", {})
     catalogo = CatalogoMotoristas.carregar(cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""))
     ajustes_disponibilidade = carregar_ajustes_dia(data_alvo)
+    motoristas = catalogo.motoristas
+    if so_confirmados:
+        motoristas = [m for m in motoristas
+                      if m.ativo and (ajustes_disponibilidade.get(m.agent_id) or {}).get("disponivel")]
 
     rascunhos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
     contagem_alocacoes_dia: dict[int, int] = {}
@@ -1850,9 +1862,8 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
     historico = carregar_historico_justica(data_alvo, config)
     mapa_tipos_carga = carregar_tipos_carga_por_sender(rascunhos_rota.DB_PATH)
 
-    alocados: list[dict] = []
-    sem_elegivel: list[str] = []
-    ja_tinham = sem_paradas = 0
+    pendentes: list[tuple[dict, list[dict], float]] = []  # (rascunho, sublote, horas)
+    ja_tinham = sem_paradas = tarde = 0
     for r in rascunhos:
         if r["status"] != rascunhos_rota.STATUS_RASCUNHO:
             continue
@@ -1861,6 +1872,9 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
             continue
         if not r["paradas"]:
             sem_paradas += 1
+            continue
+        if so_confirmados and r.get("turno") == "TARDE":
+            tarde += 1
             continue
         # Formato bruto que os classificadores esperam -- ver
         # _sublote_para_elegibilidade (endereço, volume e tipo de carga).
@@ -1875,8 +1889,24 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
                 coords_base=_garantir_coords_base(),
                 coords_fn=lambda s: (s["latitude"], s["longitude"]) if s["latitude"] and s["longitude"] else None,
             )
+        pendentes.append((r, sublote, horas_rota))
+
+    if so_confirmados:
+        # mais restrita primeiro, calculado uma vez antes de alocar; sorted é
+        # estável: empate total mantém a ordem da tela
+        escassez = {
+            r["id"]: contar_motoristas_elegiveis(
+                sublote, data_alvo, motoristas, contagem_alocacoes_dia, gmaps_key,
+                ajustes_disponibilidade=ajustes_disponibilidade, folga_fiorino_cx=_folga_fiorino_rascunho(r))
+            for r, sublote, _ in pendentes
+        }
+        pendentes.sort(key=lambda item: (escassez[item[0]["id"]], -item[2]))
+
+    alocados: list[dict] = []
+    sem_elegivel: list[str] = []
+    for r, sublote, horas_rota in pendentes:
         motorista = selecionar_motorista_equitativo(
-            sublote, data_alvo, catalogo.motoristas, contagem_alocacoes_dia, gmaps_key,
+            sublote, data_alvo, motoristas, contagem_alocacoes_dia, gmaps_key,
             ajustes_disponibilidade=ajustes_disponibilidade,
             folga_fiorino_cx=_folga_fiorino_rascunho(r),
             **historico.parametros_alocacao(horas_rota),
@@ -1891,8 +1921,16 @@ def alocar_motoristas_rascunhos(data_alvo: date) -> dict:
             "vehicle_id": motorista.vehicle_id, "motorista_nome": motorista.nome,
         })
 
-    return {"alocados": alocados, "sem_elegivel": sem_elegivel,
-            "ja_tinham": ja_tinham, "sem_paradas": sem_paradas}
+    resultado = {"alocados": alocados, "sem_elegivel": sem_elegivel,
+                 "ja_tinham": ja_tinham, "sem_paradas": sem_paradas}
+    if so_confirmados:
+        resultado.update({
+            "confirmados": len(motoristas),
+            "confirmados_sem_rota": sorted(m.nome for m in motoristas
+                                           if not contagem_alocacoes_dia.get(m.agent_id)),
+            "tarde": tarde,
+        })
+    return resultado
 
 
 def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:

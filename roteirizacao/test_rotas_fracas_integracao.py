@@ -179,19 +179,14 @@ class TestRascunhoMarcaReceptora(unittest.TestCase):
     def _rascunhos(self, receptora, comum):
         plano = {"label": "Geral", "modelo": "X", "sublotes": [receptora, comum],
                  "rotas_fracas": {"juntadas": 1, "motivos": {}, "receptoras": {id(receptora)}}}
-        historico = mock.Mock()
-        historico.parametros_alocacao.return_value = {}
-        self.selecionar = mock.Mock(return_value=None)
         self.planejar = mock.Mock(return_value=[plano])
         patches = dict(
-            CatalogoMotoristas=mock.Mock(**{"carregar.return_value": mock.Mock(motoristas=[])}),
-            carregar_ajustes_dia=mock.Mock(return_value={}), carregar_niveis=mock.Mock(return_value={}),
+            carregar_niveis=mock.Mock(return_value={}),
             carregar_horarios=mock.Mock(return_value={}), carregar_ajustes_manuais=mock.Mock(return_value={}),
             carregar_tipos_carga_por_sender=mock.Mock(return_value={}), _preparar_janelas=mock.Mock(),
             geocodificar=mock.Mock(return_value=None), planejar_sublotes=self.planejar,
-            carregar_historico_justica=mock.Mock(return_value=historico),
             classificar_rota_viagem=mock.Mock(return_value=False), classificar_rota_zona=mock.Mock(return_value=None),
-            estimar_tempo_rota=mock.Mock(return_value=1.0), selecionar_motorista_equitativo=self.selecionar,
+            estimar_tempo_rota=mock.Mock(return_value=1.0),
         )
         with mock.patch.multiple(crd, **patches):
             return crd.roteirizar_para_rascunhos(receptora + comum, TERCA, config={"google_maps": {}})
@@ -209,8 +204,6 @@ class TestRascunhoMarcaReceptora(unittest.TestCase):
         rascunhos = self._rascunhos([_servico(1, caixas=60), _servico(2, caixas=45)],
                                     [_servico(3, caixas=60), _servico(4, caixas=45)])
         self.assertEqual([r["tipo_veiculo"] for r in rascunhos], [None, "VAN_HR"])
-        folgas = [c.kwargs.get("folga_fiorino_cx", 0) for c in self.selecionar.call_args_list]
-        self.assertEqual(folgas, [rf.FOLGA_CAIXAS_EXTRA, 0])
 
     def test_folga_fiorino_so_para_receptora(self):
         receptora, comum = [_servico(1)], [_servico(2)]

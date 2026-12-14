@@ -114,17 +114,14 @@ from notificar_area_nao_atendida import (
     identificar_area_nao_atendida, notificar_remetentes as notificar_area_nao_atendida, EMAIL_TESTE,
 )
 from email_utils import notificacoes_automaticas_ativas
-from regras.preferencias_motoristas import CatalogoMotoristas
-from regras.disponibilidade_motoristas import carregar_ajustes_dia
 from regras.complexidade_entrega import (
     carregar_niveis, classificar_nivel, carregar_horarios,
     carregar_ajustes_manuais, nivel_efetivo, horario_efetivo,
 )
 from regras.tipo_carga_embarcador import carregar_tipos_carga_por_sender, marcar_tipo_carga, TIPOS_CARGA_FRIA
-from alocacao_motoristas import classificar_rota_viagem, selecionar_motorista_equitativo, contar_motoristas_elegiveis
+from alocacao_motoristas import classificar_rota_viagem
 from zonas_sp import classificar_rota_zona
 from regras.tipo_veiculo import classificar_tipo_veiculo_com_folga
-from regras.prioridade_ofertas import carregar_historico_justica
 from regras import feriados
 import rotas_fracas
 import pedidos_segurados
@@ -700,28 +697,26 @@ def _log_tarde(nome_rota: str, hora_saida: float, sublote: list[dict]) -> None:
 
 def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dict | None = None,
                               indice_inicial: int = 1,
-                              contagem_alocacoes_dia: dict[int, int] | None = None,
                               sufixo_label: str = "",
                               modelo_forcado: str | None = None,
                               tamanho_maximo: int | None = TAMANHO_MAXIMO_ROTA) -> list[dict]:
     """
     Miolo do criador de rotas (classificação de nível/tipo de carga,
-    planejar_sublotes (partição, seleção de modelo, fusão, polimento),
-    alocação equitativa de motorista) aplicado a uma lista EXPLÍCITA de
+    planejar_sublotes (partição, seleção de modelo, fusão, polimento))
+    aplicado a uma lista EXPLÍCITA de
     serviços brutos da VUUPT, devolvendo rascunhos prontos pra
     rascunhos_rota.criar_lote_rascunhos -- botão "Roteirizar" da seleção
     do pool na tela de planejamento (pedido do Hugo, 12/08: escolher
-    pedidos e rodar o criador de rotas só com eles).
+    pedidos e rodar o criador de rotas só com eles). Os rascunhos saem
+    SEM motorista (Hugo, 14/12): a alocação é do planejamento.
 
     Diferente do main(): não busca nada na VUUPT (a seleção JÁ é a
     entrada), não filtra elegibilidade (selecionar na tela é decisão
     explícita, vence o agendamento) e não dispara nenhuma notificação
     (dia fixo/agendamento pendente/área não atendida são assunto do job
-    agendado). `indice_inicial` e `contagem_alocacoes_dia` vêm de quem
-    chama, pra continuar a numeração '#N' e o equilíbrio de motoristas
-    do lote já existente do dia (a contagem é MUTADA aqui, +1 por rota
-    gerada). `sufixo_label` distingue as linhas do histórico de seleção
-    de modelo das do job diário.
+    agendado). `indice_inicial` vem de quem chama, pra continuar a
+    numeração '#N' do lote já existente do dia. `sufixo_label` distingue
+    as linhas do histórico de seleção de modelo das do job diário.
 
     `tamanho_maximo` (Hugo, 15/08): teto de pedidos por rota pro botão
     "Roteirizar" da tela de Planejamento -- padrão é o mesmo
@@ -733,13 +728,6 @@ def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dic
     config = config or _carregar_config()
     gmaps_key = config.get("google_maps", {}).get("api_key", "")
     tamanho_maximo_efetivo = tamanho_maximo if tamanho_maximo is not None else SEM_LIMITE_PARADAS
-
-    cfg_motoristas = config.get("motoristas", {})
-    catalogo_motoristas = CatalogoMotoristas.carregar(
-        cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""),
-    )
-    ajustes_disponibilidade = carregar_ajustes_dia(data_alvo)
-    contagem = contagem_alocacoes_dia if contagem_alocacoes_dia is not None else {}
 
     data_alvo_br = data_alvo.strftime("%d/%m/%Y")
     start_at = start_at_rota(data_alvo)  # HORA_INICIO_ROTA (06:00 BRT, Hugo 09/09)
@@ -778,7 +766,6 @@ def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dic
                                polimento_tempo_maximo_s=POLIMENTO_TEMPO_MAXIMO_INTERATIVO_S,
                                juncao_tempo_maximo_s=JUNCAO_TEMPO_MAXIMO_INTERATIVO_S)
 
-    historico = carregar_historico_justica(data_alvo, config)
     indice = indice_inicial
     rascunhos: list[dict] = []
     for plano in planos:
@@ -794,14 +781,6 @@ def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dic
             tipo_veiculo = classificar_tipo_veiculo_com_folga(*caixas_e_enderecos(sublote),
                                                               folga_fiorino_cx=folga_fiorino)
             horas_sublote = estimar_tempo_rota(sublote, gmaps_key, coords_base)
-            motorista = selecionar_motorista_equitativo(
-                sublote, data_alvo, catalogo_motoristas.motoristas, contagem, gmaps_key,
-                ajustes_disponibilidade=ajustes_disponibilidade,
-                folga_fiorino_cx=folga_fiorino,
-                **historico.parametros_alocacao(horas_sublote),
-            )
-            if motorista:
-                contagem[motorista.agent_id] = contagem.get(motorista.agent_id, 0) + 1
             km_estimado = (
                 calcular_km_estimado(sublote, coords_base[0], coords_base[1], gmaps_key)
                 if coords_base else None
@@ -812,9 +791,11 @@ def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dic
                 "tipo_rota": "VIAGEM" if eh_viagem else "GRANDE_SP",
                 "zona": zona,
                 "tipo_veiculo": tipo_veiculo.codigo if tipo_veiculo else None,
-                "agent_id": motorista.agent_id if motorista else None,
-                "vehicle_id": motorista.vehicle_id if motorista else None,
-                "motorista_nome": motorista.nome if motorista else None,
+                # rota nasce sem motorista (Hugo, 14/12): quem aloca e o
+                # "Alocar confirmados" / "Alocar motoristas" do planejamento
+                "agent_id": None,
+                "vehicle_id": None,
+                "motorista_nome": None,
                 "start_location_base_id": BASE_LOCATION_ID,
                 "end_location_base_id": BASE_LOCATION_ID,
                 "start_at": start_at,
@@ -826,8 +807,7 @@ def roteirizar_para_rascunhos(servicos: list[dict], data_alvo: date, config: dic
             })
             veiculo_str = f" [veículo: {tipo_veiculo.nome}]" if tipo_veiculo else ""
             logger.info(f"[SELEÇÃO] [{label}] '{nome_rota}' [{'VIAGEM' if eh_viagem else 'GRANDE_SP'}]{veiculo_str} "
-                       f"com {len(sublote)} pedido(s) -- motorista sugerido: "
-                       f"{motorista.nome if motorista else 'SEM MOTORISTA [ALERTA_ALOCACAO]'}: "
+                       f"com {len(sublote)} pedido(s) -- sem motorista (alocar no planejamento): "
                        f"{[s.get('code') for s in sublote]}")
         # rota da tarde: depois das da manha desta particao, sem motorista
         for sublote, hora_saida in plano.get("tarde") or []:
@@ -900,14 +880,6 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
     token = config.get("vuupt_api", {}).get("token", "")
     gmaps_key = config.get("google_maps", {}).get("api_key", "")
 
-    cfg_motoristas = config.get("motoristas", {})
-    catalogo_motoristas = CatalogoMotoristas.carregar(
-        cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""),
-    )
-    logger.info(f"{len(catalogo_motoristas.motoristas)} motorista(s) carregado(s) do catálogo de preferências.")
-    contagem_alocacoes_dia: dict[int, int] = {}
-    rotas_sem_motorista = 0
-
     resumo_etapas = {}
 
     try:
@@ -916,7 +888,6 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         agora_brasilia = datetime.now(TZ_BRASILIA)
         data_alvo = _data_alvo_rotas(agora_brasilia)
         data_alvo_br  = data_alvo.strftime("%d/%m/%Y")  # formato usado no NOME da rota (convenção nativa do VUUPT)
-        ajustes_disponibilidade = carregar_ajustes_dia(data_alvo)
         logger.info(
             f"Processamento às {agora_brasilia.strftime('%H:%M')} (Brasília) -- "
             f"rotas para {data_alvo_br} "
@@ -1144,59 +1115,30 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         indice_global = 1
         lote_destino = None
         if gerar_rascunho:
-            # continua o lote que a tela já mostra pra data: numeração '#N', equilíbrio de
-            # motoristas e o próprio lote (lote novo esconderia os rascunhos em edição)
+            # continua o lote que a tela já mostra pra data: numeração '#N' e o
+            # próprio lote (lote novo esconderia os rascunhos em edição)
             lote_destino = rascunhos_rota.lote_ativo(data_alvo)
-            indice_global, _ja_alocados = continuar_do_planejado(rascunhos_rota.listar_rascunhos_do_dia(data_alvo))
-            for _agente, _qtd in _ja_alocados.items():
-                contagem_alocacoes_dia[_agente] = contagem_alocacoes_dia.get(_agente, 0) + _qtd
+            indice_global, _ = continuar_do_planejado(rascunhos_rota.listar_rascunhos_do_dia(data_alvo))
         rotas_tarde = pedidos_tarde = 0
         rotas_adiadas: list[str] = []   # "nome (motivo)": rota nao criada por falha tecnica (nunca sai parcial)
         modelos_vencedores: dict[str, str] = {}
         rascunhos_acumulados: list[dict] = []
-        historico = carregar_historico_justica(data_alvo, config)
 
         def _rotear_particao(label: str, sublotes_do_dia: list[list[dict]], motivos_fracas: dict[int, str],
                              receptoras: set[int]):
-            nonlocal rotas_criadas, pedidos_alocados, indice_global, rotas_sem_motorista
+            nonlocal rotas_criadas, pedidos_alocados, indice_global
 
-            # Ordena por escassez de motorista ANTES de alocar (mais restrito
-            # primeiro, pedido do Hugo, 20/08): sem isso, um motorista que
-            # atende várias zonas pode ser "gasto" numa rota pequena de zona
-            # flexível processada antes de uma rota grande de zona onde ele é
-            # um dos poucos elegíveis (ver contar_motoristas_elegiveis em
-            # alocacao_motoristas.py -- caso real 20/08, Zona Sul). Ordenação
-            # estável: sublotes com a mesma contagem mantêm a ordem original
-            # (a de saída do modelo vencedor, vizinho mais próximo desde
-            # 18/09). Entre sublotes igualmente escassos, o mais LONGO
-            # primeiro (22/09): senão a rota pesada é processada por último
-            # e sobra só quem já pegou muitas longas na semana.
-            horas_por_sublote = {id(sub): estimar_tempo_rota(sub, gmaps_key, coords_base) for sub in sublotes_do_dia}
-            sublotes_do_dia = sorted(
-                sublotes_do_dia,
-                key=lambda sub: (
-                    contar_motoristas_elegiveis(
-                        sub, data_alvo, catalogo_motoristas.motoristas, contagem_alocacoes_dia, gmaps_key,
-                        ajustes_disponibilidade=ajustes_disponibilidade,
-                        folga_fiorino_cx=_folga_fiorino(sub, receptoras),
-                    ),
-                    -horas_por_sublote[id(sub)],
-                ),
-            )
-
+            # Rota nasce SEM motorista (Hugo, 14/12): a alocação saiu daqui e
+            # é feita no planejamento ("Alocar confirmados" / "Alocar
+            # motoristas", planejamento_rotas.alocar_motoristas_rascunhos),
+            # que também herdou a ordem "rota com menos opções primeiro" de 20/08.
             for sublote in sublotes_do_dia:
-                horas_sublote = horas_por_sublote[id(sublote)]
+                horas_sublote = estimar_tempo_rota(sublote, gmaps_key, coords_base)
                 nome_rota = f"{PREFIXO_NOME_ROTA} - {data_alvo_br} - #{indice_global}"
                 indice_global += 1
 
                 codigos = [s.get("code") for s in sublote]
 
-                # Alocação de motorista (doc de alocação, seções 2.2/2.3):
-                # classifica a rota como Viagem (>=1 entrega fora da
-                # Grande SP) ou Grande SP, e escolhe o motorista elegível
-                # com menor carga do dia. contagem_alocacoes_dia só é
-                # incrementada DEPOIS de confirmar que a rota foi criada
-                # de verdade (não conta alocação de rota que falhou).
                 eh_viagem = classificar_rota_viagem(sublote, gmaps_key)
                 tipo_rota_str = "VIAGEM" if eh_viagem else f"Grande SP/{classificar_rota_zona(sublote, gmaps_key) or '?'}"
                 # receptora de rota fraca vai ate 110 caixas e continua Fiorino (Hugo, 03/10)
@@ -1205,15 +1147,6 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                                                                   folga_fiorino_cx=folga_fiorino)
                 if tipo_veiculo:
                     tipo_rota_str += f" [veículo: {tipo_veiculo.nome}]"
-                motorista = selecionar_motorista_equitativo(
-                    sublote, data_alvo, catalogo_motoristas.motoristas, contagem_alocacoes_dia, gmaps_key,
-                    ajustes_disponibilidade=ajustes_disponibilidade,
-                    folga_fiorino_cx=folga_fiorino,
-                    **historico.parametros_alocacao(horas_sublote),
-                )
-                agent_id = motorista.agent_id if motorista else None
-                vehicle_id = motorista.vehicle_id if motorista else None
-                motorista_str = motorista.nome if motorista else "SEM MOTORISTA [ALERTA_ALOCACAO]"
 
                 if gerar_rascunho:
                     zona = None if eh_viagem else classificar_rota_zona(sublote, gmaps_key)
@@ -1227,9 +1160,9 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                         "tipo_rota": "VIAGEM" if eh_viagem else "GRANDE_SP",
                         "zona": zona,
                         "tipo_veiculo": tipo_veiculo.codigo if tipo_veiculo else None,
-                        "agent_id": agent_id,
-                        "vehicle_id": vehicle_id,
-                        "motorista_nome": motorista.nome if motorista else None,
+                        "agent_id": None,
+                        "vehicle_id": None,
+                        "motorista_nome": None,
                         "start_location_base_id": BASE_LOCATION_ID,
                         "end_location_base_id": BASE_LOCATION_ID,
                         "start_at": start_at,
@@ -1240,24 +1173,16 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                         "sublote": sublote,
                     })
                     logger.info(f"[RASCUNHO] [{label}] '{nome_rota}' [{tipo_rota_str}] com {len(sublote)} pedido(s) "
-                               f"(sequencia otimizada) -- motorista sugerido: {motorista_str}: {codigos}")
+                               f"(sequencia otimizada) -- sem motorista (alocar no planejamento): {codigos}")
                     rotas_criadas += 1
                     pedidos_alocados += len(sublote)
-                    if motorista:
-                        contagem_alocacoes_dia[motorista.agent_id] = contagem_alocacoes_dia.get(motorista.agent_id, 0) + 1
-                    else:
-                        rotas_sem_motorista += 1
                     continue
 
                 if modo_teste:
                     logger.info(f"[TESTE] [{label}] Criaria rota '{nome_rota}' [{tipo_rota_str}] com {len(sublote)} pedido(s) "
-                               f"(sequencia otimizada) -- motorista: {motorista_str}: {codigos}")
+                               f"(sequencia otimizada) -- sem motorista: {codigos}")
                     rotas_criadas += 1
                     pedidos_alocados += len(sublote)
-                    if motorista:
-                        contagem_alocacoes_dia[motorista.agent_id] = contagem_alocacoes_dia.get(motorista.agent_id, 0) + 1
-                    else:
-                        rotas_sem_motorista += 1
                     continue
 
                 try:
@@ -1268,7 +1193,7 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                     rota, sublote_criado, codigos_removidos = criar_rota_removendo_conflitos(
                         token, nome_rota, start_at, sublote_envio,
                         start_location_base_id=BASE_LOCATION_ID, end_location_base_id=BASE_LOCATION_ID,
-                        agent_id=agent_id, vehicle_id=vehicle_id,
+                        agent_id=None, vehicle_id=None,
                     )
                     if rota is None:
                         logger.error(f"'{nome_rota}': sobrou 0 pedido(s) depois de remover conflitos "
@@ -1279,7 +1204,7 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                     aviso_removidos = f" (removidos por conflito: {codigos_removidos})" if codigos_removidos else ""
                     logger.info(f"Rota criada: '{nome_rota}' (id={rota['id']}) [{tipo_rota_str}] com {len(sublote_criado)} "
                                f"pedido(s) (sequencia otimizada){aviso_removidos} -- "
-                               f"motorista: {motorista_str}: {codigos_finais}")
+                               f"sem motorista: {codigos_finais}")
                     for s in sublote_criado:
                         marcar_alocado(s["id"], rota["id"])
                     # Romaneio da rota preparado em segundo plano (Hugo,
@@ -1287,18 +1212,13 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                     agendar_documentacao(rota["id"], data_alvo, motivo=f"rota criada ({nome_rota})")
                     rotas_criadas += 1
                     pedidos_alocados += len(sublote_criado)
-                    if motorista:
-                        contagem_alocacoes_dia[motorista.agent_id] = contagem_alocacoes_dia.get(motorista.agent_id, 0) + 1
-                    else:
-                        rotas_sem_motorista += 1
                 except RotaAdiada as e:
                     rotas_adiadas.append(f"{nome_rota} ({e})")
                 except Exception as e:
                     logger.error(f"Falha ao criar rota '{nome_rota}': {e}")
 
         def _rotear_tarde(tarde: list[tuple[list[dict], float]]):
-            """Rotas da tarde (Hugo, 23/10): sem motorista, fora da contagem de
-            alocações e de rotas_sem_motorista, depois das da manhã."""
+            """Rotas da tarde (Hugo, 23/10): sem motorista, depois das da manhã."""
             nonlocal rotas_criadas, pedidos_alocados, indice_global, rotas_tarde, pedidos_tarde
             for sublote, hora_saida in tarde:
                 nome_rota = f"{PREFIXO_NOME_ROTA} - {data_alvo_br} - #{indice_global}"
@@ -1381,15 +1301,11 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                          if cnpjs_pendentes_nivel else ""),
         }
 
-        matriz_alocacao = ", ".join(
-            f"{next((m.nome for m in catalogo_motoristas.motoristas if m.agent_id == agent_id), agent_id)}: {qtd}"
-            for agent_id, qtd in sorted(contagem_alocacoes_dia.items(), key=lambda item: -item[1])
-        ) or "nenhuma"
+        # informativa desde 14/12 (Hugo): rota sem motorista deixou de ser erro da rodada
         resumo_etapas["Alocação de motoristas"] = {
-            "status": "ok" if rotas_sem_motorista == 0 else "erro",
-            "detalhe": f"{prefixo_teste}Distribuição: {matriz_alocacao}."
-                      + (f" [ALERTA_ALOCACAO] {rotas_sem_motorista} rota(s) sem motorista disponível."
-                         if rotas_sem_motorista else ""),
+            "status": "ok",
+            "detalhe": f"{prefixo_teste}Rotas nascem sem motorista: alocar no planejamento "
+                       f"(Motoristas > Alocar confirmados).",
         }
 
     except Exception as e:

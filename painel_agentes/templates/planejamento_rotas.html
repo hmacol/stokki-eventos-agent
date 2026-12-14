@@ -3099,6 +3099,7 @@
         <div class="menu-drop">
           <button id="botao-disponibilidade-motoristas" type="button" title="Marca quem está disponível pra rota nesse dia (folga, férias, atestado) -- Alocar motoristas sempre respeita essa seleção.">Disponibilidade de motoristas</button>
           <button id="botao-alocar-motoristas" type="button" title="Sugere motorista pras rotas que ainda estão sem — mesma alocação do criador de rotas: disponibilidade no dia, zonas preferidas, viagens, rodízio de placa e equilíbrio de carga. Rota que já tem motorista não é alterada.">Alocar motoristas</button>
+          <button id="botao-alocar-confirmados" type="button" title="Distribui nas rotas sem motorista só quem confirmou presença nesse dia (pelo app ou marcado na Disponibilidade). Fixo primeiro, depois quem rodou menos; rota com menos opções recebe antes. Rota que já tem motorista e rota da tarde não são alteradas.">Alocar confirmados</button>
           <button id="botao-desalocar-motoristas" type="button" class="perigo" title="Remove o motorista de todas as rotas ainda não enviadas -- rota já enviada à VUUPT não é alterada.">Desalocar motoristas</button>
           <button id="botao-copiar-escala" type="button" title="Copia a lista de quem está escalado no dia (Nome do motorista - Rota X), já formatada pra colar no grupo de WhatsApp dos motoristas. Rotas da Lalamove e sem motorista ficam de fora.">Copiar escala pro WhatsApp</button>
           <button id="botao-avisar-escala" type="button" title="Manda no WhatsApp particular de cada motorista escalado no dia (rotas, paradas e horário de saída). Rotas da Lalamove e sem motorista ficam de fora. Com a chave Escala do dia: envio real aos motoristas desligada na tela Liberações, é teste: vai só para o número de teste.">Avisar motoristas escalados (WhatsApp)</button>
@@ -6247,15 +6248,16 @@
     }
   }
 
-  async function alocarMotoristas(botao) {
+  async function alocarMotoristas(botao, soConfirmados = false) {
     // roda a alocação automática do pipeline só nas rotas SEM motorista
     // (escolha manual não é tocada) e reflete o resultado nos selects
-    // dos cards sem recarregar a página
+    // dos cards sem recarregar a página. soConfirmados = botão "Alocar
+    // confirmados" (14/12): só quem confirmou presença na data.
     const original = botao.textContent;
     botao.disabled = true;
     botao.textContent = "Alocando...";
     try {
-      const resp = await postJSON("/api/planejamento/alocar-motoristas", { data_alvo: DATA_ALVO_ISO });
+      const resp = await postJSON(`/api/planejamento/${soConfirmados ? "alocar-confirmados" : "alocar-motoristas"}`, { data_alvo: DATA_ALVO_ISO });
       (resp.alocados || []).forEach(a => {
         const select = document.querySelector(`.select-motorista[data-rascunho-id="${a.rascunho_id}"]`);
         if (select) select.value = String(a.agent_id);
@@ -6267,16 +6269,28 @@
         }
       });
       const linhas = [];
+      if (soConfirmados && !resp.confirmados) {
+        alert("Ninguém confirmou presença para esse dia. Nada foi alterado.");
+        return;
+      }
       if (resp.alocados && resp.alocados.length) {
         linhas.push(`${resp.alocados.length} rota(s) receberam motorista:`);
         resp.alocados.forEach(a => linhas.push(`• ${a.nome} → ${a.motorista_nome}`));
+      } else if (resp.sem_elegivel && resp.sem_elegivel.length) {
+        linhas.push("Nenhuma rota recebeu motorista.");
       } else {
         linhas.push("Nenhuma rota estava aguardando motorista.");
       }
       if (resp.ja_tinham) linhas.push(`${resp.ja_tinham} rota(s) já tinham motorista e foram mantidas (pra realocar, troque pra "Sem motorista" e clique de novo).`);
       if (resp.sem_paradas) linhas.push(`${resp.sem_paradas} rota(s) vazia(s) ficaram de fora.`);
+      if (resp.tarde) linhas.push(`${resp.tarde} rota(s) da tarde ficaram de fora.`);
       if (resp.sem_elegivel && resp.sem_elegivel.length) {
-        linhas.push(`Sem motorista elegível (disponibilidade do dia, zona, viagem ou rodízio) pra: ${resp.sem_elegivel.join(", ")}.`);
+        linhas.push(soConfirmados
+          ? `Sem confirmado compatível (zona, viagem, porte do carro, carga seca ou rodízio) pra: ${resp.sem_elegivel.join(", ")}.`
+          : `Sem motorista elegível (disponibilidade do dia, zona, viagem ou rodízio) pra: ${resp.sem_elegivel.join(", ")}.`);
+      }
+      if (resp.confirmados_sem_rota && resp.confirmados_sem_rota.length) {
+        linhas.push(`Confirmados que ficaram sem rota: ${resp.confirmados_sem_rota.join(", ")}.`);
       }
       alert(linhas.join("\n"));
     } catch (e) {
@@ -8339,7 +8353,7 @@
       // menu-risco some inteiro (só tem ações de escrita); menu-lote
       // fica -- Salvar PDF/Imprimir são leitura; menu-motoristas fica
       // só com "Copiar escala pro WhatsApp" (leitura, Hugo 09/09).
-      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
+      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-alocar-confirmados", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
       });
@@ -8856,6 +8870,7 @@
       document.getElementById("botao-mover-selecionados").disabled = SELECIONADOS_ROTA.size === 0 || !e.target.value;
     });
     document.getElementById("botao-alocar-motoristas").addEventListener("click", (e) => alocarMotoristas(e.target));
+    document.getElementById("botao-alocar-confirmados").addEventListener("click", (e) => alocarMotoristas(e.target, true));
     document.getElementById("botao-desalocar-motoristas").addEventListener("click", (e) => desalocarMotoristas(e.target));
     document.getElementById("botao-copiar-escala").addEventListener("click", () => copiarEscalaMotoristas());
     document.getElementById("botao-avisar-escala").addEventListener("click", (e) => avisarEscalaMotoristas(e.target));
