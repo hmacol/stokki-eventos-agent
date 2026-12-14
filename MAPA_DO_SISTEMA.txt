@@ -852,6 +852,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              porque as sequências 16h/18h/22h, que rodavam a
                                                              completa, estão desligadas na VPS desde 03/12)
  06-23h a cada 5 min         notificar-entregas              notificacao_entregas/notificar_entrega_concluida.py
+ 05-21h xx:00/5             notificar-em-rota               notificacao_entregas/notificar_em_rota.py (e-mail "saiu para
+                                                             entrega" por pedido; so quem ligou a chave Em rota no portal;
+                                                             sem a secao notificacao_em_rota no config = piloto hugo@)
  seg-sex 08:05-16:05 (1h)    pipeline-horario                pipeline.py --horario --fila-freshhub (desiste se a Stokki
                                                              estiver em uso -- ver stokki/sessao_uso.py);
                                                              desde 22/10 roda a Estação de Impressão antes
@@ -2742,7 +2745,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
 
  notificacao_entregas/     E-mail por pedido quando a entrega conclui
                            (desligado por padrão: ativo + forcar_destino).
-   notificar_entrega_concluida.py (orquestrador), regras_entrega.py,
+   notificar_entrega_concluida.py (orquestrador), notificar_em_rota.py (rotina do "saiu
+   para entrega"), regras_entrega.py,
    montar_email_entrega.py, montar_email_em_rota.py (e-mail "saiu para entrega"),
    vuupt_entregas.py (fonte de dados — trocar ao
    sair da Vuupt), fingerprint_notificacao_entrega.py, test_*.py.
@@ -3009,6 +3013,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              iniciada, retido ate o recebimento em /retornos)
    expedicoes_*              fingerprint_expedicao.py
    notificacoes_entrega      notificacao_entregas/
+   notificacoes_em_rota      notificacao_entregas/notificar_em_rota.py (1 linha por service_id; so FALHA_ENVIO é retentado)
    notificacoes_controle, notificacoes_controle_excecao, notificacoes_controle_param,
    notificacoes_controle_historico
                              controle_notificacoes.py (tela /notificacoes: estado
