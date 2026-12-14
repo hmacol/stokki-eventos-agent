@@ -141,7 +141,7 @@
       antes: function () { var p = $('painel-importacao-filtro'); if (p) p.classList.add('aberto'); } },
 
     { alvo: etapa('Criar Rotas Diárias (Rascunho)'), capitulo: B, aba: 'mais', titulo: 'Criar Rotas Diárias',
-      texto: '<p>Roda o roteirizador em <b>todo o pool</b> e monta as rotas do dia como <b>rascunhos</b>, já com sugestão de motorista. Não envia nada pra Vuupt: é o ponto de partida pra você revisar aqui.</p>' },
+      texto: '<p>Roda o roteirizador em <b>todo o pool</b> e monta as rotas do dia como <b>rascunhos</b>, <b>sem motorista</b> (a alocação vem depois, no menu Motoristas). Não envia nada pra Vuupt: é o ponto de partida pra você revisar aqui.</p>' },
 
     { alvo: etapa('Incrementar Rotas'), capitulo: B, aba: 'mais', titulo: 'Incrementar Rotas (a rotina)',
       texto: '<p>Roda sozinha às <b>22h</b> (o rascunho sai às <b>16h</b>). Encaixa pedidos novos nas rotas que <b>já foram enviadas</b> à Vuupt e, o que não couber, nos <b>rascunhos ainda não confirmados</b>. Só entram pedidos que chegaram <b>até as 22h do último dia útil</b> antes da data do plano.</p><p>O botão laranja <b>Incrementar</b> do pool faz o mesmo nos rascunhos, só com os pedidos que você selecionar e sem corte de horário. Ele aparece mais à frente.</p>' },
@@ -178,11 +178,11 @@
 
     { alvo: '.barra-selecao', capitulo: PL, aba: 'pool', titulo: 'Criar rota, Roteirizar ou Incrementar?',
       quando: function () { return podeEditar() && !celular(); },
-      texto: '<p>Com pedidos selecionados, três jeitos de virar rota:</p><ul><li><b>Criar rota</b> (verde): <b>uma</b> rota com exatamente o que você marcou, na ordem do pool. Você decide tudo.</li><li><b>Roteirizar</b> (azul): o sistema divide a seleção em <b>quantas rotas precisar</b>, separa seco de frio, ordena e sugere motorista.</li><li><b>Incrementar</b> (laranja): encaixa cada pedido no <b>rascunho mais próximo</b> (até 20 km) que ainda comporte. O que não couber fica no pool.</li></ul><p>Os três mexem só em <b>rascunho</b>: nada vai pra Vuupt, e dá pra desfazer descartando a rota.</p>' },
+      texto: '<p>Com pedidos selecionados, três jeitos de virar rota:</p><ul><li><b>Criar rota</b> (verde): <b>uma</b> rota com exatamente o que você marcou, na ordem do pool. Você decide tudo.</li><li><b>Roteirizar</b> (azul): o sistema divide a seleção em <b>quantas rotas precisar</b>, separa seco de frio e ordena. As rotas nascem <b>sem motorista</b>.</li><li><b>Incrementar</b> (laranja): encaixa cada pedido no <b>rascunho mais próximo</b> (até 20 km) que ainda comporte. O que não couber fica no pool.</li></ul><p>Os três mexem só em <b>rascunho</b>: nada vai pra Vuupt, e dá pra desfazer descartando a rota.</p>' },
 
     { alvo: null, capitulo: PL, aba: 'pool', titulo: 'Criar rota, Roteirizar ou Incrementar?',
       quando: function () { return podeEditar() && celular(); },
-      texto: '<p>Quando você marca pedidos, aparece embaixo a barra de ações:</p><ul><li><b>Criar rota</b>: <b>uma</b> rota com o que você marcou.</li><li><b>Roteirizar</b>: o sistema divide em <b>quantas rotas precisar</b> e sugere motorista.</li><li><b>Incrementar</b>: encaixa cada pedido no <b>rascunho mais próximo</b> (até 20 km).</li><li><b>Adicionar à rota…</b>: manda pra uma rota que você escolhe, inclusive uma <b>já enviada</b> (marcada "enviada"). Nela os pedidos entram <b>direto na Vuupt, ao fim da rota</b>, e quem a Vuupt ou a Stokki recusar fica no pool com o motivo no aviso.</li></ul><p>Criar rota, Roteirizar e Incrementar mexem só em <b>rascunho</b>. Já <b>endereço, transportadora e agendar</b> gravam direto na Vuupt.</p>' },
+      texto: '<p>Quando você marca pedidos, aparece embaixo a barra de ações:</p><ul><li><b>Criar rota</b>: <b>uma</b> rota com o que você marcou.</li><li><b>Roteirizar</b>: o sistema divide em <b>quantas rotas precisar</b>, sem motorista.</li><li><b>Incrementar</b>: encaixa cada pedido no <b>rascunho mais próximo</b> (até 20 km).</li><li><b>Adicionar à rota…</b>: manda pra uma rota que você escolhe, inclusive uma <b>já enviada</b> (marcada "enviada"). Nela os pedidos entram <b>direto na Vuupt, ao fim da rota</b>, e quem a Vuupt ou a Stokki recusar fica no pool com o motivo no aviso.</li></ul><p>Criar rota, Roteirizar e Incrementar mexem só em <b>rascunho</b>. Já <b>endereço, transportadora e agendar</b> gravam direto na Vuupt.</p>' },
 
     { alvo: '#modal-tipo-roteirizacao .modal-tipo-roteirizacao', capitulo: PL, aba: 'pool', titulo: 'Roteirizar: qual modelo',
       quando: podeEditar,
@@ -219,7 +219,7 @@
     { alvo: '#menu-motoristas', capitulo: RT, aba: 'rotas', titulo: 'Menu Motoristas',
       texto: function () {
         return (podeEditar()
-          ? '<ul><li><b>Disponibilidade de motoristas</b>: marque quem <b>não roda</b> no dia (folga, férias, atestado). Faça isso <b>antes</b> de alocar; vale também pras rotinas automáticas.</li><li><b>Alocar motoristas</b>: sugere motorista pras rotas que estão <b>sem</b>, respeitando disponibilidade, zona de preferência, rodízio de placa e equilíbrio entre eles. <b>Roda na hora, sem perguntar.</b></li><li><b>Desalocar</b>: tira o motorista de todos os rascunhos.</li>'
+          ? '<ul><li><b>Disponibilidade de motoristas</b>: marque quem <b>não roda</b> no dia (folga, férias, atestado). Faça isso <b>antes</b> de alocar; vale também pras rotinas automáticas.</li><li><b>Alocar motoristas</b>: sugere motorista pras rotas que estão <b>sem</b>, respeitando disponibilidade, zona de preferência, rodízio de placa e equilíbrio entre eles. <b>Roda na hora, sem perguntar.</b></li><li><b>Alocar confirmados</b>: distribui nas rotas <b>sem</b> motorista só quem <b>confirmou presença</b> no dia (pelo app ou marcado na Disponibilidade). Fixo primeiro, depois quem rodou menos. Rota da tarde fica de fora.</li><li><b>Desalocar</b>: tira o motorista de todos os rascunhos.</li>'
           : '<ul>') + '<li><b>Copiar escala pro WhatsApp</b>: copia a lista "Nome - Rota N" pronta pra colar no grupo dos motoristas. Rota sem motorista e rota Lalamove ficam de fora.</li></ul>';
       },
       antes: function () { var m = $('menu-motoristas'); if (m) m.classList.add('aberto'); }, posicao: 'esquerda' },
@@ -284,7 +284,7 @@
       texto: '<p>Liga e desliga camadas: <b>Não alocados</b> (o pool), <b>Alocados</b>, <b>Futuros</b> (agendados pra depois), <b>Em separação</b> (ainda não prontos na Stokki) e <b>Enviadas</b>. Pra montar rota à mão, ligue <b>Não alocados</b>.</p><p><b>⬠ Selecionar área</b>: clique no mapa ponto a ponto contornando uma região e dê <b>duplo clique</b> pra fechar. Os pedidos do pool que estão aparecendo no mapa lá dentro ficam selecionados, prontos pra <b>Criar rota</b> ou <b>Roteirizar</b>. Esc cancela.</p>' },
 
     { alvo: function () { return celular() ? $('tour-abrir-mobile') : $('tour-abrir'); }, capitulo: G, aba: 'mais', titulo: 'O caminho de um dia',
-      texto: '<p><b>1.</b> Conferir a data. <b>2.</b> Importação e <b>Atualizar</b> o pool. <b>3.</b> Criar Rotas (ou Roteirizar a seleção). <b>4.</b> Revisar: avisos, ordem, pedidos que sobraram no pool. <b>5.</b> Disponibilidade e <b>Alocar motoristas</b>. <b>6.</b> <b>Confirmar e enviar</b>. <b>7.</b> Copiar a escala pro WhatsApp.</p><p>Este botão <b>Guia</b> reabre o passo a passo quando precisar.</p>',
+      texto: '<p><b>1.</b> Conferir a data. <b>2.</b> Importação e <b>Atualizar</b> o pool. <b>3.</b> Criar Rotas (ou Roteirizar a seleção). <b>4.</b> Revisar: avisos, ordem, pedidos que sobraram no pool. <b>5.</b> Disponibilidade e <b>Alocar confirmados</b> (ou Alocar motoristas). <b>6.</b> <b>Confirmar e enviar</b>. <b>7.</b> Copiar a escala pro WhatsApp.</p><p>Este botão <b>Guia</b> reabre o passo a passo quando precisar.</p>',
       posicao: 'direita' }
   ].map(preparar);
 
