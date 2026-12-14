@@ -34,6 +34,7 @@ class Base(unittest.TestCase):
         self.enviados: list[dict] = []
         self.smtp_ok = True
         self.ao_enviar = None
+        self.buscados: list[int] = []
 
     def tearDown(self):
         self.conn.close()
@@ -67,10 +68,14 @@ class Base(unittest.TestCase):
         kw.setdefault("gerar_pdf", lambda s: pdf)
         kw.setdefault("fallback_acao", "ENVIAR")
         kw.setdefault("fallback_piloto", "")
+
+        def buscar(sid):
+            self.buscados.append(sid)
+            return None if servico is None else _servico(sid)
         return n.processar_pendencias(
             conn or self.conn, embarcadores=embarcadores, agora=AGORA, enviar=self._enviar,
             canhoto_manual=lambda cod: manual,
-            buscar_servico=lambda sid: None if servico is None else _servico(sid),
+            buscar_servico=buscar,
             buscar_nf=lambda cod: "900", portal_url="https://app.freshhub.com.br/cliente",
             dormir=lambda s: None, db_path=self.db, **kw)
 
@@ -204,6 +209,69 @@ class TestPendencias(Base):
             c = self._rodar(sit=sc.OK, gerar_pdf=gerar)
         self.assertEqual([e["assunto"] for e in self.enviados], ["Freshlog | Canhoto do pedido PS-2 (NF 900)"])
         self.assertEqual((c["enviados"], [p["service_id"] for p in fp.pendencias_canhoto(self.conn)]), (1, [1]))
+
+
+class TestFotoSoNoChecklistDaVuupt(Base):
+    """Lalamove/terceiros: sem comprovante no nucleo, a foto chega depois no checklist da Vuupt.
+    A releitura usa o espelho do nucleo (nucleo_pedidos.qtd_checklists), sem chamar a Vuupt."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("CREATE TABLE nucleo_pedidos (id INTEGER PRIMARY KEY, vuupt_service_id INTEGER, "
+                          "qtd_checklists INTEGER)")
+        self.conn.commit()
+
+    def _espelho(self, sid, qtd):
+        self.conn.execute("DELETE FROM nucleo_pedidos WHERE vuupt_service_id = ?", (sid,))
+        self.conn.execute("INSERT INTO nucleo_pedidos (vuupt_service_id, qtd_checklists) VALUES (?, ?)", (sid, qtd))
+        self.conn.commit()
+
+    def _rodar_real(self, **kw):
+        return self._rodar(sit=None, situacao_canhoto=lambda p: n.situacao_da_pendencia(self.conn, p), **kw)
+
+    def test_checklist_chega_no_espelho_e_o_canhoto_sai(self):
+        self._pendente(1); self._espelho(1, 0)
+        c = self._rodar_real(pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["aguardando"], self.buscados, self.enviados), (1, [], []))
+        self._espelho(1, 1)
+        c = self._rodar_real(pdf=self._arquivo("c.pdf"))
+        self.assertEqual((self.buscados, c["enviados"], len(self.enviados)), ([1], 1, 1))
+        self.assertEqual(len(self.enviados[0]["anexos"]), 1)
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_espelho_em_zero_nao_chama_a_vuupt(self):
+        self._pendente(1); self._espelho(1, 0)
+        for _ in range(3):
+            c = self._rodar_real(pdf=self._arquivo("c.pdf"))
+        self.assertEqual((self.buscados, self.enviados, c["aguardando"]), ([], [], 1))
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), 1)
+
+    def test_pdf_que_nao_sai_segue_pendente_e_tenta_de_novo(self):
+        self._pendente(1); self._espelho(1, 1)
+        self._rodar_real(pdf=None)
+        self._rodar_real(pdf=None)
+        self.assertEqual((self.buscados, self.enviados, len(fp.pendencias_canhoto(self.conn))), ([1, 1], [], 1))
+
+
+class TestTetoDeBuscas(Base):
+    def test_so_o_limite_de_buscas_por_rodada_o_resto_adiado(self):
+        total = n.MAX_BUSCAS_SERVICO_POR_RODADA + 3
+        for sid in range(1, total + 1):
+            self._pendente(sid)
+        c = self._rodar(sit=sc.OK, pdf=None)
+        self.assertEqual(len(self.buscados), n.MAX_BUSCAS_SERVICO_POR_RODADA)
+        self.assertEqual((c["adiados"], c["aguardando"], c["fechados_sem_envio"], self.enviados),
+                         (3, n.MAX_BUSCAS_SERVICO_POR_RODADA, 0, []))
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), total)
+
+    def test_envio_mais_recente_primeiro(self):
+        # as antigas presas (PDF que nao sai) nao travam as novas para sempre
+        for sid in range(1, n.MAX_BUSCAS_SERVICO_POR_RODADA + 1):
+            self._pendente(sid, dias_atras=5)
+        self._pendente(99, dias_atras=0)
+        self._rodar(sit=sc.OK, pdf=None)
+        self.assertEqual(self.buscados[0], 99)
+        self.assertNotIn(n.MAX_BUSCAS_SERVICO_POR_RODADA, self.buscados)
 
 
 class TestReserva(Base):

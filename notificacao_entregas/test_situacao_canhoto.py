@@ -108,5 +108,30 @@ class TestSituacaoCanhoto(unittest.TestCase):
         self.assertEqual(self._sit(foto=False), sc.SEM_FOTO)
 
 
+class TestFotoNoEspelho(unittest.TestCase):
+    """Checklist da Vuupt pelo espelho do nucleo (nucleo_pedidos.qtd_checklists), so do banco."""
+
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:")
+
+    def tearDown(self):
+        self.conn.close()
+
+    def _pedido(self, qtd):
+        self.conn.execute("CREATE TABLE IF NOT EXISTS nucleo_pedidos (id INTEGER PRIMARY KEY, "
+                          "vuupt_service_id INTEGER, qtd_checklists INTEGER)")
+        self.conn.execute("INSERT INTO nucleo_pedidos (vuupt_service_id, qtd_checklists) VALUES (100, ?)", (qtd,))
+
+    def test_com_checklist(self):    self._pedido(1);    self.assertTrue(sc.foto_no_espelho(self.conn, 100))
+    def test_com_zero(self):         self._pedido(0);    self.assertFalse(sc.foto_no_espelho(self.conn, 100))
+    def test_com_null(self):         self._pedido(None); self.assertFalse(sc.foto_no_espelho(self.conn, 100))
+    def test_sem_linha(self):        self._pedido(1);    self.assertFalse(sc.foto_no_espelho(self.conn, 999))
+    def test_sem_tabela(self):       self.assertFalse(sc.foto_no_espelho(self.conn, 100))
+
+    def test_sem_coluna(self):
+        self.conn.execute("CREATE TABLE nucleo_pedidos (id INTEGER PRIMARY KEY, vuupt_service_id INTEGER)")
+        self.assertFalse(sc.foto_no_espelho(self.conn, 100))
+
+
 if __name__ == "__main__":
     unittest.main()

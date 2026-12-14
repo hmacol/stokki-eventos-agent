@@ -63,6 +63,14 @@ def situacao(conn: sqlite3.Connection, service_id: int, codigo: str, foto_no_che
     return SEM_FOTO
 
 
+def foto_no_espelho(conn: sqlite3.Connection, service_id: int) -> bool:
+    """Ha resposta de checklist da Vuupt no servico, pelo espelho do nucleo
+    (nucleo_pedidos.qtd_checklists, gravado por nucleo/sincronizar_servicos_vuupt.py). So leitura;
+    tabela/coluna ausente ou NULL = False. Usado na releitura do canhoto pendente, sem chamar a Vuupt."""
+    return bool(_linhas(conn, "SELECT 1 FROM nucleo_pedidos WHERE vuupt_service_id = ? AND qtd_checklists > 0 "
+                              "LIMIT 1", (service_id,)))
+
+
 def aviso_revisao(conn: sqlite3.Connection, comprovante_id: int, resultado: str) -> str:
     """Texto para a pagina Canhotos depois de revisar um comprovante; "" se nao ha o que avisar."""
     linhas = _linhas(

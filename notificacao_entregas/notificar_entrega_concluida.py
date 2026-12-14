@@ -73,6 +73,9 @@ LIMITE_MODO_TESTE = 3
 PAUSA_ENTRE_ENVIOS_SEG = 1.0
 # Canhoto pendente mais velho que isso fecha sem enviar (spec, Parte 3).
 DIAS_PENDENCIA_CANHOTO = 30
+# Buscas de servico na Vuupt por rodada para os canhotos pendentes: pendencia OK cujo PDF
+# nao sai busca de novo a cada 5 min; o que passar fica para a rodada seguinte.
+MAX_BUSCAS_SERVICO_POR_RODADA = 10
 
 
 def _configurar_log() -> None:
@@ -350,6 +353,13 @@ def _hora_local(valor: str | None) -> datetime | None:
         return None
 
 
+def situacao_da_pendencia(conn: sqlite3.Connection, pendencia: dict) -> str:
+    """Releitura do canhoto pendente so do banco: comprovantes do nucleo e, para quem nao tem
+    (Lalamove, terceiros), o checklist da Vuupt pelo espelho do nucleo."""
+    sid = pendencia["service_id"]
+    return sc.situacao(conn, sid, pendencia["codigo"] or "", sc.foto_no_espelho(conn, sid))
+
+
 def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, dict], agora: datetime, enviar,
                          situacao_canhoto, canhoto_manual, gerar_pdf, buscar_servico, buscar_nf, portal_url: str,
                          fallback_acao: str, fallback_piloto: str, max_envios: int = MAX_ENVIOS_POR_RODADA,
@@ -363,10 +373,14 @@ def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, di
       buscar_servico(service_id) -> dict | None; buscar_nf(codigo) -> str
     Destinatarios = os gravados na linha (os que receberam o e-mail de entregue; em piloto, o
     piloto). Reserva atomica antes de enviar: 1 e-mail de canhoto por servico, para sempre.
+    No maximo MAX_BUSCAS_SERVICO_POR_RODADA buscas de servico; envio mais recente primeiro, para
+    as antigas presas (PDF que nao sai) nao travarem as novas.
     """
-    pendencias = fp.pendencias_canhoto(conn)
+    pendencias = sorted(fp.pendencias_canhoto(conn), key=lambda p: p["enviado_em"] or p["atualizado_em"] or "",
+                        reverse=True)
     c = {"pendentes": len(pendencias), "enviados": 0, "aguardando": 0, "fechados_sem_envio": 0,
          "falhas_envio": 0, "adiados": 0}
+    buscas = 0
     agora_local = agora.astimezone(regras.FUSO_LOCAL).replace(tzinfo=None) if agora.tzinfo else agora
     limite = agora_local - timedelta(days=DIAS_PENDENCIA_CANHOTO)
 
@@ -398,9 +412,10 @@ def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, di
             if not originais:
                 fechar_sem_envio(sid, codigo, "sem destinatario gravado")
                 continue
-            if c["enviados"] + c["falhas_envio"] >= max_envios:
+            if c["enviados"] + c["falhas_envio"] >= max_envios or buscas >= MAX_BUSCAS_SERVICO_POR_RODADA:
                 c["adiados"] += 1
                 continue
+            buscas += 1
             servico = buscar_servico(sid)
             if servico is None:
                 c["aguardando"] += 1
@@ -530,7 +545,7 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
             p = processar_pendencias(
                 conn, embarcadores=embarcadores, agora=agora, enviar=enviar,
                 # A situacao sai so do banco (sem Vuupt a cada pendencia, a cada 5 min).
-                situacao_canhoto=lambda pend: sc.situacao(conn, pend["service_id"], pend["codigo"] or "", False),
+                situacao_canhoto=lambda pend: situacao_da_pendencia(conn, pend),
                 canhoto_manual=canhotos_manuais.caminho_canhoto_manual,
                 gerar_pdf=gerar_pdf,
                 buscar_servico=lambda sid: dados_cliente.buscar_servico(
