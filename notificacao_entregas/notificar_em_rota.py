@@ -173,7 +173,7 @@ def processar(pedidos: list[dict], *, embarcadores: dict[int, dict], conn, envia
     fallback_acao/fallback_piloto: o que o config decidiria (acao_do_config); a tela vale por cima.
     """
     c = {"vistos": len(pedidos), "enviados": 0, "pilotos": 0, "ignorados": 0, "sem_destinatario": 0,
-         "falhas_envio": 0, "adiados": 0, "erros_definitivos": []}
+         "falhas_envio": 0, "adiados": 0, "sem_service_id": 0, "erros_definitivos": []}
     estados_atuais = {} if modo_teste else _estados(conn, [p.get("service_id") for p in pedidos])
 
     def registrar(pedido, codigo, estado, **kw):
@@ -181,81 +181,90 @@ def processar(pedidos: list[dict], *, embarcadores: dict[int, dict], conn, envia
             _registrar(conn, pedido, codigo, estado, **kw)
 
     for p in pedidos:
-        codigo = normalizar_codigo(p.get("codigo_servico")) or ""
-        estado_atual = estados_atuais.get(p.get("service_id"))
-
-        if estado_atual is not None and estado_atual != ESTADO_FALHA_ENVIO:
-            if estado_atual == ESTADO_RESERVADO:
-                logger.warning(f"  {codigo}: RESERVADO antigo (envio interrompido?) -- nao reenvia.")
+        if not p.get("service_id"):
+            # sem service_id nao ha como guardar o estado: mandaria um e-mail por rodada
+            c["sem_service_id"] += 1
+            logger.warning(f"  {p.get('codigo_servico')}: sem service_id -- nao notificado.")
             continue
+        try:
+            codigo = normalizar_codigo(p.get("codigo_servico")) or ""
+            estado_atual = estados_atuais.get(p.get("service_id"))
 
-        situacao = p.get("situacao")
-        if situacao not in SITUACOES_AVISAM:
-            if situacao in SITUACOES_CONCLUIDAS and estado_atual is None:
-                c["ignorados"] += 1
-                registrar(p, codigo, ESTADO_IGNORADO, motivo="ja concluido")
-            continue
-
-        if not PADRAO_CODIGO.match(codigo):
-            c["ignorados"] += 1
-            registrar(p, codigo, ESTADO_IGNORADO, motivo="codigo fora do padrao PS")
-            continue
-
-        embarcador = embarcadores.get(p.get("sender_id"))
-        acao, piloto = ("PILOTO", EMAIL_TESTE) if modo_teste else ("ENVIAR", "")
-        if not modo_teste:
-            d = controle_notificacoes.decidir(
-                TIPO, (embarcador or {}).get("cnpj"), fallback_acao=fallback_acao,
-                fallback_piloto=fallback_piloto, db_path=db_path)
-            if d.acao == "NAO":
-                c["ignorados"] += 1
-                registrar(p, codigo, ESTADO_IGNORADO, motivo=d.motivo)
-                continue
-            acao, piloto = d.acao, d.destino_piloto
-            if embarcador is None or embarcador.get("desligado"):
-                c["ignorados"] += 1
-                registrar(p, codigo, ESTADO_IGNORADO, motivo="chave desligada no portal")
-                continue
-            if not embarcador.get("emails"):
-                c["sem_destinatario"] += 1
-                logger.warning(f"  {codigo}: sem e-mail cadastrado (sender_id {p.get('sender_id')}) -- nao notificado.")
-                registrar(p, codigo, ESTADO_SEM_DESTINATARIO, motivo="sem e-mail cadastrado")
+            if estado_atual is not None and estado_atual != ESTADO_FALHA_ENVIO:
+                if estado_atual == ESTADO_RESERVADO:
+                    logger.warning(f"  {codigo}: RESERVADO antigo (envio interrompido?) -- nao reenvia.")
                 continue
 
-        if c["enviados"] + c["pilotos"] + c["falhas_envio"] >= max_envios:
-            c["adiados"] += 1
-            continue
+            situacao = p.get("situacao")
+            if situacao not in SITUACOES_AVISAM:
+                if situacao in SITUACOES_CONCLUIDAS and estado_atual is None:
+                    c["ignorados"] += 1
+                    registrar(p, codigo, ESTADO_IGNORADO, motivo="ja concluido")
+                continue
 
-        originais = list((embarcador or {}).get("emails") or [])
-        destinos = [piloto] if acao == "PILOTO" else originais
-        assunto = montar_assunto(p)
-        aviso = ""
-        if modo_teste:
-            assunto = f"[TESTE] {assunto}"
-            aviso = f"MODO TESTE: este e-mail iria para {', '.join(originais)}."
-        elif acao == "PILOTO":
-            aviso = f"PILOTO: este e-mail iria para {', '.join(originais)}."
-        corpo = montar_html(p, portal_url, aviso_topo=aviso)
+            if not PADRAO_CODIGO.match(codigo):
+                c["ignorados"] += 1
+                registrar(p, codigo, ESTADO_IGNORADO, motivo="codigo fora do padrao PS")
+                continue
 
-        if not modo_teste and not _reservar(conn, p, codigo, ", ".join(destinos)):
-            logger.info(f"  {codigo}: ja reservado por outra rodada -- pulado.")
-            continue
-        if c["enviados"] + c["pilotos"] + c["falhas_envio"] > 0:
-            dormir(PAUSA_ENTRE_ENVIOS_SEG)
-        ok = enviar(destinos, assunto, corpo, cabecalhos_extra={"Reply-To": REPLY_TO})
-        if ok and acao == "PILOTO":
-            c["pilotos"] += 1
-            logger.info(f"  {codigo}: PILOTO -> {destinos}")
-            registrar(p, codigo, ESTADO_PILOTO, destinatarios=", ".join(destinos))
-        elif ok:
-            c["enviados"] += 1
-            logger.info(f"  {codigo}: EM ROTA -> {destinos}")
-            registrar(p, codigo, ESTADO_ENVIADO, destinatarios=", ".join(destinos))
-        else:
-            c["falhas_envio"] += 1
-            if not modo_teste and _registrar_falha_envio(conn, p, codigo) == ESTADO_ERRO_ENVIO:
-                c["erros_definitivos"].append(codigo)
+            embarcador = embarcadores.get(p.get("sender_id"))
+            acao, piloto = ("PILOTO", EMAIL_TESTE) if modo_teste else ("ENVIAR", "")
+            if not modo_teste:
+                d = controle_notificacoes.decidir(
+                    TIPO, (embarcador or {}).get("cnpj"), fallback_acao=fallback_acao,
+                    fallback_piloto=fallback_piloto, db_path=db_path)
+                if d.acao == "NAO":
+                    c["ignorados"] += 1
+                    registrar(p, codigo, ESTADO_IGNORADO, motivo=d.motivo)
+                    continue
+                acao, piloto = d.acao, d.destino_piloto
+                if embarcador is None or embarcador.get("desligado"):
+                    c["ignorados"] += 1
+                    registrar(p, codigo, ESTADO_IGNORADO, motivo="chave desligada no portal")
+                    continue
+                if not embarcador.get("emails"):
+                    c["sem_destinatario"] += 1
+                    logger.warning(f"  {codigo}: sem e-mail cadastrado (sender_id {p.get('sender_id')}) -- nao notificado.")
+                    registrar(p, codigo, ESTADO_SEM_DESTINATARIO, motivo="sem e-mail cadastrado")
+                    continue
 
+            if c["enviados"] + c["pilotos"] + c["falhas_envio"] >= max_envios:
+                c["adiados"] += 1
+                continue
+
+            originais = list((embarcador or {}).get("emails") or [])
+            destinos = [piloto] if acao == "PILOTO" else originais
+            assunto = montar_assunto(p)
+            aviso = ""
+            if modo_teste:
+                assunto = f"[TESTE] {assunto}"
+                aviso = f"MODO TESTE: este e-mail iria para {', '.join(originais)}."
+            elif acao == "PILOTO":
+                aviso = f"PILOTO: este e-mail iria para {', '.join(originais)}."
+            corpo = montar_html(p, portal_url, aviso_topo=aviso)
+
+            if not modo_teste and not _reservar(conn, p, codigo, ", ".join(destinos)):
+                logger.info(f"  {codigo}: ja reservado por outra rodada -- pulado.")
+                continue
+            if c["enviados"] + c["pilotos"] + c["falhas_envio"] > 0:
+                dormir(PAUSA_ENTRE_ENVIOS_SEG)
+            ok = enviar(destinos, assunto, corpo, cabecalhos_extra={"Reply-To": REPLY_TO})
+            if ok and acao == "PILOTO":
+                c["pilotos"] += 1
+                logger.info(f"  {codigo}: PILOTO -> {destinos}")
+                registrar(p, codigo, ESTADO_PILOTO, destinatarios=", ".join(destinos))
+            elif ok:
+                c["enviados"] += 1
+                logger.info(f"  {codigo}: EM ROTA -> {destinos}")
+                registrar(p, codigo, ESTADO_ENVIADO, destinatarios=", ".join(destinos))
+            else:
+                c["falhas_envio"] += 1
+                if not modo_teste and _registrar_falha_envio(conn, p, codigo) == ESTADO_ERRO_ENVIO:
+                    c["erros_definitivos"].append(codigo)
+
+        except Exception:
+            logger.exception(f"  {p.get('codigo_servico')}: erro no aviso Em rota (service_id "
+                             f"{p.get('service_id')}) -- segue para o proximo.")
     return c
 
 

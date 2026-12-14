@@ -83,6 +83,6 @@ def montar_html(p: dict, portal_url: str, aviso_topo: str = "") -> str:
 
     return envelope_html(
         conteudo, cor_acento=COR_ACENTO,
-        rodape="Você recebe este aviso quando um pedido seu sai para entrega porque é o contato de logística "
-               "cadastrado na Freshlog. Para alterar quem recebe, responda este e-mail.",
+        rodape='Você recebe este aviso porque a opção "Em rota" está ligada em Notificações, no portal do '
+               'cliente. Para parar de receber, desligue por lá.',
     )

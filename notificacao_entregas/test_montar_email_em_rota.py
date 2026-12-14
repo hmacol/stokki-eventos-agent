@@ -40,6 +40,12 @@ class TestMontarEmailEmRota(unittest.TestCase):
         self.assertNotIn("Placa", m.montar_html({**P, "placa": ""}, "https://portal"))
         self.assertIn("Placa FKP2B41", m.montar_html({**P, "motorista": ""}, "https://portal"))
 
+    def test_rodape_diz_onde_desligar(self):
+        h = m.montar_html(P, "https://portal")
+        self.assertIn('Você recebe este aviso porque a opção "Em rota" está ligada em Notificações, no portal do '
+                      'cliente. Para parar de receber, desligue por lá.', h)
+        self.assertNotIn("contato de logística", h)
+
     def test_aviso_de_piloto_aparece_no_topo(self):
         self.assertIn("iria para a@b.com",
                       m.montar_html(P, "https://portal", aviso_topo="PILOTO: este e-mail iria para a@b.com."))

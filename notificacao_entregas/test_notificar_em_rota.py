@@ -6,6 +6,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from notificacao_entregas import notificar_em_rota as n
 
@@ -125,8 +126,48 @@ class TestProcessar(unittest.TestCase):
         self.assertEqual((self.enviados[0]["to"], self._estados()), (["hugo@freshlogbr.com"], {}))
         self.assertTrue(self.enviados[0]["assunto"].startswith("[TESTE] "))
 
+    def test_pedido_sem_service_id_e_pulado_sem_gravar_nem_enviar(self):
+        for _ in range(3):
+            with self.assertLogs(n.logger, level="WARNING"):
+                c = self._rodar([_p(None, codigo="#PS-7")])
+        self.assertEqual((c["sem_service_id"], c["enviados"], len(self.enviados)), (1, 0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notificacoes_em_rota").fetchone()[0], 0)
+
+    def test_erro_em_um_pedido_nao_derruba_os_outros(self):
+        real, chamadas = n.montar_html, []
+
+        def montar_html(*a, **k):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                raise RuntimeError("boom")
+            return real(*a, **k)
+        with mock.patch.object(n, "montar_html", side_effect=montar_html), \
+                self.assertLogs(n.logger, level="ERROR") as logs:
+            c = self._rodar([_p(1), _p(2)])
+        self.assertEqual([e["assunto"].split()[3] for e in self.enviados], ["PS-2"])
+        self.assertEqual(c["enviados"], 1)
+        self.assertIn("PS-1", "\n".join(logs.output))
+        self.assertNotIn(1, self._estados())
+
     def test_timer_roda_de_cinco_em_cinco_das_05_as_21(self):
         self.assertIn("OnCalendar=*-*-* 05..21:00/5:00", (RAIZ / "infra" / "stokki-notificar-em-rota.timer").read_text())
+
+
+
+class TestRegraDoConfig(unittest.TestCase):
+    def test_sem_a_secao_e_piloto_para_o_hugo(self):
+        self.assertEqual(n.regra_do_config({}), ("PILOTO", "hugo@freshlogbr.com"))
+
+    def test_com_a_secao_vale_o_que_ela_diz(self):
+        self.assertEqual(n.regra_do_config({"notificacao_em_rota": {"forcar_destino": ""}}), ("ENVIAR", ""))
+        self.assertEqual(n.regra_do_config({"notificacao_em_rota": {"forcar_destino": "piloto@x.com"}}),
+                         ("PILOTO", "piloto@x.com"))
+        self.assertEqual(n.regra_do_config({"notificacao_em_rota": {"ativo": False, "forcar_destino": ""}}),
+                         ("NAO", ""))
+
+    def test_envio_real_respeita_a_chave_mestra(self):
+        config = {"notificacao_em_rota": {"forcar_destino": ""}, "notificacoes_automaticas": {"ativo": False}}
+        self.assertEqual(n.regra_do_config(config), ("NAO", ""))
 
 
 if __name__ == "__main__":
