@@ -2201,8 +2201,9 @@ def despublicar_ofertas_em_lote(data_alvo: date) -> dict:
 
 def salvar_disponibilidade_dia(data_alvo: date, ajustes_brutos: dict) -> dict:
     """
-    Tela "Disponibilidade de motoristas" (Hugo, 16/08): grava o
-    snapshot completo dos checkboxes marcados/desmarcados naquele dia
+    Tela "Disponibilidade de motoristas" (Hugo, 16/08): grava os
+    checkboxes que a pessoa marcou/desmarcou naquele dia (desde 14/12 a
+    tela manda só o que mudou, pra escala semanal não virar "confirmou")
     -- `ajustes_brutos` = {agent_id (str ou int): {"disponivel": bool,
     "motivo": str|None}}, exatamente como a tela envia. Essa tabela é a
     fonte que "Alocar motoristas" (e os jobs agendados) sempre

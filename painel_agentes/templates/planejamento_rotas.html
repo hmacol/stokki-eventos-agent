@@ -6625,13 +6625,19 @@
     botao.disabled = true;
     botao.textContent = "Salvando...";
     try {
+      // Só o que a pessoa mexeu (Hugo, 14/12): quem está apenas marcado pela escala
+      // semanal não vira linha gravada, senão contaria como "confirmou presença"
+      // pro Alocar confirmados.
       const ajustes = {};
       document.querySelectorAll("#tabela-disponibilidade-motoristas input[type=checkbox]").forEach(chk => {
+        if (chk.checked === chk.defaultChecked) return;
         const agentId = chk.dataset.agentId;
         const motivoAtual = (DISPONIBILIDADE_AJUSTES[agentId] || {}).motivo || null;
         ajustes[agentId] = { disponivel: chk.checked, motivo: motivoAtual };
       });
-      await postJSON("/api/planejamento/disponibilidade-motoristas", { data_alvo: DATA_ALVO_ISO, ajustes });
+      if (Object.keys(ajustes).length) {
+        await postJSON("/api/planejamento/disponibilidade-motoristas", { data_alvo: DATA_ALVO_ISO, ajustes });
+      }
       Object.keys(ajustes).forEach(agentId => { DISPONIBILIDADE_AJUSTES[agentId] = ajustes[agentId]; });
       document.getElementById("modal-disponibilidade-motoristas").classList.remove("aberto");
     } catch (e) {

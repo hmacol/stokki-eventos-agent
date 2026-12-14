@@ -274,5 +274,19 @@ class TestRotaAlocarConfirmados(unittest.TestCase):
         self.alocar.assert_called_once_with(self.hoje)
 
 
+class TestModalDisponibilidadeSoOQueMudou(unittest.TestCase):
+    """O Salvar da Disponibilidade manda so as linhas que a pessoa mexeu (Hugo, 14/12):
+    quem so esta marcado pela escala semanal nao vira linha disponivel = 1, senao o
+    "Alocar confirmados" trataria a escala como confirmacao. O comportamento no
+    navegador foi provado com Playwright; aqui fica a guarda do fonte."""
+
+    def test_salvar_pula_checkbox_que_nao_mudou(self):
+        fonte = (Path(__file__).parent / "templates" / "planejamento_rotas.html").read_text(encoding="utf-8")
+        inicio = fonte.index("async function salvarDisponibilidade(")
+        corpo = fonte[inicio:fonte.index("\n  }", inicio)]
+        self.assertIn("if (chk.checked === chk.defaultChecked) return;", corpo)
+        self.assertIn("if (Object.keys(ajustes).length)", corpo)
+
+
 if __name__ == "__main__":
     unittest.main()

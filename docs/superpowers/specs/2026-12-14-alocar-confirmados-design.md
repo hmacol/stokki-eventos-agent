@@ -55,6 +55,9 @@ antes de os motoristas confirmarem presença, então quem aparece na rota nem se
   `alocar-motoristas`.
 - Quem entra: só motorista com linha `disponivel = 1` em `disponibilidade_motoristas`
   na data da tela. A escala semanal não conta aqui, em nenhuma data.
+  Por isso o "Salvar" da tela Disponibilidade grava só as linhas que a pessoa
+  marcou ou desmarcou (decisão do Hugo, 14/12): antes gravava uma linha pra todo
+  motorista ativo, e quem estava só marcado pela escala virava confirmado.
 - Quais rotas: rascunhos do lote ativo em RASCUNHO, com parada e sem motorista. Rota
   que já tem motorista não é tocada.
 - Regras por rota: as mesmas de hoje (zona, viagem, porte exato do carro, carga
