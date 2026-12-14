@@ -100,6 +100,22 @@ class TestProcessar(unittest.TestCase):
         self._rodar([_p(1)], enviar=lambda *a, **k: vistos.append(self._estados().get(1)) or True)
         self.assertEqual(vistos, ["RESERVADO"])
 
+    def test_rodada_concorrente_nao_manda_o_mesmo_pedido_duas_vezes(self):
+        def enviar_e_rodar_outra(destinos, assunto, corpo, **kw):
+            self.enviados.append({"assunto": assunto})
+            if "PS-2" in assunto:                      # no meio da rodada A, a rodada B (outra conexao) processa o PS-1
+                outra = n.conectar(self.db)
+                try:
+                    n.processar([_p(1)], embarcadores=_emb(), conn=outra, enviar=self._enviar,
+                                portal_url="x", fallback_acao="ENVIAR", fallback_piloto="", dormir=lambda s: None,
+                                db_path=self.db)
+                finally:
+                    outra.close()
+            return True
+        c = self._rodar([_p(2), _p(1)], enviar=enviar_e_rodar_outra)
+        self.assertEqual(sum("PS-1" in e["assunto"] for e in self.enviados), 1)
+        self.assertEqual((c["enviados"], c["falhas_envio"]), (1, 0))
+
     def test_teto_por_rodada_adia_o_resto(self):
         c = self._rodar([_p(i) for i in range(1, 6)], max_envios=2)
         self.assertEqual((c["enviados"], c["adiados"]), (2, 3))

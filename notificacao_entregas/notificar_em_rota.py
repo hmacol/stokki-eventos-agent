@@ -132,6 +132,24 @@ def _registrar(conn: sqlite3.Connection, pedido: dict, codigo: str, estado: str,
     conn.commit()
 
 
+def _reservar(conn: sqlite3.Connection, pedido: dict, codigo: str, destinatarios: str) -> bool:
+    """Reserva atomica: quem manda e o banco, nao a leitura do inicio da rodada. So reserva se
+    o servico nao tem linha ou esta em FALHA_ENVIO; False = outro processo ja reservou/enviou."""
+    agora = _agora()
+    cur = conn.execute("""
+        INSERT INTO notificacoes_em_rota
+            (service_id, codigo, sender_id, estado, destinatarios, primeira_vista_em, atualizado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(service_id) DO UPDATE SET
+            estado = excluded.estado, destinatarios = excluded.destinatarios,
+            atualizado_em = excluded.atualizado_em
+        WHERE notificacoes_em_rota.estado = ?
+    """, (pedido.get("service_id"), codigo, pedido.get("sender_id"), ESTADO_RESERVADO, destinatarios,
+          agora, agora, ESTADO_FALHA_ENVIO))
+    conn.commit()
+    return cur.rowcount == 1
+
+
 def _registrar_falha_envio(conn: sqlite3.Connection, pedido: dict, codigo: str) -> str:
     row = conn.execute("SELECT tentativas_envio FROM notificacoes_em_rota WHERE service_id = ?",
                        (pedido.get("service_id"),)).fetchone()
@@ -219,9 +237,11 @@ def processar(pedidos: list[dict], *, embarcadores: dict[int, dict], conn, envia
             aviso = f"PILOTO: este e-mail iria para {', '.join(originais)}."
         corpo = montar_html(p, portal_url, aviso_topo=aviso)
 
+        if not modo_teste and not _reservar(conn, p, codigo, ", ".join(destinos)):
+            logger.info(f"  {codigo}: ja reservado por outra rodada -- pulado.")
+            continue
         if c["enviados"] + c["pilotos"] + c["falhas_envio"] > 0:
             dormir(PAUSA_ENTRE_ENVIOS_SEG)
-        registrar(p, codigo, ESTADO_RESERVADO, destinatarios=", ".join(destinos))
         ok = enviar(destinos, assunto, corpo, cabecalhos_extra={"Reply-To": REPLY_TO})
         if ok and acao == "PILOTO":
             c["pilotos"] += 1
