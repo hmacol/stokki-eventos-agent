@@ -130,7 +130,7 @@ _DESCRICOES = {
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":
-        "Botão Avisar motoristas escalados do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
+        "Botão Avisar motoristas do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia e de quem confirmou presença e ficou sem rota. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
     "api_motorista.rota_sem_aceite.todos":
         "Desligada, só motoristas da ponte (agentes) recebem a oferta de rota; ligada, todos com login ativo.",
     "api_motorista.ponte_vuupt.ativo":

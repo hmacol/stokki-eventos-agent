@@ -1943,12 +1943,14 @@ def alocar_motoristas_rascunhos(data_alvo: date, so_confirmados: bool = False) -
 
 
 def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
-    """Botao "Avisar motoristas escalados" (Hugo, 09/12): manda no WhatsApp particular de cada motorista
+    """Botao "Avisar motoristas" (Hugo, 09/12): manda no WhatsApp particular de cada motorista
     com rota no dia (rascunhos com motorista, fora a Lalamove) um informativo com as rotas dele. Um envio
-    por motorista, juntando as rotas. Piloto ou real quem decide e a chave escala_motoristas.envio_real
+    por motorista, juntando as rotas. Desde 14/12 avisa tambem quem confirmou presenca na data (linha
+    disponivel = 1 em disponibilidade_motoristas) e ficou sem rota; quem nao confirmou nao recebe nada.
+    Piloto ou real quem decide e a chave escala_motoristas.envio_real
     da /liberacoes (ver notificar_whatsapp.avisar_motorista_escala): desligada, vai so pro numero de teste.
-    Retorna {"motoristas": [{agent_id, nome, rotas, situacao}], "sem_telefone": [nomes],
-    "sem_motorista": N, "lalamove": N, "envio_real": bool}."""
+    Retorna {"motoristas": [{agent_id, nome, rotas, situacao}], "sem_rota": [{agent_id, nome, situacao}],
+    "sem_telefone": [nomes], "sem_motorista": N, "lalamove": N, "envio_real": bool}."""
     import notificar_whatsapp as nw
     config = _carregar_config()
     agent_lalamove = _dados_lalamove(config)["agent_id"]
@@ -1957,8 +1959,11 @@ def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
     cadastro = {m.agent_id: m for m in catalogo.motoristas}
 
     por_agente: dict[int, dict] = {}
+    com_rascunho: set[int] = set()  # motorista em qualquer rascunho do dia, mesmo vazio: nao esta "sem rota"
     sem_motorista = lalamove = 0
     for r in rascunhos_rota.listar_rascunhos_do_dia(data_alvo):
+        if r.get("agent_id"):
+            com_rascunho.add(r["agent_id"])
         if not r["paradas"]:
             continue
         if agent_lalamove and r.get("agent_id") == agent_lalamove:
@@ -1987,7 +1992,21 @@ def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
                                               modo_teste=modo_teste)
         motoristas.append({"agent_id": agent_id, "nome": info["nome"], "rotas": len(info["rotas"]),
                            "situacao": situacao})
-    return {"motoristas": motoristas, "sem_telefone": sem_telefone,
+
+    ajustes = carregar_ajustes_dia(data_alvo)
+    sem_rota = []
+    for m in sorted(catalogo.motoristas, key=lambda m: m.nome.lower()):
+        if (not m.ativo or m.agent_id == agent_lalamove or m.agent_id in com_rascunho
+                or not (ajustes.get(m.agent_id) or {}).get("disponivel")):
+            continue
+        if not m.telefone:
+            sem_telefone.append(m.nome)
+            continue
+        texto = nw.texto_sem_rota_motorista(m.nome.split(" ")[0], data_alvo)
+        situacao = nw.avisar_motorista_escala(data_alvo, m.agent_id, m.telefone, texto, config,
+                                              modo_teste=modo_teste)
+        sem_rota.append({"agent_id": m.agent_id, "nome": m.nome, "situacao": situacao})
+    return {"motoristas": motoristas, "sem_rota": sem_rota, "sem_telefone": sem_telefone,
             "sem_motorista": sem_motorista, "lalamove": lalamove,
             "envio_real": nw.chaves_sistema.ligado(config, "escala_motoristas.envio_real")}
 

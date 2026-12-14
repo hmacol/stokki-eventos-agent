@@ -17,6 +17,28 @@ class TextoEscala(unittest.TestCase):
         self.assertIn("• Rota 5 · 12 paradas", t)
 
 
+class TextoSemRota(unittest.TestCase):
+    """Aviso a quem confirmou presenca e ficou sem rota (Hugo, 14/12)."""
+
+    def test_amanha(self):
+        self.assertEqual(
+            nw.texto_sem_rota_motorista("Ana", date(2026, 12, 15), hoje=date(2026, 12, 14)),
+            "Olá, Ana! Amanhã (terça, 15/12) você não tem rota na Fresh Log. "
+            "Obrigado por confirmar a disponibilidade. Se surgir alguma rota, avisamos por aqui.")
+
+    def test_hoje(self):
+        t = nw.texto_sem_rota_motorista("Ana", date(2026, 12, 14), hoje=date(2026, 12, 14))
+        self.assertTrue(t.startswith("Olá, Ana! Hoje (segunda, 14/12) você não tem rota na Fresh Log."), t)
+
+    def test_outro_dia_da_semana(self):
+        hoje = date(2026, 12, 14)
+        self.assertIn("Na sexta, 18/12, você não tem rota", nw.texto_sem_rota_motorista("Ana", date(2026, 12, 18), hoje=hoje))
+        self.assertIn("No sábado, 19/12, você não tem rota", nw.texto_sem_rota_motorista("Ana", date(2026, 12, 19), hoje=hoje))
+
+    def test_sem_nome(self):
+        self.assertTrue(nw.texto_sem_rota_motorista("", date(2026, 12, 15), hoje=date(2026, 12, 14)).startswith("Olá, motorista!"))
+
+
 class TravaEscala(unittest.TestCase):
     CFG = {"whatsapp_notificacoes": {"ativo": True}}
 

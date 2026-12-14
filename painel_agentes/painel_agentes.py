@@ -4393,8 +4393,9 @@ def api_renomear_rota():
 @exige_mesma_origem
 @bloqueia_planejamento_passado
 def api_avisar_escala():
-    """Botão "Avisar motoristas escalados" (Hugo, 09/12): informativo por WhatsApp no privado de cada
-    motorista com rota na data. Destino travado por escala_motoristas.forcar_destino_whatsapp."""
+    """Botão "Avisar motoristas" (Hugo, 09/12): informativo por WhatsApp no privado de cada
+    motorista com rota na data e, desde 14/12, de quem confirmou presença e ficou sem rota.
+    Destino travado por escala_motoristas.forcar_destino_whatsapp."""
     body = request.get_json(force=True)
     try:
         data_alvo = datetime.strptime(body["data_alvo"], "%Y-%m-%d").date()

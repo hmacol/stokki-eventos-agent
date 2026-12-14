@@ -109,8 +109,10 @@
  Tela de planejamento (dados) .............. painel_agentes/planejamento_rotas.py
  Tela de planejamento (HTML/JS) ............ painel_agentes/templates/planejamento_rotas.html
  Informativo da escala (botao Motoristas ->
-   'Avisar motoristas escalados') ......... POST /api/planejamento/avisar-escala -> planejamento_rotas.avisar_escala_motoristas ->
-                                             notificar_whatsapp.avisar_motorista_escala (WhatsApp privado, 1 por motorista;
+   'Avisar motoristas') ................... POST /api/planejamento/avisar-escala -> planejamento_rotas.avisar_escala_motoristas ->
+                                             notificar_whatsapp.avisar_motorista_escala (WhatsApp privado, 1 por motorista:
+                                             quem tem rota recebe a escala; quem confirmou presenca na data e ficou sem
+                                             rota recebe texto_sem_rota_motorista; quem nao confirmou nao recebe nada;
                                              chave na /liberacoes escala_motoristas.envio_real (padrao desligada): ligada = telefone do
                                              motorista; desligada = piloto, so pro numero de teste (escala_motoristas.forcar_destino_whatsapp,
                                              senao clientes.forcar_destino; sem numero = desligado); teto escala_motoristas.teto_diario, padrao 60)

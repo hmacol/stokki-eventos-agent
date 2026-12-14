@@ -3112,7 +3112,7 @@
           <button id="botao-alocar-confirmados" type="button" title="Distribui nas rotas sem motorista só quem confirmou presença nesse dia (pelo app ou marcado na Disponibilidade). Fixo primeiro, depois quem rodou menos; rota com menos opções recebe antes. Rota que já tem motorista e rota da tarde não são alteradas.">Alocar confirmados</button>
           <button id="botao-desalocar-motoristas" type="button" class="perigo" title="Remove o motorista de todas as rotas ainda não enviadas -- rota já enviada à VUUPT não é alterada.">Desalocar motoristas</button>
           <button id="botao-copiar-escala" type="button" title="Copia a lista de quem está escalado no dia (Nome do motorista - Rota X), já formatada pra colar no grupo de WhatsApp dos motoristas. Rotas da Lalamove e sem motorista ficam de fora.">Copiar escala pro WhatsApp</button>
-          <button id="botao-avisar-escala" type="button" title="Manda no WhatsApp particular de cada motorista escalado no dia (rotas, paradas e horário de saída). Rotas da Lalamove e sem motorista ficam de fora. Com a chave Escala do dia: envio real aos motoristas desligada na tela Liberações, é teste: vai só para o número de teste.">Avisar motoristas escalados (WhatsApp)</button>
+          <button id="botao-avisar-escala" type="button" title="Manda no WhatsApp particular de cada motorista escalado no dia (rotas, paradas e horário de saída) e avisa quem confirmou presença e ficou sem rota de que não tem rota. Quem não confirmou não recebe nada. Rotas da Lalamove e sem motorista ficam de fora. Com a chave Escala do dia: envio real aos motoristas desligada na tela Liberações, é teste: vai só para o número de teste.">Avisar motoristas (WhatsApp)</button>
         </div>
       </div>
       <div class="menu-rotas" id="menu-lote">
@@ -8055,16 +8055,40 @@
     numero_sem_whatsapp: "número sem WhatsApp", indeterminado: "gateway não confirmou o número",
   };
 
+  // Quem confirmou presença na data e não está em nenhuma rota (mesma regra do servidor,
+  // que é quem decide; aqui é só pra pergunta antes de enviar).
+  function confirmadosSemRotaNoDia() {
+    const comRota = new Set(RASCUNHOS.filter(r => r.agent_id && r.status !== "DESCARTADO").map(r => r.agent_id));
+    return MOTORISTAS.filter(m => m.ativo && !comRota.has(m.agent_id)
+      && !(LALAMOVE && LALAMOVE.agent_id === m.agent_id)
+      && (DISPONIBILIDADE_AJUSTES[m.agent_id] || {}).disponivel);
+  }
+
   async function avisarEscalaMotoristas(botao) {
-    const { qtdMotoristas } = montarTextoEscalaMotoristas();
-    if (!qtdMotoristas) { alert("Nenhum motorista escalado nessa data."); return; }
-    if (!confirm(`Enviar o informativo da escala de ${DATA_ALVO_ISO.split("-").reverse().join("/")} no WhatsApp de ${qtdMotoristas} motorista(s)?`)) return;
+    const { qtdMotoristas, semMotorista } = montarTextoEscalaMotoristas();
+    const qtdSemRota = confirmadosSemRotaNoDia().length;
+    if (!qtdMotoristas && !qtdSemRota) { alert("Nenhum motorista escalado nem confirmado sem rota nessa data."); return; }
+    const pergunta = [
+      `Enviar no WhatsApp os avisos de ${DATA_ALVO_ISO.split("-").reverse().join("/")}?`,
+      `• ${qtdMotoristas} motorista(s) com rota recebem a escala.`,
+      `• ${qtdSemRota} que confirmaram presença e ficaram sem rota recebem o aviso de que não têm rota.`,
+    ];
+    if (qtdSemRota && semMotorista) pergunta.push("", `Atenção: ${semMotorista} rota(s) ainda sem motorista. Quem está sem rota é avisado mesmo assim.`);
+    if (!confirm(pergunta.join("\n"))) return;
     const original = botao.textContent;
     botao.disabled = true;
     botao.textContent = "Enviando...";
     try {
       const resp = await postJSON("/api/planejamento/avisar-escala", { data_alvo: DATA_ALVO_ISO });
-      const linhas = resp.motoristas.map(m => `• ${m.nome}: ${ROTULO_SITUACAO_ESCALA[m.situacao] || m.situacao}`);
+      const linhas = [];
+      if (resp.motoristas.length) {
+        linhas.push("Com rota:", ...resp.motoristas.map(m => `• ${m.nome}: ${ROTULO_SITUACAO_ESCALA[m.situacao] || m.situacao}`));
+      }
+      if (resp.sem_rota.length) {
+        if (linhas.length) linhas.push("");
+        linhas.push("Sem rota (avisados de que não têm rota):",
+          ...resp.sem_rota.map(m => `• ${m.nome}: ${ROTULO_SITUACAO_ESCALA[m.situacao] || m.situacao}`));
+      }
       if (resp.sem_telefone.length) linhas.push(`Sem telefone cadastrado: ${resp.sem_telefone.join(", ")}.`);
       if (resp.sem_motorista) linhas.push(`${resp.sem_motorista} rota(s) ainda sem motorista (fora do aviso).`);
       if (!resp.envio_real && linhas.length) linhas.unshift("TESTE: nada foi para os motoristas, só para o número de teste. O envio real se liga na tela Liberações.", "");

@@ -1605,6 +1605,19 @@ def texto_escala_motorista(nome: str, data_alvo, rotas: list[dict], hoje=None) -
     return "\n".join(linhas)
 
 
+def texto_sem_rota_motorista(nome: str, data_alvo, hoje=None) -> str:
+    """Aviso a quem confirmou presenca na data e ficou sem rota (botao do /planejamento, Hugo 14/12).
+    `hoje` so existe pra teste."""
+    from datetime import date as _date
+    hoje = hoje or _date.today()
+    dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+    dia = f"{dias[data_alvo.weekday()]}, {data_alvo:%d/%m}"
+    quando = {1: f"Amanhã ({dia})", 0: f"Hoje ({dia})"}.get(
+        (data_alvo - hoje).days, f"{'No' if data_alvo.weekday() >= 5 else 'Na'} {dia},")
+    return (f"Olá, {_uma_linha(nome, 30) or 'motorista'}! {quando} você não tem rota na Fresh Log. "
+            "Obrigado por confirmar a disponibilidade. Se surgir alguma rota, avisamos por aqui.")
+
+
 def avisar_motorista_escala(data_alvo, agent_id: int, telefone: str, texto: str, config: dict,
                             modo_teste: bool = False, **kw) -> str:
     """Informativo de escala, mensagem particular ao motorista (assinatura escala:<data>:<agente>:<hash do
