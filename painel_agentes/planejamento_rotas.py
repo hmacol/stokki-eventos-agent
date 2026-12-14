@@ -1070,6 +1070,14 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
     except Exception as e:
         logger.warning(f"Falha ao classificar área não atendida pro pool (tela segue sem essa marcação): {e}")
 
+    # Filtro "fora de SP e Grande SP" do modal de filtros (Hugo, 14/12): só rotula.
+    fora_regiao_sp_ids: set[int] = set()
+    try:
+        from notificar_area_nao_atendida import identificar_fora_regiao_sp
+        fora_regiao_sp_ids = identificar_fora_regiao_sp(servicos_brutos, gmaps_key)
+    except Exception as e:
+        logger.warning(f"Falha ao classificar fora de SP/Grande SP pro pool (filtro fica sem resultado): {e}")
+
     # Dedicado (Hugo, 23/09): só rotula o card ("Dedicado · R$ X"); quem
     # tira da rota automática é a roteirização (roteirizacao/dedicados.py).
     dedicados_por_id: dict[int, dict] = {}
@@ -1148,6 +1156,7 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
         for p in pool:
             p["fora_dia_fixo"] = fora_dia_fixo.get(p["service_id"])
             p["cliente_fechado"] = cliente_fechado.get(p["service_id"])
+            p["fora_regiao_sp"] = p["service_id"] in fora_regiao_sp_ids
             p["segurado"] = segurados_por_id.get(p["service_id"])
             r = retornando_por_id.get(p["service_id"])
             p["retornando"] = ({"motorista_nome": r.get("motorista_nome"), "motivo": r.get("motivo"),
