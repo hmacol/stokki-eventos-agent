@@ -36,13 +36,20 @@ def _tem_grupo(dados_json) -> bool:
     return isinstance(dados, dict) and "grupo" in dados
 
 
-def situacao(conn: sqlite3.Connection, service_id: int, codigo: str, foto_no_checklist: bool) -> str:
+def _tem_manual(conn: sqlite3.Connection, codigo: str) -> bool:
+    """Leitura direta de canhotos_manuais (sem garantir_tabela: nada de escrita). Codigo fora
+    do padrao PS-n ou tabela ausente = sem canhoto manual."""
     try:
-        if canhotos_manuais.existe(conn, codigo):
-            return MANUAL
-    except sqlite3.OperationalError as e:
-        if not any(m in str(e) for m in _AUSENTE):
-            raise
+        cods = canhotos_manuais.codigos_validos(codigo)
+    except canhotos_manuais.CanhotoInvalido:
+        return False
+    marcas = ",".join("?" * len(cods))
+    return bool(_linhas(conn, f"SELECT 1 FROM canhotos_manuais WHERE codigo IN ({marcas}) LIMIT 1", tuple(cods)))
+
+
+def situacao(conn: sqlite3.Connection, service_id: int, codigo: str, foto_no_checklist: bool) -> str:
+    if _tem_manual(conn, codigo):
+        return MANUAL
     comps = _linhas(
         conn,
         "SELECT c.resultado_validacao, c.dados_json FROM nucleo_comprovantes c "

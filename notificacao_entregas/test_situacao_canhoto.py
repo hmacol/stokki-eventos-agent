@@ -71,9 +71,23 @@ class TestSituacaoCanhoto(unittest.TestCase):
     def test_outro_tipo_de_foto_nao_conta(self):  self._comp(1, "REPROVADO", tipo="FACHADA");      self.assertEqual(self._sit(foto=False), sc.SEM_FOTO)
 
     def test_sem_tabelas_do_nucleo_nao_quebra(self):
-        vazio = sqlite3.connect(":memory:")
-        self.assertEqual((sc.situacao(vazio, 99, "PS-1", True), sc.situacao(vazio, 99, "PS-1", False)), (sc.OK, sc.SEM_FOTO))
-        self.assertEqual(sc.aviso_revisao(vazio, 1, "APROVADO"), "")
+        caminho = Path(self._dir.name) / "vazio.db"
+        sqlite3.connect(caminho).close()
+        ro = sqlite3.connect(f"file:{caminho.as_posix()}?mode=ro", uri=True)
+        try:
+            self.assertEqual((sc.situacao(ro, 99, "PS-1", True), sc.situacao(ro, 99, "PS-1", False)), (sc.OK, sc.SEM_FOTO))
+            self.assertEqual(sc.aviso_revisao(ro, 1, "APROVADO"), "")
+        finally:
+            ro.close()
+        chk = sqlite3.connect(caminho)
+        try:
+            self.assertEqual(chk.execute("SELECT count(*) FROM sqlite_master WHERE name = 'canhotos_manuais'").fetchone()[0], 0)
+        finally:
+            chk.close()
+
+    def test_codigo_fora_do_padrao_nao_levanta(self):
+        self._comp(1, "APROVADO")
+        self.assertEqual(sc.situacao(self.conn, 100, "REG-7", False), sc.OK)
 
     def test_aviso_so_fala_com_pendencia_aberta(self):
         cid = self._comp(1, "APROVADO", por="HUMANO")
