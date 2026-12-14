@@ -265,6 +265,10 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
                 pdf_manual = canhoto_manual(codigo)
             if pdf_manual is not None:
                 d = regras.Decisao(regras.ENVIAR, "canhoto manual")
+            elif situacao == sc.MANUAL:
+                # arquivo manual sumiu: sai sem anexo e pendente, nunca com a foto da Vuupt
+                # (pode ser a que a equipe reprovou)
+                d = regras.Decisao(regras.ENVIAR, "canhoto manual sem arquivo")
             elif situacao == sc.EM_VALIDACAO:
                 d = regras.Decisao(regras.ENVIAR, "canhoto em validacao")
 
@@ -360,35 +364,63 @@ def situacao_da_pendencia(conn: sqlite3.Connection, pendencia: dict) -> str:
     return sc.situacao(conn, sid, pendencia["codigo"] or "", sc.foto_no_espelho(conn, sid))
 
 
+def ok_pelo_nucleo_da_pendencia(conn: sqlite3.Connection, pendencia: dict) -> bool:
+    """OK ja pelo comprovante do nucleo, sem olhar o espelho da Vuupt (classe A da fila)."""
+    return sc.situacao(conn, pendencia["service_id"], pendencia["codigo"] or "", False) == sc.OK
+
+
+def _rodizio(lista: list, agora: datetime) -> list:
+    """Mesma lista comecando num deslocamento que muda a cada rodada de 5 min (sem estado):
+    nenhuma pendencia fica sem busca para sempre atras de outras presas."""
+    if not lista:
+        return lista
+    k = int(agora.timestamp() // 300) * MAX_BUSCAS_SERVICO_POR_RODADA % len(lista)
+    return lista[k:] + lista[:k]
+
+
 def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, dict], agora: datetime, enviar,
                          situacao_canhoto, canhoto_manual, gerar_pdf, buscar_servico, buscar_nf, portal_url: str,
                          fallback_acao: str, fallback_piloto: str, max_envios: int = MAX_ENVIOS_POR_RODADA,
-                         dormir=time.sleep, db_path=None) -> dict:
+                         dormir=time.sleep, db_path=None, ok_pelo_nucleo=None) -> dict:
     """
     Segundo e-mail ("Canhoto do pedido"), so com a chave notificacao_entregas.validacao_canhoto.ativo:
     percorre os canhotos pendentes e manda quando a equipe aprovou a foto ou subiu a certa.
     Dependencias injetadas (testavel sem rede):
       situacao_canhoto(pendencia: dict) -> str (linha de notificacoes_entrega)
+      ok_pelo_nucleo(pendencia: dict) -> bool: OK ja pelo comprovante do nucleo, sem o espelho
+        da Vuupt (None = todas na mesma classe)
       canhoto_manual(codigo) -> Path | None; gerar_pdf(servico) -> Path | None
       buscar_servico(service_id) -> dict | None; buscar_nf(codigo) -> str
     Destinatarios = os gravados na linha (os que receberam o e-mail de entregue; em piloto, o
     piloto). Reserva atomica antes de enviar: 1 e-mail de canhoto por servico, para sempre.
-    No maximo MAX_BUSCAS_SERVICO_POR_RODADA buscas de servico; envio mais recente primeiro, para
-    as antigas presas (PDF que nao sai) nao travarem as novas.
+    Primeiro uma passada barata (expiracao, situacao, tela, destinatarios, arquivo manual), sem
+    busca de servico. As prontas vao para a fila de busca em duas classes: A = MANUAL ou OK pelo
+    nucleo; B = OK so pelo espelho (pode nunca dar PDF). A antes de B; dentro de cada classe,
+    envio mais recente primeiro com rodizio por rodada (_rodizio). No maximo
+    MAX_BUSCAS_SERVICO_POR_RODADA buscas somando as duas; o resto fica adiado.
+    Reserva presa ha mais de 1 hora (processo caiu entre reservar e fechar) vai para o log.
     """
     pendencias = sorted(fp.pendencias_canhoto(conn), key=lambda p: p["enviado_em"] or p["atualizado_em"] or "",
                         reverse=True)
     c = {"pendentes": len(pendencias), "enviados": 0, "aguardando": 0, "fechados_sem_envio": 0,
-         "falhas_envio": 0, "adiados": 0}
+         "falhas_envio": 0, "adiados": 0, "reservas_presas": 0}
     buscas = 0
     agora_local = agora.astimezone(regras.FUSO_LOCAL).replace(tzinfo=None) if agora.tzinfo else agora
     limite = agora_local - timedelta(days=DIAS_PENDENCIA_CANHOTO)
 
-    def fechar_sem_envio(sid, codigo, motivo):
-        c["fechados_sem_envio"] += 1
-        logger.info(f"  {codigo}: canhoto pendente fechado sem envio ({motivo}).")
-        fp.fechar_canhoto(conn, sid, motivo)
+    presas = fp.reservas_presas(conn, (agora_local - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"))
+    c["reservas_presas"] = len(presas)
+    if presas:
+        logger.warning(f"{len(presas)} reserva(s) de canhoto presa(s) ha mais de 1 hora (processo caiu entre "
+                       f"reservar e fechar?): {', '.join(r['codigo'] or str(r['service_id']) for r in presas[:10])}")
 
+    def fechar_sem_envio(sid, codigo, motivo):
+        # so fecha se ainda pendente: outra rodada pode ter reservado ou enviado no meio
+        if fp.fechar_canhoto_sem_envio(conn, sid, motivo):
+            c["fechados_sem_envio"] += 1
+            logger.info(f"  {codigo}: canhoto pendente fechado sem envio ({motivo}).")
+
+    classe_a, classe_b = [], []
     for linha in pendencias:
         sid, codigo = linha["service_id"], linha["codigo"] or ""
         try:
@@ -412,6 +444,23 @@ def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, di
             if not originais:
                 fechar_sem_envio(sid, codigo, "sem destinatario gravado")
                 continue
+            pdf_manual = None
+            if situacao == sc.MANUAL:
+                pdf_manual = canhoto_manual(codigo)
+                if pdf_manual is None:
+                    c["aguardando"] += 1
+                    continue
+            pronta = (linha, situacao, embarcador, d, originais, pdf_manual)
+            if situacao == sc.MANUAL or ok_pelo_nucleo is None or ok_pelo_nucleo(dict(linha)):
+                classe_a.append(pronta)
+            else:
+                classe_b.append(pronta)
+        except Exception:
+            logger.exception(f"  {codigo}: erro no canhoto pendente (service_id {sid}) -- segue para o proximo.")
+
+    for linha, situacao, embarcador, d, originais, pdf_manual in _rodizio(classe_a, agora) + _rodizio(classe_b, agora):
+        sid, codigo = linha["service_id"], linha["codigo"] or ""
+        try:
             if c["enviados"] + c["falhas_envio"] >= max_envios or buscas >= MAX_BUSCAS_SERVICO_POR_RODADA:
                 c["adiados"] += 1
                 continue
@@ -420,7 +469,7 @@ def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, di
             if servico is None:
                 c["aguardando"] += 1
                 continue
-            pdf = canhoto_manual(codigo) if situacao == sc.MANUAL else gerar_pdf(servico)
+            pdf = pdf_manual if situacao == sc.MANUAL else gerar_pdf(servico)
             if pdf is None:
                 c["aguardando"] += 1
                 continue
@@ -461,6 +510,42 @@ def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, di
     return c
 
 
+def rodar_pendencias(conn: sqlite3.Connection, *, config: dict, token: str, cfg: regras.ConfigEntregas,
+                     agora: datetime, embarcadores: dict[int, dict], enviar, portal_url: str,
+                     max_envios: int) -> dict | None:
+    """Ligacao real do segundo e-mail na rodada do main. Erro fora do laco por pendencia (import,
+    banco travado) loga e devolve None: os e-mails de entregue ja sairam e o fim da rodada (log
+    final, aviso de erros_definitivos) segue como se nao houvesse pendencias."""
+    try:
+        from notificacao_entregas import vuupt_entregas
+        from portal_cliente import dados_cliente
+
+        def gerar_pdf(s):
+            checklist_id = regras.checklist_id_com_foto(s)
+            return canhoto_pdf(s, config, vuupt_entregas.CANHOTOS_DIR, reserva=lambda: (
+                vuupt_entregas.baixar_canhoto_pdf(token, checklist_id, regras.codigo_limpo(s.get("code")))
+                if checklist_id else None))
+
+        return processar_pendencias(
+            conn, embarcadores=embarcadores, agora=agora, enviar=enviar,
+            # A situacao sai so do banco (sem Vuupt a cada pendencia, a cada 5 min).
+            situacao_canhoto=lambda pend: situacao_da_pendencia(conn, pend),
+            ok_pelo_nucleo=lambda pend: ok_pelo_nucleo_da_pendencia(conn, pend),
+            canhoto_manual=canhotos_manuais.caminho_canhoto_manual,
+            gerar_pdf=gerar_pdf,
+            buscar_servico=lambda sid: dados_cliente.buscar_servico(
+                token, sid, incluir=",".join(vuupt_entregas.INCLUDES)),
+            buscar_nf=lambda codigo: buscar_nf_no_banco(conn, codigo),
+            portal_url=portal_url,
+            fallback_acao=controle_notificacoes.acao_do_config(cfg.ativo, cfg.forcar_destino),
+            fallback_piloto=cfg.forcar_destino, db_path=fp.DB_PATH,
+            max_envios=max_envios,
+        )
+    except Exception:
+        logger.exception("Canhotos pendentes: erro na rodada -- segue sem eles.")
+        return None
+
+
 def resumo_texto(c: dict, p: dict | None = None) -> str:
     texto = (f"{c['vistos']} concluido(s) na janela; {c['enviados']} e-mail(s) enviado(s) "
              f"({c['com_canhoto']} com canhoto, {c['sem_canhoto']} sem canhoto, {c['falhas_de_entrega']} de falha, "
@@ -472,6 +557,8 @@ def resumo_texto(c: dict, p: dict | None = None) -> str:
         texto += (f" Canhotos pendentes: {p['pendentes']}; {p['enviados']} enviado(s); {p['aguardando']} aguardando; "
                   f"{p['fechados_sem_envio']} fechado(s) sem envio; {p['falhas_envio']} falha(s) de envio; "
                   f"{p['adiados']} adiado(s) pra proxima rodada.")
+        if p.get("reservas_presas"):
+            texto += f" {p['reservas_presas']} reserva(s) de canhoto presa(s) ha mais de 1 hora."
     return texto
 
 
@@ -534,28 +621,10 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
         # Segundo e-mail ("Canhoto do pedido"): so com a chave e nunca no modo teste.
         # O teto de envios da rodada e um so para os dois e-mails.
         if validacao_canhoto and not modo_teste:
-            from portal_cliente import dados_cliente
-
-            def gerar_pdf(s):
-                checklist_id = regras.checklist_id_com_foto(s)
-                return canhoto_pdf(s, config, vuupt_entregas.CANHOTOS_DIR, reserva=lambda: (
-                    vuupt_entregas.baixar_canhoto_pdf(token, checklist_id, regras.codigo_limpo(s.get("code")))
-                    if checklist_id else None))
-
-            p = processar_pendencias(
-                conn, embarcadores=embarcadores, agora=agora, enviar=enviar,
-                # A situacao sai so do banco (sem Vuupt a cada pendencia, a cada 5 min).
-                situacao_canhoto=lambda pend: situacao_da_pendencia(conn, pend),
-                canhoto_manual=canhotos_manuais.caminho_canhoto_manual,
-                gerar_pdf=gerar_pdf,
-                buscar_servico=lambda sid: dados_cliente.buscar_servico(
-                    token, sid, incluir=",".join(vuupt_entregas.INCLUDES)),
-                buscar_nf=lambda codigo: buscar_nf_no_banco(conn, codigo),
-                portal_url=portal_url,
-                fallback_acao=controle_notificacoes.acao_do_config(cfg.ativo, cfg.forcar_destino),
-                fallback_piloto=cfg.forcar_destino, db_path=fp.DB_PATH,
-                max_envios=max(0, MAX_ENVIOS_POR_RODADA - (c["enviados"] + c["pilotos"])),
-            )
+            p = rodar_pendencias(
+                conn, config=config, token=token, cfg=cfg, agora=agora, embarcadores=embarcadores,
+                enviar=enviar, portal_url=portal_url,
+                max_envios=max(0, MAX_ENVIOS_POR_RODADA - (c["enviados"] + c["pilotos"])))
     finally:
         conn.close()
 

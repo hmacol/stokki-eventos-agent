@@ -72,6 +72,40 @@ class TestFingerprint(unittest.TestCase):
         fp.registrar(self.conn, SERVICO, "ENVIADO")
         self.assertEqual(fp.contar_falha_canhoto(self.conn, SERVICO["id"]), 2)
 
+    def _linha(self):
+        return self.conn.execute("SELECT * FROM notificacoes_entrega WHERE service_id = ?", (SERVICO["id"],)).fetchone()
+
+    def test_fechamento_sem_envio_atrasado_nao_sobrescreve_enviado(self):
+        fp.registrar(self.conn, SERVICO, "ENVIADO")
+        fp.marcar_canhoto_pendente(self.conn, SERVICO["id"])
+        self.assertTrue(fp.reservar_canhoto(self.conn, SERVICO["id"]))
+        fp.fechar_canhoto(self.conn, SERVICO["id"], "enviado")          # quem tem a reserva fecha (pendente = 2)
+        self.assertEqual((self._linha()["canhoto_pendente"], self._linha()["canhoto_motivo"]), (0, "enviado"))
+        self.assertFalse(fp.fechar_canhoto_sem_envio(self.conn, SERVICO["id"], "cliente ou tela desligou"))
+        self.assertEqual(self._linha()["canhoto_motivo"], "enviado")
+
+    def test_fechamento_sem_envio_age_na_linha_pendente(self):
+        fp.registrar(self.conn, SERVICO, "ENVIADO")
+        fp.marcar_canhoto_pendente(self.conn, SERVICO["id"])
+        self.assertTrue(fp.fechar_canhoto_sem_envio(self.conn, SERVICO["id"], "expirou"))
+        self.assertEqual((self._linha()["canhoto_pendente"], self._linha()["canhoto_motivo"]), (0, "expirou"))
+
+    def test_reserva_grava_a_hora_e_liberar_limpa(self):
+        fp.registrar(self.conn, SERVICO, "ENVIADO")
+        fp.marcar_canhoto_pendente(self.conn, SERVICO["id"])
+        self.assertTrue(fp.reservar_canhoto(self.conn, SERVICO["id"]))
+        self.assertIsNotNone(self._linha()["canhoto_reservado_em"])
+        fp.liberar_canhoto(self.conn, SERVICO["id"])
+        self.assertIsNone(self._linha()["canhoto_reservado_em"])
+
+    def test_reservas_presas_so_as_reservadas_antes_do_horario(self):
+        for sid, quando in ((1, "2026-09-17 10:00:00"), (2, "2026-09-17 11:30:00")):
+            fp.registrar(self.conn, {**SERVICO, "id": sid, "code": f"#PS-{sid}"}, "ENVIADO")
+            self.conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 2, canhoto_reservado_em = ? "
+                              "WHERE service_id = ?", (quando, sid))
+        self.conn.commit()
+        self.assertEqual([r["codigo"] for r in fp.reservas_presas(self.conn, "2026-09-17 11:00:00")], ["PS-1"])
+
     def test_banco_antigo_ganha_as_colunas(self):
         arquivo = Path(self._tmp.name) / "antigo.db"
         antigo = sqlite3.connect(arquivo)
@@ -88,7 +122,8 @@ class TestFingerprint(unittest.TestCase):
         antigo.close()
         conn = fp.conectar(arquivo)
         try:
-            self.assertTrue({"canhoto_pendente", "canhoto_tentativas", "canhoto_fechado_em", "canhoto_motivo"}
+            self.assertTrue({"canhoto_pendente", "canhoto_tentativas", "canhoto_fechado_em", "canhoto_motivo",
+                             "canhoto_reservado_em"}
                             <= {r[1] for r in conn.execute("PRAGMA table_info(notificacoes_entrega)")})
             linha = conn.execute("SELECT canhoto_pendente, canhoto_tentativas FROM notificacoes_entrega").fetchone()
             self.assertEqual((linha[0], linha[1]), (0, 0))

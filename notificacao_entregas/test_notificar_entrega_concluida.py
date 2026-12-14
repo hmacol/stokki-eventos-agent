@@ -236,13 +236,15 @@ class TestValidacaoCanhoto(Base):
         self._rodar([_servico(1)], sit=sc.MANUAL, canhoto_manual=lambda cod: pedidos.append(cod) or pdf)
         self.assertEqual(pedidos, ["PS-1"])
 
-    def test_manual_sem_arquivo_segue_o_fluxo_de_hoje(self):
-        c = self._rodar([_servico(1, fotos=0, minutos_atras=5)], sit=sc.MANUAL)
-        self.assertEqual((self.enviados, c["aguardando_canhoto"]), ([], 1))
-        self._rodar([_servico(2)], sit=sc.MANUAL)
-        self.assertEqual([nome for _, nome in self.enviados[-1]["anexos"]], ["Canhoto_PS-2.pdf"])
-        self.assertEqual(self.baixados, [20])
-        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+    def test_manual_sem_arquivo_sai_sem_anexo_e_fica_pendente(self):
+        # o arquivo manual sumiu: nao anexa a foto da Vuupt (pode ser a que a equipe reprovou)
+        c = self._rodar([_servico(1, minutos_atras=5)], sit=sc.MANUAL)
+        e = self.enviados[-1]
+        self.assertEqual((len(self.enviados), e["anexos"], self.baixados), (1, [], []))
+        self.assertIn("ainda não está disponível", e["html"])
+        self.assertEqual((c["enviados"], c["sem_canhoto"], c["aguardando_canhoto"]), (1, 1, 0))
+        linha = self.conn.execute("SELECT canhoto_pendente FROM notificacoes_entrega WHERE service_id=1").fetchone()
+        self.assertEqual(linha["canhoto_pendente"], 1)
 
     def test_ok_com_foto_anexa_como_hoje_sem_pendencia(self):
         c = self._rodar([_servico(1)], sit=sc.OK)

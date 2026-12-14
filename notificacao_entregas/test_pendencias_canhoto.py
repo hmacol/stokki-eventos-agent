@@ -3,6 +3,7 @@
 
     py -3.11 -m unittest notificacao_entregas.test_pendencias_canhoto
 """
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,9 @@ from notificacao_entregas import situacao_canhoto as sc
 
 AGORA = datetime(2026, 9, 17, 15, 0, 0, tzinfo=timezone.utc)
 _DADO = object()
+_C_ENTREGUE = {"vistos": 0, "enviados": 0, "com_canhoto": 0, "sem_canhoto": 0, "falhas_de_entrega": 0, "retiradas": 0,
+               "aguardando_canhoto": 0, "ignorados": 0, "sem_destinatario": 0, "falhas_envio": 0, "adiados": 0,
+               "pilotos": 0}
 
 
 def _servico(sid) -> dict:
@@ -60,7 +64,8 @@ class Base(unittest.TestCase):
                           "ELSE ? END, atualizado_em = ? WHERE service_id = ?", (quando, quando, sid))
         self.conn.commit()
 
-    def _rodar(self, sit, pdf=None, manual=None, servico=_DADO, desligado=False, enviar_ok=True, conn=None, **kw):
+    def _rodar(self, sit, pdf=None, manual=None, servico=_DADO, desligado=False, enviar_ok=True, conn=None,
+               agora=AGORA, **kw):
         self.smtp_ok = enviar_ok
         embarcadores = {900: {"nome": "Fruta Boa", "emails": ["cadastro@frutaboa.com"], "cnpj": "11111111000111",
                               "notificar_email": 1, "fator_ponderado": 1.0, "desligado": desligado}}
@@ -73,7 +78,7 @@ class Base(unittest.TestCase):
             self.buscados.append(sid)
             return None if servico is None else _servico(sid)
         return n.processar_pendencias(
-            conn or self.conn, embarcadores=embarcadores, agora=AGORA, enviar=self._enviar,
+            conn or self.conn, embarcadores=embarcadores, agora=agora, enviar=self._enviar,
             canhoto_manual=lambda cod: manual,
             buscar_servico=buscar,
             buscar_nf=lambda cod: "900", portal_url="https://app.freshhub.com.br/cliente",
@@ -138,6 +143,11 @@ class TestPendencias(Base):
     def test_manual_sem_arquivo_segue_pendente(self):
         self._pendente(1); self._rodar(sit=sc.MANUAL, manual=None, pdf=self._arquivo("c.pdf"))
         self.assertEqual((len(self.enviados), len(fp.pendencias_canhoto(self.conn))), (0, 1))
+
+    def test_manual_sem_arquivo_nao_gasta_busca(self):
+        self._pendente(1)
+        c = self._rodar(sit=sc.MANUAL, manual=None, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((self.buscados, c["aguardando"], c["adiados"]), ([], 1, 0))
 
     def test_pdf_grande_demais_fecha_sem_enviar(self):
         self._pendente(1)
@@ -253,6 +263,49 @@ class TestFotoSoNoChecklistDaVuupt(Base):
         self.assertEqual((self.buscados, self.enviados, len(fp.pendencias_canhoto(self.conn))), ([1, 1], [], 1))
 
 
+class TestOkPeloNucleo(Base):
+    """Ligacao real da classe A: OK pelo comprovante do nucleo, sem olhar o espelho da Vuupt."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.executescript("""
+            CREATE TABLE nucleo_pedidos (id INTEGER PRIMARY KEY, vuupt_service_id INTEGER, qtd_checklists INTEGER);
+            CREATE TABLE nucleo_paradas (id INTEGER PRIMARY KEY, service_id INTEGER, codigo TEXT);
+            CREATE TABLE nucleo_comprovantes (id INTEGER PRIMARY KEY, parada_id INTEGER, tipo TEXT,
+                                              resultado_validacao TEXT, dados_json TEXT);
+            INSERT INTO nucleo_pedidos (vuupt_service_id, qtd_checklists) VALUES (1, 1), (2, 1);
+            INSERT INTO nucleo_paradas (id, service_id, codigo) VALUES (20, 2, '#PS-2');
+            INSERT INTO nucleo_comprovantes (parada_id, tipo, resultado_validacao) VALUES (20, 'CANHOTO', 'APROVADO');
+        """)
+        self._pendente(1); self._pendente(2)
+
+    def test_so_espelho_e_classe_b_comprovante_do_nucleo_e_classe_a(self):
+        p1, p2 = (dict(self._linha(sid)) for sid in (1, 2))
+        self.assertEqual((n.situacao_da_pendencia(self.conn, p1), n.situacao_da_pendencia(self.conn, p2)),
+                         (sc.OK, sc.OK))
+        self.assertEqual((n.ok_pelo_nucleo_da_pendencia(self.conn, p1), n.ok_pelo_nucleo_da_pendencia(self.conn, p2)),
+                         (False, True))
+
+
+class TestRodarPendencias(Base):
+    """Bloco das pendencias no main: erro fora do laco nao derruba o fim da rodada."""
+
+    def _rodar_main(self):
+        return n.rodar_pendencias(
+            self.conn, config={}, token="", cfg=r.ConfigEntregas(ativo=True, forcar_destino=""), agora=AGORA,
+            embarcadores={}, enviar=self._enviar, portal_url="https://app.freshhub.com.br/cliente", max_envios=60)
+
+    def test_banco_travado_devolve_none_e_loga(self):
+        with mock.patch.object(n.fp, "pendencias_canhoto", side_effect=sqlite3.OperationalError("database is locked")), \
+                self.assertLogs("notificar_entregas", level="ERROR") as log:
+            self.assertIsNone(self._rodar_main())
+        self.assertIn("database is locked", "\n".join(log.output))
+
+    def test_sem_erro_devolve_os_contadores(self):
+        p = self._rodar_main()
+        self.assertEqual((p["pendentes"], p["enviados"], p["reservas_presas"]), (0, 0, 0))
+
+
 class TestTetoDeBuscas(Base):
     def test_so_o_limite_de_buscas_por_rodada_o_resto_adiado(self):
         total = n.MAX_BUSCAS_SERVICO_POR_RODADA + 3
@@ -264,14 +317,35 @@ class TestTetoDeBuscas(Base):
                          (3, n.MAX_BUSCAS_SERVICO_POR_RODADA, 0, []))
         self.assertEqual(len(fp.pendencias_canhoto(self.conn)), total)
 
-    def test_envio_mais_recente_primeiro(self):
-        # as antigas presas (PDF que nao sai) nao travam as novas para sempre
+    def test_aprovada_pelo_nucleo_passa_na_frente_das_presas_pelo_espelho(self):
+        # 10 mais novas OK so pelo espelho (PDF nunca sai) nao seguram a antiga OK pelo nucleo
         for sid in range(1, n.MAX_BUSCAS_SERVICO_POR_RODADA + 1):
-            self._pendente(sid, dias_atras=5)
-        self._pendente(99, dias_atras=0)
-        self._rodar(sit=sc.OK, pdf=None)
+            self._pendente(sid, dias_atras=0)
+        self._pendente(99, dias_atras=5)
+        pdf = self._arquivo("c.pdf")
+        c = self._rodar(sit=sc.OK, gerar_pdf=lambda s: pdf if s["id"] == 99 else None,
+                        ok_pelo_nucleo=lambda p: p["service_id"] == 99)
         self.assertEqual(self.buscados[0], 99)
-        self.assertNotIn(n.MAX_BUSCAS_SERVICO_POR_RODADA, self.buscados)
+        self.assertEqual([e["assunto"] for e in self.enviados], ["Freshlog | Canhoto do pedido PS-99 (NF 900)"])
+        self.assertEqual((c["enviados"], c["adiados"], len(self.buscados)), (1, 1, n.MAX_BUSCAS_SERVICO_POR_RODADA))
+
+    def test_manual_passa_na_frente_das_presas_pelo_espelho(self):
+        for sid in range(1, n.MAX_BUSCAS_SERVICO_POR_RODADA + 1):
+            self._pendente(sid, dias_atras=0)
+        self._pendente(99, dias_atras=5)
+        manual = self._arquivo("m.pdf")
+        c = self._rodar(sit=None, situacao_canhoto=lambda p: sc.MANUAL if p["service_id"] == 99 else sc.OK,
+                        manual=manual, pdf=None, ok_pelo_nucleo=lambda p: False)
+        self.assertEqual((self.buscados[0], c["enviados"]), (99, 1))
+
+    def test_rodizio_busca_todas_as_presas_em_duas_rodadas(self):
+        total = n.MAX_BUSCAS_SERVICO_POR_RODADA + 2
+        for sid in range(1, total + 1):
+            self._pendente(sid)
+        self._rodar(sit=sc.OK, pdf=None, ok_pelo_nucleo=lambda p: False)
+        self._rodar(sit=sc.OK, pdf=None, ok_pelo_nucleo=lambda p: False, agora=AGORA + timedelta(minutes=5))
+        self.assertEqual(len(self.buscados), 2 * n.MAX_BUSCAS_SERVICO_POR_RODADA)
+        self.assertEqual(set(self.buscados), set(range(1, total + 1)))
 
 
 class TestReserva(Base):
@@ -313,6 +387,45 @@ class TestReserva(Base):
         c = self._rodar(sit=None, pdf=pdf, situacao_canhoto=situacao)
         self.assertEqual(len(self.enviados), 1)
         self.assertEqual((c["pendentes"], c["enviados"]), (1, 0))
+
+    def test_fechamento_atrasado_nao_sobrescreve_o_enviado(self):
+        # a rodada externa listou a pendencia; a interna envia; a externa ve o cliente desligado
+        self._pendente(1)
+        pdf = self._arquivo("c.pdf")
+        disparou = []
+
+        def situacao(p):
+            if not disparou:
+                disparou.append(1)
+                conn2 = fp.conectar(self.db)
+                try:
+                    self._rodar(sit=sc.OK, pdf=pdf, conn=conn2)
+                finally:
+                    conn2.close()
+            return sc.OK
+        c = self._rodar(sit=None, pdf=pdf, situacao_canhoto=situacao, desligado=True)
+        self.assertEqual((len(self.enviados), c["fechados_sem_envio"]), (1, 0))
+        self.assertEqual(self._linha(1)["canhoto_motivo"], "enviado")
+
+    def _reservar_ha(self, sid, horas):
+        quando = (AGORA.astimezone(r.FUSO_LOCAL).replace(tzinfo=None) - timedelta(hours=horas))
+        self.conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = ?, canhoto_reservado_em = ? "
+                          "WHERE service_id = ?", (fp.CANHOTO_RESERVADO, quando.strftime("%Y-%m-%d %H:%M:%S"), sid))
+        self.conn.commit()
+
+    def test_reserva_presa_ha_mais_de_uma_hora_aparece_no_log(self):
+        self._pendente(1); self._reservar_ha(1, 2)
+        with self.assertLogs("notificar_entregas", level="WARNING") as log:
+            c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["reservas_presas"], self.enviados), (1, []))
+        self.assertIn("PS-1", "\n".join(log.output))
+        self.assertIn("reserva(s) de canhoto presa(s)", n.resumo_texto(_C_ENTREGUE, c))
+
+    def test_reserva_recente_nao_conta(self):
+        self._pendente(1); self._reservar_ha(1, 0)
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual(c["reservas_presas"], 0)
+        self.assertNotIn("presa", n.resumo_texto(_C_ENTREGUE, c))
 
     def test_reserva_que_ficou_para_tras_nao_vira_reenvio(self):
         # processo caiu entre a reserva e o fechamento: o e-mail pode ter saido

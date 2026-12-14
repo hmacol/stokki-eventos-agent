@@ -22,6 +22,7 @@ _COLUNAS_CANHOTO = (
     ("canhoto_tentativas", "INTEGER NOT NULL DEFAULT 0"),
     ("canhoto_fechado_em", "TEXT"),
     ("canhoto_motivo", "TEXT"),
+    ("canhoto_reservado_em", "TEXT"),
 )
 
 
@@ -135,23 +136,43 @@ CANHOTO_RESERVADO = 2
 
 def reservar_canhoto(conn: sqlite3.Connection, service_id: int) -> bool:
     """Reserva atomica antes do envio: False = outra rodada ja reservou, enviou ou fechou."""
-    cur = conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = ? "
-                       "WHERE service_id = ? AND canhoto_pendente = 1", (CANHOTO_RESERVADO, service_id))
+    cur = conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = ?, canhoto_reservado_em = ? "
+                       "WHERE service_id = ? AND canhoto_pendente = 1", (CANHOTO_RESERVADO, _agora(), service_id))
     conn.commit()
     return cur.rowcount == 1
 
 
 def liberar_canhoto(conn: sqlite3.Connection, service_id: int) -> None:
     """Envio falhou e ainda cabe nova tentativa: volta a ser pendente."""
-    conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 1 "
+    conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 1, canhoto_reservado_em = NULL "
                  "WHERE service_id = ? AND canhoto_pendente = ?", (service_id, CANHOTO_RESERVADO))
     conn.commit()
 
 
 def fechar_canhoto(conn: sqlite3.Connection, service_id: int, motivo: str) -> None:
+    """Fechamento de quem tem a reserva ("enviado", "erro de envio")."""
     conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 0, canhoto_fechado_em = ?, "
                  "canhoto_motivo = ? WHERE service_id = ?", (_agora(), motivo, service_id))
     conn.commit()
+
+
+def fechar_canhoto_sem_envio(conn: sqlite3.Connection, service_id: int, motivo: str) -> bool:
+    """Fecha sem enviar so se a linha ainda esta pendente: uma rodada que listou a pendencia
+    antes de outra envia-la nao grava "expirou"/"cliente ou tela desligou" por cima de
+    "enviado". False = outra rodada ja reservou, enviou ou fechou."""
+    cur = conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 0, canhoto_fechado_em = ?, "
+                       "canhoto_motivo = ? WHERE service_id = ? AND canhoto_pendente = 1",
+                       (_agora(), motivo, service_id))
+    conn.commit()
+    return cur.rowcount == 1
+
+
+def reservas_presas(conn: sqlite3.Connection, antes_de: str) -> list[sqlite3.Row]:
+    """So leitura: reservas de canhoto (canhoto_pendente = 2) feitas antes de `antes_de`
+    ("AAAA-MM-DD HH:MM:SS") e nunca fechadas -- o processo caiu entre reservar e fechar."""
+    return conn.execute("SELECT * FROM notificacoes_entrega WHERE canhoto_pendente = ? "
+                        "AND canhoto_reservado_em < ? ORDER BY service_id",
+                        (CANHOTO_RESERVADO, antes_de)).fetchall()
 
 
 def contar_falha_canhoto(conn: sqlite3.Connection, service_id: int) -> int:
