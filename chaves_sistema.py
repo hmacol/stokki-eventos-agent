@@ -213,7 +213,7 @@ _DESCRICOES = {
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
     "notificacao_entregas.validacao_canhoto.ativo":
-        "E-mail de entregue ao cliente: canhoto reprovado (pela IA ou pela equipe) ou de baixa em grupo ainda sem conferência deixa de ir anexado; o e-mail sai na hora dizendo que o canhoto está em validação e o pedido fica pendente até o canhoto ser aprovado na página Canhotos, quando vai em outro e-mail. Sem foto depois da espera, o e-mail diz que o canhoto ainda não está disponível e também fica pendente. Canhoto manual passa a ir anexado já no primeiro e-mail. Só ligue com a equipe revisando a página Canhotos todo dia: senão o cliente fica sem o canhoto.",
+        "E-mail de entregue ao cliente: canhoto reprovado (pela IA ou pela equipe) ou de baixa em grupo ainda sem conferência deixa de ir anexado; o e-mail sai na hora dizendo que o canhoto está em validação e o pedido fica pendente até o canhoto ser aprovado na página Canhotos, quando vai em outro e-mail. Sem foto depois da espera, o e-mail diz que o canhoto ainda não está disponível e também fica pendente. Canhoto manual passa a ir anexado já no primeiro e-mail. Só ligue com a equipe revisando a página Canhotos todo dia: senão o cliente fica sem o canhoto. Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",
 }
 
 

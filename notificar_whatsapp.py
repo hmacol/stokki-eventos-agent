@@ -233,6 +233,7 @@ NOMES_DAS_TAREFAS = {
     "exportar-vuupt": "Cópia do histórico da Vuupt",
     "lancar-lalamove": "Pedido de corridas na Lalamove",
     "notificar-entregas": "E-mail de entrega concluída para os clientes",
+    "notificar-em-rota": "Aviso de saída para entrega (Em rota)",
     "notificar-nfs-em-rota": "E-mail da manhã com as notas em rota",
     "notificar-pedidos-em-espera": "Aviso de pedidos em espera",
     "notificar-transportadoras": "Aviso às transportadoras",

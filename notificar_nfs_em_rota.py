@@ -253,7 +253,7 @@ def montar_email(nome_emb: str, pedidos: list[dict], data_alvo: date,
     <p style="margin:0 0 24px;font-size:14px;color:{COR_TEXTO_SUAVE};line-height:1.6;">
       Olá, <strong>{html.escape(str(nome_emb))}</strong>!<br>
       Hoje, {data_alvo.strftime('%d/%m/%Y')}, temos <strong>{notas}</strong> sua{'s' if qtd > 1 else ''}
-      previstas para entrega em {rotas}.
+      prevista{'s' if qtd > 1 else ''} para entrega em {rotas}.
     </p>
     {blocos}
     {nota_nf}

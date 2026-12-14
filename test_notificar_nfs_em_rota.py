@@ -3,6 +3,7 @@
 
   py -3.11 -m unittest test_notificar_nfs_em_rota
 """
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -117,6 +118,16 @@ class TestEmailPrevistas(unittest.TestCase):
         self.assertIn("Entregas previstas para hoje", corpo)
         self.assertIn("previstas para entrega", corpo)
         self.assertNotIn("em rota</strong>", assunto)
+
+    def test_frase_concorda_no_singular_e_no_plural(self):
+        def frase(pedidos):
+            _, corpo = mod.montar_email("ACME", pedidos, date(2026, 12, 14))
+            texto = " ".join(re.sub(r"<[^>]+>", " ", corpo).split())
+            return texto.replace(" ,", ",").replace(" .", ".")
+        self.assertIn("Hoje, 14/12/2026, temos 1 nota sua prevista para entrega em 1 rota.",
+                      frase([_p("em_rota")]))
+        self.assertIn("Hoje, 14/12/2026, temos 2 notas suas previstas para entrega em 1 rota.",
+                      frase([_p("em_rota"), _p("programado")]))
 
     def test_selos_iguais_aos_do_portal(self):
         _, corpo = mod.montar_email("ACME", [_p("em_rota"), _p("proxima_entrega"), _p("programado")],
