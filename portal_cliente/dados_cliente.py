@@ -56,6 +56,7 @@ from rotas_client import listar_rotas
 from regras.preferencias_motoristas import CatalogoMotoristas
 from motivos_falha import texto_do_motivo, pergunta_do_motivo
 from nucleo import pool as nucleo_pool
+from portal_cliente import fonte_nucleo
 from nucleo.normalizacao import janela_utc_do_dia, local_para_vuupt, vuupt_para_local
 import chaves_sistema
 
@@ -414,9 +415,9 @@ def buscar_rotas_do_periodo(token: str, de: date, ate: date) -> list[dict]:
 
 
 def _coletar_rotas(token: str, sender_id, data_alvo: date, motoristas: dict, nfs_cache: dict,
-                   status_nucleo: bool = False) -> list[dict]:
-    return linhas_das_rotas(buscar_rotas_do_dia(token, data_alvo), sender_id, motoristas, nfs_cache,
-                            status_nucleo=status_nucleo)
+                   status_nucleo: bool = False, do_nucleo: bool = False) -> list[dict]:
+    rotas = fonte_nucleo.rotas_periodo(data_alvo, data_alvo) if do_nucleo else buscar_rotas_do_dia(token, data_alvo)
+    return linhas_das_rotas(rotas, sender_id, motoristas, nfs_cache, status_nucleo=status_nucleo)
 
 
 def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: dict,
@@ -532,12 +533,16 @@ def _coletar_sem_rota(vuupt: VuuptClient, sender_id, data_alvo: date, nfs_cache:
     vezes ignora filtro). Com a fonte stokki entram tambem os pedidos do
     embarcador que ainda nao tem servico na Vuupt (so no nucleo)."""
     servicos = []
-    for remetente in _remetentes(sender_id):
-        filtro = [{"field": "status", "operator": "eq", "value": "not_assigned"},
-                  {"field": "sender_id", "operator": "eq", "value": remetente}]
-        servicos += [s for s in vuupt.listar_servicos(filtro, per_page=100, include=["customer"])
-                     if s.get("sender_id") == remetente]
-    servicos += _sem_servico_do_nucleo(_remetentes(sender_id), config)
+    if fonte_nucleo.ligada(config):
+        # fonte núcleo: só o que NÓS temos aberto e fora de rota; a Vuupt não é consultada
+        servicos = fonte_nucleo.sem_rota(_remetentes(sender_id))
+    else:
+        for remetente in _remetentes(sender_id):
+            filtro = [{"field": "status", "operator": "eq", "value": "not_assigned"},
+                      {"field": "sender_id", "operator": "eq", "value": remetente}]
+            servicos += [s for s in vuupt.listar_servicos(filtro, per_page=100, include=["customer"])
+                         if s.get("sender_id") == remetente]
+        servicos += _sem_servico_do_nucleo(_remetentes(sender_id), config)
     nfs_cache.update(nf_por_codigo({c for s in servicos for c in codigos_base_lista(s.get("code", ""))}))
 
     do_dia, futuros = [], []
@@ -658,10 +663,19 @@ def _envelhecer_caches(segundos: float) -> None:
                 cache[k] = (quando - segundos, valor)
 
 
-def _rotas_por_dia(token: str, de: date, ate: date, hoje: date, forcar: bool) -> dict[str, list[dict]]:
+def _rotas_por_dia(token: str, de: date, ate: date, hoje: date, forcar: bool,
+                   do_nucleo: bool = False) -> dict[str, list[dict]]:
     """Rotas de cada dia da janela, do cache quando dá. Dia passado vale 1 h
-    (não muda mais), o dia corrente vale os mesmos 5 min do resto da tela."""
+    (não muda mais), o dia corrente vale os mesmos 5 min do resto da tela.
+    Do núcleo é consulta local, sem cache próprio (e sem misturar com o da Vuupt)."""
     dias = [de + timedelta(days=i) for i in range((ate - de).days + 1)]
+    if do_nucleo:
+        por_dia: dict[str, list[dict]] = {d.isoformat(): [] for d in dias}
+        for rota in fonte_nucleo.rotas_periodo(de, ate):
+            dia = dia_local_da_rota(rota)
+            if dia and dia.isoformat() in por_dia:
+                por_dia[dia.isoformat()].append(rota)
+        return por_dia
     agora = time.time()
     with _lock:
         faltando = [d for d in dias
@@ -763,14 +777,16 @@ def _como_cancelado(p: dict) -> dict:
             "comprovante": False, "rota_iniciada_em": ""}
 
 
-def unir_tentativas(linhas: list[dict], dia: date, cancelados: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+def unir_tentativas(linhas: list[dict], dia: date, cancelados: set[str] | frozenset[str] = frozenset(),
+                    esconder_nao_coletado: bool = True) -> list[dict]:
     """Uma linha por pedido (empresa + códigos base). `codigo` passa a ser o
     código base; o do serviço da última tentativa fica em `codigo_servico`
     (é o que casa com os insucessos aguardando resposta). Só entram no
     histórico as tentativas que terminaram e a atual: programado de rota
     antiga e rota duplicada não são tentativa. `cancelados` = códigos base
     cancelados na Stokki: o pedido (todos os códigos dele) que não foi
-    entregue vira "Cancelado"."""
+    entregue vira "Cancelado". `esconder_nao_coletado` falso (fonte núcleo, Hugo 14/12) mostra a
+    tentativa "Não coletado" como o insucesso que ela é."""
     grupos: dict[tuple, list[dict]] = {}
     for p in linhas:
         grupos.setdefault((p.get("sender_id"), tuple(codigos_base_lista(p["codigo"]))), []).append(p)
@@ -780,7 +796,9 @@ def unir_tentativas(linhas: list[dict], dia: date, cancelados: set[str] | frozen
 
     saida = []
     for (_, bases), grupo in grupos.items():
-        validas = [p for p in grupo if not (p["situacao"] == "insucesso" and p.get("failed_reason_id") == NAO_COLETADO)]
+        validas = [p for p in grupo
+                   if not (esconder_nao_coletado and p["situacao"] == "insucesso"
+                           and p.get("failed_reason_id") == NAO_COLETADO)]
         cancelado = bool(bases) and all(b in cancelados for b in bases)
         if validas:
             entregues = [p for p in validas if p["situacao"] == "entregue"]
@@ -808,12 +826,13 @@ def unir_tentativas(linhas: list[dict], dia: date, cancelados: set[str] | frozen
     return saida
 
 
-def _unir_com_futuros(pedidos: list[dict], futuros: list[dict], dia: date) -> tuple[list[dict], list[dict]]:
+def _unir_com_futuros(pedidos: list[dict], futuros: list[dict], dia: date,
+                      esconder_nao_coletado: bool = True) -> tuple[list[dict], list[dict]]:
     """Os agendados pra frente entram na união (a reentrega agendada é a
     última tentativa do pedido) e voltam pra lista deles."""
     todos = pedidos + futuros
     cancelados = cancelados_na_stokki({b for p in todos for b in codigos_base_lista(p["codigo"])})
-    unidos = unir_tentativas(todos, dia, cancelados)
+    unidos = unir_tentativas(todos, dia, cancelados, esconder_nao_coletado)
     return ([p for p in unidos if p["situacao"] != "agendado"],
             [p for p in unidos if p["situacao"] == "agendado"])
 
@@ -846,8 +865,11 @@ def _proximos_dias(futuros: list[dict]) -> list[dict]:
              "pedidos": len(v)} for d, v in sorted(por_dia.items())][:PROXIMOS_DIAS_MAX]
 
 
-def _historico_do_grupo(vuupt: VuuptClient, remetentes: tuple[int, ...], hoje: date) -> dict | None:
+def _historico_do_grupo(vuupt: VuuptClient, remetentes: tuple[int, ...], hoje: date,
+                        do_nucleo: bool = False) -> dict | None:
     """30 dias, cache 1 h por remetente; no grupo soma as empresas."""
+    if do_nucleo:
+        return somar_historico([fonte_nucleo.historico(r, hoje, HISTORICO_DIAS) for r in remetentes])
     partes = []
     for remetente in remetentes:
         with _lock:
@@ -870,19 +892,22 @@ def _montar_dia(sender_id: tuple[int, ...], data_alvo: date, config: dict) -> di
     nfs: dict[str, str] = {}
 
     pelo_nucleo = status_pelo_nucleo(config)
-    linhas = _coletar_rotas(token, sender_id, data_alvo, motoristas, nfs, status_nucleo=pelo_nucleo)
+    do_nucleo = fonte_nucleo.ligada(config)
+    linhas = _coletar_rotas(token, sender_id, data_alvo, motoristas, nfs, status_nucleo=pelo_nucleo,
+                            do_nucleo=do_nucleo)
     sem_rota, futuros = ([], [])
     if data_alvo >= hoje:
         # pedido sem rota é "do dia" só olhando pra frente -- num dia passado
         # a lista é o que de fato rodou.
         sem_rota, futuros = _coletar_sem_rota(vuupt, sender_id, data_alvo, nfs, config)
-    pedidos, futuros = _unir_com_futuros(_carimbar_dia(linhas + sem_rota, data_alvo), futuros, data_alvo)
+    pedidos, futuros = _unir_com_futuros(_carimbar_dia(linhas + sem_rota, data_alvo), futuros, data_alvo,
+                                         esconder_nao_coletado=not do_nucleo)
 
     pedidos.sort(key=lambda p: (ORDEM_SITUACAO.get(p["situacao"], 9), p.get("rota") or "", p.get("ordem") or 0, p["codigo"]))
 
     atencao = _coletar_atencao(sender_id) if data_alvo >= hoje else []
     proximos = _proximos_dias(futuros)
-    historico = _historico_do_grupo(vuupt, sender_id, hoje)
+    historico = _historico_do_grupo(vuupt, sender_id, hoje, do_nucleo)
 
     return {
         "data": data_alvo.isoformat(),
@@ -933,13 +958,15 @@ def _montar_janela(sender_id: tuple[int, ...], dias: int, config: dict, hoje: da
     nfs: dict[str, str] = {}
     de = hoje - timedelta(days=dias - 1)   # a janela INCLUI hoje
 
-    rotas = [r for lista in _rotas_por_dia(token, de, hoje, hoje, forcar).values() for r in lista]
+    do_nucleo = fonte_nucleo.ligada(config)
+    rotas = [r for lista in _rotas_por_dia(token, de, hoje, hoje, forcar, do_nucleo).values() for r in lista]
     pelo_nucleo = status_pelo_nucleo(config)
     linhas = linhas_das_rotas(rotas, sender_id, motoristas, nfs, status_nucleo=pelo_nucleo)
     # O que ainda não tem rota e o que está agendado pra frente são do
     # AGORA, não da janela -- mesma coleta da tela de um dia só.
     sem_rota, futuros = _coletar_sem_rota(vuupt, sender_id, hoje, nfs, config)
-    pedidos, futuros = _unir_com_futuros(_carimbar_dia(linhas + sem_rota, hoje), futuros, hoje)
+    pedidos, futuros = _unir_com_futuros(_carimbar_dia(linhas + sem_rota, hoje), futuros, hoje,
+                                         esconder_nao_coletado=not do_nucleo)
 
     # Mais recente primeiro; dentro do dia, a mesma ordem da tela do dia.
     # Dois sorts porque o de dentro é crescente e o de fora decrescente
@@ -973,7 +1000,7 @@ def _montar_janela(sender_id: tuple[int, ...], dias: int, config: dict, hoje: da
         "aguardando_saida": [p for p in do_dia if p["situacao"] in ("aguardando_saida", "programado")],
         "proximos_dias": _proximos_dias(futuros),
         "agendados_futuros": futuros,
-        "historico": _historico_do_grupo(vuupt, sender_id, hoje),
+        "historico": _historico_do_grupo(vuupt, sender_id, hoje, do_nucleo),
     }
 
 

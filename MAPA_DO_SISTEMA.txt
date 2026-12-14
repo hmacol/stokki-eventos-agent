@@ -2511,6 +2511,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            só abre /completar-cadastro até informar tipo de
                            carga, e-mails e WhatsApp.
  dados_cliente.py          Monta o dia do embarcador (Vuupt + NF).
+ fonte_nucleo.py           Acompanhamento lido do nucleo (rotas, pedidos sem rota, historico 30d) em vez da Vuupt;
+                           chave portal_cliente.fonte_nucleo.ativo (Liberacoes). Desligada = Vuupt. Nao muda e-mails.
                            Uma linha por pedido (05/11, unir_tentativas): original e
                            -R1/-R2 viram uma linha com a última tentativa e o histórico
                            (selo "N tentativas" na tela, coluna Tentativas no xlsx);
