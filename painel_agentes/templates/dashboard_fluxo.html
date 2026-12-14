@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block titulo %}Fluxo{% endblock %}
+{% block estilo_extra %}
+<style>
+  main { max-width: 1100px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--texto-suave); font-size: 12px; margin: 0; }
+  .topo { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px; margin: 0 0 20px; }
+  .periodos { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--texto-suave); }
+  .periodos a { padding: 4px 10px; border: 1px solid var(--borda); border-radius: 100px; color: var(--texto); text-decoration: none; background: var(--superficie); }
+  .periodos a.ativo { background: var(--primaria); color: #fff; border-color: var(--primaria); }
+  .bloco { background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; padding: 16px 18px; margin: 0 0 16px; }
+  .bloco h3 { margin: 0 0 12px; font-size: 12.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--texto-suave); }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+  .tile { flex: 1 1 200px; min-width: 0; border: 1px solid var(--borda); border-left: 4px solid var(--primaria); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .tile.entrada { border-left-color: var(--info, #3B6FD6); }
+  .tile.prazo { border-left-color: var(--acento); flex-basis: 260px; }
+  .tile.espera { background: var(--rodando-bg); border-color: var(--rodando-borda); border-left-color: var(--rodando); }
+  .tile.espera .rot { color: var(--rodando-texto); font-weight: 600; }
+  .rot { color: var(--texto-suave); }
+  .num { font-size: 36px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .nota { font-size: 12px; color: var(--texto-suave); }
+  .barra { height: 8px; background: var(--trilha, #ECEEF1); border-radius: 100px; overflow: hidden; margin-top: 6px; }
+  .barra i { display: block; height: 8px; background: var(--acento); }
+</style>
+{% endblock %}
+{% block conteudo %}
+{% set en = d.entrada %}{% set sa = d.saida %}{% set pz = d.prazo %}
+<div class="topo">
+  <div>
+    <h1>Fluxo logístico</h1>
+    <p class="sub">Do pedido de entrada à entrega.
+      {% if d.retrato_em %}Saída pelo retrato da Stokki de {{ d.retrato_em[8:10] }}/{{ d.retrato_em[5:7] }} às {{ d.retrato_em[11:16] }}.{% else %}Retrato da Stokki indisponível.{% endif %}</p>
+  </div>
+  <div class="periodos" aria-label="Período do prazo de entrega">Prazo de entrega:
+    {% for p in periodos %}<a href="{{ url_for('fluxo_tela', dias=p) }}" class="{{ 'ativo' if p == d.dias }}">{{ p }} dias</a>{% endfor %}
+  </div>
+</div>
+
+<section class="bloco">
+  <h3>Entrada de mercadoria</h3>
+  <div class="tiles">
+    <div class="tile entrada"><div class="rot">Pedidos de entrada aguardados</div><div class="num">{{ en.aguardados }}</div><div class="nota">Em trânsito e aguardando recebimento</div></div>
+    <div class="tile entrada"><div class="rot">Pedidos em recebimento</div><div class="num">{{ en.em_recebimento }}</div><div class="nota">Recebimento iniciado, sem conferência aberta</div></div>
+    <div class="tile entrada"><div class="rot">Pedidos em conferência de recebimento</div><div class="num">{{ en.em_conferencia }}</div><div class="nota">Conferência aberta no galpão</div></div>
+  </div>
+</section>
+
+<section class="bloco">
+  <h3>Saída de pedidos</h3>
+  <div class="tiles">
+    <div class="tile"><div class="rot">Pedidos em aberto</div><div class="num">{{ sa.aberto }}</div></div>
+    <div class="tile"><div class="rot">Pedidos em separação</div><div class="num">{{ sa.separacao }}</div></div>
+    <div class="tile"><div class="rot">Pedidos em conferência</div><div class="num">{{ sa.conferencia }}</div></div>
+    <div class="tile espera"><div class="rot">Pedidos em espera</div><div class="num">{{ sa.espera }}</div></div>
+  </div>
+</section>
+
+<section class="bloco">
+  <h3>Prazo de entrega, últimos {{ d.dias }} dias</h3>
+  <div class="tiles">
+    <div class="tile prazo"><div class="rot">Entregues em até 3 dias</div><div class="num">{{ '{:,}'.format(pz.no_prazo).replace(',', '.') }}</div><div class="nota">Sem agendados e sem datas fixas</div></div>
+    <div class="tile prazo"><div class="rot">% entregues em até 3 dias</div>
+      <div class="num">{% if pz.pct is none %}—{% else %}{{ ('%.1f'|format(pz.pct)).replace('.', ',') }}%{% endif %}</div>
+      <div class="barra"><i style="width: {{ pz.pct or 0 }}%"></i></div></div>
+    <div class="tile prazo"><div class="rot">Total de pedidos processados</div><div class="num">{{ '{:,}'.format(pz.total).replace(',', '.') }}</div><div class="nota">Entregues e insucessos, base do percentual</div></div>
+  </div>
+</section>
+{% endblock %}

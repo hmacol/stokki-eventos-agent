@@ -590,6 +590,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              Canhoto opcional na tela -> nucleo/canhotos_manuais.py
                                              (dados/canhotos_manuais/{PS}.pdf + GCS); a expedição
                                              (expedir_pedidos.pdf_do_canhoto) usa quando a Vuupt não tem
+ Dashboard do fluxo (14/12) ................. /fluxo (dashboard_fluxo.html, painel_agentes/dashboard_fluxo.py; so le o dados.db):
+                                             entrada = wms_recebimentos ESPERADO + wms_conferencia_rascunho; saida = retrato
+                                             vigia_stokki_abertos (nao e ao vivo); prazo 3 dias = nucleo_servicos.concluido_em -
+                                             nucleo_pedidos.criado_em, fora agendado (sem linha AUTOMATICO em agendamentos_origem),
+                                             EQUIPE/DIA_FIXO, -R/-C. Periodos 7/30/90 (?dias=). Teste: test_dashboard_fluxo.py
  Canhotos pendentes ......................... /canhotos-pendentes (canhotos_pendentes.html, total/operador):
                                              entregues sem nenhum comprovante (padrão 60 dias); o canhoto
                                              fica guardado conosco (canhotos_manuais), NÃO vai pra Stokki

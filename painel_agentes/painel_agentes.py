@@ -2089,6 +2089,21 @@ def canhotos_pendentes():
     return render_template("canhotos_pendentes.html", dados=dados, filtros=filtros)
 
 
+@app.route("/fluxo")
+@requer_auth(niveis=("total", "operador", "leitura", "atendimento", "logistica", "galpao", "expedicao"))
+def fluxo_tela():
+    """Dashboard do fluxo (Hugo, 14/12): pedidos por etapa agora + entregues em até 3 dias.
+    Só lê o dados.db; regras em dashboard_fluxo.py."""
+    import dashboard_fluxo
+    from nucleo import banco as nucleo_banco
+    conn = nucleo_banco.conectar()
+    try:
+        dados = dashboard_fluxo.calcular(conn, request.args.get("dias"))
+    finally:
+        conn.close()
+    return render_template("dashboard_fluxo.html", d=dados, periodos=dashboard_fluxo.PERIODOS)
+
+
 @app.route("/ciencias-dedicado")
 @requer_auth(niveis=("total", "operador", "logistica"))
 def ciencias_dedicado():
