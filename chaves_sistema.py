@@ -84,6 +84,8 @@ _LINHAS = (
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
      "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
+    (_G_POR, "Status do pedido pelo núcleo", "portal_cliente.status_nucleo.ativo", False,
+     "muda o status que o cliente vê no acompanhamento"),
     (_G_POR, "Endereço de entrega do XML", "portal_cliente.envios.endereco_entrega_ativo", False,
      "muda o endereço que vai à Stokki"),
     (_G_POR, "Bloqueio de área no envio", "portal_cliente.envios.bloqueio_area_ativo", True,
@@ -153,6 +155,8 @@ _DESCRICOES = {
         "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar). Ligar só abre a página; não manda mensagem.",
     "portal_cliente.alteracao_entrega.ativo":
         "Libera o cliente a alterar data e endereço do pedido pelo portal; clientes em piloto_cnpjs têm acesso mesmo desligada.",
+    "portal_cliente.status_nucleo.ativo":
+        "Acompanhamento do cliente: Em rota = o carro saiu do galpão, Próxima entrega = o motorista está indo para aquele cliente, e o pedido em rota que ainda não saiu aparece como Aguardando saída (some o Programado). Desligada, o status segue o da Vuupt. Não muda e-mails.",
     "portal_cliente.envios.endereco_entrega_ativo":
         "Na prévia do envio por XML o cliente pode trocar o endereço de entrega; o escolhido entra como grupo <entrega> no XML que vai à Stokki.",
     "portal_cliente.envios.bloqueio_area_ativo":

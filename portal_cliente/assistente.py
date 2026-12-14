@@ -111,8 +111,8 @@ def _opcoes_areas() -> list[dict]:
 
 
 def _opcoes_pedidos(pedidos: list[dict]) -> list[dict]:
-    ativos = [p for p in pedidos if p.get("situacao") in ("em_rota", "insucesso", "programado", "aguardando_saida", "entregue")]
-    ordem = {"insucesso": 0, "em_rota": 1, "programado": 2, "aguardando_saida": 3, "entregue": 4}
+    ativos = [p for p in pedidos if p.get("situacao") in ("em_rota", "proxima_entrega", "insucesso", "programado", "aguardando_saida", "entregue")]
+    ordem = {"insucesso": 0, "proxima_entrega": 1, "em_rota": 1, "programado": 2, "aguardando_saida": 3, "entregue": 4}
     ativos.sort(key=lambda p: ordem.get(p.get("situacao"), 9))
     ops = [{"rotulo": f"{p['codigo']} · {(p.get('destinatario') or '')[:22]}", "valor": p["codigo"], "acao": "chip"} for p in ativos[:6]]
     ops.append({"rotulo": "Não é sobre um pedido", "valor": SEM_PEDIDO, "acao": "chip"})

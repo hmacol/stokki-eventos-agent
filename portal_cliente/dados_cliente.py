@@ -56,7 +56,8 @@ from rotas_client import listar_rotas
 from regras.preferencias_motoristas import CatalogoMotoristas
 from motivos_falha import texto_do_motivo, pergunta_do_motivo
 from nucleo import pool as nucleo_pool
-from nucleo.normalizacao import janela_utc_do_dia, vuupt_para_local
+from nucleo.normalizacao import janela_utc_do_dia, local_para_vuupt, vuupt_para_local
+import chaves_sistema
 
 logger = logging.getLogger(__name__)
 
@@ -85,12 +86,81 @@ _PADRAO_CODIGO_BASE = re.compile(r"PS-\d+", re.IGNORECASE)
 ROTULOS = {
     "entregue": "Entregue",
     "em_rota": "Em rota",
+    "proxima_entrega": "Próxima entrega",
     "programado": "Programado",
     "aguardando_saida": "Aguardando saída",
     "agendado": "Agendado",
     "insucesso": "Insucesso",
     "cancelado": "Cancelado",
 }
+
+
+# Status pelo núcleo (Hugo, 14/12): "Programado" confundia o cliente (em rota ou parado no
+# galpão?). Com a chave portal_cliente.status_nucleo.ativo ligada, o status sai do que o NÚCLEO
+# registrou: Em rota = o carro saiu (rota iniciada), Próxima entrega = o motorista está indo
+# pra aquele cliente (ou já chegou), e o pedido em rota que ainda não saiu vira "Aguardando
+# saída" (a chave interna continua "programado": é ela que libera alterar/cancelar).
+ROTULO_PROGRAMADO_NUCLEO = "Aguardando saída"
+# fase da parada no núcleo -> status do serviço no vocabulário da Vuupt (mesmo mapa de nucleo/rotas_torre)
+_FASE_NUCLEO = {"PENDENTE": (0, "assigned"), "EM_DESLOCAMENTO": (1, "on_route"), "EM_ROTA": (2, "arrived"),
+                "ENTREGUE": (3, "done"), "PARCIAL": (3, "done"), "INSUCESSO": (3, "done")}
+_FASE_VUUPT = {"on_route": 1, "arrived": 2, "done": 3}
+
+
+def status_pelo_nucleo(config: dict | None) -> bool:
+    return chaves_sistema.ligado(config or {}, "portal_cliente.status_nucleo.ativo")
+
+
+def _execucao_no_nucleo(ids_rotas) -> dict:
+    """{id da rota na Vuupt: {"saiu", "paradas": {service_id: linha}}} lido de
+    nucleo_rotas/nucleo_paradas. Rota que o núcleo não conhece fica de fora; qualquer erro
+    devolve {} com aviso (a tela segue pelo status da Vuupt)."""
+    saida: dict = {}
+    try:
+        ids = sorted({int(i) for i in ids_rotas if i})
+        if not ids:
+            return saida
+        conn = _conectar()
+        try:
+            for i in range(0, len(ids), 400):
+                lote = ids[i:i + 400]
+                marcas = ",".join("?" * len(lote))
+                for r in conn.execute(
+                        "SELECT r.vuupt_route_id, r.status AS status_rota, r.iniciada_em, "
+                        "p.service_id, p.situacao, p.failed_reason_id, p.completed_at "
+                        "FROM nucleo_rotas r LEFT JOIN nucleo_paradas p ON p.rota_id = r.id "
+                        f"WHERE r.vuupt_route_id IN ({marcas}) AND r.status != 'CANCELADA'", lote):
+                    rota = saida.setdefault(r["vuupt_route_id"], {
+                        "saiu": bool(r["iniciada_em"]) or r["status_rota"] in ("EM_ROTA", "CONCLUIDA"),
+                        "paradas": {}})
+                    if r["service_id"] is not None:
+                        rota["paradas"][r["service_id"]] = r
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"[portal] status pelo núcleo indisponível, seguindo pela Vuupt: {e}")
+        return {}
+    return saida
+
+
+def _servico_pelo_nucleo(servico: dict, parada) -> dict:
+    """O serviço da listagem com a execução do NÚCLEO por cima (status, resultado e hora).
+    Se a Vuupt estiver MAIS adiantada, vale ela: o núcleo só fica atrás quando depende do
+    espelho (rota fora do nosso app, ou baixa feita pela Torre direto na Vuupt -- até 30 min),
+    e entrega já baixada não pode voltar a "Em rota". Parada que o núcleo não tem (ou tirou
+    da rota) fica como veio."""
+    fase = _FASE_NUCLEO.get(parada["situacao"]) if parada is not None else None
+    if fase is None:
+        return servico
+    if _FASE_VUUPT.get(servico.get("status"), 0) > fase[0]:
+        return servico
+    novo = {**servico, "status": fase[1]}
+    if fase[1] == "done":
+        insucesso = parada["situacao"] == "INSUCESSO"
+        novo["status_done"] = "failed" if insucesso else "success"
+        novo["failed_reason_id"] = (parada["failed_reason_id"] or servico.get("failed_reason_id")) if insucesso else None
+        novo["completed_at"] = local_para_vuupt(parada["completed_at"]) or servico.get("completed_at")
+    return novo
 
 
 def carregar_config() -> dict:
@@ -343,14 +413,20 @@ def buscar_rotas_do_periodo(token: str, de: date, ate: date) -> list[dict]:
     return listar_rotas(token, include=["services", "services.customer", "agent"], filtro=filtro)
 
 
-def _coletar_rotas(token: str, sender_id, data_alvo: date, motoristas: dict, nfs_cache: dict) -> list[dict]:
-    return linhas_das_rotas(buscar_rotas_do_dia(token, data_alvo), sender_id, motoristas, nfs_cache)
+def _coletar_rotas(token: str, sender_id, data_alvo: date, motoristas: dict, nfs_cache: dict,
+                   status_nucleo: bool = False) -> list[dict]:
+    return linhas_das_rotas(buscar_rotas_do_dia(token, data_alvo), sender_id, motoristas, nfs_cache,
+                            status_nucleo=status_nucleo)
 
 
-def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: dict) -> list[dict]:
+def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: dict,
+                     status_nucleo: bool = False) -> list[dict]:
     """Pedidos do embarcador (ou das empresas do grupo) nas rotas dadas, com a
-    situação parada a parada."""
+    situação parada a parada. status_nucleo (só o portal liga, pela chave
+    portal_cliente.status_nucleo.ativo): status pelo que o núcleo registrou --
+    ver ROTULO_PROGRAMADO_NUCLEO. Os e-mails chamam sem ele e não mudam."""
     remetentes = _remetentes(sender_id)
+    execucao = _execucao_no_nucleo(r.get("id") for r in rotas) if status_nucleo else {}
     # NF de todos os pedidos do cliente nas rotas, numa query só.
     codigos = set()
     for rota in rotas:
@@ -364,6 +440,11 @@ def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: 
         if rota.get("status") == "canceled":
             continue
         validos = [s for s in _servicos_da_rota(rota) if s.get("status") != "canceled"]
+        no_nucleo = execucao.get(rota.get("id"))
+        if no_nucleo:
+            validos = [_servico_pelo_nucleo(s, no_nucleo["paradas"].get(s.get("id"))) for s in validos]
+        # o carro saiu: o núcleo registrou o início (ou a Vuupt, quando o espelho ainda não chegou)
+        saiu = bool(no_nucleo and no_nucleo["saiu"]) or bool(rota.get("started_at"))
         total = len(validos)
         agent_id = rota.get("agent_id")
         m = motoristas.get(agent_id)
@@ -387,7 +468,11 @@ def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: 
                     situacao, detalhe = "insucesso", texto_do_motivo(s.get("failed_reason_id"))
                 else:
                     situacao, detalhe = "entregue", f"Entregue {_hora(s.get('completed_at'))}".strip()
-            elif status in ("on_route", "arrived"):
+            elif status_nucleo and status in ("on_route", "arrived"):
+                situacao = "proxima_entrega"
+                detalhe = f"Parada {ordem} de {total} · " + ("motorista no local" if status == "arrived"
+                                                              else "motorista a caminho")
+            elif status in ("on_route", "arrived") or (status_nucleo and saiu):
                 situacao = "em_rota"
                 detalhe = f"Parada {ordem} de {total}" + (f" · {entregues_rota} já feitas" if entregues_rota else "")
             else:
@@ -405,6 +490,8 @@ def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: 
                 data=dia_rota.isoformat() if dia_rota else "",
                 data_rotulo=f"{_dia_semana(dia_rota)} {_ddmm(dia_rota)}" if dia_rota else "",
             ))
+            if status_nucleo and situacao == "programado":
+                linhas[-1]["situacao_rotulo"] = ROTULO_PROGRAMADO_NUCLEO
     return linhas
 
 
@@ -629,7 +716,8 @@ def invalidar_cache(sender_id: int) -> None:
             _cache_dia.pop(k, None)
 
 
-ORDEM_SITUACAO = {"insucesso": 0, "em_rota": 1, "programado": 2, "aguardando_saida": 3, "entregue": 4, "cancelado": 5}
+ORDEM_SITUACAO = {"insucesso": 0, "proxima_entrega": 1, "em_rota": 2, "programado": 3, "aguardando_saida": 4,
+                  "entregue": 5, "cancelado": 6}
 
 
 def _carimbar_dia(linhas: list[dict], dia: date) -> list[dict]:
@@ -648,7 +736,8 @@ def _carimbar_dia(linhas: list[dict], dia: date) -> list[dict]:
 NAO_COLETADO = 5744
 # Empate no mesmo dia: a de peso maior é a mais recente. Entregue vence
 # sempre (tentativa depois da entrega é serviço duplicado na Vuupt).
-_PESO_TENTATIVA = {"programado": 0, "insucesso": 1, "aguardando_saida": 2, "em_rota": 3, "agendado": 4, "entregue": 5}
+_PESO_TENTATIVA = {"programado": 0, "insucesso": 1, "aguardando_saida": 2, "em_rota": 3, "proxima_entrega": 3,
+                   "agendado": 4, "entregue": 5}
 
 
 def _tentativa(p: dict) -> dict:
@@ -737,8 +826,11 @@ def _kpis(pedidos: list[dict], atencao: list[dict]) -> dict:
         "total": len(pedidos),
         "volumes": sum(p["volumes"] for p in pedidos),
         "entregues": contagem["entregue"],
-        "em_rota": contagem["em_rota"],
-        "rotas_em_andamento": len({p["rota"] for p in pedidos if p["situacao"] == "em_rota"}),
+        # "Em rota" do topo = tudo que está na rua; proxima_entrega é a parte que o motorista
+        # está atendendo agora (só existe com o status pelo núcleo)
+        "em_rota": contagem["em_rota"] + contagem["proxima_entrega"],
+        "proxima_entrega": contagem["proxima_entrega"],
+        "rotas_em_andamento": len({p["rota"] for p in pedidos if p["situacao"] in ("em_rota", "proxima_entrega")}),
         "programados": contagem["programado"],
         "aguardando_saida": contagem["aguardando_saida"],
         "insucessos": contagem["insucesso"],
@@ -777,7 +869,8 @@ def _montar_dia(sender_id: tuple[int, ...], data_alvo: date, config: dict) -> di
     motoristas = _catalogo_motoristas(config)
     nfs: dict[str, str] = {}
 
-    linhas = _coletar_rotas(token, sender_id, data_alvo, motoristas, nfs)
+    pelo_nucleo = status_pelo_nucleo(config)
+    linhas = _coletar_rotas(token, sender_id, data_alvo, motoristas, nfs, status_nucleo=pelo_nucleo)
     sem_rota, futuros = ([], [])
     if data_alvo >= hoje:
         # pedido sem rota é "do dia" só olhando pra frente -- num dia passado
@@ -795,6 +888,7 @@ def _montar_dia(sender_id: tuple[int, ...], data_alvo: date, config: dict) -> di
         "data": data_alvo.isoformat(),
         "data_rotulo": f"{_dia_semana(data_alvo)} {data_alvo.strftime('%d/%m/%Y')}",
         "hoje": data_alvo == hoje,
+        "status_nucleo": pelo_nucleo,
         "atualizado_em": datetime.now().strftime("%H:%M"),
         "kpis": _kpis(pedidos, atencao),
         "pedidos": pedidos,
@@ -840,7 +934,8 @@ def _montar_janela(sender_id: tuple[int, ...], dias: int, config: dict, hoje: da
     de = hoje - timedelta(days=dias - 1)   # a janela INCLUI hoje
 
     rotas = [r for lista in _rotas_por_dia(token, de, hoje, hoje, forcar).values() for r in lista]
-    linhas = linhas_das_rotas(rotas, sender_id, motoristas, nfs)
+    pelo_nucleo = status_pelo_nucleo(config)
+    linhas = linhas_das_rotas(rotas, sender_id, motoristas, nfs, status_nucleo=pelo_nucleo)
     # O que ainda não tem rota e o que está agendado pra frente são do
     # AGORA, não da janela -- mesma coleta da tela de um dia só.
     sem_rota, futuros = _coletar_sem_rota(vuupt, sender_id, hoje, nfs, config)
@@ -861,6 +956,7 @@ def _montar_janela(sender_id: tuple[int, ...], dias: int, config: dict, hoje: da
         "data": hoje.isoformat(),
         "data_rotulo": f"{_dia_semana(hoje)} {hoje.strftime('%d/%m/%Y')}",
         "hoje": True,
+        "status_nucleo": pelo_nucleo,
         "atualizado_em": datetime.now().strftime("%H:%M"),
         "kpis": _kpis(do_dia, atencao),
         "periodo": {

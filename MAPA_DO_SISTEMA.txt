@@ -2517,6 +2517,15 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            "Não coletado" (5744) some pro cliente; só ele = Aguardando
                            saída. `codigo` = código base, `codigo_servico` = o do serviço.
                            E-mails 07h/20h ainda usam linhas_das_rotas sem unir.
+                           Status pelo núcleo (14/12, chave portal_cliente.status_nucleo.ativo,
+                           DESLIGADA; liga em /liberacoes): Em rota = o carro saiu
+                           (nucleo_rotas.iniciada_em), Próxima entrega = motorista indo pro
+                           cliente ou no local (nucleo_paradas EM_DESLOCAMENTO/EM_ROTA), e o
+                           pedido em rota que não saiu vira "Aguardando saída" (some o
+                           Programado; a chave interna segue `programado`). Vuupt mais
+                           adiantada que o núcleo = vale a Vuupt. Só o acompanhamento: os
+                           e-mails chamam linhas_das_rotas sem status_nucleo. Testes:
+                           portal_cliente/test_status_nucleo.py.
  envio_pedidos.py          "Máscara de envio": valida XML/planilha, fila. Login de grupo
                            (12/11): sem seletor de empresa na tela; a planilha traz a
                            coluna "CNPJ da empresa (quem envia)" por pedido (obrigatória
