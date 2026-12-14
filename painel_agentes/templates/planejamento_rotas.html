@@ -180,7 +180,7 @@
   html.visao-nova #secao-pool-atrasados { display: block; }
   html.visao-nova #controles-visao-nova { display: flex; }
   .secao-pool-atrasados .cabecalho-secao-pool { color: var(--erro-texto); }
-  html.visao-nova.pool-so-elegiveis #secao-pool-separacao,
+  html.visao-nova.pool-so-elegiveis .secao-pool-separacao,
   html.visao-nova.pool-so-elegiveis #secao-pool-futuro,
   html.visao-nova.pool-so-elegiveis #secao-pool-fora-area { display: none; }
   .seletor-visao { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--texto-suave); }
@@ -541,6 +541,13 @@
     color: var(--rodando-texto);
   }
   .secao-pool-separacao .cabecalho-secao-pool { color: var(--rodando-texto); }
+  /* caixas por situação da Stokki (Hugo, 13/12): vazia some, pra não sobrar 4 cabeçalhos zerados */
+  .secao-pool-separacao:not(:has(.item-parada)),
+  .secao-pool-separacao .sub-situacao:not(:has(.item-parada)) { display: none; }
+  .secao-pool-separacao .rotulo-situacao { margin: 8px 0 2px; font-size: 11px; color: var(--texto-suave); }
+  .tag-situacao { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #10151f; }
+  .tag-situacao.tag-a { background: #8fb3ff; } .tag-situacao.tag-s { background: #f0b429; }
+  .tag-situacao.tag-c { background: #7bd88f; } .tag-situacao.tag-e { background: #ff9f43; }
   /* Retornando (10/11): tirado de rota iniciada, no carro do motorista --
      mesmo formato do chip de área; no pool não seleciona nem arrasta */
   .item-parada .badge-retornando {
@@ -899,7 +906,8 @@
      tipo de carga entram como selos de canto com anel/fundo da
      superfície, que garantem contraste em qualquer cor de preenchimento
      por baixo (Hugo, 14/08). */
-  body.cards-numeros .lista-paradas { display: flex; flex-wrap: wrap; gap: 13px; align-content: flex-start; }
+  /* grade fixa (Hugo, 13/12): colunas de 34px alinhadas; o espaço vertical já conta a faixa de carga que pende do chip */
+  body.cards-numeros .lista-paradas { display: grid; grid-template-columns: repeat(auto-fill, 34px); gap: 14px 11px; align-content: flex-start; padding: 4px 4px 8px; }
   /* 34px, não 26px: abaixo disso o chip vira um alvo de arrastar menor
      que o mínimo prático de clique/toque (Fitts's Law + guias de alvo
      de NN/g ~38px, Material 48dp, Apple 44pt, Windows 40px). */
@@ -908,11 +916,13 @@
     width: 34px;
     height: 34px;
     padding: 0;
-    margin: 0 0 7px;
+    margin: 0;
     background: none;
     border: none;
+    transition: transform .12s, box-shadow .12s;
   }
-  body.cards-numeros .item-parada.selecionada { background: none; border-color: transparent; box-shadow: none; }
+  body.cards-numeros .item-parada:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px rgba(255,255,255,.25); border-radius: 6px; }
+  body.cards-numeros .item-parada.selecionada { background: none; border-color: transparent; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #2C5FC4; border-radius: 6px; }
   /* checkbox de "mover selecionados" (Hugo, 17/08): sem espaço num chip
      de 34px -- se ficasse visível, empurraria o .numero pra baixo e
      estouraria a altura fixa do chip, sobrepondo a linha seguinte (mesmo
@@ -931,6 +941,8 @@
   body.cards-numeros .item-parada .badge-retornando,
   body.cards-numeros .item-parada .badge-nao-carregado,
   body.cards-numeros .item-parada .badge-status-vuupt,
+  body.cards-numeros .item-parada .selo-corte,
+  body.cards-numeros .item-parada .badge-separacao,
   body.cards-numeros .item-parada .janela,
   body.cards-numeros .item-parada .nf-pedido { display: none; }
   body.cards-numeros .item-parada .numero {
@@ -959,7 +971,7 @@
   }
   body.cards-numeros .item-parada[data-urgencia="dia"]::after { background: #2C5FC4; }
   body.cards-numeros .item-parada[data-urgencia="atrasado"]::after { background: var(--erro); }
-  body.cards-numeros .item-parada[data-urgencia="futuro"]::after { background: var(--texto-suave); }
+  body.cards-numeros .item-parada[data-urgencia="futuro"]::after { background: #b7791f; }
   /* reentrega (código com sufixo -R1, -R2...): selo no canto superior esquerdo */
   body.cards-numeros .item-parada[data-reentrega="1"]::before {
     content: "↻";
@@ -998,6 +1010,12 @@
     min-width: 0;
   }
   body.cards-numeros .item-parada .numero.como-input::after { content: none; }
+
+  /* legenda do modo só número (Hugo, 13/12): só aparece nele */
+  .legenda-numeros { display: none; }
+  body.cards-numeros .legenda-numeros { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--texto-suave); margin: 6px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--borda); }
+  .legenda-numeros i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .legenda-numeros b { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 4px; vertical-align: 1px; }
 
   .toggle-compacto select {
     border: 1px solid var(--borda);
@@ -2969,6 +2987,15 @@
          no lugar do arrastar pool→rota, que não existe entre abas #}
       <select id="select-adicionar-rota" disabled title="Adiciona os pedidos selecionados ao fim de uma rota já existente"><option value="">Adicionar à rota…</option></select>
     </div>
+    <div class="legenda-numeros" aria-label="Legenda dos chips">
+      <span><i style="background:var(--erro)"></i>atrasado</span>
+      <span><i style="background:#2C5FC4"></i>agendado pro dia</span>
+      <span><i style="background:#b7791f"></i>agendado p/ depois</span>
+      <span>↻ reentrega</span>
+      <span><b style="background:#C4901E"></b>seco</span>
+      <span><b style="background:#0FA3B1"></b>refrigerado</span>
+      <span><b style="background:#234C6A"></b>congelado</span>
+    </div>
     <div id="lista-pool">
       <div class="secao-pool secao-pool-atrasados" data-secao="atrasados" id="secao-pool-atrasados">
         <div class="cabecalho-secao-pool">
@@ -2991,12 +3018,27 @@
          espera). Vem do retrato que o pipeline grava a cada rodada, não da
          Stokki ao vivo -- por isso a hora no título. Continua arrastável. #}
       <div class="secao-pool secao-pool-separacao" data-secao="separacao" id="secao-pool-separacao">
-        <div class="cabecalho-secao-pool" title="Pedidos que já estão na Vuupt mas a Stokki ainda não marcou 'Aguardando Transportador' (em aberto, em separação, em conferência ou em espera). A situação é a do último retrato do pipeline, não ao vivo. Pode ir pra rota; só os em espera saem dela no envio à Vuupt.">
+        <div class="cabecalho-secao-pool" title="Pedidos que já estão na Vuupt mas a Stokki ainda não marcou 'Aguardando Transportador'. Ordem: Em aberto, Em separação, Em conferência, Em espera; dentro de cada uma, PS crescente. A situação é a do último retrato do pipeline, não ao vivo. Pode ir pra rota; só os em espera saem dela no envio à Vuupt.">
           <span class="seta-secao">▾</span>
-          <span class="titulo-secao-pool">Em separação na Stokki (<span id="contagem-secao-separacao">0</span>) <span class="retrato-stokki" id="retrato-stokki">{% if dados and dados.retrato_stokki_em %}· retrato de {{ dados.retrato_stokki_em }}{% endif %}</span></span>
+          <span class="titulo-secao-pool">Na Stokki, ainda não liberados (<span id="contagem-secao-separacao">0</span>) <span class="retrato-stokki" id="retrato-stokki">{% if dados and dados.retrato_stokki_em %}· retrato de {{ dados.retrato_stokki_em }}{% endif %}</span></span>
           <button type="button" class="botao-mini botao-selecionar-secao" data-secao="separacao" title="Seleciona só os pedidos visíveis desta seção">Selecionar</button>
         </div>
-        <ul class="lista-paradas pool" id="lista-pool-separacao" data-list-id="pool"></ul>
+        <div class="sub-situacao">
+          <div class="rotulo-situacao"><span class="tag-situacao tag-a">Em aberto</span> <span id="contagem-secao-em-aberto">0</span></div>
+          <ul class="lista-paradas pool" id="lista-pool-em-aberto" data-list-id="pool"></ul>
+        </div>
+        <div class="sub-situacao">
+          <div class="rotulo-situacao"><span class="tag-situacao tag-s">Em separação</span> <span id="contagem-secao-em-separacao">0</span></div>
+          <ul class="lista-paradas pool" id="lista-pool-em-separacao" data-list-id="pool"></ul>
+        </div>
+        <div class="sub-situacao">
+          <div class="rotulo-situacao"><span class="tag-situacao tag-c">Em conferência</span> <span id="contagem-secao-em-conferencia">0</span></div>
+          <ul class="lista-paradas pool" id="lista-pool-em-conferencia" data-list-id="pool"></ul>
+        </div>
+        <div class="sub-situacao">
+          <div class="rotulo-situacao"><span class="tag-situacao tag-e">Em espera</span> <span id="contagem-secao-espera">0</span></div>
+          <ul class="lista-paradas pool" id="lista-pool-espera" data-list-id="pool"></ul>
+        </div>
       </div>
       <div class="secao-pool" data-secao="futuro" id="secao-pool-futuro">
         <div class="cabecalho-secao-pool">
@@ -4628,6 +4670,33 @@
     atualizarPreviewPool();
   }
 
+  // situação da Stokki -> caixa do pool (Hugo, 13/12); situação nova/desconhecida cai em "Em aberto"
+  const CAIXA_POR_SITUACAO_STOKKI = {
+    "Em espera": "espera", "Em separação": "em-separacao",
+    "Em conferência": "em-conferencia", "Em aberto": "em-aberto",
+  };
+  const CAIXAS_SITUACAO_STOKKI = ["em-aberto", "em-separacao", "em-conferencia", "espera"];
+
+  // Bloco único "Na Stokki, ainda não liberados" (Hugo, 13/12): sempre Em aberto, Em separação,
+  // Em conferência, Em espera; dentro de cada uma, PS crescente (reentrega -R1 logo após o original).
+  function chavePs(li) {
+    const cod = (li.querySelector(".codigo")?.textContent || "").split(",")[0].trim();
+    const m = cod.match(/(\d+)(?:-R(\d+))?\s*$/);
+    return m ? [Number(m[1]), Number(m[2] || 0)] : [Infinity, 0];
+  }
+  function ordenarSeparacaoPorPs() {
+    let mudou = false;
+    CAIXAS_SITUACAO_STOKKI.forEach(c => {
+      const ul = document.getElementById("lista-pool-" + c);
+      if (!ul || ul.children.length < 2) return;
+      const antes = Array.from(ul.children);
+      const depois = antes.map((li, i) => ({ li, i, k: chavePs(li) }))
+        .sort((x, y) => (x.k[0] - y.k[0]) || (x.k[1] - y.k[1]) || (x.i - y.i)).map(o => o.li);
+      if (depois.some((li, i) => li !== antes[i])) { depois.forEach(li => ul.appendChild(li)); mudou = true; }
+    });
+    if (mudou) renumerarPool();
+  }
+
   function secaoDoItem(li) {
     // fora de área tem prioridade sobre a urgência do agendamento --
     // um pedido pode estar agendado E fora de área, mas o que importa
@@ -4637,7 +4706,7 @@
     if (li.dataset.urgencia === "futuro") return document.getElementById("lista-pool-futuro");
     // ainda não pronto na Stokki (Hugo, 19/10): só tira do "hoje" -- agendado
     // pra depois continua no bloco da data, fora de área continua vencendo
-    if (li.dataset.situacaoStokki) return document.getElementById("lista-pool-separacao");
+    if (li.dataset.situacaoStokki) return document.getElementById("lista-pool-" + (CAIXA_POR_SITUACAO_STOKKI[li.dataset.situacaoStokki] || "em-aberto"));
     // visao Nova: atrasado ganha bloco próprio (separação continua vencendo:
     // pedido que o galpão ainda não liberou não dá pra rotear)
     if (li.dataset.urgencia === "atrasado" && document.documentElement.classList.contains("visao-nova")) {
@@ -4892,10 +4961,18 @@
     const elHoje = document.getElementById("contagem-secao-hoje");
     const elForaArea = document.getElementById("contagem-secao-fora-area");
     const elFuturo = document.getElementById("contagem-secao-futuro");
-    const elSeparacao = document.getElementById("contagem-secao-separacao");
     const elAtrasados = document.getElementById("contagem-secao-atrasados");
     if (elAtrasados) elAtrasados.textContent = document.getElementById("lista-pool-atrasados").children.length;
-    if (elSeparacao) elSeparacao.textContent = document.getElementById("lista-pool-separacao").children.length;
+    ordenarSeparacaoPorPs();
+    let totalSeparacao = 0;
+    CAIXAS_SITUACAO_STOKKI.forEach(c => {
+      const n = document.getElementById("lista-pool-" + c).children.length;
+      totalSeparacao += n;
+      const el = document.getElementById("contagem-secao-" + c);
+      if (el) el.textContent = n;
+    });
+    const elTotalSep = document.getElementById("contagem-secao-separacao");
+    if (elTotalSep) elTotalSep.textContent = totalSeparacao;
     if (elHoje) elHoje.textContent = document.getElementById("lista-pool-hoje").children.length;
     if (elForaArea) elForaArea.textContent = document.getElementById("lista-pool-fora-area").children.length;
     if (elFuturo) elFuturo.textContent = document.getElementById("lista-pool-futuro").children.length;
@@ -5880,7 +5957,7 @@
   // levantada quando ele chega.
   let dragRecente = false;
 
-  function iniciarSortable(ul, { soRecebe = false } = {}) {
+  function iniciarSortable(ul, { soRecebe = false, ordemFixa = false } = {}) {
     if (!PODE_EDITAR) return;  // leitura: sem arrastar-e-soltar
     new Sortable(ul, {
       // rota já enviada (10/11): só recebe pedido do pool -- a parada dela
@@ -5890,6 +5967,7 @@
         ? { name: "paradas", pull: false, put: (_para, de) => de.el.dataset.listId === "pool" }
         : "paradas",
       animation: 150,
+      sort: !ordemFixa,  // bloco "Na Stokki, ainda não liberados" tem ordem fixa (PS crescente)
       // clicar no campo de posição (modo "digitando a posição") ou no
       // "x" de cancelar não pode iniciar um drag -- preventOnFilter:false
       // deixa o clique neles funcionar normalmente. Pedido Retornando
@@ -8311,14 +8389,13 @@
     const listaPoolHoje = document.getElementById("lista-pool-hoje");
     const listaPoolForaArea = document.getElementById("lista-pool-fora-area");
     const listaPoolFuturo = document.getElementById("lista-pool-futuro");
-    const listaPoolSeparacao = document.getElementById("lista-pool-separacao");
     POOL.forEach(p => {
       const li = criarLiParada({ ...p, remetente_nome: p.remetente_nome });
       secaoDoItem(li).appendChild(li);
     });
     iniciarSortable(listaPoolHoje);
     iniciarSortable(document.getElementById("lista-pool-atrasados"));
-    iniciarSortable(listaPoolSeparacao);
+    CAIXAS_SITUACAO_STOKKI.forEach(c => iniciarSortable(document.getElementById("lista-pool-" + c), { ordemFixa: true }));
     iniciarSortable(listaPoolForaArea);
     iniciarSortable(listaPoolFuturo);
 
