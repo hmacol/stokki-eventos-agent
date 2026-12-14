@@ -57,7 +57,7 @@ class TestPedidosSaindoHoje(unittest.TestCase):
     def test_ordem_da_parada_ignora_cancelados(self):
         por_codigo = {p["codigo"]: p for p in _pedidos(SENDER_A)}
         self.assertEqual((por_codigo["#PS-101"]["ordem"], por_codigo["#PS-101"]["total_paradas"]), (3, 4))
-        self.assertEqual(por_codigo["#PS-101"]["situacao"], "em_rota")
+        self.assertEqual(por_codigo["#PS-101"]["situacao"], "proxima_entrega")  # on_route no portal novo
         self.assertEqual(por_codigo["#PS-100"]["situacao"], "programado")
 
     def test_nf_vem_de_documentos_processados(self):
@@ -102,6 +102,52 @@ class TestMontarEmail(unittest.TestCase):
     def test_redirecionado_cita_o_destino_original(self):
         _, corpo = mod.montar_email("Cliente A", _pedidos(SENDER_A), DATA, destino_original=["log@cliente.com"])
         self.assertIn("log@cliente.com", corpo)
+
+
+def _p(situacao, detalhe=""):
+    return {"codigo": "PS-1", "nf": "5001", "destinatario": "Mercado X", "rota": "Rota 1",
+            "motorista": "Joao", "ordem": 2, "total_paradas": 8, "rota_iniciada_em": "",
+            "situacao": situacao, "detalhe": detalhe}
+
+
+class TestEmailPrevistas(unittest.TestCase):
+    def test_assunto_e_titulo_dizem_previstas(self):
+        assunto, corpo = mod.montar_email("ACME", [_p("em_rota"), _p("programado")], date(2026, 12, 14))
+        self.assertEqual(assunto, "Freshlog | Entregas previstas para hoje (14/12): 2 notas")
+        self.assertIn("Entregas previstas para hoje", corpo)
+        self.assertIn("previstas para entrega", corpo)
+        self.assertNotIn("em rota</strong>", assunto)
+
+    def test_selos_iguais_aos_do_portal(self):
+        _, corpo = mod.montar_email("ACME", [_p("em_rota"), _p("proxima_entrega"), _p("programado")],
+                                    date(2026, 12, 14))
+        self.assertEqual(corpo.count(">Em rota<"), 2)
+        self.assertEqual(corpo.count(">Aguardando saída<"), 1)
+        self.assertNotIn("Programado", corpo)
+
+    def test_tabela_tem_tres_colunas(self):
+        _, corpo = mod.montar_email("ACME", [_p("em_rota")], date(2026, 12, 14))
+        for cab in ("NF", "Destinatário", "Situação"):
+            self.assertIn(f">{cab}</td>", corpo)
+        self.assertNotIn(">Pedido</td>", corpo)
+        self.assertNotIn(">Parada</td>", corpo)
+        self.assertIn("Parada 2 de 8", corpo)
+
+    def test_hora_de_saida_vem_do_detalhe(self):
+        _, corpo = mod.montar_email("ACME", [_p("programado", "Parada 2 de 8 · saída 06:30")], date(2026, 12, 14))
+        self.assertIn("Parada 2 de 8 · saída 06:30", corpo)
+
+    def test_proxima_entrega_entra_e_chama_com_status_nucleo(self):
+        kwargs = {}
+
+        def falsa(rotas, sender_id, motoristas, nfs, **kw):
+            kwargs.update(kw)
+            return [_p("em_rota"), _p("proxima_entrega"), _p("entregue")]
+
+        with mock.patch.object(dados_cliente, "linhas_das_rotas", falsa):
+            r = mod.pedidos_saindo_hoje([], 1, {})
+        self.assertEqual([p["situacao"] for p in r], ["em_rota", "proxima_entrega"])
+        self.assertTrue(kwargs["status_nucleo"])
 
 
 class TestDestinos(unittest.TestCase):

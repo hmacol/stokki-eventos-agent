@@ -8,8 +8,8 @@ menos 1 pedido em rota do dia; quem nao tem nada nao recebe.
 
 Fonte: a MESMA do portal do cliente (portal_cliente/dados_cliente) -- rotas
 da VUUPT com start_at no dia, situacao parada a parada, NF de
-documentos_processados. Entram "em rota" e "programado" (rota do dia que
-ainda nao saiu); entregue, insucesso e pedido sem rota ficam de fora. As
+documentos_processados. Entram "em rota"/"proxima_entrega" (carro saiu) e
+"programado" (rota do dia, carro ainda nao saiu: "Aguardando saida" no portal); entregue, insucesso e pedido sem rota ficam de fora. As
 rotas sao buscadas UMA vez e recortadas por sender_id.
 
 Destinatarios: preferencias_notificacao.py (tipo "nfs_em_rota") -- o e-mail
@@ -78,7 +78,7 @@ EMAIL_TESTE = "hugo@freshlogbr.com"
 URL_PORTAL  = "https://app.freshhub.com.br/cliente"
 
 TIPO_NOTIFICACAO = "nfs_em_rota"
-SITUACOES_NO_EMAIL = ("em_rota", "programado")
+SITUACOES_NO_EMAIL = ("em_rota", "proxima_entrega", "programado")
 
 
 def _carregar_config() -> dict:
@@ -131,8 +131,9 @@ def carregar_embarcadores(db_path: Path = DB_PATH) -> list[dict]:
 
 def pedidos_saindo_hoje(rotas: list[dict], sender_id: int, motoristas: dict) -> list[dict]:
     """Linhas do portal (dados_cliente.linhas_das_rotas) que ainda vao ser
-    entregues: em rota ou programadas numa rota do dia."""
-    linhas = dados_cliente.linhas_das_rotas(rotas, sender_id, motoristas, {})
+    entregues: em rota ou programadas numa rota do dia. status_nucleo=True: "em
+    rota" so quando o carro saiu, como o portal mostra."""
+    linhas = dados_cliente.linhas_das_rotas(rotas, sender_id, motoristas, {}, status_nucleo=True)
     return [p for p in linhas if p["situacao"] in SITUACOES_NO_EMAIL]
 
 
@@ -192,23 +193,26 @@ def _bloco_rota(nome_rota: str, pedidos: list[dict]) -> str:
     for p in sorted(pedidos, key=lambda p: (p.get("ordem") or 0, p["codigo"])):
         nf = (html.escape(p["nf"]) if p.get("nf")
               else f"<span style='color:{COR_DESTAQUE};font-weight:600;'>NF pendente</span>")
-        situacao = (_pilula("Em rota", COR_PRIMARIA_CLARA, "#047857") if p["situacao"] == "em_rota"
-                    else _pilula("Programado", "#F3F4F6", COR_TEXTO_SUAVE))
-        parada = f"{p['ordem']} de {p['total_paradas']}" if p.get("ordem") else ""
+        situacao = (_pilula("Em rota", COR_PRIMARIA_CLARA, "#047857")
+                    if p["situacao"] in ("em_rota", "proxima_entrega")
+                    else _pilula("Aguardando saída", "#F3F4F6", COR_TEXTO_SUAVE))
+        parada = f"Parada {p['ordem']} de {p['total_paradas']}" if p.get("ordem") else ""
+        saida = re.search(r"saída \d{2}:\d{2}", str(p.get("detalhe") or ""))
+        if saida:
+            parada += (" · " if parada else "") + saida.group(0)
         linhas += ("<tr>"
-                   + _td(nf, "font-weight:600;")
-                   + _td(html.escape(p["codigo"]), f"color:{COR_TEXTO_SUAVE};white-space:nowrap;")
+                   + _td(nf + f"<br><span style='font-size:12px;font-weight:400;color:{COR_TEXTO_SUAVE};'>"
+                              f"{html.escape(p['codigo'])}</span>", "font-weight:600;")
                    + _td(html.escape(str(p.get("destinatario") or ""))
-                         + f"<br><span style='font-size:12px;color:{COR_TEXTO_SUAVE};'>"
-                           f"{html.escape(str(p.get('endereco') or ''))}</span>")
-                   + _td(parada, "white-space:nowrap;")
+                         + (f"<br><span style='font-size:12px;color:{COR_TEXTO_SUAVE};'>"
+                            f"{html.escape(parada)}</span>" if parada else ""))
                    + _td(situacao)
                    + "</tr>")
 
     cab = "".join(
         f"<td style='padding:8px 12px;font-size:11px;font-weight:600;color:{COR_PRIMARIA};"
         f"text-transform:uppercase;letter-spacing:0.4px;'>{t}</td>"
-        for t in ("NF", "Pedido", "Destinatário", "Parada", "Situação"))
+        for t in ("NF", "Destinatário", "Situação"))
     return f"""
     <p style="margin:0 0 8px;font-size:14px;font-weight:600;color:{COR_PRIMARIA};">{' · '.join(partes)}</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
@@ -225,7 +229,7 @@ def montar_email(nome_emb: str, pedidos: list[dict], data_alvo: date,
         return None
     qtd = len(pedidos)
     notas = "1 nota" if qtd == 1 else f"{qtd} notas"
-    assunto = f"Freshlog | Suas entregas de hoje ({data_alvo.strftime('%d/%m')}): {notas} em rota"
+    assunto = f"Freshlog | Entregas previstas para hoje ({data_alvo.strftime('%d/%m')}): {notas}"
 
     por_rota: dict[str, list[dict]] = defaultdict(list)
     for p in pedidos:
@@ -245,11 +249,11 @@ def montar_email(nome_emb: str, pedidos: list[dict], data_alvo: date,
 
     conteudo = f"""
     {aviso}
-    <h2 style="margin:0 0 4px;font-size:20px;color:{COR_TEXTO};">Suas entregas de hoje</h2>
+    <h2 style="margin:0 0 4px;font-size:20px;color:{COR_TEXTO};">Entregas previstas para hoje</h2>
     <p style="margin:0 0 24px;font-size:14px;color:{COR_TEXTO_SUAVE};line-height:1.6;">
       Olá, <strong>{html.escape(str(nome_emb))}</strong>!<br>
       Hoje, {data_alvo.strftime('%d/%m/%Y')}, temos <strong>{notas}</strong> sua{'s' if qtd > 1 else ''}
-      saindo para entrega em {rotas}.
+      previstas para entrega em {rotas}.
     </p>
     {blocos}
     {nota_nf}
@@ -260,7 +264,7 @@ def montar_email(nome_emb: str, pedidos: list[dict], data_alvo: date,
     <p style="margin:0;font-size:14px;color:{COR_TEXTO};line-height:1.6;">
       Atenciosamente,<br><strong>Freshlog Logística</strong>
     </p>"""
-    return assunto, envelope_html(conteudo, "Freshlog Logística - resumo diário automático das entregas em rota.")
+    return assunto, envelope_html(conteudo, "Freshlog Logística - previsão diária automática das entregas.")
 
 
 # --- Execucao -----------------------------------------------------------------
