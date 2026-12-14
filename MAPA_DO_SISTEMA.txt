@@ -2748,6 +2748,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    notificar_entrega_concluida.py (orquestrador), notificar_em_rota.py (rotina do "saiu
    para entrega"), regras_entrega.py,
    montar_email_entrega.py, montar_email_em_rota.py (e-mail "saiu para entrega"),
+   situacao_canhoto.py (so leitura: MANUAL/EM_VALIDACAO/OK/SEM_FOTO de um pedido, aviso da pagina Canhotos),
    vuupt_entregas.py (fonte de dados — trocar ao
    sair da Vuupt), fingerprint_notificacao_entrega.py, test_*.py.
 

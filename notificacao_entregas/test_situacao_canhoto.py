@@ -1,0 +1,98 @@
+# -*- coding: utf-8 -*-
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from notificacao_entregas import fingerprint_notificacao_entrega as fp
+from notificacao_entregas import situacao_canhoto as sc
+from nucleo import canhotos_manuais
+
+
+class TestSituacaoCanhoto(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.caminho = Path(self._dir.name) / "t.db"
+        self.conn = sqlite3.connect(self.caminho)
+        self.conn.executescript("""
+            CREATE TABLE nucleo_paradas (id INTEGER PRIMARY KEY, service_id INTEGER, codigo TEXT);
+            CREATE TABLE nucleo_comprovantes (id INTEGER PRIMARY KEY, parada_id INTEGER, tipo TEXT,
+                resultado_validacao TEXT, validado_por TEXT, dados_json TEXT);
+            INSERT INTO nucleo_paradas (id, service_id, codigo) VALUES (1, 100, 'PS-1');
+        """)
+        canhotos_manuais.garantir_tabela(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+        self._dir.cleanup()
+
+    def _comp(self, parada, res, por="IA", grupo=False, tipo="CANHOTO"):
+        dados = '{"grupo": "g1"}' if grupo else None
+        cur = self.conn.execute(
+            "INSERT INTO nucleo_comprovantes (parada_id, tipo, resultado_validacao, validado_por, dados_json)"
+            " VALUES (?,?,?,?,?)", (parada, tipo, res, por, dados))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def _sit(self, foto=False):
+        return sc.situacao(self.conn, 100, "PS-1", foto)
+
+    def _manual(self, codigo):
+        self.conn.execute("INSERT INTO canhotos_manuais (codigo, service_id, caminho, enviado_em)"
+                          " VALUES (?, 100, 'x.pdf', '2026-12-14 10:00:00')", (codigo,))
+        self.conn.commit()
+
+    def _pendencia(self, service_id):
+        c = fp.conectar(self.caminho)
+        try:
+            colunas = [r[1] for r in c.execute("PRAGMA table_info(notificacoes_entrega)")]
+            if "canhoto_pendente" not in colunas:
+                c.execute("ALTER TABLE notificacoes_entrega ADD COLUMN canhoto_pendente INTEGER NOT NULL DEFAULT 0")
+            c.execute("INSERT INTO notificacoes_entrega (service_id, codigo, estado, primeira_vista_em,"
+                      " atualizado_em, canhoto_pendente) VALUES (?, 'PS-1', 'ENVIADO', 'a', 'a', 1)", (service_id,))
+            c.commit()
+        finally:
+            c.close()
+
+    def test_aprovado_e_ok(self):                 self._comp(1, "APROVADO");                       self.assertEqual(self._sit(), sc.OK)
+    def test_reprovado_pela_ia(self):             self._comp(1, "REPROVADO");                      self.assertEqual(self._sit(), sc.EM_VALIDACAO)
+    def test_reprovado_por_humano(self):          self._comp(1, "REPROVADO", por="HUMANO");        self.assertEqual(self._sit(), sc.EM_VALIDACAO)
+    def test_dois_canhotos_um_reprovado(self):    self._comp(1, "APROVADO"); self._comp(1, "REPROVADO"); self.assertEqual(self._sit(), sc.EM_VALIDACAO)
+    def test_baixa_em_grupo_sem_resultado(self):  self._comp(1, None, grupo=True);                 self.assertEqual(self._sit(), sc.EM_VALIDACAO)
+    def test_grupo_aprovado_libera(self):         self._comp(1, "APROVADO", por="HUMANO", grupo=True); self.assertEqual(self._sit(), sc.OK)
+
+    def test_sem_conferencia_fora_de_grupo_nao_segura(self):
+        self._comp(1, None); self._comp(1, "NAO_VERIFICADO");                                      self.assertEqual(self._sit(), sc.OK)
+
+    def test_manual_vence_reprovado(self):        self._comp(1, "REPROVADO"); self._manual("PS-1"); self.assertEqual(self._sit(), sc.MANUAL)
+    def test_fora_do_app_com_foto_no_checklist(self): self.assertEqual(self._sit(foto=True), sc.OK)
+    def test_sem_foto_nenhuma(self):              self.assertEqual(self._sit(foto=False), sc.SEM_FOTO)
+    def test_outro_tipo_de_foto_nao_conta(self):  self._comp(1, "REPROVADO", tipo="FACHADA");      self.assertEqual(self._sit(foto=False), sc.SEM_FOTO)
+
+    def test_sem_tabelas_do_nucleo_nao_quebra(self):
+        vazio = sqlite3.connect(":memory:")
+        self.assertEqual((sc.situacao(vazio, 99, "PS-1", True), sc.situacao(vazio, 99, "PS-1", False)), (sc.OK, sc.SEM_FOTO))
+        self.assertEqual(sc.aviso_revisao(vazio, 1, "APROVADO"), "")
+
+    def test_aviso_so_fala_com_pendencia_aberta(self):
+        cid = self._comp(1, "APROVADO", por="HUMANO")
+        self.assertEqual(sc.aviso_revisao(self.conn, cid, "APROVADO"), "")
+        self._pendencia(service_id=100)
+        self.assertEqual(sc.aviso_revisao(self.conn, cid, "APROVADO"), "O canhoto vai para o cliente por e-mail em até 5 minutos.")
+        self.assertIn("Canhotos pendentes", sc.aviso_revisao(self.conn, cid, "REPROVADO"))
+
+    def test_aviso_aprovado_com_outra_foto_ainda_em_validacao(self):
+        cid = self._comp(1, "APROVADO", por="HUMANO")
+        self._comp(1, "REPROVADO")
+        self._pendencia(service_id=100)
+        self.assertIn("outra foto", sc.aviso_revisao(self.conn, cid, "APROVADO"))
+
+    def test_coluna_ausente_e_tolerada(self):
+        self.conn.execute("DROP TABLE nucleo_comprovantes")
+        self.conn.execute("CREATE TABLE nucleo_comprovantes (id INTEGER PRIMARY KEY, parada_id INTEGER, tipo TEXT)")
+        self.assertEqual(self._sit(foto=False), sc.SEM_FOTO)
+
+
+if __name__ == "__main__":
+    unittest.main()
