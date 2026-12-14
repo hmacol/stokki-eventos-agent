@@ -52,7 +52,7 @@ class TestDefaults(_ComBanco):
         prefs = pn.ler(self.conn, CNPJ_A)
         self.assertEqual(prefs["tipos"], {
             "nfs_em_rota": True, "entrega_concluida": True, "faltas_recebimento": True,
-            "chegada_recebimento": True, "resumo_diario": False,
+            "chegada_recebimento": True, "resumo_diario": False, "pedido_em_rota": False,
             "insucesso": True, "pedidos_em_espera": True, "agendamento": True, "chamado_sem_resposta": True,
         })
 
@@ -143,6 +143,30 @@ class TestCarregarEmbarcadores(_ComBanco):
         self.assertTrue(pn.carregar_embarcadores("insucesso", db_path=self.db)[101]["desligado"])
         self.assertFalse(pn.carregar_embarcadores("agendamento", db_path=self.db)[101]["desligado"])
         self.assertFalse(pn.carregar_embarcadores("insucesso", db_path=self.db)[102]["desligado"])
+
+    def test_tipo_pedido_em_rota_e_grupo_por_pedido(self):
+        t = pn.TIPOS
+        self.assertEqual((t["pedido_em_rota"]["grupo"], t["pedido_em_rota"]["rotulo"], t["pedido_em_rota"]["default"]),
+                         ("pedido", "Em rota", False))
+        self.assertEqual((t["entrega_concluida"]["grupo"], t["entrega_concluida"]["rotulo"]),
+                         ("pedido", "Entregue, com o canhoto"))
+        self.assertEqual(t["nfs_em_rota"]["rotulo"], "Previsão do dia")
+        grupos = [i["grupo"] for i in t.values()]  # cada grupo aparece em bloco unico, nesta ordem
+        self.assertEqual(list(dict.fromkeys(grupos)), ["acompanhamento", "pedido", "acao", "whatsapp"])
+        self.assertEqual([k for k, i in t.items() if i["grupo"] == "pedido"], ["pedido_em_rota", "entrega_concluida"])
+
+    def test_pedido_em_rota_nasce_desligado_e_entrega_nao_muda(self):
+        # linha de preferencias criada ANTES do tipo novo (tabela sem a coluna), com entrega_concluida=1
+        antigos = [t for t in pn.TIPOS if t != "pedido_em_rota"]
+        colunas = ", ".join(f"{t} INTEGER NOT NULL DEFAULT 1" for t in antigos)
+        self.conn.execute(
+            "CREATE TABLE preferencias_notificacao (cnpj_embarcador TEXT PRIMARY KEY, emails TEXT NOT NULL DEFAULT '', "
+            f"whatsapp TEXT NOT NULL DEFAULT '', {colunas}, atualizado_em TEXT, atualizado_por TEXT)")
+        self.conn.execute("INSERT INTO preferencias_notificacao (cnpj_embarcador) VALUES (?)", (CNPJ_A,))
+        self.conn.commit()
+        embs = pn.carregar_embarcadores("pedido_em_rota", db_path=self.db)
+        self.assertTrue(embs[101]["desligado"])
+        self.assertFalse(pn.carregar_embarcadores("entrega_concluida", db_path=self.db)[101]["desligado"])
 
     def test_resumo_diario_nasce_desligado(self):
         self.assertTrue(pn.carregar_embarcadores("resumo_diario", db_path=self.db)[101]["desligado"])

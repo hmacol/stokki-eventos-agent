@@ -245,6 +245,7 @@ def _texto_contato(pref: dict) -> str:
 DISPARAVEIS = {
     "nfs_em_rota": {"script": "notificar_nfs_em_rota.py", "alvos": ("teste", "todos", "um")},
     "resumo_diario": {"script": "resumo_diario_embarcador.py", "alvos": ("teste", "todos", "um")},
+    "pedido_em_rota": {"script": "notificacao_entregas/notificar_em_rota.py", "alvos": ("teste",)},
     "entrega_concluida": {"script": "notificacao_entregas/notificar_entrega_concluida.py", "alvos": ("teste",)},
     "pedidos_em_espera": {"script": "notificar_pedidos_em_espera.py", "alvos": ("teste", "todos")},
     "transportadoras": {"script": "notificacao_transportadoras/notificar_transportadoras.py", "alvos": ("teste", "todos")},
@@ -253,6 +254,7 @@ DISPARAVEIS = {
 
 # Nota do painel dos tipos que o timer ja roda o tempo todo (infra/*.timer).
 SO_PELO_TIMER = {
+    "pedido_em_rota": "Sai sozinho a cada 5 min pelo timer (05h às 21h); aqui só o teste.",
     "entrega_concluida": "Sai sozinho a cada 5 min pelo timer (06h às 23h); aqui só o teste.",
     "whatsapp_sem_resposta": "Sai sozinho a cada 2 min pelo timer (no horário de atendimento); aqui só a simulação.",
 }

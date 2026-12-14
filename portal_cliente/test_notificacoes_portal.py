@@ -78,10 +78,16 @@ class TestApiNotificacoes(unittest.TestCase):
         self.assertIn("chegada_recebimento", ligados)
         self.assertTrue(all(t["rotulo"] and t["descricao"] for t in corpo["tipos"]))
         self.assertEqual([t["grupo"] for t in corpo["tipos"]],
-                         ["acompanhamento"] * 5 + ["acao"] * 3 + ["whatsapp"])
+                         ["acompanhamento"] * 4 + ["pedido"] * 2 + ["acao"] * 3 + ["whatsapp"])
+        em_rota = next(t for t in corpo["tipos"] if t["tipo"] == "pedido_em_rota")
+        self.assertEqual((em_rota["grupo"], em_rota["ligado"]), ("pedido", False))
         self.assertFalse(corpo["somente_leitura"])
         self.assertEqual(corpo["emails"], [])
         self.assertEqual(corpo["emails_cadastro"], ["cadastro@alfa.com"])
+
+    def test_html_do_botao_tem_o_grupo_por_pedido(self):
+        html = (_AQUI / "templates" / "_notificacoes.html").read_text(encoding="utf-8")
+        self.assertIn("pedido: 'Por pedido'", html)
 
     def test_post_grava_e_devolve_o_estado_novo(self):
         self._entrar_como_cliente()

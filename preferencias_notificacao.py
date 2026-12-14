@@ -33,19 +33,13 @@ from pathlib import Path
 
 DB_PATH = Path(__file__).parent / "dados" / "dados.db"
 
-# Ordem = ordem das chaves na tela do portal. grupo: "acompanhamento" (so informa)
-# ou "acao" (o e-mail pede uma decisao do embarcador).
+# Ordem = ordem das chaves na tela do portal. grupo: "acompanhamento" (so informa),
+# "pedido" (um e-mail por pedido) ou "acao" (o e-mail pede uma decisao do embarcador).
 TIPOS = {
     "nfs_em_rota": {
         "grupo": "acompanhamento",
-        "rotulo": "Notas em rota",
-        "descricao": "Toda manhã, a lista das notas que saem para entrega no dia.",
-        "default": True,
-    },
-    "entrega_concluida": {
-        "grupo": "acompanhamento",
-        "rotulo": "Entrega concluída",
-        "descricao": "Um e-mail por pedido assim que a entrega é concluída, com o canhoto ou o motivo da falha.",
+        "rotulo": "Previsão do dia",
+        "descricao": "Toda manhã, a lista das notas previstas para entrega no dia.",
         "default": True,
     },
     "faltas_recebimento": {
@@ -67,6 +61,19 @@ TIPOS = {
         "rotulo": "Resumo diário",
         "descricao": "No fim do dia, o status de todas as notas: entregues, com falha e não concluídas.",
         "default": False,
+    },
+    "pedido_em_rota": {
+        "grupo": "pedido",
+        "rotulo": "Em rota",
+        "descricao": "Um e-mail por pedido quando ele sai do galpão para entrega.",
+        "default": False,
+    },
+    "entrega_concluida": {
+        "grupo": "pedido",
+        "rotulo": "Entregue, com o canhoto",
+        "descricao": "Um e-mail por pedido na entrega, com o canhoto. Se o canhoto precisar de "
+                     "validação, ele vai em outro e-mail depois.",
+        "default": True,
     },
     "insucesso": {
         "grupo": "acao",

@@ -747,6 +747,10 @@ class TestDisparo(_Base):
         self.assertIn("a cada 2 min pelo timer", nt.SO_PELO_TIMER["whatsapp_sem_resposta"])
         self.assertEqual(self.chamadas, [])
 
+    def test_pedido_em_rota_so_tem_teste_e_sai_pelo_timer(self):
+        self.assertEqual(nt.DISPARAVEIS["pedido_em_rota"]["alvos"], ("teste",))
+        self.assertIn("pedido_em_rota", nt.SO_PELO_TIMER)
+
     def test_nota_do_teste_por_tipo(self):
         # o --modo-teste do WhatsApp sem resposta so simula; os outros mandam pro Hugo
         self.assertEqual(nt.NOTA_TESTE["whatsapp_sem_resposta"],

@@ -70,7 +70,7 @@
 <script>
 (function () {
   const URL_API = {{ url_for('api_notificacoes') | tojson }};
-  const GRUPOS = { acompanhamento: 'Acompanhamento das entregas', acao: 'Avisos que pedem uma ação sua', whatsapp: 'Avisos por WhatsApp' };
+  const GRUPOS = { acompanhamento: 'Acompanhamento das entregas', pedido: 'Por pedido', acao: 'Avisos que pedem uma ação sua', whatsapp: 'Avisos por WhatsApp' };
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const modal = $('ntf-modal'), botao = $('btn-notificacoes');

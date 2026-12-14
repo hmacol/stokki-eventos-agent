@@ -51,8 +51,10 @@ MOTIVO_GERAL_DESLIGADO = "geral desligado"
 # Ordem = ordem das linhas na tela. destino: quem recebe (define como a chave
 # da excecao e normalizada). quando: texto livre exibido na tela.
 TIPOS = {
-    "nfs_em_rota": {"rotulo": "Notas em rota", "destino": "embarcador",
+    "nfs_em_rota": {"rotulo": "Previsão do dia", "destino": "embarcador",
                     "canais": ("email",), "quando": "timer 07h"},
+    "pedido_em_rota": {"rotulo": "Pedido em rota", "destino": "embarcador",
+                       "canais": ("email",), "quando": "timer de 5 min"},
     "entrega_concluida": {"rotulo": "Entrega concluída", "destino": "embarcador",
                           "canais": ("email",), "quando": "timer frequente"},
     "resumo_diario": {"rotulo": "Resumo diário", "destino": "embarcador",

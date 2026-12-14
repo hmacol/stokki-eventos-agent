@@ -147,11 +147,13 @@ class TestConfig(unittest.TestCase):
 class TestTipos(unittest.TestCase):
     def test_canais_e_destinos(self):
         self.assertEqual(set(cn.TIPOS), {
-            "nfs_em_rota", "entrega_concluida", "resumo_diario", "insucesso", "pedidos_em_espera",
+            "nfs_em_rota", "pedido_em_rota", "entrega_concluida", "resumo_diario", "insucesso", "pedidos_em_espera",
             "agendamento", "fora_dia_fixo", "faltas_recebimento", "whatsapp_sem_resposta", "chamados",
             "area_nao_atendida", "transportadoras", "convite_embarcador", "redespacho",
             "consulta_transportadora", "rota_cancelada", "ciencia_dedicado", "chegada_recebimento"})
-        self.assertEqual(len(cn.TIPOS), 18)
+        self.assertEqual(len(cn.TIPOS), 19)
+        self.assertEqual(cn.TIPOS["pedido_em_rota"]["canais"], ("email",))
+        self.assertEqual(cn.TIPOS["nfs_em_rota"]["rotulo"], "Previsão do dia")
         for t in ("fora_dia_fixo", "convite_embarcador", "consulta_transportadora", "ciencia_dedicado"):
             self.assertEqual(cn.TIPOS[t]["canais"], ("email", "whatsapp"))
         self.assertEqual(cn.TIPOS["redespacho"]["canais"], ("email",))
