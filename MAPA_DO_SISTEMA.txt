@@ -2743,7 +2743,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  notificacao_entregas/     E-mail por pedido quando a entrega conclui
                            (desligado por padrão: ativo + forcar_destino).
    notificar_entrega_concluida.py (orquestrador), regras_entrega.py,
-   montar_email_entrega.py, vuupt_entregas.py (fonte de dados — trocar ao
+   montar_email_entrega.py, montar_email_em_rota.py (e-mail "saiu para entrega"),
+   vuupt_entregas.py (fonte de dados — trocar ao
    sair da Vuupt), fingerprint_notificacao_entrega.py, test_*.py.
 
  comprovante_entrega/      Comprovante de entrega PROPRIO em PDF (17/11, modelo
