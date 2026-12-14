@@ -17,7 +17,7 @@ desligada = Vuupt como sempre).
   - sem rota: nucleo/pool.listar_pool (pedido ABERTO que NÓS não sabemos em rota);
   - histórico de 30 dias: nucleo_servicos concluídos.
 
-Os e-mails (07h, resumo) continuam pela Vuupt: não chamam nada daqui.
+O e-mail das 07h e o resumo das 20h continuam pela Vuupt e não chamam nada daqui; o aviso "Em rota" segue a fonte do portal (rotas_do_dia em dados_cliente).
 """
 import logging
 import sqlite3

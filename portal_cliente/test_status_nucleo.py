@@ -77,6 +77,36 @@ class StatusNucleoTest(unittest.TestCase):
     def _linhas(self, *rotas, ligado=True):
         return {p["service_id"]: p for p in dc.linhas_das_rotas(list(rotas), REMETENTE, {}, {}, status_nucleo=ligado)}
 
+    def test_hora_da_saida_vem_do_nucleo_quando_a_vuupt_nao_tem(self):
+        self._nucleo(1, {11: "PENDENTE"}, iniciada="2026-12-14 06:12:00", status="EM_ROTA")
+        p = self._linhas(_rota(1, _servico(11)))[11]                      # rota sem started_at
+        self.assertEqual((p["situacao"], p["rota_iniciada_em"]), ("em_rota", "06:12"))
+
+    def test_hora_da_vuupt_continua_valendo_quando_existe(self):
+        self._nucleo(1, {11: "PENDENTE"}, iniciada="2026-12-14 06:12:00", status="EM_ROTA")
+        rota = _rota(1, _servico(11), started_at="2026-12-14 09:30:00")   # UTC = 06:30 local
+        self.assertEqual(self._linhas(rota)[11]["rota_iniciada_em"], "06:30")
+
+    def test_hora_do_nucleo_fora_do_formato_fica_vazia(self):
+        self._nucleo(1, {11: "PENDENTE"}, iniciada="ontem", status="EM_ROTA")
+        self.assertEqual(self._linhas(_rota(1, _servico(11)))[11]["rota_iniciada_em"], "")
+
+    def test_pedidos_finais_marca_cancelado_na_stokki(self):
+        self._nucleo(1, {11: "PENDENTE", 12: "PENDENTE"}, iniciada="2026-12-14 06:12:00", status="EM_ROTA")
+        with mock.patch.object(dc, "cancelados_na_stokki", return_value={"PS-11"}):
+            finais = dc.pedidos_finais_das_rotas([_rota(1, _servico(11), _servico(12))],
+                                                 REMETENTE, {}, HOJE, do_nucleo=False)
+        sit = {p["service_id"]: p["situacao"] for p in finais}
+        self.assertEqual(sit, {11: "cancelado", 12: "em_rota"})
+
+    def test_rotas_do_dia_escolhe_a_fonte_pela_chave(self):
+        with mock.patch.object(dc.fonte_nucleo, "ligada", return_value=True), \
+             mock.patch.object(dc.fonte_nucleo, "rotas_periodo", return_value=["N"]) as rp, \
+             mock.patch.object(dc, "buscar_rotas_do_dia") as vu:
+            self.assertEqual(dc.rotas_do_dia({}, HOJE), (["N"], True))
+        rp.assert_called_once()
+        vu.assert_not_called()
+
     def test_desligado_fica_como_sempre(self):
         self._nucleo(1, {11: "PENDENTE", 12: "EM_DESLOCAMENTO"}, iniciada="2026-12-14 08:05:00")
         l = self._linhas(_rota(1, _servico(11), _servico(12, "on_route"), started_at="2026-12-14 11:05:00"), ligado=False)

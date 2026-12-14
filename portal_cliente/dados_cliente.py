@@ -113,7 +113,7 @@ def status_pelo_nucleo(config: dict | None) -> bool:
 
 
 def _execucao_no_nucleo(ids_rotas) -> dict:
-    """{id da rota na Vuupt: {"saiu", "paradas": {service_id: linha}}} lido de
+    """{id da rota na Vuupt: {"saiu", "iniciada_em", "paradas": {service_id: linha}}} lido de
     nucleo_rotas/nucleo_paradas. Rota que o núcleo não conhece fica de fora; qualquer erro
     devolve {} com aviso (a tela segue pelo status da Vuupt)."""
     saida: dict = {}
@@ -133,6 +133,7 @@ def _execucao_no_nucleo(ids_rotas) -> dict:
                         f"WHERE r.vuupt_route_id IN ({marcas}) AND r.status != 'CANCELADA'", lote):
                     rota = saida.setdefault(r["vuupt_route_id"], {
                         "saiu": bool(r["iniciada_em"]) or r["status_rota"] in ("EM_ROTA", "CONCLUIDA"),
+                        "iniciada_em": r["iniciada_em"],
                         "paradas": {}})
                     if r["service_id"] is not None:
                         rota["paradas"][r["service_id"]] = r
@@ -142,6 +143,14 @@ def _execucao_no_nucleo(ids_rotas) -> dict:
         logger.warning(f"[portal] status pelo núcleo indisponível, seguindo pela Vuupt: {e}")
         return {}
     return saida
+
+
+def _hora_do_nucleo(texto) -> str:
+    """HH:MM de nucleo_rotas.iniciada_em (hora local, AAAA-MM-DD HH:MM:SS); fora do formato, vazio."""
+    try:
+        return datetime.strptime(str(texto), "%Y-%m-%d %H:%M:%S").strftime("%H:%M")
+    except ValueError:
+        return ""
 
 
 def _servico_pelo_nucleo(servico: dict, parada) -> dict:
@@ -420,12 +429,32 @@ def _coletar_rotas(token: str, sender_id, data_alvo: date, motoristas: dict, nfs
     return linhas_das_rotas(rotas, sender_id, motoristas, nfs_cache, status_nucleo=status_nucleo)
 
 
+def rotas_do_dia(config: dict, dia: date) -> tuple[list[dict], bool]:
+    """(rotas do dia, vieram_do_nucleo): a mesma escolha de fonte que a tela do portal faz."""
+    if fonte_nucleo.ligada(config):
+        return fonte_nucleo.rotas_periodo(dia, dia), True
+    return buscar_rotas_do_dia(config.get("vuupt_api", {}).get("token", ""), dia), False
+
+
+def pedidos_finais_das_rotas(rotas: list[dict], sender_id, motoristas: dict, dia: date,
+                             do_nucleo: bool) -> list[dict]:
+    """Lista final de pedidos das rotas, igual à da tela do portal (status pelo núcleo, dia
+    carimbado, cancelado na Stokki e tentativas unidas), para as rotinas de aviso usarem a
+    mesma lista que o cliente vê."""
+    nfs: dict[str, str] = {}
+    linhas = _carimbar_dia(linhas_das_rotas(rotas, sender_id, motoristas, nfs, status_nucleo=True), dia)
+    cancelados = cancelados_na_stokki({b for p in linhas for b in codigos_base_lista(p["codigo"])})
+    return unir_tentativas(linhas, dia, cancelados, esconder_nao_coletado=not do_nucleo)
+
+
 def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: dict,
                      status_nucleo: bool = False) -> list[dict]:
     """Pedidos do embarcador (ou das empresas do grupo) nas rotas dadas, com a
     situação parada a parada. status_nucleo (só o portal liga, pela chave
     portal_cliente.status_nucleo.ativo): status pelo que o núcleo registrou --
-    ver ROTULO_PROGRAMADO_NUCLEO. Os e-mails chamam sem ele e não mudam."""
+    ver ROTULO_PROGRAMADO_NUCLEO, e a hora da saída do carro vem do núcleo quando a Vuupt não
+    tem. O e-mail das 07h e o aviso "Em rota" também chamam com ele (mesmos nomes do portal);
+    o resumo das 20h chama sem e não muda."""
     remetentes = _remetentes(sender_id)
     execucao = _execucao_no_nucleo(r.get("id") for r in rotas) if status_nucleo else {}
     # NF de todos os pedidos do cliente nas rotas, numa query só.
@@ -457,6 +486,8 @@ def linhas_das_rotas(rotas: list[dict], sender_id, motoristas: dict, nfs_cache: 
         saida = (vuupt_para_local(rota.get("start_at")) or "")[11:16]
         dia_rota = dia_local_da_rota(rota)
         iniciada = _hora(rota.get("started_at"))
+        if not iniciada and status_nucleo and no_nucleo:
+            iniciada = _hora_do_nucleo(no_nucleo.get("iniciada_em"))
         # Próxima parada da rota = 1ª não finalizada (pra "parada N de M").
         entregues_rota = sum(1 for s in validos if s.get("status") == "done")
 

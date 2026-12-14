@@ -158,9 +158,9 @@ _DESCRICOES = {
     "portal_cliente.alteracao_entrega.ativo":
         "Libera o cliente a alterar data e endereço do pedido pelo portal; clientes em piloto_cnpjs têm acesso mesmo desligada.",
     "portal_cliente.status_nucleo.ativo":
-        "Acompanhamento do cliente: Em rota = o carro saiu do galpão, Próxima entrega = o motorista está indo para aquele cliente, e o pedido em rota que ainda não saiu aparece como Aguardando saída (some o Programado). Desligada, o status segue o da Vuupt. Não muda e-mails.",
+        "Acompanhamento do cliente: Em rota = o carro saiu do galpão, Próxima entrega = o motorista está indo para aquele cliente, e o pedido em rota que ainda não saiu aparece como Aguardando saída (some o Programado). Desligada, o status segue o da Vuupt. O e-mail das 07h e o aviso Em rota usam os mesmos nomes do portal; o resumo das 20h não muda.",
     "portal_cliente.fonte_nucleo.ativo":
-        "Acompanhamento do cliente lê rotas, pedidos aguardando saída e o histórico de 30 dias do nosso banco (núcleo) em vez de consultar a Vuupt ao vivo. Pedido que o núcleo não tem aberto deixa de aparecer como Aguardando saída, e a tentativa 'Não coletado' passa a aparecer como insucesso. Desligada, lê da Vuupt. Não muda e-mails.",
+        "Acompanhamento do cliente lê rotas, pedidos aguardando saída e o histórico de 30 dias do nosso banco (núcleo) em vez de consultar a Vuupt ao vivo. Pedido que o núcleo não tem aberto deixa de aparecer como Aguardando saída, e a tentativa 'Não coletado' passa a aparecer como insucesso. Desligada, lê da Vuupt. O aviso Em rota segue a mesma fonte do portal; o e-mail das 07h e o resumo das 20h não mudam.",
     "portal_cliente.envios.endereco_entrega_ativo":
         "Na prévia do envio por XML o cliente pode trocar o endereço de entrega; o escolhido entra como grupo <entrega> no XML que vai à Stokki.",
     "portal_cliente.envios.bloqueio_area_ativo":
