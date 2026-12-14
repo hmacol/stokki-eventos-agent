@@ -157,6 +157,11 @@ class JanelaTest(_JanelaBase):
         self.assertEqual(self.montar(dias=7)["periodo"]["dias"], 7)
         self.assertEqual(self.montar(dias=14)["periodo"]["dias"], 14)
 
+    def test_janela_de_60_dias_e_aceita(self):
+        d = self.montar(dias=60)
+        self.assertEqual(d["periodo"]["dias"], 60)
+        self.assertEqual(d["periodo"]["de"], (HOJE - timedelta(days=59)).isoformat())
+
 
 class CacheRotasTest(_JanelaBase):
     def setUp(self):

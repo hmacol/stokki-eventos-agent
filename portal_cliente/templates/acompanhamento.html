@@ -156,6 +156,7 @@
         <option value="7">Últimos 7 dias</option>
         <option value="14">Últimos 14 dias</option>
         <option value="30">Últimos 30 dias</option>
+        <option value="60">Últimos 60 dias</option>
       </select>
       <span class="intervalo" id="periodo-intervalo"></span>
     </div>
@@ -263,7 +264,7 @@
   const HOJE = {{ hoje | tojson }};
   // Lista corrida (21/09): a tela deixou de ser "um dia" e passou a ser uma
   // janela de dias até hoje, como a Torre. O dia escolhido vira filtro.
-  const DIAS_OPCOES = [7, 14, 30];
+  const DIAS_OPCOES = [7, 14, 30, 60];
   const CHAVE_DIAS = 'portal_periodo_dias';
   let dias = periodoInicial();
   // Login de grupo (17/09): várias empresas na mesma tela, com coluna e filtro "Empresa".
