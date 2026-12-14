@@ -127,6 +127,27 @@ def pendencias_canhoto(conn: sqlite3.Connection) -> list[sqlite3.Row]:
                         "ORDER BY service_id").fetchall()
 
 
+# canhoto_pendente: 0 = nada devendo (ou fechado), 1 = pendente, 2 = reservado por uma rodada
+# que esta enviando. Reserva que ficou para tras (processo caiu) nao volta a ser listada: o
+# e-mail pode ter saido, e reenviar e pior que faltar (fica visivel no banco).
+CANHOTO_RESERVADO = 2
+
+
+def reservar_canhoto(conn: sqlite3.Connection, service_id: int) -> bool:
+    """Reserva atomica antes do envio: False = outra rodada ja reservou, enviou ou fechou."""
+    cur = conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = ? "
+                       "WHERE service_id = ? AND canhoto_pendente = 1", (CANHOTO_RESERVADO, service_id))
+    conn.commit()
+    return cur.rowcount == 1
+
+
+def liberar_canhoto(conn: sqlite3.Connection, service_id: int) -> None:
+    """Envio falhou e ainda cabe nova tentativa: volta a ser pendente."""
+    conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 1 "
+                 "WHERE service_id = ? AND canhoto_pendente = ?", (service_id, CANHOTO_RESERVADO))
+    conn.commit()
+
+
 def fechar_canhoto(conn: sqlite3.Connection, service_id: int, motivo: str) -> None:
     conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = 0, canhoto_fechado_em = ?, "
                  "canhoto_motivo = ? WHERE service_id = ?", (_agora(), motivo, service_id))

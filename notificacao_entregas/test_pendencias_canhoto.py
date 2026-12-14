@@ -1,0 +1,260 @@
+# -*- coding: utf-8 -*-
+"""Segundo e-mail ("Canhoto do pedido"), com Vuupt, SMTP e PDF falsos.
+
+    py -3.11 -m unittest notificacao_entregas.test_pendencias_canhoto
+"""
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from notificacao_entregas import fingerprint_notificacao_entrega as fp
+from notificacao_entregas import notificar_entrega_concluida as n
+from notificacao_entregas import regras_entrega as r
+from notificacao_entregas import situacao_canhoto as sc
+
+AGORA = datetime(2026, 9, 17, 15, 0, 0, tzinfo=timezone.utc)
+_DADO = object()
+
+
+def _servico(sid) -> dict:
+    return {"id": sid, "code": f"#PS-{sid}", "title": "t", "sender_id": 900, "status": "done",
+            "status_done": "success", "completed_at": "2026-09-16 14:00:00",
+            "address": "Rua X 1, Sao Paulo - SP", "customer": {"data": {"name": f"Cliente {sid}"}},
+            "checklistAnswers": {"data": [{"id": sid * 10, "images_quantity": 1}]}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self._tmp.name)
+        self.db = self.pasta / "t.db"
+        self.conn = fp.conectar(self.db)
+        self.enviados: list[dict] = []
+        self.smtp_ok = True
+        self.ao_enviar = None
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _enviar(self, destinatarios, assunto, corpo_html, cc=None, anexos=None, cabecalhos_extra=None):
+        self.enviados.append({"to": destinatarios, "assunto": assunto, "html": corpo_html, "cc": cc or [],
+                              "anexos": anexos or [], "headers": cabecalhos_extra or {}})
+        if self.ao_enviar:
+            self.ao_enviar()
+        return self.smtp_ok
+
+    def _arquivo(self, nome) -> Path:
+        p = self.pasta / nome
+        p.write_bytes(b"%PDF-1.4 canhoto")
+        return p
+
+    def _pendente(self, sid, dias_atras=0, destinatarios="cliente@x.com", estado=r.ESTADO_ENVIADO):
+        fp.registrar(self.conn, _servico(sid), estado, destinatarios=destinatarios)
+        fp.marcar_canhoto_pendente(self.conn, sid)
+        quando = (AGORA.astimezone(r.FUSO_LOCAL) - timedelta(days=dias_atras)).strftime("%Y-%m-%d %H:%M:%S")
+        self.conn.execute("UPDATE notificacoes_entrega SET enviado_em = CASE WHEN enviado_em IS NULL THEN NULL "
+                          "ELSE ? END, atualizado_em = ? WHERE service_id = ?", (quando, quando, sid))
+        self.conn.commit()
+
+    def _rodar(self, sit, pdf=None, manual=None, servico=_DADO, desligado=False, enviar_ok=True, conn=None, **kw):
+        self.smtp_ok = enviar_ok
+        embarcadores = {900: {"nome": "Fruta Boa", "emails": ["cadastro@frutaboa.com"], "cnpj": "11111111000111",
+                              "notificar_email": 1, "fator_ponderado": 1.0, "desligado": desligado}}
+        kw.setdefault("situacao_canhoto", lambda p: sit)
+        kw.setdefault("gerar_pdf", lambda s: pdf)
+        kw.setdefault("fallback_acao", "ENVIAR")
+        kw.setdefault("fallback_piloto", "")
+        return n.processar_pendencias(
+            conn or self.conn, embarcadores=embarcadores, agora=AGORA, enviar=self._enviar,
+            canhoto_manual=lambda cod: manual,
+            buscar_servico=lambda sid: None if servico is None else _servico(sid),
+            buscar_nf=lambda cod: "900", portal_url="https://app.freshhub.com.br/cliente",
+            dormir=lambda s: None, db_path=self.db, **kw)
+
+    def _linha(self, sid):
+        return self.conn.execute("SELECT * FROM notificacoes_entrega WHERE service_id = ?", (sid,)).fetchone()
+
+
+class TestPendencias(Base):
+    def test_sai_depois_de_aprovar(self):
+        self._pendente(1); c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        e = self.enviados[0]
+        self.assertEqual((e["to"], e["assunto"], len(e["anexos"]), c["enviados"]),
+                         (["cliente@x.com"], "Freshlog | Canhoto do pedido PS-1 (NF 900)", 1, 1))
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+        self.assertEqual(e["anexos"][0][1], "Canhoto_PS-1.pdf")
+        self.assertEqual(e["headers"].get("Reply-To"), n.REPLY_TO)
+        self.assertIn("CANHOTO VALIDADO", e["html"])
+        self.assertEqual((self._linha(1)["canhoto_pendente"], self._linha(1)["canhoto_motivo"]), (0, "enviado"))
+
+    def test_vai_para_todos_os_destinatarios_gravados(self):
+        self._pendente(1, destinatarios="a@x.com, b@x.com")
+        self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual(self.enviados[0]["to"], ["a@x.com", "b@x.com"])
+
+    def test_nao_sai_duas_vezes(self):
+        self._pendente(1); self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf")); self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual(len(self.enviados), 1)
+
+    def test_ainda_em_validacao_espera(self):
+        self._pendente(1); c = self._rodar(sit=sc.EM_VALIDACAO)
+        self.assertEqual((c["aguardando"], len(self.enviados), len(fp.pendencias_canhoto(self.conn))), (1, 0, 1))
+
+    def test_sem_foto_espera(self):
+        self._pendente(1); c = self._rodar(sit=sc.SEM_FOTO, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["aguardando"], len(self.enviados), len(fp.pendencias_canhoto(self.conn))), (1, 0, 1))
+
+    def test_upload_manual_manda_o_pdf_manual(self):
+        self._pendente(1); manual = self._arquivo("manual.pdf")
+        self._rodar(sit=sc.MANUAL, manual=manual, pdf=self._arquivo("outro.pdf"))
+        self.assertEqual(self.enviados[0]["anexos"][0][0], manual)
+
+    def test_cliente_desligou_fecha_sem_enviar(self):
+        self._pendente(1); c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), desligado=True)
+        self.assertEqual((c["fechados_sem_envio"], len(self.enviados), fp.pendencias_canhoto(self.conn)), (1, 0, []))
+        self.assertEqual(self._linha(1)["canhoto_motivo"], "cliente ou tela desligou")
+
+    def test_config_ou_tela_nao_fecha_sem_enviar(self):
+        self._pendente(1); c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), fallback_acao="NAO")
+        self.assertEqual((c["fechados_sem_envio"], len(self.enviados), fp.pendencias_canhoto(self.conn)), (1, 0, []))
+
+    def test_tela_em_piloto_manda_so_ao_piloto(self):
+        self._pendente(1); self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), fallback_acao="PILOTO", fallback_piloto="piloto@x.com")
+        self.assertEqual(self.enviados[0]["to"], ["piloto@x.com"]); self.assertIn("iria para cliente@x.com", self.enviados[0]["html"])
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_pdf_ainda_nao_saiu_segue_pendente(self):
+        self._pendente(1); self._rodar(sit=sc.OK, pdf=None)
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), 1)
+
+    def test_manual_sem_arquivo_segue_pendente(self):
+        self._pendente(1); self._rodar(sit=sc.MANUAL, manual=None, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((len(self.enviados), len(fp.pendencias_canhoto(self.conn))), (0, 1))
+
+    def test_pdf_grande_demais_fecha_sem_enviar(self):
+        self._pendente(1)
+        with mock.patch.object(n, "MAX_BYTES_ANEXO", 5), self.assertLogs("notificar_entregas", level="WARNING"):
+            c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["fechados_sem_envio"], self.enviados, fp.pendencias_canhoto(self.conn)), (1, [], []))
+        self.assertEqual(self._linha(1)["canhoto_motivo"], "canhoto grande demais")
+
+    def test_servico_sumido_segue_pendente_e_expira(self):
+        self._pendente(1, dias_atras=3); self._rodar(sit=sc.OK, servico=None)
+        self.assertEqual(len(fp.pendencias_canhoto(self.conn)), 1)
+        self._pendente(2, dias_atras=31); c = self._rodar(sit=sc.OK, servico=None)
+        self.assertEqual(c["fechados_sem_envio"], 1)
+        self.assertEqual([r["service_id"] for r in fp.pendencias_canhoto(self.conn)], [1])
+        self.assertEqual(self._linha(2)["canhoto_motivo"], "expirou")
+
+    def test_expira_antes_de_olhar_a_situacao(self):
+        self._pendente(1, dias_atras=31)
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["fechados_sem_envio"], self.enviados), (1, []))
+
+    def test_piloto_sem_enviado_em_expira_pelo_atualizado_em(self):
+        # estado PILOTO nao grava enviado_em: a idade vem de atualizado_em
+        self._pendente(1, dias_atras=31, estado=r.ESTADO_PILOTO)
+        self.assertIsNone(self._linha(1)["enviado_em"])
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["fechados_sem_envio"], self.enviados), (1, []))
+
+    def test_linha_sem_destinatarios_fecha_sem_enviar(self):
+        self._pendente(1, destinatarios="")
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["fechados_sem_envio"], self.enviados, fp.pendencias_canhoto(self.conn)), (1, [], []))
+        self.assertEqual(self._linha(1)["canhoto_motivo"], "sem destinatario gravado")
+
+    def test_smtp_falho_tres_vezes_fecha(self):
+        self._pendente(1)
+        for _ in range(2): self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), enviar_ok=False)
+        with self.assertLogs("notificar_entregas", level="WARNING") as log:
+            self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), enviar_ok=False)
+        self.assertIn("PS-1: canhoto NAO enviado depois de 3 tentativas", log.output[0])
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+        self.assertEqual((len(self.enviados), self._linha(1)["canhoto_motivo"]), (3, "erro de envio"))
+
+    def test_smtp_falho_uma_vez_tenta_de_novo(self):
+        self._pendente(1)
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), enviar_ok=False)
+        self.assertEqual((c["falhas_envio"], len(fp.pendencias_canhoto(self.conn))), (1, 1))
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["enviados"], fp.pendencias_canhoto(self.conn)), (1, []))
+
+    def test_teto_de_envios(self):
+        for sid in (1, 2, 3):
+            self._pendente(sid)
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), max_envios=2)
+        self.assertEqual((c["pendentes"], c["enviados"], len(self.enviados)), (3, 2, 2))
+        self.assertEqual([p["service_id"] for p in fp.pendencias_canhoto(self.conn)], [3])
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"), max_envios=0)
+        self.assertEqual((c["enviados"], len(fp.pendencias_canhoto(self.conn))), (0, 1))
+
+    def test_erro_em_uma_pendencia_nao_para_as_outras(self):
+        self._pendente(1); self._pendente(2)
+        pdf = self._arquivo("c.pdf")
+
+        def gerar(s):
+            if s["id"] == 1:
+                raise ValueError("PDF corrompido")
+            return pdf
+        with self.assertLogs("notificar_entregas", level="ERROR"):
+            c = self._rodar(sit=sc.OK, gerar_pdf=gerar)
+        self.assertEqual([e["assunto"] for e in self.enviados], ["Freshlog | Canhoto do pedido PS-2 (NF 900)"])
+        self.assertEqual((c["enviados"], [p["service_id"] for p in fp.pendencias_canhoto(self.conn)]), (1, [1]))
+
+
+class TestReserva(Base):
+    """Um e-mail de canhoto por servico, mesmo com duas rodadas ao mesmo tempo (timer + manual)."""
+
+    def test_segunda_rodada_disparada_durante_o_envio_nao_reenvia(self):
+        self._pendente(1)
+        pdf = self._arquivo("c.pdf")
+        internas = []
+
+        def outra_rodada():
+            self.ao_enviar = None
+            conn2 = fp.conectar(self.db)
+            try:
+                internas.append(self._rodar(sit=sc.OK, pdf=pdf, conn=conn2))
+            finally:
+                conn2.close()
+        self.ao_enviar = outra_rodada
+        self._rodar(sit=sc.OK, pdf=pdf)
+        self.assertEqual(len(self.enviados), 1)
+        self.assertEqual(internas[0]["enviados"], 0)
+        self.assertEqual(fp.pendencias_canhoto(self.conn), [])
+
+    def test_rodada_que_leu_a_lista_antes_da_reserva_nao_reenvia(self):
+        # a rodada externa ja listou a pendencia; a interna reserva e envia primeiro
+        self._pendente(1)
+        pdf = self._arquivo("c.pdf")
+        disparou = []
+
+        def situacao(p):
+            if not disparou:
+                disparou.append(1)
+                conn2 = fp.conectar(self.db)
+                try:
+                    self._rodar(sit=sc.OK, pdf=pdf, conn=conn2)
+                finally:
+                    conn2.close()
+            return sc.OK
+        c = self._rodar(sit=None, pdf=pdf, situacao_canhoto=situacao)
+        self.assertEqual(len(self.enviados), 1)
+        self.assertEqual((c["pendentes"], c["enviados"]), (1, 0))
+
+    def test_reserva_que_ficou_para_tras_nao_vira_reenvio(self):
+        # processo caiu entre a reserva e o fechamento: o e-mail pode ter saido
+        self._pendente(1)
+        self.conn.execute("UPDATE notificacoes_entrega SET canhoto_pendente = ? WHERE service_id = 1",
+                          (fp.CANHOTO_RESERVADO,))
+        self.conn.commit()
+        c = self._rodar(sit=sc.OK, pdf=self._arquivo("c.pdf"))
+        self.assertEqual((c["pendentes"], self.enviados), (0, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

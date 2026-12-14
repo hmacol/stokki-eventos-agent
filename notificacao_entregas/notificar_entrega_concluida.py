@@ -35,7 +35,7 @@ import sqlite3
 import sys
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _RAIZ_LOCAL = Path(__file__).parent
@@ -53,7 +53,9 @@ import controle_notificacoes  # noqa: E402
 from notificacao_entregas import fingerprint_notificacao_entrega as fp  # noqa: E402
 from notificacao_entregas import regras_entrega as regras  # noqa: E402
 from notificacao_entregas import situacao_canhoto as sc  # noqa: E402
-from notificacao_entregas.montar_email_entrega import dados_do_servico, montar_assunto, montar_html  # noqa: E402
+from notificacao_entregas.montar_email_entrega import (  # noqa: E402
+    dados_do_servico, montar_assunto, montar_assunto_canhoto, montar_html, montar_html_canhoto,
+)
 from nucleo import canhotos_manuais  # noqa: E402
 from retiradas.regras_retirada import eh_servico_retirada  # noqa: E402
 
@@ -69,6 +71,8 @@ MAX_BYTES_ANEXO = 15 * 1024 * 1024
 MAX_ENVIOS_POR_RODADA = 60
 LIMITE_MODO_TESTE = 3
 PAUSA_ENTRE_ENVIOS_SEG = 1.0
+# Canhoto pendente mais velho que isso fecha sem enviar (spec, Parte 3).
+DIAS_PENDENCIA_CANHOTO = 30
 
 
 def _configurar_log() -> None:
@@ -339,13 +343,121 @@ def processar(servicos: list[dict], *, embarcadores: dict[int, dict], cfg: regra
     return c
 
 
-def resumo_texto(c: dict) -> str:
-    return (f"{c['vistos']} concluido(s) na janela; {c['enviados']} e-mail(s) enviado(s) "
-            f"({c['com_canhoto']} com canhoto, {c['sem_canhoto']} sem canhoto, {c['falhas_de_entrega']} de falha, "
-            f"{c['retiradas']} de retirada); "
-            f"{c['aguardando_canhoto']} aguardando canhoto; {c['ignorados']} ignorado(s); "
-            f"{c['sem_destinatario']} sem destinatario; {c['falhas_envio']} falha(s) de envio; "
-            f"{c['adiados']} adiado(s) pra proxima rodada; {c['pilotos']} so de piloto (tela).")
+def _hora_local(valor: str | None) -> datetime | None:
+    try:
+        return datetime.strptime(valor or "", "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def processar_pendencias(conn: sqlite3.Connection, *, embarcadores: dict[int, dict], agora: datetime, enviar,
+                         situacao_canhoto, canhoto_manual, gerar_pdf, buscar_servico, buscar_nf, portal_url: str,
+                         fallback_acao: str, fallback_piloto: str, max_envios: int = MAX_ENVIOS_POR_RODADA,
+                         dormir=time.sleep, db_path=None) -> dict:
+    """
+    Segundo e-mail ("Canhoto do pedido"), so com a chave notificacao_entregas.validacao_canhoto.ativo:
+    percorre os canhotos pendentes e manda quando a equipe aprovou a foto ou subiu a certa.
+    Dependencias injetadas (testavel sem rede):
+      situacao_canhoto(pendencia: dict) -> str (linha de notificacoes_entrega)
+      canhoto_manual(codigo) -> Path | None; gerar_pdf(servico) -> Path | None
+      buscar_servico(service_id) -> dict | None; buscar_nf(codigo) -> str
+    Destinatarios = os gravados na linha (os que receberam o e-mail de entregue; em piloto, o
+    piloto). Reserva atomica antes de enviar: 1 e-mail de canhoto por servico, para sempre.
+    """
+    pendencias = fp.pendencias_canhoto(conn)
+    c = {"pendentes": len(pendencias), "enviados": 0, "aguardando": 0, "fechados_sem_envio": 0,
+         "falhas_envio": 0, "adiados": 0}
+    agora_local = agora.astimezone(regras.FUSO_LOCAL).replace(tzinfo=None) if agora.tzinfo else agora
+    limite = agora_local - timedelta(days=DIAS_PENDENCIA_CANHOTO)
+
+    def fechar_sem_envio(sid, codigo, motivo):
+        c["fechados_sem_envio"] += 1
+        logger.info(f"  {codigo}: canhoto pendente fechado sem envio ({motivo}).")
+        fp.fechar_canhoto(conn, sid, motivo)
+
+    for linha in pendencias:
+        sid, codigo = linha["service_id"], linha["codigo"] or ""
+        try:
+            # PILOTO nao grava enviado_em: a idade vem de atualizado_em (a linha nao muda mais).
+            quando = _hora_local(linha["enviado_em"] or linha["atualizado_em"])
+            if quando is not None and quando < limite:
+                fechar_sem_envio(sid, codigo, "expirou")
+                continue
+            situacao = situacao_canhoto(dict(linha))
+            if situacao not in (sc.MANUAL, sc.OK):
+                c["aguardando"] += 1
+                continue
+            embarcador = embarcadores.get(linha["sender_id"])
+            d = controle_notificacoes.decidir(
+                "entrega_concluida", (embarcador or {}).get("cnpj"), db_path=db_path,
+                fallback_acao=fallback_acao, fallback_piloto=fallback_piloto)
+            if d.acao == "NAO" or (embarcador or {}).get("desligado"):
+                fechar_sem_envio(sid, codigo, "cliente ou tela desligou")
+                continue
+            originais = [e.strip() for e in (linha["destinatarios"] or "").split(",") if e.strip()]
+            if not originais:
+                fechar_sem_envio(sid, codigo, "sem destinatario gravado")
+                continue
+            if c["enviados"] + c["falhas_envio"] >= max_envios:
+                c["adiados"] += 1
+                continue
+            servico = buscar_servico(sid)
+            if servico is None:
+                c["aguardando"] += 1
+                continue
+            pdf = canhoto_manual(codigo) if situacao == sc.MANUAL else gerar_pdf(servico)
+            if pdf is None:
+                c["aguardando"] += 1
+                continue
+            if pdf.stat().st_size > MAX_BYTES_ANEXO:
+                logger.warning(f"  {codigo}: canhoto com {pdf.stat().st_size} bytes, grande demais pra anexar.")
+                fechar_sem_envio(sid, codigo, "canhoto grande demais")
+                continue
+
+            piloto = d.acao == "PILOTO"
+            destinos = [d.destino_piloto] if piloto else originais
+            aviso = f"PILOTO: este e-mail iria para {', '.join(originais)}." if piloto else ""
+            dados = dados_do_servico(servico, embarcador, buscar_nf(codigo), True)
+            assunto = montar_assunto_canhoto(dados)
+            corpo = montar_html_canhoto(dados, portal_url, aviso_topo=aviso)
+
+            if not fp.reservar_canhoto(conn, sid):
+                logger.info(f"  {codigo}: canhoto ja reservado por outra rodada -- pulado.")
+                continue
+            if c["enviados"] + c["falhas_envio"] > 0:
+                dormir(PAUSA_ENTRE_ENVIOS_SEG)
+            ok = enviar(destinos, assunto, corpo, anexos=[(pdf, f"Canhoto_{codigo}.pdf")],
+                        cabecalhos_extra={"Reply-To": REPLY_TO})
+            if ok:
+                c["enviados"] += 1
+                logger.info(f"  {codigo}: CANHOTO -> {destinos}{' (piloto)' if piloto else ''}")
+                fp.fechar_canhoto(conn, sid, "enviado")
+            else:
+                c["falhas_envio"] += 1
+                if fp.contar_falha_canhoto(conn, sid) >= regras.MAX_TENTATIVAS_ENVIO:
+                    logger.warning(f"  {codigo}: canhoto NAO enviado depois de "
+                                   f"{regras.MAX_TENTATIVAS_ENVIO} tentativas -- desistiu.")
+                    fp.fechar_canhoto(conn, sid, "erro de envio")
+                else:
+                    fp.liberar_canhoto(conn, sid)
+        except Exception:
+            logger.exception(f"  {codigo}: erro no canhoto pendente (service_id {sid}) -- segue para o proximo.")
+
+    return c
+
+
+def resumo_texto(c: dict, p: dict | None = None) -> str:
+    texto = (f"{c['vistos']} concluido(s) na janela; {c['enviados']} e-mail(s) enviado(s) "
+             f"({c['com_canhoto']} com canhoto, {c['sem_canhoto']} sem canhoto, {c['falhas_de_entrega']} de falha, "
+             f"{c['retiradas']} de retirada); "
+             f"{c['aguardando_canhoto']} aguardando canhoto; {c['ignorados']} ignorado(s); "
+             f"{c['sem_destinatario']} sem destinatario; {c['falhas_envio']} falha(s) de envio; "
+             f"{c['adiados']} adiado(s) pra proxima rodada; {c['pilotos']} so de piloto (tela).")
+    if p is not None:
+        texto += (f" Canhotos pendentes: {p['pendentes']}; {p['enviados']} enviado(s); {p['aguardando']} aguardando; "
+                  f"{p['fechados_sem_envio']} fechado(s) sem envio; {p['falhas_envio']} falha(s) de envio; "
+                  f"{p['adiados']} adiado(s) pra proxima rodada.")
+    return texto
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────────
@@ -383,10 +495,15 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
                                                       regras.checklist_id_com_foto(s) is not None),
             "canhoto_manual": canhotos_manuais.caminho_canhoto_manual,
         }
+    def enviar(to, assunto, corpo, **kw):
+        return enviar_email(to, assunto, corpo, config_email, **kw)
+
+    p = None
     try:
+        embarcadores = aplicar_preferencias(carregar_embarcadores(conn), fp.DB_PATH)
         c = processar(
-            servicos, embarcadores=aplicar_preferencias(carregar_embarcadores(conn), fp.DB_PATH), cfg=cfg, agora=agora, conn=conn,
-            enviar=lambda to, assunto, corpo, **kw: enviar_email(to, assunto, corpo, config_email, **kw),
+            servicos, embarcadores=embarcadores, cfg=cfg, agora=agora, conn=conn,
+            enviar=enviar,
             baixar_canhoto=lambda checklist_id, codigo: canhoto_pdf(
                 por_checklist.get(checklist_id), config, vuupt_entregas.CANHOTOS_DIR,
                 reserva=lambda: vuupt_entregas.baixar_canhoto_pdf(token, checklist_id, codigo)),
@@ -399,10 +516,35 @@ def main(modo_teste: bool, limite: int, pedido: str | None) -> int:
             max_envios=limite if modo_teste else MAX_ENVIOS_POR_RODADA,
             **validacao_canhoto,
         )
+        # Segundo e-mail ("Canhoto do pedido"): so com a chave e nunca no modo teste.
+        # O teto de envios da rodada e um so para os dois e-mails.
+        if validacao_canhoto and not modo_teste:
+            from portal_cliente import dados_cliente
+
+            def gerar_pdf(s):
+                checklist_id = regras.checklist_id_com_foto(s)
+                return canhoto_pdf(s, config, vuupt_entregas.CANHOTOS_DIR, reserva=lambda: (
+                    vuupt_entregas.baixar_canhoto_pdf(token, checklist_id, regras.codigo_limpo(s.get("code")))
+                    if checklist_id else None))
+
+            p = processar_pendencias(
+                conn, embarcadores=embarcadores, agora=agora, enviar=enviar,
+                # A situacao sai so do banco (sem Vuupt a cada pendencia, a cada 5 min).
+                situacao_canhoto=lambda pend: sc.situacao(conn, pend["service_id"], pend["codigo"] or "", False),
+                canhoto_manual=canhotos_manuais.caminho_canhoto_manual,
+                gerar_pdf=gerar_pdf,
+                buscar_servico=lambda sid: dados_cliente.buscar_servico(
+                    token, sid, incluir=",".join(vuupt_entregas.INCLUDES)),
+                buscar_nf=lambda codigo: buscar_nf_no_banco(conn, codigo),
+                portal_url=portal_url,
+                fallback_acao=controle_notificacoes.acao_do_config(cfg.ativo, cfg.forcar_destino),
+                fallback_piloto=cfg.forcar_destino, db_path=fp.DB_PATH,
+                max_envios=max(0, MAX_ENVIOS_POR_RODADA - (c["enviados"] + c["pilotos"])),
+            )
     finally:
         conn.close()
 
-    logger.info(f"Concluido em {time.time() - inicio:.1f}s: {resumo_texto(c)}")
+    logger.info(f"Concluido em {time.time() - inicio:.1f}s: {resumo_texto(c, p)}")
 
     # A cada 5 min nao cabe e-mail de execucao por rodada: so quando algum
     # pedido foi abandonado depois de MAX_TENTATIVAS_ENVIO falhas de SMTP.

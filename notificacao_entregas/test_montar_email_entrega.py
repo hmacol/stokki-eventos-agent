@@ -144,6 +144,41 @@ class TestHtml(unittest.TestCase):
         self.assertNotIn("otorista", h)
 
 
+class TestEmailDoCanhoto(unittest.TestCase):
+    def test_email_do_canhoto(self):
+        d = m.dados_do_servico(_servico(), EMBARCADOR, "48212", True)
+        self.assertEqual(m.montar_assunto_canhoto(d), "Freshlog | Canhoto do pedido PS-36327 (NF 48212)")
+        h = m.montar_html_canhoto(d, PORTAL)
+        for t in ("CANHOTO VALIDADO", "Canhoto do pedido PS-36327", "foi validado",
+                  "O <strong>canhoto assinado</strong> segue em anexo neste e-mail (PDF)."):
+            self.assertIn(t, h)
+
+    def test_abertura_e_ficha_do_entregue(self):
+        h = m.montar_html_canhoto(m.dados_do_servico(_servico(), EMBARCADOR, "48212", True), PORTAL)
+        self.assertIn('Olá! O canhoto da entrega do pedido <strong style="white-space:nowrap;">PS-36327</strong>, '
+                      "concluída em 17/09 às 09:22, foi validado.", h)
+        for trecho in ("Dados do pedido", "48212", "Mercado Bom Preço", "Rua das Flores 120", "17/09/2026 09:22",
+                       PORTAL):
+            self.assertIn(trecho, h)
+        for proibido in ("ENTREGUE", "em validação", "ainda não"):
+            self.assertNotIn(proibido, h)
+
+    def test_sem_nf_o_assunto_nao_tem_parenteses(self):
+        d = m.dados_do_servico(_servico(), EMBARCADOR, "", True)
+        self.assertEqual(m.montar_assunto_canhoto(d), "Freshlog | Canhoto do pedido PS-36327")
+
+    def test_sem_hora_de_conclusao_a_frase_fecha_sem_virgula(self):
+        h = m.montar_html_canhoto(m.dados_do_servico(_servico(completed_at=None), EMBARCADOR, "", True), PORTAL)
+        self.assertIn('PS-36327</strong> foi validado.', h)
+
+    def test_faixa_do_piloto_e_escape(self):
+        s = _servico(customer={"data": {"name": "<script>x</script>"}})
+        h = m.montar_html_canhoto(m.dados_do_servico(s, EMBARCADOR, "", True), PORTAL,
+                                  aviso_topo="PILOTO: este e-mail iria para a@x.com.")
+        self.assertIn("iria para a@x.com", h)
+        self.assertNotIn("<script>", h)
+
+
 NOTA_RETIRADA = ('RETIRADA NO GALPÃO -- não roteirizar. Quem retira: TRANSPORTES S.A. LTDA (CNPJ 12345678000190). Dest'
                  "inatário final: MERCADO BOM (98.765.432/0001-10). Fechado automaticamente quando a Stokki marcar 'Enviado'.")
 

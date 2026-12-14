@@ -133,6 +133,12 @@ def montar_assunto(dados: dict) -> str:
     return f"{cabeca} · {complemento}" if complemento else cabeca
 
 
+def montar_assunto_canhoto(dados: dict) -> str:
+    """Segundo e-mail (chave notificacao_entregas.validacao_canhoto.ativo): so o canhoto."""
+    nf = " ".join((dados.get("nf") or "").split())
+    return f"Freshlog | Canhoto do pedido {dados['codigo']}" + (f" (NF {nf})" if nf else "")
+
+
 # ── HTML ───────────────────────────────────────────────────────────────────────
 
 def _pilula(texto: str, cor_fundo: str) -> str:
@@ -210,6 +216,16 @@ def montar_html(dados: dict, portal_url: str, promete_email_reenvio: bool = Fals
     if dados["reentrega"]:
         pilula += " " + _pilula("REENTREGA", COR_PRIMARIA)
 
+    return _corpo(dados, portal_url, aviso_topo, titulo, pilula, abertura, destaque)
+
+
+def _corpo(dados: dict, portal_url: str, aviso_topo: str, titulo: str, pilula: str, abertura: str,
+           destaque: str) -> str:
+    """Faixa do topo, cabecalho, ficha "Dados do pedido", botao do portal e envelope: o mesmo
+    para o e-mail de entregue e o do canhoto."""
+    sucesso = dados["sucesso"]
+    retirada = dados["tipo"] == "retirada"
+    codigo = escape(dados["codigo"])
     linhas = "".join([
         _linha("Pedido", codigo),
         _linha("Nota fiscal", escape(dados["nf"])),
@@ -251,3 +267,17 @@ def montar_html(dados: dict, portal_url: str, promete_email_reenvio: bool = Fals
         rodape="Você recebe este aviso a cada pedido concluído porque é o contato de logística cadastrado "
                "na Freshlog. Para alterar quem recebe, responda este e-mail.",
     )
+
+
+def montar_html_canhoto(dados: dict, portal_url: str, aviso_topo: str = "") -> str:
+    """Segundo e-mail: o canhoto que estava em validacao (ou indisponivel) foi validado e
+    segue anexo. Mesma ficha do e-mail de entregue; `dados` de dados_do_servico."""
+    codigo = escape(dados["codigo"])
+    m = re.match(r"(\d{2}/\d{2})/\d{4} (\d{2}:\d{2})$", dados.get("concluido_em") or "")
+    quando = f", concluída em {m.group(1)} às {m.group(2)}," if m else ""
+    abertura = (f'Olá! O canhoto da entrega do pedido <strong style="white-space:nowrap;">{codigo}</strong>'
+                f"{quando} foi validado.")
+    destaque = _bloco("O <strong>canhoto assinado</strong> segue em anexo neste e-mail (PDF).",
+                      COR_ACENTO, COR_PRIMARIA_CLARA)
+    return _corpo(dados, portal_url, aviso_topo, f"Canhoto do pedido {codigo}",
+                  _pilula("CANHOTO VALIDADO", COR_ACENTO), abertura, destaque)
