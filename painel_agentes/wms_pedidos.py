@@ -896,7 +896,16 @@ def registrar_recebimento(conn, recebimento: dict, itens: list[dict]) -> int:
         recebimento_id = cur.lastrowid
 
     for item in itens:
-        r = resolver_item(conn, _item_em_un(conn, item, recebimento.get("stkkc_id")))
+        item_res = _item_em_un(conn, item, recebimento.get("stkkc_id"))
+        if not item_res.get("embarcador_id"):
+            # SKU repete entre embarcadores (14/12, #PE-2714 da Fruta Fina: "SKU 686 esta em 2 produtos
+            # ativos"): procura primeiro so entre os produtos do embarcador do #PE (resolver_item cai
+            # pra busca geral se ali nao achar nada).
+            try:
+                item_res = {**item_res, "embarcador_id": int(recebimento.get("stkkc_id"))}
+            except (TypeError, ValueError):
+                pass
+        r = resolver_item(conn, item_res)
         conn.execute("""
             INSERT INTO wms_recebimento_itens (recebimento_id, linha, sku, ean_linha, descricao,
                                                qtd_embalagem, qtd_un, produto_id, motivo_pendencia)

@@ -396,6 +396,21 @@ class TestRodar(BaseRotina):
         rid2 = wms_pedidos.registrar_recebimento(self.conn, {"id_stokki": 7002, "codigo": "#PE-7002"}, itens[:1])
         self.assertIsNone(self.conn.execute("SELECT qtd_un FROM wms_recebimento_itens WHERE recebimento_id = ?", (rid2,)).fetchone()[0])
 
+    def test_sku_repetido_em_outro_embarcador_resolve_pelo_embarcador_do_pe(self):
+        # 14/12 (#PE-2714): SKU 686 existe na Fruta Fina e em outro embarcador; o item ficava sem produto
+        for pid, emb in ((60, PILOTO_ID), (61, 999)):
+            self.conn.execute(
+                "INSERT INTO wms_produtos (id, stokki_id, sku, descricao, embarcador, embarcador_id, qtd_por_caixa, "
+                "unidade, atualizado_em) VALUES (?, ?, 'REPETIDO', 'P', 'E', ?, 1, 'UN', '2026-09-21 10:00:00')",
+                (pid, 9000 + pid, emb))
+        self.conn.commit()
+        itens = [{"linha": 1, "sku": "REPETIDO", "ean_linha": "", "descricao": "", "qtd_embalagem": 3.0, "unidade": "CX"}]
+        rid = wms_pedidos.registrar_recebimento(self.conn, {"id_stokki": 7003, "codigo": "#PE-7003", "stkkc_id": PILOTO_ID}, itens)
+        self.conn.commit()
+        r = self.conn.execute("SELECT produto_id, qtd_un, motivo_pendencia FROM wms_recebimento_itens WHERE recebimento_id = ?",
+                              (rid,)).fetchone()
+        self.assertEqual((r["produto_id"], r["qtd_un"], r["motivo_pendencia"]), (60, 3.0, ""))
+
     def test_recebido_sem_tabela_de_itens_conta_como_erro_mas_nao_derruba_a_rodada(self):
         # sem a tabela de itens na pagina (formato mudou/pagina quebrada
         # de verdade) -- vira erro, e mesmo assim tem que aguentar sem
