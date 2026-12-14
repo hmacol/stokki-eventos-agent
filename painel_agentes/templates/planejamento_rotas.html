@@ -545,7 +545,12 @@
   /* caixas por situação da Stokki (Hugo, 13/12): vazia some, pra não sobrar 4 cabeçalhos zerados */
   .secao-pool-separacao:not(:has(.item-parada)),
   .secao-pool-separacao .sub-situacao:not(:has(.item-parada)) { display: none; }
-  .secao-pool-separacao .rotulo-situacao { margin: 8px 0 2px; font-size: 11px; color: var(--texto-suave); }
+  .secao-pool-separacao .rotulo-situacao, .dia-futuro .rotulo-situacao { margin: 8px 0 2px; font-size: 11px; color: var(--texto-suave); display: flex; align-items: center; gap: 6px; }
+  .dia-futuro:not(:has(.item-parada)) { display: none; }
+  .tag-situacao.tag-dia { background: #a78bfa; }
+  .rotulo-situacao .botao-mini { margin-left: auto; }
+  /* seção fechada esconde também as etiquetas dos sub-blocos (situação da Stokki / dia) */
+  .secao-pool.colapsada .sub-situacao, .secao-pool.colapsada .dia-futuro { display: none; }
   .tag-situacao { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #10151f; }
   .tag-situacao.tag-a { background: #8fb3ff; } .tag-situacao.tag-s { background: #f0b429; }
   .tag-situacao.tag-c { background: #7bd88f; } .tag-situacao.tag-e { background: #ff9f43; }
@@ -3051,7 +3056,7 @@
           <span class="titulo-secao-pool">Agendados pra depois (<span id="contagem-secao-futuro">0</span>)</span>
           <button type="button" class="botao-mini botao-selecionar-secao" data-secao="futuro" title="Seleciona só os pedidos visíveis desta seção">Selecionar</button>
         </div>
-        <ul class="lista-paradas pool" id="lista-pool-futuro" data-list-id="pool"></ul>
+        <div id="lista-pool-futuro" class="dias-futuro"></div>
       </div>
       <div class="secao-pool secao-pool-alerta" data-secao="fora-area" id="secao-pool-fora-area">
         <div class="cabecalho-secao-pool">
@@ -4710,8 +4715,9 @@
   }
   function ordenarSeparacaoPorPs() {
     let mudou = false;
-    CAIXAS_SITUACAO_STOKKI.forEach(c => {
-      const ul = document.getElementById("lista-pool-" + c);
+    const listas = CAIXAS_SITUACAO_STOKKI.map(c => document.getElementById("lista-pool-" + c))
+      .concat(Array.from(document.querySelectorAll("#lista-pool-futuro .dia-futuro ul")));
+    listas.forEach(ul => {
       if (!ul || ul.children.length < 2) return;
       const antes = Array.from(ul.children);
       const depois = antes.map((li, i) => ({ li, i, k: chavePs(li) }))
@@ -4721,13 +4727,40 @@
     if (mudou) renumerarPool();
   }
 
+  // "Agendados pra depois" separado por dia (Hugo, 14/12): um sub-bloco por data de agendamento,
+  // da mais próxima pra mais distante, criado sob demanda; dentro do dia, PS crescente.
+  function rotuloDiaFuturo(iso) {
+    const [a, m, d] = (iso || "").split("-");
+    if (!d) return "SEM DATA";
+    const sem = new Date(`${iso}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
+    return `${sem.toUpperCase()} ${d}/${m}`;
+  }
+
+  function ulDiaFuturo(iso) {
+    const chave = iso || "sem-data";
+    const container = document.getElementById("lista-pool-futuro");
+    let bloco = Array.from(container.children).find(b => b.dataset.dia === chave);
+    if (!bloco) {
+      bloco = document.createElement("div");
+      bloco.className = "dia-futuro";
+      bloco.dataset.dia = chave;
+      bloco.innerHTML = `<div class="rotulo-situacao"><span class="tag-situacao tag-dia">${rotuloDiaFuturo(iso)}</span> <span class="contagem-dia">0</span>` +
+        `<button type="button" class="botao-mini botao-selecionar-dia" title="Seleciona só os pedidos visíveis deste dia">Selecionar</button></div>` +
+        `<ul class="lista-paradas pool" data-list-id="pool"></ul>`;
+      const depois = Array.from(container.children).find(b => b.dataset.dia > chave);
+      container.insertBefore(bloco, depois || null);
+      iniciarSortable(bloco.querySelector("ul"), { ordemFixa: true });
+    }
+    return bloco.querySelector("ul");
+  }
+
   function secaoDoItem(li) {
     // fora de área tem prioridade sobre a urgência do agendamento --
     // um pedido pode estar agendado E fora de área, mas o que importa
     // pra essa tela é sinalizar que precisa de decisão manual antes de
     // qualquer coisa (cotação/redespacho), não quando ele "venceria".
     if (li.dataset.tipoArea) return document.getElementById("lista-pool-fora-area");
-    if (li.dataset.urgencia === "futuro") return document.getElementById("lista-pool-futuro");
+    if (li.dataset.urgencia === "futuro") return ulDiaFuturo(li.dataset.agendadoPara);
     // ainda não pronto na Stokki (Hugo, 19/10): só tira do "hoje" -- agendado
     // pra depois continua no bloco da data, fora de área continua vencendo
     if (li.dataset.situacaoStokki) return document.getElementById("lista-pool-" + (CAIXA_POR_SITUACAO_STOKKI[li.dataset.situacaoStokki] || "em-aberto"));
@@ -5001,7 +5034,10 @@
     if (elTotalSep) elTotalSep.textContent = totalSeparacao;
     if (elHoje) elHoje.textContent = document.getElementById("lista-pool-hoje").children.length;
     if (elForaArea) elForaArea.textContent = document.getElementById("lista-pool-fora-area").children.length;
-    if (elFuturo) elFuturo.textContent = document.getElementById("lista-pool-futuro").children.length;
+    if (elFuturo) elFuturo.textContent = document.querySelectorAll("#lista-pool-futuro .item-parada").length;
+    document.querySelectorAll("#lista-pool-futuro .dia-futuro").forEach(b => {
+      b.querySelector(".contagem-dia").textContent = b.querySelectorAll(".item-parada").length;
+    });
   }
 
   // Colapso persistido por seção (mesmo padrão de rotasColapsadas/
@@ -8414,7 +8450,6 @@
     const listaPool = document.getElementById("lista-pool");
     const listaPoolHoje = document.getElementById("lista-pool-hoje");
     const listaPoolForaArea = document.getElementById("lista-pool-fora-area");
-    const listaPoolFuturo = document.getElementById("lista-pool-futuro");
     POOL.forEach(p => {
       const li = criarLiParada({ ...p, remetente_nome: p.remetente_nome });
       secaoDoItem(li).appendChild(li);
@@ -8423,7 +8458,11 @@
     iniciarSortable(document.getElementById("lista-pool-atrasados"));
     CAIXAS_SITUACAO_STOKKI.forEach(c => iniciarSortable(document.getElementById("lista-pool-" + c), { ordemFixa: true }));
     iniciarSortable(listaPoolForaArea);
-    iniciarSortable(listaPoolFuturo);
+    // "Selecionar" de cada dia dos agendados pra depois
+    document.getElementById("lista-pool-futuro").addEventListener("click", (e) => {
+      const b = e.target.closest(".botao-selecionar-dia");
+      if (b) selecionarSecao(b.closest(".dia-futuro"));
+    });
 
     // Seletor de visao do pool (Classica/Nova) e chave Todos/So elegiveis.
     // Guardado por aparelho (localStorage), mesmo padrao da densidade dos cards.
