@@ -81,10 +81,74 @@ class TestCanhotosPendentes(unittest.TestCase):
         self.assertEqual(self._enviar("PS-1", b"lixo").status_code, 400)
         self.assertIsNone(cm.caminho_canhoto_manual("PS-1", db_path=self.db))
 
+    def _reprovar_por_humano(self, codigo):
+        conn = banco.conectar(self.db)
+        pid = conn.execute("SELECT id FROM nucleo_paradas WHERE codigo = ?", (codigo,)).fetchone()[0]
+        conn.execute("UPDATE nucleo_pedidos SET qtd_checklists = 1 WHERE codigo = ?", (codigo,))
+        conn.execute("INSERT INTO nucleo_comprovantes (parada_id, tipo, uuid, resultado_validacao, validado_por, validado_em) "
+                     "VALUES (?, 'CANHOTO', 'u-rep', 'REPROVADO', 'HUMANO', '2026-12-14 10:00:00')", (pid,))
+        conn.commit()
+        conn.close()
+
+    def test_pagina_mostra_motivo_da_foto_reprovada(self):
+        self._logar("operador")
+        self._reprovar_por_humano("PS-1")
+        html = self.cliente.get("/canhotos-pendentes").get_data(as_text=True)
+        self.assertIn("Foto reprovada pela equipe em 14/12", html)
+
+    def test_envio_aceita_pedido_reprovado_por_humano(self):
+        self._logar("operador")
+        self._reprovar_por_humano("PS-1")
+        r = self._enviar("PS-1", b"%PDF-1.4 x")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertTrue(r.get_json()["ok"])
+
     def test_leitura_nao_entra(self):
         self._logar("leitura")
         self.assertIn(self.cliente.get("/canhotos-pendentes").status_code, (302, 401, 403))
         self.assertIn(self._enviar("PS-1", b"%PDF-1.4 x").status_code, (302, 401, 403))
+
+
+class TestRevisarCanhotoAviso(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(banco, "DB_PATH", Path(self._tmp.name) / "dados.db")
+        p.start()
+        self.addCleanup(p.stop)
+        painel_agentes.app.config["TESTING"] = True
+        self.cliente = painel_agentes.app.test_client()
+        with self.cliente.session_transaction() as s:
+            s["nivel_acesso"] = "operador"
+            s["usuario"] = "teste"
+
+    def _revisar(self, chave_ligada, aviso=None, erro=None):
+        from notificacao_entregas import situacao_canhoto
+        from nucleo import operacao
+        if erro:
+            pa = mock.patch.object(situacao_canhoto, "aviso_revisao", side_effect=erro)
+        else:
+            pa = mock.patch.object(situacao_canhoto, "aviso_revisao", return_value=aviso)
+        with mock.patch.object(operacao, "revisar_comprovante", return_value={"id": 5}), \
+                mock.patch.object(painel_agentes.chaves_sistema, "ligado", return_value=chave_ligada), pa:
+            return self.cliente.post("/api/canhotos/5/revisar", json={"resultado": "APROVADO"},
+                                     headers={"Origin": "http://localhost"})
+
+    def test_chave_desligada_devolve_aviso_vazio(self):
+        r = self._revisar(False, aviso="texto")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(r.get_json()["aviso"], "")
+
+    def test_chave_ligada_devolve_o_texto(self):
+        r = self._revisar(True, aviso="O canhoto vai para o cliente por e-mail em até 5 minutos.")
+        self.assertEqual(r.get_json()["aviso"], "O canhoto vai para o cliente por e-mail em até 5 minutos.")
+        self.assertTrue(r.get_json()["ok"])
+
+    def test_erro_no_aviso_nao_derruba_a_revisao(self):
+        r = self._revisar(True, erro=RuntimeError("boom"))
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["ok"])
+        self.assertEqual(r.get_json()["aviso"], "")
 
 
 if __name__ == "__main__":

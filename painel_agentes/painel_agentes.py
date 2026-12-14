@@ -5801,7 +5801,18 @@ def revisar_canhoto(comprovante_id):
         return jsonify({"erro": str(e)}), 500
     finally:
         conn.close()
-    return jsonify({"ok": True, "comprovante": resultado})
+    aviso = ""
+    if chaves_sistema.ligado(_carregar_config(), "notificacao_entregas.validacao_canhoto.ativo"):
+        conn = nucleo_banco.conectar()
+        try:
+            from notificacao_entregas import situacao_canhoto
+            aviso = situacao_canhoto.aviso_revisao(conn, comprovante_id, body.get("resultado", ""))
+        except Exception:
+            logging.getLogger(__name__).exception("Falha ao montar o aviso da revisao do canhoto")
+            aviso = ""
+        finally:
+            conn.close()
+    return jsonify({"ok": True, "comprovante": resultado, "aviso": aviso})
 
 
 # ── Consulta de rotas e pedidos (Hugo, 12/09) ────────────────────────────────

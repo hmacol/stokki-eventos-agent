@@ -190,6 +190,29 @@ class Pendentes(unittest.TestCase):
         self.conn.commit()
         self.assertEqual(cm.pendentes(self.conn, "2026-08-10")["linhas"], [])
 
+    def _reprovado(self, pid, por="HUMANO", validado_em="2026-12-14 10:00:00"):
+        self.conn.execute("INSERT INTO nucleo_comprovantes (parada_id, tipo, uuid, resultado_validacao, validado_por, validado_em) "
+                          "VALUES (?, 'CANHOTO', ?, 'REPROVADO', ?, ?)", (pid, f"u-{pid}-{por}-{validado_em}", por, validado_em))
+        self.conn.commit()
+
+    def test_reprovado_por_humano_entra_mesmo_com_checklist(self):
+        self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1))
+        linhas = cm.pendentes(self.conn, "2026-08-10")["linhas"]
+        self.assertEqual([(l["codigo"], l["motivo"]) for l in linhas], [("PS-7", "Foto reprovada pela equipe em 14/12")])
+
+    def test_reprovado_so_pela_ia_nao_entra(self):
+        self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1), por="IA")
+        self.assertEqual(cm.pendentes(self.conn, "2026-08-10")["linhas"], [])
+
+    def test_com_canhoto_manual_sai_da_lista(self):
+        self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1))
+        cm.salvar(self.conn, "PS-7", 7, b"%PDF-1", "hugo")
+        self.assertEqual(cm.pendentes(self.conn, "2026-08-10")["linhas"], [])
+
+    def test_quem_nunca_teve_foto_continua_com_motivo_vazio(self):
+        self.pedido("PS-1", "2026-10-01")
+        self.assertEqual([l["motivo"] for l in cm.pendentes(self.conn, "2026-08-10")["linhas"]], [""])
+
     def test_filtros_e_paginacao(self):
         for i in range(1, 6):
             self.pedido(f"PS-{i}", f"2026-10-0{i}", motorista="Watson" if i % 2 else "Iago",

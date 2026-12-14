@@ -159,7 +159,9 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
     canhoto ja enviado pelo painel. Mais recentes primeiro.
     Pedido entregue SEM nenhuma parada no nucleo (rota fora do espelho)
     entra tambem: data = atualizado_em do pedido (`data_aproximada`) e sem
-    motorista (Hugo, 09/10)."""
+    motorista (Hugo, 09/10).
+    Entra tambem o pedido cujo canhoto a equipe REPROVOU (validado_por HUMANO),
+    mesmo com checklist: `motivo` diz isso na tela."""
     garantir_tabela(conn)
     filtros, params = [], [desde]
     if embarcador.strip():
@@ -190,25 +192,33 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
         FROM nucleo_pedidos ped
         LEFT JOIN nucleo_paradas p ON REPLACE(p.codigo, '#', '') = ped.codigo AND p.situacao IN ('ENTREGUE', 'PARCIAL')
         LEFT JOIN nucleo_rotas r ON r.id = p.rota_id
-        WHERE ped.status = 'ENTREGUE' AND ped.qtd_checklists = 0 AND {data} >= ?
+        WHERE ped.status = 'ENTREGUE' AND {data} >= ?
           AND ped.codigo GLOB 'PS-*'   -- servico de registro (REG-...) nao e pedido
           AND (p.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM nucleo_paradas p2
                                                WHERE REPLACE(p2.codigo, '#', '') = ped.codigo))
           AND ped.codigo NOT IN (SELECT codigo FROM canhotos_manuais)
-          AND NOT EXISTS (SELECT 1 FROM nucleo_comprovantes c
-                          WHERE c.parada_id = p.id AND c.tipo IN ('CANHOTO', 'ASSINATURA'))
+          AND ((ped.qtd_checklists = 0 AND NOT EXISTS (SELECT 1 FROM nucleo_comprovantes c
+                          WHERE c.parada_id = p.id AND c.tipo IN ('CANHOTO', 'ASSINATURA')))
+               OR EXISTS (SELECT 1 FROM nucleo_comprovantes c
+                          WHERE c.parada_id = p.id AND c.tipo = 'CANHOTO'
+                            AND c.resultado_validacao = 'REPROVADO' AND c.validado_por = 'HUMANO'))
           {extra}"""
     total = conn.execute(f"SELECT COUNT(DISTINCT ped.codigo) {base}", params).fetchone()[0]
     pagina = max(1, int(pagina or 1))
     linhas = []
     for row in conn.execute(f"""
         SELECT ped.codigo, ped.vuupt_service_id, MAX({data}), MAX(r.motorista_nome),
-               MAX(ped.remetente_nome), MAX(ped.destinatario_nome), MAX(r.id) IS NULL
+               MAX(ped.remetente_nome), MAX(ped.destinatario_nome), MAX(r.id) IS NULL,
+               MAX((SELECT MAX(c.validado_em) FROM nucleo_comprovantes c
+                    WHERE c.parada_id = p.id AND c.tipo = 'CANHOTO'
+                      AND c.resultado_validacao = 'REPROVADO' AND c.validado_por = 'HUMANO'))
         {base}
         GROUP BY ped.codigo ORDER BY MAX({data}) DESC, ped.codigo DESC LIMIT ? OFFSET ?""",
                             (*params, por_pagina, (pagina - 1) * por_pagina)):
         l = dict(zip(("codigo", "service_id", "data_rota", "motorista", "embarcador", "destinatario"), row[:6]))
         l["data_aproximada"] = bool(row[6])
+        v = row[7] or ""
+        l["motivo"] = f"Foto reprovada pela equipe em {v[8:10]}/{v[5:7]}" if v else ""
         linhas.append(l)
     from nucleo import nf_pedido
     nf_pedido.anotar_nf(linhas, "codigo", "nf", conn)

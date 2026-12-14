@@ -43,7 +43,7 @@
   <tbody>
   {% for l in dados.linhas %}
     <tr data-codigo="{{ l.codigo }}">
-      <td class="mono">{{ l.codigo }}</td>
+      <td class="mono">{{ l.codigo }}{% if l.motivo %}<div class="suave" style="font-size:.8em">{{ l.motivo }}</div>{% endif %}</td>
       <td class="mono">{{ l.nf or '—' }}</td>
       <td class="mono" {% if l.data_aproximada %}title="Sem rota no nosso registro: data aproximada (última atualização do pedido)"{% endif %}>{% if l.data_aproximada %}≈ {% endif %}{{ l.data_rota[8:10] }}/{{ l.data_rota[5:7] }}</td>
       <td>{{ l.motorista or '—' }}</td>

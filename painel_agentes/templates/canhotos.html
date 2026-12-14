@@ -106,7 +106,16 @@ document.querySelectorAll('.tabela-canhotos tr[data-id]').forEach((linha) => {
         });
         const dados = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(dados.erro || `Erro ${r.status}`);
-        window.location.reload();
+        if (dados.aviso) {
+          const faixa = document.createElement('div');
+          faixa.className = 'suave';
+          faixa.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#fff;border:1px solid #bbb;border-radius:6px;z-index:50;max-width:80%';
+          faixa.textContent = dados.aviso;
+          document.body.appendChild(faixa);
+          setTimeout(() => window.location.reload(), 4000);
+        } else {
+          window.location.reload();
+        }
       } catch (e) {
         if (erro) { erro.textContent = e.message; erro.style.display = 'block'; }
         linha.querySelectorAll('button').forEach((b) => { b.disabled = false; });
