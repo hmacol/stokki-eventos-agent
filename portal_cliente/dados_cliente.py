@@ -77,7 +77,7 @@ PROXIMOS_DIAS_MAX = 4
 # Janela da lista corrida (Hugo, 21/09: "similar ao que temos na torre").
 # 14 dias é a mesma janela de painel_agentes/torre_controle.DIAS_JANELA_TORRE.
 DIAS_JANELA = 14
-DIAS_JANELA_OPCOES = (7, 14, 30)
+DIAS_JANELA_OPCOES = (7, 14, 30, 60)
 
 _PADRAO_CODIGO_BASE = re.compile(r"PS-\d+", re.IGNORECASE)
 
