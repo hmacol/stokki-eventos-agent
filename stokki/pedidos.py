@@ -345,7 +345,16 @@ def _parsear_pagina_detalhe(html: str, id_pedido: int) -> dict:
         r"Quantidade de volumes mencionado na NF-e:\s*</strong>\s*([^<]*?)\s*<br>",
         html,
     )
-    for fonte, m in (("conferencia", m_conf), ("nfe", m_nfe)):
+    # Layout novo (dez/2026): blocos "Volumes na conferência" / "Volumes na NF-e".
+    # Os textos antigos acima ficam de reserva.
+    def _tile(rotulo):
+        return re.search(
+            r'vc-tile-label">\s*' + rotulo + r'\s*</div>\s*<div class="vc-tile-value">\s*([^<]*?)\s*</div>',
+            html, re.IGNORECASE)
+    m_conf_tile = _tile(r"Volumes na confer[êe]ncia")
+    m_nfe_tile = _tile(r"Volumes na NF-e")
+    for fonte, m in (("conferencia", m_conf_tile), ("conferencia", m_conf),
+                     ("nfe", m_nfe_tile), ("nfe", m_nfe)):
         if m:
             try:
                 quantidade_volumes = int(float(m.group(1).strip().replace(",", ".")))
