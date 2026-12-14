@@ -296,6 +296,7 @@
   .item-parada.flag-oculta { display: none; }
   .item-parada.cep-oculta { display: none; }
   .item-parada.caixas-oculta { display: none; }
+  .item-parada.fora-sp-oculta { display: none; }
   .item-parada.selecionada {
     border-color: var(--acento);
     box-shadow: inset 0 0 0 1px var(--acento);
@@ -2560,6 +2561,10 @@
       <input type="number" id="caixas-de" class="campo-busca" min="0" placeholder="Caixas: mín">
       <input type="number" id="caixas-ate" class="campo-busca" min="0" placeholder="Caixas: máx">
     </div>
+    <label class="filtro-flag" title="Mostrar só os pedidos cujo destino não é a cidade de São Paulo nem a Grande SP (raio de 35 km): interior de SP e outros estados. Inclui cidades de dia fixo fora do raio.">
+      <input type="checkbox" id="fora-sp">
+      Só fora de São Paulo e Grande SP (<span id="contagem-fora-sp">0</span>)
+    </label>
     <div class="acoes">
       <button type="button" class="cancelar" id="botao-fechar-filtros-pool">Fechar</button>
       <button type="button" class="confirmar" id="botao-aplicar-filtros-pool">Aplicar</button>
@@ -3465,6 +3470,7 @@
     li.dataset.lng = p.longitude ?? "";
     li.dataset.agendadoPara = p.agendado_para || "";
     li.dataset.tipoArea = p.tipo_area || "";
+    li.dataset.foraRegiaoSp = p.fora_regiao_sp ? "1" : "";  // fora de SP + Grande SP (Hugo, 14/12)
     li.dataset.situacaoStokki = p.situacao_stokki || "";  // "Em separação" etc. (Hugo, 19/10)
     li.dataset.dedicado = p.dedicado ? "1" : "";
     li.dataset.foraDiaFixo = p.fora_dia_fixo || "";  // "Americana: só Quartas" (Hugo, 23/09)
@@ -4417,7 +4423,8 @@
     return !li.classList.contains("busca-oculta") &&
            !li.classList.contains("flag-oculta") &&
            !li.classList.contains("cep-oculta") &&
-           !li.classList.contains("caixas-oculta");
+           !li.classList.contains("caixas-oculta") &&
+           !li.classList.contains("fora-sp-oculta");
   }
 
   function filtroCepAtivo() {
@@ -4436,7 +4443,8 @@
     // filtrada mesmo sem o popup aberto
     const ativos = (document.getElementById("flag-precisa-sair").checked ? 1 : 0) +
                    (filtroCepAtivo() ? 1 : 0) +
-                   (filtroCaixasAtivo() ? 1 : 0);
+                   (filtroCaixasAtivo() ? 1 : 0) +
+                   (document.getElementById("fora-sp").checked ? 1 : 0);
     const badge = document.getElementById("badge-filtros-pool");
     badge.hidden = ativos === 0;
     badge.textContent = ativos;
@@ -4460,6 +4468,7 @@
       cepAte: document.getElementById("cep-ate").value,
       caixasDe: document.getElementById("caixas-de").value,
       caixasAte: document.getElementById("caixas-ate").value,
+      foraSp: document.getElementById("fora-sp").checked,
     };
     try { sessionStorage.setItem(CHAVE_FILTROS_POOL, JSON.stringify(dados)); } catch (e) { /* storage cheio/bloqueado: segue sem persistir */ }
   }
@@ -4475,7 +4484,8 @@
     document.getElementById("cep-ate").value = dados.cepAte || "";
     document.getElementById("caixas-de").value = dados.caixasDe || "";
     document.getElementById("caixas-ate").value = dados.caixasAte || "";
-    return !!(dados.busca || dados.flag || dados.cepDe || dados.cepAte || dados.caixasDe || dados.caixasAte);
+    document.getElementById("fora-sp").checked = !!dados.foraSp;
+    return !!(dados.busca || dados.flag || dados.cepDe || dados.cepAte || dados.caixasDe || dados.caixasAte || dados.foraSp);
   }
 
   function renumerarPool() {
@@ -4574,7 +4584,21 @@
     atualizarPreviewPool();
   }
 
+  function aplicarFiltroForaSp() {
+    // "Só fora de São Paulo e Grande SP" (Hugo, 14/12): atualiza o contador sempre; só esconde se marcado.
+    // Chamado por aplicarFiltroCaixas, que já roda em todo ponto onde o pool é refiltrado.
+    const ativo = document.getElementById("fora-sp").checked;
+    let fora = 0;
+    document.querySelectorAll("#lista-pool .item-parada").forEach(li => {
+      const eFora = li.dataset.foraRegiaoSp === "1";
+      if (eFora) fora++;
+      li.classList.toggle("fora-sp-oculta", ativo && !eFora);
+    });
+    document.getElementById("contagem-fora-sp").textContent = fora;
+  }
+
   function aplicarFiltroCaixas() {
+    aplicarFiltroForaSp();
     // faixa de quantidade de caixas (mín/máx, extremos inclusos); campo
     // vazio = sem limite daquele lado. Todo pedido tem data-caixas (>= 1
     // pelo fallback), então não existe caso "sem valor" aqui.
@@ -4849,6 +4873,7 @@
     const texto = document.getElementById("busca-pool").value.trim().toLowerCase();
     const flagAtiva = document.getElementById("flag-precisa-sair").checked;
     const cepAtivo = filtroCepAtivo();
+    const foraSpAtivo = document.getElementById("fora-sp").checked;  // retirada é no galpão: some, igual ao filtro de CEP
     const caixasDe = parseInt(document.getElementById("caixas-de").value, 10);
     const caixasAte = parseInt(document.getElementById("caixas-ate").value, 10);
     document.querySelectorAll("#lista-pool-retirada .item-retirada").forEach(li => {
@@ -4857,6 +4882,7 @@
         (!!texto && !li.dataset.busca.includes(texto)) ||
         (flagAtiva && !(li.dataset.prevista && li.dataset.prevista <= DATA_ALVO_ISO)) ||
         cepAtivo ||
+        foraSpAtivo ||
         (!isNaN(caixasDe) && caixas < caixasDe) ||
         (!isNaN(caixasAte) && caixas > caixasAte);
       li.classList.toggle("filtro-oculta", oculta);

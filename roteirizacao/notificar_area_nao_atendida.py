@@ -71,6 +71,37 @@ def classificar_pedido(servico: dict, api_key: str | None, coords_sp,
     return None
 
 
+def fora_regiao_sp(servico: dict, coords_sp, extrair_uf_fn, obter_coordenadas_fn,
+                   distancia_km_fn, raio_grande_sp_km: float, api_key: str | None) -> bool:
+    """
+    True se o pedido NAO e da cidade de Sao Paulo nem da Grande SP (raio): UF diferente
+    de SP, ou UF SP com a coordenada alem do raio. Filtro da tela de planejamento
+    (Hugo, 14/12) -- diferente de classificar_pedido, NAO poupa cidade de dia fixo: so
+    conta a distancia. Sem UF e sem coordenada, False (nao esconde pedido por falta de dado).
+    """
+    uf = extrair_uf_fn(servico)
+    if uf and uf != "SP":
+        return True
+    coords = obter_coordenadas_fn(servico, api_key)
+    if coords and coords_sp:
+        return distancia_km_fn(*coords, *coords_sp) > raio_grande_sp_km
+    return False
+
+
+def identificar_fora_regiao_sp(servicos: list[dict], api_key: str | None) -> set[int]:
+    """service_ids do pool fora de SP + Grande SP (ver fora_regiao_sp)."""
+    from geocodificacao import geocodificar
+    from regioes_dia_fixo import extrair_uf, RAIO_GRANDE_SP_KM, ENDERECO_REFERENCIA_SP
+    from roteirizacao_dados import obter_coordenadas, _distancia_km
+
+    coords_sp = geocodificar(ENDERECO_REFERENCIA_SP, api_key)
+    return {
+        s["id"] for s in servicos
+        if fora_regiao_sp(s, coords_sp, extrair_uf, obter_coordenadas, _distancia_km,
+                          RAIO_GRANDE_SP_KM, api_key)
+    }
+
+
 def identificar_area_nao_atendida(servicos: list[dict], api_key: str | None) -> list[tuple[dict, str]]:
     """
     Classifica os serviços quanto a área não atendida. Retorna lista de
