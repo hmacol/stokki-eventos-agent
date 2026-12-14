@@ -197,21 +197,28 @@ class Pendentes(unittest.TestCase):
 
     def test_reprovado_por_humano_entra_mesmo_com_checklist(self):
         self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1))
-        linhas = cm.pendentes(self.conn, "2026-08-10")["linhas"]
+        linhas = cm.pendentes(self.conn, "2026-08-10", com_reprovados=True)["linhas"]
         self.assertEqual([(l["codigo"], l["motivo"]) for l in linhas], [("PS-7", "Foto reprovada pela equipe em 14/12")])
 
     def test_reprovado_so_pela_ia_nao_entra(self):
         self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1), por="IA")
-        self.assertEqual(cm.pendentes(self.conn, "2026-08-10")["linhas"], [])
+        self.assertEqual(cm.pendentes(self.conn, "2026-08-10", com_reprovados=True)["linhas"], [])
 
     def test_com_canhoto_manual_sai_da_lista(self):
         self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1))
         cm.salvar(self.conn, "PS-7", 7, b"%PDF-1", "hugo")
-        self.assertEqual(cm.pendentes(self.conn, "2026-08-10")["linhas"], [])
+        self.assertEqual(cm.pendentes(self.conn, "2026-08-10", com_reprovados=True)["linhas"], [])
 
     def test_quem_nunca_teve_foto_continua_com_motivo_vazio(self):
         self.pedido("PS-1", "2026-10-01")
-        self.assertEqual([l["motivo"] for l in cm.pendentes(self.conn, "2026-08-10")["linhas"]], [""])
+        self.assertEqual([l["motivo"] for l in cm.pendentes(self.conn, "2026-08-10", com_reprovados=True)["linhas"]], [""])
+
+    def test_sem_o_parametro_reprovado_com_checklist_nao_entra(self):
+        # chave desligada: a consulta e a de antes da Tarefa 9
+        self._reprovado(self.pedido("PS-7", "2026-10-06", qtd=1))
+        self.pedido("PS-1", "2026-10-01")
+        linhas = cm.pendentes(self.conn, "2026-08-10")["linhas"]
+        self.assertEqual([(l["codigo"], l["motivo"]) for l in linhas], [("PS-1", "")])
 
     def test_filtros_e_paginacao(self):
         for i in range(1, 6):

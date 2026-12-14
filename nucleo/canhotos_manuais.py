@@ -152,7 +152,7 @@ def caminho_canhoto_manual(codigo: str, db_path: Path | None = None) -> Path | N
 # ── Lista de canhotos pendentes (Hugo, 09/10) ─────────────────────────────────
 
 def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motorista: str = "", busca: str = "",
-              pagina: int = 1, por_pagina: int = 50) -> dict:
+              pagina: int = 1, por_pagina: int = 50, com_reprovados: bool = False) -> dict:
     """Pedidos ENTREGUES (rota com data >= `desde`) sem nenhum comprovante:
     checklist da Vuupt com 0 fotos (NULL = sem informacao, fica fora pra nao
     listar quem talvez tenha foto), sem canhoto/assinatura do app e sem
@@ -160,8 +160,9 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
     Pedido entregue SEM nenhuma parada no nucleo (rota fora do espelho)
     entra tambem: data = atualizado_em do pedido (`data_aproximada`) e sem
     motorista (Hugo, 09/10).
-    Entra tambem o pedido cujo canhoto a equipe REPROVOU (validado_por HUMANO),
-    mesmo com checklist: `motivo` diz isso na tela."""
+    Com `com_reprovados` (chave notificacao_entregas.validacao_canhoto.ativo)
+    entra tambem o pedido cujo canhoto a equipe REPROVOU (validado_por HUMANO),
+    mesmo com checklist: `motivo` diz isso na tela. Sem ele, `motivo` = ""."""
     garantir_tabela(conn)
     filtros, params = [], [desde]
     if embarcador.strip():
@@ -188,7 +189,10 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
         params.extend(p_ou)
     extra = "".join(f" AND {f}" for f in filtros)
     data = "COALESCE(r.data_rota, SUBSTR(ped.atualizado_em, 1, 10))"
-    base = f"""
+    if com_reprovados:
+        # o filtro so do pedido (implicado pela condicao seguinte) deixa o SQLite
+        # descartar cedo quem tem checklist sem canhoto reprovado
+        base = f"""
         FROM nucleo_pedidos ped
         LEFT JOIN nucleo_paradas p ON REPLACE(p.codigo, '#', '') = ped.codigo AND p.situacao IN ('ENTREGUE', 'PARCIAL')
         LEFT JOIN nucleo_rotas r ON r.id = p.rota_id
@@ -197,27 +201,43 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
           AND (p.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM nucleo_paradas p2
                                                WHERE REPLACE(p2.codigo, '#', '') = ped.codigo))
           AND ped.codigo NOT IN (SELECT codigo FROM canhotos_manuais)
+          AND (ped.qtd_checklists = 0 OR ped.codigo IN (SELECT REPLACE(p3.codigo,'#','') FROM nucleo_comprovantes c3 JOIN nucleo_paradas p3 ON p3.id = c3.parada_id WHERE c3.tipo='CANHOTO' AND c3.resultado_validacao='REPROVADO' AND c3.validado_por='HUMANO'))
           AND ((ped.qtd_checklists = 0 AND NOT EXISTS (SELECT 1 FROM nucleo_comprovantes c
                           WHERE c.parada_id = p.id AND c.tipo IN ('CANHOTO', 'ASSINATURA')))
                OR EXISTS (SELECT 1 FROM nucleo_comprovantes c
                           WHERE c.parada_id = p.id AND c.tipo = 'CANHOTO'
                             AND c.resultado_validacao = 'REPROVADO' AND c.validado_por = 'HUMANO'))
           {extra}"""
+        col_motivo = """,
+               MAX((SELECT MAX(c.validado_em) FROM nucleo_comprovantes c
+                    WHERE c.parada_id = p.id AND c.tipo = 'CANHOTO'
+                      AND c.resultado_validacao = 'REPROVADO' AND c.validado_por = 'HUMANO'))"""
+    else:
+        base = f"""
+        FROM nucleo_pedidos ped
+        LEFT JOIN nucleo_paradas p ON REPLACE(p.codigo, '#', '') = ped.codigo AND p.situacao IN ('ENTREGUE', 'PARCIAL')
+        LEFT JOIN nucleo_rotas r ON r.id = p.rota_id
+        WHERE ped.status = 'ENTREGUE' AND ped.qtd_checklists = 0 AND {data} >= ?
+          AND ped.codigo GLOB 'PS-*'   -- servico de registro (REG-...) nao e pedido
+          AND (p.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM nucleo_paradas p2
+                                               WHERE REPLACE(p2.codigo, '#', '') = ped.codigo))
+          AND ped.codigo NOT IN (SELECT codigo FROM canhotos_manuais)
+          AND NOT EXISTS (SELECT 1 FROM nucleo_comprovantes c
+                          WHERE c.parada_id = p.id AND c.tipo IN ('CANHOTO', 'ASSINATURA'))
+          {extra}"""
+        col_motivo = ""
     total = conn.execute(f"SELECT COUNT(DISTINCT ped.codigo) {base}", params).fetchone()[0]
     pagina = max(1, int(pagina or 1))
     linhas = []
     for row in conn.execute(f"""
         SELECT ped.codigo, ped.vuupt_service_id, MAX({data}), MAX(r.motorista_nome),
-               MAX(ped.remetente_nome), MAX(ped.destinatario_nome), MAX(r.id) IS NULL,
-               MAX((SELECT MAX(c.validado_em) FROM nucleo_comprovantes c
-                    WHERE c.parada_id = p.id AND c.tipo = 'CANHOTO'
-                      AND c.resultado_validacao = 'REPROVADO' AND c.validado_por = 'HUMANO'))
+               MAX(ped.remetente_nome), MAX(ped.destinatario_nome), MAX(r.id) IS NULL{col_motivo}
         {base}
         GROUP BY ped.codigo ORDER BY MAX({data}) DESC, ped.codigo DESC LIMIT ? OFFSET ?""",
                             (*params, por_pagina, (pagina - 1) * por_pagina)):
         l = dict(zip(("codigo", "service_id", "data_rota", "motorista", "embarcador", "destinatario"), row[:6]))
         l["data_aproximada"] = bool(row[6])
-        v = row[7] or ""
+        v = (row[7] if com_reprovados else "") or ""
         l["motivo"] = f"Foto reprovada pela equipe em {v[8:10]}/{v[5:7]}" if v else ""
         linhas.append(l)
     from nucleo import nf_pedido

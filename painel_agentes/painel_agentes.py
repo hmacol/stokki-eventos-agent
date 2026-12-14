@@ -2080,10 +2080,11 @@ def canhotos_pendentes():
         "busca": request.args.get("busca", ""),
     }
     pagina = request.args.get("pagina", 1, type=int)
+    com_reprovados = chaves_sistema.ligado(_carregar_config(), "notificacao_entregas.validacao_canhoto.ativo")
     conn = nucleo_banco.conectar()
     try:
         dados = canhotos_manuais.pendentes(conn, filtros["desde"], filtros["embarcador"], filtros["motorista"],
-                                           filtros["busca"], pagina=pagina)
+                                           filtros["busca"], pagina=pagina, com_reprovados=com_reprovados)
     finally:
         conn.close()
     return render_template("canhotos_pendentes.html", dados=dados, filtros=filtros)
@@ -2173,10 +2174,12 @@ def api_canhotos_pendentes():
         pdf = canhotos_manuais.para_pdf(arq.read())
     except canhotos_manuais.CanhotoInvalido as e:
         return jsonify({"erro": str(e)}), 400
+    com_reprovados = chaves_sistema.ligado(_carregar_config(), "notificacao_entregas.validacao_canhoto.ativo")
     conn = nucleo_banco.conectar()
     try:
         # só pedido que está mesmo pendente (entregue, sem nenhum comprovante)
-        achados = canhotos_manuais.pendentes(conn, "2000-01-01", busca=codigo, por_pagina=20)["linhas"]
+        achados = canhotos_manuais.pendentes(conn, "2000-01-01", busca=codigo, por_pagina=20,
+                                             com_reprovados=com_reprovados)["linhas"]
         linha = next((l for l in achados if l["codigo"] == codigo), None)
         if not linha:
             return jsonify({"erro": f"{codigo} não está entre os entregues sem comprovante."}), 400
@@ -5802,16 +5805,17 @@ def revisar_canhoto(comprovante_id):
     finally:
         conn.close()
     aviso = ""
-    if chaves_sistema.ligado(_carregar_config(), "notificacao_entregas.validacao_canhoto.ativo"):
-        conn = nucleo_banco.conectar()
-        try:
-            from notificacao_entregas import situacao_canhoto
-            aviso = situacao_canhoto.aviso_revisao(conn, comprovante_id, body.get("resultado", ""))
-        except Exception:
-            logging.getLogger(__name__).exception("Falha ao montar o aviso da revisao do canhoto")
-            aviso = ""
-        finally:
-            conn.close()
+    try:
+        if chaves_sistema.ligado(_carregar_config(), "notificacao_entregas.validacao_canhoto.ativo"):
+            conn = nucleo_banco.conectar()
+            try:
+                from notificacao_entregas import situacao_canhoto
+                aviso = situacao_canhoto.aviso_revisao(conn, comprovante_id, body.get("resultado", ""))
+            finally:
+                conn.close()
+    except Exception:
+        logging.getLogger(__name__).exception("Falha ao montar o aviso da revisao do canhoto")
+        aviso = ""
     return jsonify({"ok": True, "comprovante": resultado, "aviso": aviso})
 
 
