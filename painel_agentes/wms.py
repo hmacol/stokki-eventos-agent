@@ -428,21 +428,38 @@ def semear_estrutura_inicial(conn, criado_por: str = "sistema") -> dict:
     return resumo
 
 
-# Câmara fria nova (dossiê de 12/12, revisado 15/12): fileira simples nos dois
-# lados, picking no térreo (3 níveis de roletes, 1,80 m) e 3 níveis de palete
-# acima. Níveis: N1-N3 = roletes do picking (de baixo pra cima), N4-N6 = paletes.
-# Estantes: E1-E9 Parede 1, E10-E17 Parede 3 (sentido da porta pro fundo).
+# Câmara fria nova (dossiê de 12/12, revisado 15/12, v3): porta-palete simples nos
+# dois lados, 3 níveis de palete (N1 = piso do porta-palete, N2, N3), sem roletes,
+# e uma posição de palete no piso na frente de cada coluna (CG3-P<n>, na frente de
+# CG3-E<n>). Paletes de 1,0 x 1,2 x 1,5 m. Estantes: E1-E8 Parede 1, E9-E14 Parede 3
+# (sentido da porta pro fundo). O N1 fica atrás do P de mesmo número.
 # Fora do ESTRUTURA_INICIAL de propósito: o semear roda a cada subida do painel.
-CG3_ESTANTES = 17
-CG3_NIVEIS = 6
+CG3_ESTANTES = 14
+CG3_NIVEIS = 3
+
+
+def _codigos_cg3() -> list[str]:
+    return ([f"CG3-E{e}-N{n}" for e in range(1, CG3_ESTANTES + 1) for n in range(1, CG3_NIVEIS + 1)]
+            + [f"CG3-P{e}" for e in range(1, CG3_ESTANTES + 1)])
 
 
 def semear_cg3(conn, criado_por: str = "sistema") -> dict:
-    """Cria a área CG3 (câmara congelada nova) e suas 102 posições. Idempotente."""
+    """Cria a área CG3 (câmara congelada nova) com 56 posições e apaga as que
+    sobraram do desenho anterior (só se estiverem vazias). Idempotente."""
     if not obter_area(conn, "CG3"):
         criar_area(conn, "CG3", "CAM_CONGELADA")
-    r = gerar_posicoes(conn, "CG3", CG3_ESTANTES, CG3_NIVEIS, 0, criado_por)
-    return {"area": "CG3", "criadas": len(r["criadas"])}
+    r = gerar_posicoes(conn, "CG3", CG3_ESTANTES, CG3_NIVEIS, CG3_ESTANTES, criado_por)
+    desejadas = set(_codigos_cg3())
+    removidas, presas = [], []
+    for p in listar_posicoes(conn, "CG3", apenas_ativas=False):
+        if p["codigo"] in desejadas:
+            continue
+        try:
+            excluir_posicao(conn, p["codigo"])
+            removidas.append(p["codigo"])
+        except ErroWMS:
+            presas.append(p["codigo"])
+    return {"area": "CG3", "criadas": len(r["criadas"]), "removidas": len(removidas), "com_saldo": presas}
 
 
 # ── Operadores ───────────────────────────────────────────────────────────────
@@ -1254,7 +1271,7 @@ def main(argv=None) -> int:
     sub.add_parser("operadores", help="lista operadores")
     p_et = sub.add_parser("etiquetas", help="gera PDF de etiquetas de uma área")
     p_et.add_argument("area"); p_et.add_argument("saida")
-    sub.add_parser("semear-cg3", help="cria a câmara CG3 e as 102 posições (idempotente)")
+    sub.add_parser("semear-cg3", help="cria a câmara CG3 e as 56 posições (idempotente)")
     sub.add_parser("recalcular", help="reconstrói wms_saldos a partir dos movimentos")
     sub.add_parser("resumo", help="contagens gerais")
     args = ap.parse_args(argv)
