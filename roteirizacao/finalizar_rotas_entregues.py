@@ -188,8 +188,10 @@ def main(modo_teste: bool = False, hoje: date | None = None) -> int:
     config = _carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
     chaves = _carregar_chaves().get("finalizar_rotas_entregues") or {}
-    chave_app = bool(chaves.get("fechar_app_nao_iniciada"))
-    chave_mot = bool(chaves.get("fechar_nao_iniciada"))
+    import chaves_sistema
+    do_yaml = {"finalizar_rotas_entregues": chaves}
+    chave_app = chaves_sistema.ligado(do_yaml, "finalizar_rotas_entregues.fechar_app_nao_iniciada")
+    chave_mot = chaves_sistema.ligado(do_yaml, "finalizar_rotas_entregues.fechar_nao_iniciada")
     if not token:
         raise RuntimeError("config.yaml sem vuupt_api.token.")
 

@@ -112,7 +112,8 @@ def _secao(config: dict) -> dict:
 
 
 def rotina_ativa(config: dict) -> bool:
-    return bool(_secao(config).get("ativo", True))
+    import chaves_sistema
+    return chaves_sistema.ligado(config or {}, "resumo_diario_embarcador.ativo")
 
 
 def forcar_destino_do_config(config: dict) -> str:

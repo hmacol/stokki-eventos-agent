@@ -94,7 +94,8 @@ def config_bipagem(config) -> dict:
     """Chaves expedicao.carregamento_bipado.{ativo, avisar_saida_sem_conferencia}; tudo desligado
     por padrao e o aviso so vale com a tela ligada."""
     bloco = ((config or {}).get("expedicao") or {}).get("carregamento_bipado") or {}
-    ativo = bool(bloco.get("ativo"))
+    import chaves_sistema
+    ativo = chaves_sistema.ligado(config or {}, "expedicao.carregamento_bipado.ativo")
     return {"ativo": ativo, "avisar": ativo and bool(bloco.get("avisar_saida_sem_conferencia"))}
 
 

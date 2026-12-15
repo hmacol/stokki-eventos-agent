@@ -21,6 +21,9 @@ recebe o config ja carregado, nao le arquivo.
 """
 
 
+import chaves_sistema  # noqa: E402
+
+
 def _verdadeiro(valor) -> bool:
     return str(valor).strip().lower() in ("true", "1", "sim")
 
@@ -32,7 +35,7 @@ def pilotos(config: dict) -> list[dict]:
     if not isinstance(lista, list) or not lista:
         lista = [{"id": wms.get("embarcador_piloto_id") or 48,
                   "nome": wms.get("embarcador_piloto") or "MARIA DOLORES",
-                  "caixas": wms.get("caixas_ativo", False)}]
+                  "caixas": chaves_sistema.ligado(config or {}, "wms.caixas_ativo")}]
     saida, vistos = [], set()
     for item in lista:
         if not isinstance(item, dict):
@@ -60,4 +63,4 @@ def ids_com_etapas(config: dict) -> set[int]:
 
 def receber_todos(config: dict) -> bool:
     """Etapa 1 (Receber) liberada pra todo embarcador, nao so pros pilotos com etapas."""
-    return _verdadeiro(((config or {}).get("wms") or {}).get("receber_todos", False))
+    return chaves_sistema.ligado(config or {}, "wms.receber_todos")

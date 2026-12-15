@@ -33,8 +33,8 @@ class Base(unittest.TestCase):
 
 
 class TesteSemBanco(Base):
-    def test_catalogo_tem_40_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 40)
+    def test_catalogo_tem_55_chaves_e_campos(self):
+        self.assertEqual(len(cs.CATALOGO), 55)
         self.assertFalse(cs.ligado({}, "notificacao_entregas.validacao_canhoto.ativo"))
         self.assertIn("Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu "
                       "que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",
@@ -131,13 +131,13 @@ class TesteSemBanco(Base):
             self.assertFalse(cs.ligado({}, C))
 
     def test_consulta_mostra_fontes_e_chaves_yaml(self):
-        (self.tmp / "chaves.yaml").write_text("expedicao:\n  reentrega_automatica: false\n", encoding="utf-8")
         linhas = {l["rotulo"]: l["valor"]
                   for l in cs.consulta({"planejamento": {"fonte_pool": "stokki"}}, raiz=self.tmp)}
         self.assertEqual(linhas["Pool do planejamento"], "Stokki")
         self.assertEqual(linhas["Resultado da expedição"], "Vuupt")
-        self.assertEqual(linhas["Reentrega automática"], "Desligado")
-        self.assertEqual(linhas["Fechar rota do app não iniciada"], "Desligado")
+        self.assertEqual(linhas["Rotas do dia (planejamento)"], "Vuupt")
+        self.assertEqual(linhas["Resultado do e-mail de entrega"], "Vuupt")
+        self.assertEqual(linhas["Torre de Controle"], "Vuupt")
 
     def test_consulta_mostra_o_que_o_codigo_decide(self):
         def valores(config, yaml=""):
@@ -150,24 +150,38 @@ class TesteSemBanco(Base):
         self.assertEqual((v["Pool do planejamento"], v["Resultado da expedição"]), ("Núcleo", "Núcleo"))
         v = valores({"planejamento": {"fonte_pool": "banana"}})
         self.assertEqual(v["Pool do planejamento"], "Vuupt")
-        # chaves.yaml: bool(), como expedir_pedidos e finalizar_rotas_entregues
-        v = valores({}, "expedicao:\n  reentrega_automatica: sim\nfinalizar_rotas_entregues:\n  fechar_app_nao_iniciada: 1\n")
-        self.assertEqual((v["Reentrega automática"], v["Fechar rota do app não iniciada"]), ("Ligado", "Ligado"))
+        v = valores({"torre": {"fonte_dados": "nucleo"}, "planejamento": {"fonte_rotas_do_dia": "nucleo"},
+                     "notificacao_entregas": {"fonte_resultado": "nucleo"}})
+        self.assertEqual((v["Torre de Controle"], v["Rotas do dia (planejamento)"],
+                          v["Resultado do e-mail de entrega"]), ("Núcleo", "Núcleo", "Núcleo"))
+
+    def test_chaves_do_chaves_yaml_aparecem_na_tela_com_o_valor_do_arquivo(self):
+        (self.tmp / "chaves.yaml").write_text(
+            "expedicao:\n  reentrega_automatica: true\nfinalizar_rotas_entregues:\n  fechar_app_nao_iniciada: true\n",
+            encoding="utf-8")
+        with mock.patch.object(cs, "_RAIZ", self.tmp):
+            itens = {i["caminho"]: i for i in cs.estado(cs.conectar(), {})}
+        self.assertTrue(itens["expedicao.reentrega_automatica"]["ligado"])
+        self.assertEqual(itens["expedicao.reentrega_automatica"]["origem"], "config")
+        self.assertTrue(itens["finalizar_rotas_entregues.fechar_app_nao_iniciada"]["ligado"])
+        self.assertFalse(itens["finalizar_rotas_entregues.fechar_nao_iniciada"]["ligado"])
+        self.assertEqual(itens["finalizar_rotas_entregues.fechar_nao_iniciada"]["origem"], "padrao")
 
     def test_chaves_yaml_ilegivel_avisa_no_log(self):
         (self.tmp / "chaves.yaml").write_text("a: [", encoding="utf-8")
         with self.assertLogs("chaves_sistema", level="WARNING"):
-            linhas = {l["rotulo"]: l["valor"] for l in cs.consulta({}, raiz=self.tmp)}
-        self.assertEqual(linhas["Reentrega automática"], "Desligado")
+            self.assertEqual(cs._dados_chaves_yaml(self.tmp), {})
         with self.assertNoLogs("chaves_sistema", level="WARNING"):   # arquivo ausente nao e erro
-            cs.consulta({}, raiz=self.tmp / "nao_existe")
+            self.assertEqual(cs._dados_chaves_yaml(self.tmp / "nao_existe"), {})
 
     def test_chaves_de_padrao_ligado_sao_exatamente_estas(self):
-        # "nada muda no deploy": essas 11 ja valiam ligadas antes da tela; edicao acidental do catalogo quebra aqui
+        # "nada muda no deploy": essas 17 ja valiam ligadas antes da tela; edicao acidental do catalogo quebra aqui
         ligadas = {"portal_cliente.envios.bloqueio_area_ativo", "portal_cliente.cotacao.considerar_retorno",
                    "portal_cliente.cotacao.abrir_chamado_no_aceite", "retiradas.ativo", "vigia_impressao.ativo",
                    "notificacao_faltas_recebimento.ativo", "documentacao_rota.ativo", "financeiro.ativo",
-                   "whatsapp_notificacoes.avisar_chamados", "alertas_jobs.ativo", "notificacao_execucao.ativo"}
+                   "whatsapp_notificacoes.avisar_chamados", "alertas_jobs.ativo", "notificacao_execucao.ativo",
+                   "notificacoes_automaticas.ativo", "notificacao_em_rota.ativo", "notificacao_nfs_em_rota.ativo",
+                   "resumo_diario_embarcador.ativo", "notificacao_pedidos_em_espera.ativo", "lalamove.sandbox"}
         self.assertEqual({c for c, i in cs.CATALOGO.items() if i["padrao"]}, ligadas)
         for caminho in cs.CATALOGO:
             self.assertIs(cs.ligado({}, caminho), caminho in ligadas, caminho)

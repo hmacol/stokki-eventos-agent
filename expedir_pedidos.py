@@ -712,7 +712,8 @@ def reentrega_automatica_ligada() -> bool:
             chaves = yaml.safe_load(f) or {}
     except FileNotFoundError:
         return False
-    return bool((chaves.get("expedicao") or {}).get("reentrega_automatica"))
+    import chaves_sistema
+    return chaves_sistema.ligado(chaves, "expedicao.reentrega_automatica")
 
 
 def reentregar_insucessos_sem_resposta(vuupt_token: str, insucessos: list, modo_teste: bool,

@@ -157,7 +157,8 @@ def notificacoes_automaticas_ativas(config: dict) -> bool:
     (embarcador/transportadora) sem tocar nos alertas internos (que usam
     notificacao_execucao.ativo, separado). config.yaml: notificacoes_automaticas.ativo
     -- default True (não quebra quem ainda não tem essa seção no config)."""
-    return bool((config or {}).get("notificacoes_automaticas", {}).get("ativo", True))
+    import chaves_sistema
+    return chaves_sistema.ligado(config or {}, "notificacoes_automaticas.ativo")
 
 
 def notificacao_transportadoras_ativa(config: dict) -> bool:
@@ -165,7 +166,8 @@ def notificacao_transportadoras_ativa(config: dict) -> bool:
     exigido ALÉM da chave-mestra (Hugo, 23/10: ligar os e-mails aos
     embarcadores não liga as transportadoras). config.yaml:
     notificacao_transportadoras.ativo -- default False (ausente = desligado)."""
-    return bool((config or {}).get("notificacao_transportadoras", {}).get("ativo", False))
+    import chaves_sistema
+    return chaves_sistema.ligado(config or {}, "notificacao_transportadoras.ativo")
 
 
 def notificacao_pedidos_em_espera_ativa(config: dict) -> bool:
@@ -175,4 +177,5 @@ def notificacao_pedidos_em_espera_ativa(config: dict) -> bool:
     roda em timer próprio (08:20 e 15:20) e pode ficar ligado mesmo com os
     outros e-mails externos desligados. config.yaml:
     notificacao_pedidos_em_espera.ativo -- default True."""
-    return bool((config or {}).get("notificacao_pedidos_em_espera", {}).get("ativo", True))
+    import chaves_sistema
+    return chaves_sistema.ligado(config or {}, "notificacao_pedidos_em_espera.ativo")

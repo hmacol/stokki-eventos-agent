@@ -311,7 +311,8 @@ def regra_do_config(config: dict) -> tuple[str, str]:
     from email_utils import notificacoes_automaticas_ativas
     secao = config.get("notificacao_em_rota") or {}
     forcar = str(secao["forcar_destino"] or "").strip() if "forcar_destino" in secao else EMAIL_TESTE
-    ativo = bool(secao.get("ativo", True))
+    import chaves_sistema
+    ativo = chaves_sistema.ligado(config, "notificacao_em_rota.ativo")
     if ativo and not forcar and not notificacoes_automaticas_ativas(config):
         ativo = False
     return controle_notificacoes.acao_do_config(ativo, forcar), forcar

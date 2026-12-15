@@ -91,7 +91,8 @@ def _secao(config: dict) -> dict:
 
 
 def rotina_ativa(config: dict) -> bool:
-    return bool(_secao(config).get("ativo", True))
+    import chaves_sistema
+    return chaves_sistema.ligado(config or {}, "notificacao_nfs_em_rota.ativo")
 
 
 def forcar_destino_do_config(config: dict) -> str:

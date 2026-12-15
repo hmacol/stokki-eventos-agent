@@ -1290,7 +1290,8 @@ def chamados_ligado(config: dict) -> bool:
 
 def clientes_ligado(config: dict) -> bool:
     cfg = _cfg(config)
-    return bool(cfg.get("ativo") and _cfg_clientes(config).get("ativo") and integracao_openwa.configurado(cfg))
+    return bool(cfg.get("ativo") and chaves_sistema.ligado(config or {}, "whatsapp_notificacoes.clientes.ativo")
+                and integracao_openwa.configurado(cfg))
 
 
 def gateway_clientes_ok(config: dict) -> bool:

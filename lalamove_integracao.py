@@ -36,6 +36,7 @@ sys.path.insert(0, str(_RAIZ / "painel_agentes"))
 
 from lalamove_client import (LalamoveAPIError, LalamoveClient, STATUS_FINAIS, resumir_pedido,
                              stops_da_rota)
+import chaves_sistema
 from vuupt_client import VuuptClient
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ def cliente_de_config(cfg: dict) -> LalamoveClient:
     return LalamoveClient(
         api_key=str(cfg.get("api_key") or ""),
         api_secret=str(cfg.get("api_secret") or ""),
-        sandbox=bool(cfg.get("sandbox", True)),
+        sandbox=chaves_sistema.ligado({"lalamove": cfg}, "lalamove.sandbox"),
         market=str(cfg.get("market") or "BR"),
     )
 

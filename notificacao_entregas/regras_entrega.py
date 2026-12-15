@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import chaves_sistema
 from retiradas.regras_retirada import eh_servico_retirada
 
 FUSO_LOCAL = ZoneInfo("America/Sao_Paulo")
@@ -65,7 +66,7 @@ def carregar_cfg(config: dict) -> ConfigEntregas:
     padrao = ConfigEntregas()
     forcar = sec.get("forcar_destino", padrao.forcar_destino)
     return ConfigEntregas(
-        ativo=bool(sec.get("ativo", False)),
+        ativo=chaves_sistema.ligado(config or {}, "notificacao_entregas.ativo"),
         forcar_destino=str(forcar or "").strip(),
         embarcadores_piloto=[int(s) for s in (sec.get("embarcadores_piloto") or []) if str(s).strip()],
         espera_canhoto_min=int(sec.get("espera_canhoto_min", padrao.espera_canhoto_min)),

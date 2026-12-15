@@ -41,6 +41,7 @@ _CONFIRMA_DESLIGAR = {
     "api_motorista.ponte_vuupt.ativo",
     "api_motorista.ponte_vuupt.todos",
     "whatsapp_notificacoes.ativo",
+    "lalamove.sandbox",
 }
 # O que acontece ao DESLIGAR (o efeito_externo descreve o que acontece ao ligar).
 _EFEITO_DESLIGAR = {
@@ -52,16 +53,22 @@ _EFEITO_DESLIGAR = {
         "só os motoristas listados em agentes continuam operando a rota pelo app; os demais deixam de operar",
     "whatsapp_notificacoes.ativo":
         "param os avisos por WhatsApp (OpenWA) à equipe, a motoristas e a clientes",
+    "lalamove.sandbox":
+        "os pedidos Lalamove deixam de ser de teste: passam a ser reais e cobrados",
 }
 # Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
 # "texto_estrito": so True ou "true"/"sim"/"1" (a string "false" do config nao liga), como ciencia_dedicado fazia.
 _LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "atualizacao_motoristas.renomear_grupos", "pix_motoristas.ativo"}
-_LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo"}
+_LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo", "wms.caixas_ativo", "wms.receber_todos"}
 _LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
 # Folha None ou "" vale como AUSENTE (cai no padrao), como portal_cliente.cotacao.regras_de sempre fez.
 # Nas demais chaves a folha None continua valendo desligado.
 _VAZIO_E_AUSENTE = {"portal_cliente.cotacao.considerar_retorno", "portal_cliente.cotacao.abrir_chamado_no_aceite",
                     "portal_cliente.cotacao.visivel_cliente"}
+
+# Chaves cujo valor "no config" mora no chaves.yaml (raiz, versionado, sem segredo), nao no config.yaml.
+_CHAVES_YAML = {"expedicao.reentrega_automatica", "finalizar_rotas_entregues.fechar_app_nao_iniciada",
+                "finalizar_rotas_entregues.fechar_nao_iniciada"}
 
 # (grupo, rotulo, caminho, padrao, efeito_externo)  -- ordem = ordem da tela
 _LINHAS = (
@@ -102,6 +109,20 @@ _LINHAS = (
      "e-mail e WhatsApp a embarcadores (conforme a tela Notificações)"),
     (_G_POR, "Consulta de transportadora", "consulta_transportadora.ativo", False,
      "segura o pedido e avisa o embarcador por e-mail e WhatsApp"),
+    (_G_POR, "E-mails automáticos aos embarcadores: chave geral", "notificacoes_automaticas.ativo", True,
+     "e-mail a embarcadores e transportadoras (o destino de teste vale por cima)"),
+    (_G_POR, "E-mail de pedido em rota", "notificacao_em_rota.ativo", True,
+     "e-mail ao embarcador (o destino de teste vale por cima)"),
+    (_G_POR, "E-mail de entregue ao cliente", "notificacao_entregas.ativo", False,
+     "e-mail ao embarcador/cliente (o destino de teste vale por cima)"),
+    (_G_POR, "E-mail das 07h com as NFs em rota", "notificacao_nfs_em_rota.ativo", True,
+     "e-mail ao embarcador (o destino de teste vale por cima)"),
+    (_G_POR, "Resumo diário do embarcador (20h)", "resumo_diario_embarcador.ativo", True,
+     "e-mail ao embarcador (o destino de teste vale por cima)"),
+    (_G_POR, "Cobrança de XML dos pedidos em espera", "notificacao_pedidos_em_espera.ativo", True,
+     "e-mail ao embarcador (08:20 e 15:20)"),
+    (_G_POR, "E-mail às transportadoras", "notificacao_transportadoras.ativo", False,
+     "e-mail às transportadoras"),
     (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False,
      "informa a NF na Stokki"),
     (_G_GAL, "Estação anexa a etiqueta do portal na Stokki", "estacao_impressao.anexar_etiqueta_portal.ativo", False,
@@ -115,6 +136,16 @@ _LINHAS = (
     (_G_GAL, "Leitura de lote e validade pela câmera", "wms.leitura_etiqueta.ativo", False,
      "envia a foto da etiqueta a um modelo de IA (custo por leitura)"),
     (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, "baixa documentos na Stokki"),
+    (_G_GAL, "Reentrega automática do insucesso", "expedicao.reentrega_automatica", False,
+     "cria sozinho o serviço de reentrega na Vuupt e na Stokki"),
+    (_G_GAL, "Fechar rota do app não iniciada", "finalizar_rotas_entregues.fechar_app_nao_iniciada", False,
+     "fecha a rota na Vuupt pela troca de agente"),
+    (_G_GAL, "Fechar rota de motorista não iniciada", "finalizar_rotas_entregues.fechar_nao_iniciada", False,
+     "fecha a rota na Vuupt pela troca de agente"),
+    (_G_GAL, "Carregamento por bipagem", "expedicao.carregamento_bipado.ativo", False, ""),
+    (_G_GAL, "Galpão: caixas liberadas", "wms.caixas_ativo", False, ""),
+    (_G_GAL, "Galpão: Receber liberado a todos os embarcadores", "wms.receber_todos", False, ""),
+    (_G_GAL, "Lalamove em ambiente de teste (sandbox)", "lalamove.sandbox", True, ""),
     (_G_FIN, "Pagamentos pontuais", "pagamentos_pontuais.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: aviso no WhatsApp", "compras.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: exigir aprovação", "compras.aprovacao_ativa", False, ""),
@@ -122,6 +153,8 @@ _LINHAS = (
     (_G_FIN, "Dedicados para o financeiro", "financeiro.ativo", True, "e-mail interno"),
     (_G_AVI, "WhatsApp: chave geral", "whatsapp_notificacoes.ativo", False,
      "envios por WhatsApp (OpenWA) à equipe, a motoristas e a clientes"),
+    (_G_AVI, "WhatsApp: canal de clientes", "whatsapp_notificacoes.clientes.ativo", False,
+     "WhatsApp a clientes (precisa da chave geral; o destino de teste vale por cima)"),
     (_G_AVI, "WhatsApp: avisar chamados", "whatsapp_notificacoes.avisar_chamados", True,
      "aviso em grupo interno de WhatsApp"),
     (_G_AVI, "Alerta de falha de rotina", "alertas_jobs.ativo", True, "e-mail interno"),
@@ -212,6 +245,36 @@ _DESCRICOES = {
         "E-mail de resumo ao fim de cada rotina do agente (etapas, duração e erros).",
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
+    "notificacoes_automaticas.ativo":
+        "Chave-mestra dos e-mails automáticos que vão para fora (embarcador e transportadora). Desligada, esses e-mails não saem, a não ser os que já têm destino de teste definido; os alertas internos não passam por ela.",
+    "notificacao_em_rota.ativo":
+        "E-mail ao embarcador quando o pedido sai em rota. Sai para o destino de teste do config enquanto ele estiver preenchido.",
+    "notificacao_entregas.ativo":
+        "E-mail ao embarcador quando o pedido é entregue, com o canhoto. Sai para o destino de teste do config enquanto ele estiver preenchido; embarcadores piloto podem receber à parte.",
+    "notificacao_nfs_em_rota.ativo":
+        "E-mail das 07h ao embarcador com as NFs previstas para o dia. Sai para o destino de teste do config enquanto ele estiver preenchido.",
+    "resumo_diario_embarcador.ativo":
+        "Resumo diário (20h) ao embarcador com as entregas do dia. Não depende da chave-mestra de e-mails; sai para o destino de teste do config enquanto ele estiver preenchido.",
+    "notificacao_pedidos_em_espera.ativo":
+        "Cobra o XML do embarcador por e-mail nos pedidos em espera (08:20 e 15:20). Independe da chave-mestra de e-mails.",
+    "notificacao_transportadoras.ativo":
+        "E-mail às transportadoras com a rota do dia. Exige também a chave-mestra de e-mails ligada.",
+    "expedicao.reentrega_automatica":
+        "A expedição (a cada 30 min) cria sozinha o serviço de reentrega do insucesso que ficou 12 h sem resposta. Desligada, a reentrega só nasce por decisão de alguém (Torre, /pedidos, Pedidos Parados ou resposta do embarcador). Hoje o valor vem do chaves.yaml.",
+    "finalizar_rotas_entregues.fechar_app_nao_iniciada":
+        "Timer 23h30: rota operada pelo nosso app que ficou 'não iniciada' na Vuupt, com tudo finalizado, é fechada pela troca de agente. Hoje o valor vem do chaves.yaml.",
+    "finalizar_rotas_entregues.fechar_nao_iniciada":
+        "Timers 23h30 e 01h: rota de motorista fora do nosso app, nunca iniciada, de dia anterior e com tudo finalizado, é fechada pela troca de agente. Hoje o valor vem do chaves.yaml.",
+    "expedicao.carregamento_bipado.ativo":
+        "Libera o carregamento por bipagem na Expedição (conferência dos volumes ao carregar). O aviso de saída sem conferência continua dependendo da chave própria no config.",
+    "wms.caixas_ativo":
+        "Galpão: libera o modo de caixas com serial para o embarcador piloto padrão do config (os pilotos listados em wms.pilotos têm o seu próprio ajuste).",
+    "wms.receber_todos":
+        "Galpão: libera a etapa Receber para todos os embarcadores, não só para os pilotos com etapas.",
+    "lalamove.sandbox":
+        "Lalamove usando o ambiente de teste (sandbox). Desligada, os pedidos vão para o Lalamove real e são cobrados. Na dúvida, deixe ligada.",
+    "whatsapp_notificacoes.clientes.ativo":
+        "Canal de WhatsApp para clientes (embarcadores), dentro da chave geral do WhatsApp. O destino de teste do config vale por cima.",
     "notificacao_entregas.validacao_canhoto.ativo":
         "E-mail de entregue ao cliente: canhoto reprovado (pela IA ou pela equipe) ou de baixa em grupo ainda sem conferência deixa de ir anexado; o e-mail sai na hora dizendo que o canhoto está em validação e o pedido fica pendente até o canhoto ser aprovado na página Canhotos, quando vai em outro e-mail. Sem foto depois da espera, o e-mail diz que o canhoto ainda não está disponível e também fica pendente. Canhoto manual passa a ir anexado já no primeiro e-mail. Só ligue com a equipe revisando a página Canhotos todo dia: senão o cliente fica sem o canhoto. Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",
 }
@@ -406,8 +469,10 @@ def estado(conn, config) -> list:
     registros = {r[0]: (bool(r[1]), r[2], r[3])
                  for r in conn.execute("SELECT caminho, ligado, por, em FROM chaves_sistema")}
     itens = []
+    yaml_chaves = _dados_chaves_yaml()
     for caminho, item in CATALOGO.items():
-        valor = _valor_no_config(config, caminho)
+        config_da_chave = yaml_chaves if caminho in _CHAVES_YAML else config
+        valor = _valor_no_config(config_da_chave, caminho)
         valor_config = None if valor is _FALTA else _interpretar(valor, item["leitura"])
         if caminho in registros:
             efetivo, por, em = registros[caminho]
@@ -416,7 +481,7 @@ def estado(conn, config) -> list:
             por = em = None
             efetivo = item["padrao"] if valor_config is None else valor_config
             origem = "padrao" if valor_config is None else "config"
-        mae = _valor_no_config(config, caminho.rsplit(".", 1)[0]) if "." in caminho else _FALTA
+        mae = _valor_no_config(config_da_chave, caminho.rsplit(".", 1)[0]) if "." in caminho else _FALTA
         mae = None if mae is _FALTA else mae
         itens.append({
             "caminho": caminho, "grupo": item["grupo"], "rotulo": item["rotulo"],
@@ -441,19 +506,19 @@ def historico(conn, limite: int = 50) -> list:
              "de": d, "para": p, "por": por, "em": em} for c, d, p, por, em in linhas]
 
 
-def _chave_yaml(raiz: Path, secao: str, campo: str) -> bool:
-    """chaves.yaml (raiz, versionado, sem segredo). Ausente = desligado; ilegivel = desligado, com aviso.
-    bool(), como expedir_pedidos.reentrega_automatica_ligada e finalizar_rotas_entregues."""
+def _dados_chaves_yaml(raiz=None) -> dict:
+    """Conteudo do chaves.yaml (raiz do projeto): a camada "config" das chaves de _CHAVES_YAML.
+    Ausente ou ilegivel = {} (ilegivel com aviso)."""
     try:
         import yaml
-        with open(Path(raiz) / "chaves.yaml", encoding="utf-8") as f:
+        with open(Path(raiz or _RAIZ) / "chaves.yaml", encoding="utf-8") as f:
             dados = yaml.safe_load(f) or {}
-        return bool((dados.get(secao) or {}).get(campo))
+        return dados if isinstance(dados, dict) else {}
     except FileNotFoundError:
-        return False
+        return {}
     except Exception as exc:
         logger.warning("chaves_sistema: chaves.yaml ilegivel, valor tratado como desligado (%s)", exc)
-        return False
+        return {}
 
 
 def consulta(config, raiz=None) -> list:
@@ -468,15 +533,13 @@ def consulta(config, raiz=None) -> list:
         v = str(v).strip().lower() if v else "vuupt"
         return nomes[v if v in validas else "vuupt"]
 
-    def onoff(valor):
-        return "Ligado" if valor else "Desligado"
-
     return [
         {"rotulo": "Pool do planejamento",
          "valor": fonte("planejamento", "fonte_pool", ("vuupt", "nucleo", "freshhub", "stokki"))},
         {"rotulo": "Resultado da expedição", "valor": fonte("expedicao", "fonte_resultado", ("vuupt", "nucleo"))},
-        {"rotulo": "Reentrega automática",
-         "valor": onoff(_chave_yaml(raiz, "expedicao", "reentrega_automatica"))},
-        {"rotulo": "Fechar rota do app não iniciada",
-         "valor": onoff(_chave_yaml(raiz, "finalizar_rotas_entregues", "fechar_app_nao_iniciada"))},
+        {"rotulo": "Rotas do dia (planejamento)",
+         "valor": fonte("planejamento", "fonte_rotas_do_dia", ("vuupt", "nucleo"))},
+        {"rotulo": "Resultado do e-mail de entrega",
+         "valor": fonte("notificacao_entregas", "fonte_resultado", ("vuupt", "nucleo"))},
+        {"rotulo": "Torre de Controle", "valor": fonte("torre", "fonte_dados", ("vuupt", "nucleo"))},
     ]
