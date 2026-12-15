@@ -49,15 +49,15 @@ SENHA_MINIMA = 6
 TELAS = [
     ("inicio", "Início", "", [r"^/inicio$", r"^/api/inicio/"]),
     ("torre", "Torre de Controle", "Entregas", [r"^/torre(/|$)", r"^/api/torre/"]),
-    ("fluxo_tela", "Fluxo", "Entregas", [r"^/fluxo$"]),
+    ("fluxo_tela", "Fluxo", "Consultas", [r"^/fluxo$"]),
     ("vigia_pedidos", "Vigia", "Entregas", [r"^/vigia$", r"^/api/batimento/", r"^/api/vigia/"]),
     ("canhotos_pendentes", "Canhotos pendentes", "Entregas", [r"^/canhotos-pendentes$", r"^/api/canhotos-pendentes$"]),
     ("ciencias_dedicado", "Ciências de dedicado", "Entregas", [r"^/ciencias-dedicado$", r"^/api/ciencias-dedicado/.*$"]),
     ("pedidos_parados", "Pedidos Parados", "Entregas", [r"^/pedidos-parados$", r"^/pedidos-parados/foto/", r"^/api/pedidos-parados/"]),
-    ("historico_tratativas", "Tratativas", "Entregas", [r"^/historico-tratativas$"]),
-    ("consulta", "Consulta", "Entregas", [r"^/consulta(/|$)", r"^/canhotos/\d+/foto$",
+    ("historico_tratativas", "Tratativas", "Consultas", [r"^/historico-tratativas$"]),
+    ("consulta", "Consulta", "Consultas", [r"^/consulta(/|$)", r"^/canhotos/\d+/foto$",
                                             r"^/financeiro/pedagios/\d+/foto$"]),
-    ("pedidos_tabela", "Pedidos", "Entregas", [r"^/pedidos(/|$)", r"^/api/pedidos/", r"^/canhotos/\d+/foto$"]),
+    ("pedidos_tabela", "Pedidos", "Consultas", [r"^/pedidos(/|$)", r"^/api/pedidos/", r"^/canhotos/\d+/foto$"]),
     ("baixa_sem_app", "Baixa sem app", "Entregas", [r"^/baixa-sem-app$", r"^/api/baixa-sem-app(/|$)"]),
     ("solicitacoes_portal", "Pedidos do portal", "Clientes", [r"^/solicitacoes-portal$", r"^/api/solicitacoes-portal"]),
     ("retornos_tela", "Retornos", "Galpão", [r"^/retornos(/|$)", r"^/api/retornos(/|$)"]),
@@ -68,29 +68,29 @@ TELAS = [
     ("acompanhamento", "Acompanhamento", "Rotas", [r"^/acompanhamento$", r"^/api/acompanhamento/"]),
     ("laboratorio_rotas", "Laboratório", "Rotas", [r"^/laboratorio-rotas$"]),
     ("expedicao", "Expedição", "Galpão", [r"^/expedicao$", r"^/api/expedicao/(romaneio|separacao|excluir-pedido)(/|$)"]),
-    ("expedicao_consulta", "Consultar pedido", "Galpão", [r"^/expedicao/consulta$", r"^/api/expedicao/consulta$"]),
+    ("expedicao_consulta", "Consultar pedido", "Consultas", [r"^/expedicao/consulta$", r"^/api/expedicao/consulta$"]),
     ("expedicao_coletas", "Coletas", "Galpão", [r"^/expedicao/coletas(/|$)", r"^/api/expedicao/coletas(/|$)"]),
     ("wms", "Galpão", "Galpão", [r"^/wms(?!/estoque$)(/|$)", r"^/api/wms/"]),
     ("wms_estoque", "Estoque", "Galpão", [r"^/wms/estoque$", r"^/api/wms/(pedidos|pendencias|reservas-antigas)(/|$)",
                                           r"^/api/wms/produtos(/\d+/saldo)?$"]),
-    ("cadastro_produtos_tela", "Cadastro de produtos", "Galpão", [r"^/cadastro-produtos$", r"^/api/cadastro-produtos/"]),
+    ("cadastro_produtos_tela", "Cadastro de produtos", "Cadastros", [r"^/cadastro-produtos$", r"^/api/cadastro-produtos/"]),
     ("fila_etiquetas", "Fila de etiquetas", "Galpão", [r"^/etiquetas/fila", r"^/api/etiquetas/fila"]),
     ("ondas", "Ondas", "Galpão", [r"^/ondas$", r"^/api/ondas(/|$)"]),
-    ("operadores", "Operadores", "Galpão", [r"^/operadores$", r"^/api/operadores(/|$)"]),
+    ("operadores", "Operadores", "Cadastros", [r"^/operadores$", r"^/api/operadores(/|$)"]),
     ("atendimento", "Atendimento", "Clientes", [r"^/atendimento(/|$)", r"^/api/atendimento/"]),
-    ("adesao_portal", "Adesão ao portal", "Clientes", [r"^/adesao-portal$"]),
-    ("motoristas", "Motoristas", "Motoristas", [r"^/motoristas$", r"^/adesao-motoristas$", r"^/api/motoristas(/|$)"]),
-    ("veiculos", "Veículos", "Motoristas", [r"^/veiculos$"]),
-    ("pedagios", "Pedágios", "Motoristas", [r"^/financeiro/pedagios(/|$)", r"^/api/financeiro/pedagios/"]),
-    ("compras_tela", "Compras", "", [r"^/compras$", r"^/api/compras(/|$)"]),
-    ("pagamentos", "Pagamentos", "Motoristas", [r"^/financeiro/pagamentos(/|$)", r"^/api/financeiro/pagamentos(/|$)"]),
-    ("relatorio_esporadicos", "Pagamento de motoristas", "Motoristas", [r"^/financeiro/esporadicos(\.csv)?$", r"^/api/financeiro/esporadicos/", r"^/financeiro/esporadicos/remessa/"]),
-    ("canhotos", "Canhotos", "Motoristas", [r"^/canhotos(/|$)", r"^/api/canhotos/"]),
+    ("adesao_portal", "Adesão ao portal", "Consultas", [r"^/adesao-portal$"]),
+    ("motoristas", "Motoristas", "Cadastros", [r"^/motoristas$", r"^/adesao-motoristas$", r"^/api/motoristas(/|$)"]),
+    ("veiculos", "Veículos", "Cadastros", [r"^/veiculos$"]),
+    ("pedagios", "Pedágios", "Financeiro", [r"^/financeiro/pedagios(/|$)", r"^/api/financeiro/pedagios/"]),
+    ("compras_tela", "Compras", "Financeiro", [r"^/compras$", r"^/api/compras(/|$)"]),
+    ("pagamentos", "Pagamentos", "Financeiro", [r"^/financeiro/pagamentos(/|$)", r"^/api/financeiro/pagamentos(/|$)"]),
+    ("relatorio_esporadicos", "Pagamento de motoristas", "Financeiro", [r"^/financeiro/esporadicos(\.csv)?$", r"^/api/financeiro/esporadicos/", r"^/financeiro/esporadicos/remessa/"]),
+    ("canhotos", "Canhotos", "Entregas", [r"^/canhotos(/|$)", r"^/api/canhotos/"]),
     ("index", "Agentes", "Sistema", [r"^/$", r"^/rodar/", r"^/execucao/", r"^/api/agentes/progresso$",
                                      r"^/encerrar-tudo$"]),
     ("historico", "Execuções", "Sistema", [r"^/historico$", r"^/execucao/"]),
-    ("clientes_agenda", "Clientes AGENDA", "Clientes", [r"^/clientes-agenda$", r"^/api/clientes-agenda/"]),
-    ("transportadoras", "Transportadoras", "Sistema", [r"^/transportadoras$", r"^/api/transportadoras(/|$)"]),
+    ("clientes_agenda", "Clientes AGENDA", "Cadastros", [r"^/clientes-agenda$", r"^/api/clientes-agenda/"]),
+    ("transportadoras", "Transportadoras", "Cadastros", [r"^/transportadoras$", r"^/api/transportadoras(/|$)"]),
 ]
 PAGINAS = [t[0] for t in TELAS]
 
@@ -104,9 +104,10 @@ CHAVES = PAGINAS + [p[0] for p in PERMISSOES]
 _PADROES = {chave: [re.compile(p) for p in caminhos] for chave, _, _, caminhos in TELAS + PERMISSOES}
 
 # Usadas por qualquer tela (badges do menu, deslogar por inatividade, aviso
-# sonoro de demanda nova -- 25/10).
+# sonoro de demanda nova -- 25/10, estrela de fixar tela no menu -- 15/12).
 CAMINHOS_COMUNS = [re.compile(r"^/api/sidebar/contadores$"), re.compile(r"^/api/avisos/ignorar$"),
                     re.compile(r"^/api/sessao/(atividade|estado)$"), re.compile(r"^/api/demandas/avisos$"),
+                    re.compile(r"^/api/menu/fixar$"),
                     re.compile(r"^/aula(/arquivo/[^/]+)?$")]   # aula em video da equipe (13/11): todo login
 
 

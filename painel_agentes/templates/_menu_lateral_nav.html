@@ -1,21 +1,25 @@
 {#
-  Lista de telas do menu lateral. Compartilhada (23/09) entre o
-  base.html (sidebar do desktop / gaveta no celular) e o
-  base_mobile.html (gaveta da Torre mobile) -- a lista mora só aqui.
-  CSS em _menu_lateral_estilo.html, gaveta e badges em
+  Menu lateral do painel. Compartilhado entre o base.html (desktop e
+  gaveta no celular), o base_mobile.html (gaveta da Torre mobile) e o
+  wms.html -- a lista de telas mora só aqui. CSS em
+  _menu_lateral_estilo.html; gaveta, troca de área, estrela e badges em
   _menu_lateral_script.html.
 
-  Menu lateral (reorganizado 11/09/2026, pedido do Hugo): os 13 itens
-  vinham num bloco plano, na ordem em que foram criados. Agora saem
-  de UMA lista, agrupados pelo momento do dia em que a tela é usada.
+  Trilho + blocos (15/12, escolha do Hugo entre 3 prévias): à esquerda um
+  trilho escuro com as áreas; ao lado, um painel com as telas da área
+  escolhida em blocos. Antes era uma sanfona por área (17/11) e, antes
+  disso, uma lista por momento do dia (11/09).
 
-  Por área (17/11, pedido do Hugo): com 34 telas a lista aberta não
-  cabia mais. Cada entrada de AREAS_MENU é (título, ícone, itens) e
-  vira uma sanfona (<details>): só a área da tela aberta nasce
-  expandida, e a fechada mostra a soma dos badges (_menu_lateral_script).
-  Entrada sem título = itens soltos (Início/Demandas no topo, Aula no
-  fim). Área em que o login só enxerga 1 tela também sai solta.
-  `sub` no item = subtítulo dentro da área (Galpão: Dentro/Saída/Volta).
+  Cada entrada de AREAS_MENU é (título, ícone, itens, seção):
+  - seção "Operação" = o dia a dia, na ordem do fluxo; "Apoio" = o que se
+    consulta, se cadastra e se configura (o Hugo quis os cadastros todos
+    juntos). O trilho põe um traço quando a seção muda.
+  - entrada sem título = telas soltas no trilho (Início/Demandas no topo,
+    Aula no fim). Área em que o login só enxerga 1 tela também sai solta.
+  - "Fixadas" não está na lista: é a área das telas que o login marcou
+    com a estrela (menu_fixadas.py), logo depois dos soltos do topo.
+  Tela nova: entra na área dela aqui e com o mesmo grupo em
+  acesso_telas.TELAS (o test_menu_fixadas confere a lista inteira).
 
   `niveis` de cada item ESPELHA o `niveis=` do @requer_auth da rota
   correspondente em painel_agentes.py -- é o que evita o menu
@@ -31,35 +35,36 @@
 
   `todos` (Aula, 13/11): item que todo login vê, inclusive o acesso
   personalizado (a rota está em acesso_telas.CAMINHOS_COMUNS).
+
+  `curto`: legenda no trilho quando o rótulo não cabe (tela solta).
+
+  Quem inclui pode passar `rodape_menu`: 'completo' (recolher, tema, guia
+  e sair no pé do trilho -- base.html), 'simples' (só sair -- wms.html) ou
+  nada (base_mobile.html, que tem esses botões na barra de cima).
 #}
 {% set NIVEIS_ROTAS = ('total', 'operador', 'leitura') %}
+{% set ICONE_FIXADAS = '<path d="M10 2.8l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 8.1l5-.7z"/>' %}
 {% set AREAS_MENU = [
   ('', '', [
     {'rota': 'inicio', 'rotulo': 'Início', 'titulo': 'Página inicial: o que espera você e os números do dia', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
      'icone': '<path d="M3.5 9.5L10 4l6.5 5.5"/><path d="M5.5 8.5V16h9V8.5"/><path d="M8.5 16v-4h3v4"/>'},
     {'rota': 'demandas', 'rotulo': 'Demandas', 'titulo': 'Demandas: tarefas pra você e pras suas equipes', 'niveis': ('total', 'operador', 'leitura', 'expedicao', 'galpao', 'atendimento', 'logistica'), 'badge': 'demandas',
      'icone': '<rect x="4" y="3.5" width="12" height="14" rx="1.5"/><path d="M7 8.2l1.4 1.4L11 7"/><path d="M7 12.6l1.4 1.4L11 11.4"/><path d="M12.5 8.5h1.5M12.5 13h1.5"/>'},
-  ]),
+  ], ''),
   ('Entregas', '<path d="M2.5 6h9v7.5h-9z"/><path d="M11.5 8.5h3l2.5 2.5v2.5h-5.5z"/><circle cx="6" cy="14.5" r="1.5"/><circle cx="14" cy="14.5" r="1.5"/>', [
     {'rota': 'torre', 'rotulo': 'Torre de Controle', 'titulo': 'Torre de Controle', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': 'torre',
      'icone': '<path d="M10 8v9M10 8a2 2 0 100-4 2 2 0 000 4z"/><path d="M6.5 6.5a5 5 0 000 7M13.5 6.5a5 5 0 010 7"/><path d="M4 4a8 8 0 000 12M16 4a8 8 0 010 12"/>'},
     {'rota': 'vigia_pedidos', 'rotulo': 'Vigia', 'titulo': 'Vigia: pedidos não entregues e o que fazer com cada um', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
-     'icone': '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.2V10l2.6 1.8"/>'},
-    {'rota': 'pedidos_tabela', 'rotulo': 'Pedidos', 'titulo': 'Todos os pedidos em tabela (estilo Serviços da Vuupt)', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
-     'icone': '<rect x="3.5" y="4" width="13" height="12" rx="1.5"/><path d="M3.5 8h13M3.5 12h13M8 4v12"/>'},
-    {'rota': 'consulta', 'rotulo': 'Consulta', 'titulo': 'Consulta de rotas e pedidos (histórico)', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
-     'icone': '<circle cx="9" cy="9" r="5.2"/><path d="M12.8 12.8L17 17"/>'},
-    {'rota': 'fluxo_tela', 'rotulo': 'Fluxo', 'titulo': 'Dashboard do fluxo: pedidos em cada etapa e entregas em até 3 dias', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica', 'galpao', 'expedicao'), 'badge': none,
-     'icone': '<path d="M3.5 16.5V9M8 16.5V4.5M12.5 16.5v-5.5M17 16.5V7"/>'},
+     'icone': '<path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/>'},
     {'rota': 'pedidos_parados', 'rotulo': 'Pedidos Parados', 'titulo': 'Pedidos Parados', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica', 'galpao', 'expedicao'), 'badge': 'pedidos_parados',
      'icone': '<rect x="3.5" y="6" width="13" height="9.5" rx="1.5"/><path d="M6.5 6V4.8a1.3 1.3 0 011.3-1.3h4.4a1.3 1.3 0 011.3 1.3V6"/><path d="M10 9.3v3.4M8.3 11h3.4"/>'},
-    {'rota': 'historico_tratativas', 'rotulo': 'Tratativas', 'titulo': 'Histórico de Tratativas', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
-     'icone': '<rect x="4.5" y="3.5" width="11" height="14" rx="1.5"/><path d="M7.5 3.2h5a.8.8 0 01.8.8v1H6.7v-1a.8.8 0 01.8-.8z"/><path d="M7.3 10.5l1.8 1.8 3.6-3.8"/>'},
+    {'rota': 'canhotos', 'rotulo': 'Canhotos', 'titulo': 'Canhotos (conferência das fotos do app)', 'niveis': NIVEIS_ROTAS + ('logistica', 'atendimento'), 'badge': 'canhotos',
+     'icone': '<path d="M5 3h10v14l-2.5-1.5L10 17l-2.5-1.5L5 17z"/><path d="M8 7.5h4"/><path d="M8 10.5h4"/>'},
     {'rota': 'canhotos_pendentes', 'rotulo': 'Canhotos pendentes', 'titulo': 'Entregues sem comprovante: subir o canhoto (fica guardado conosco)', 'niveis': ('total', 'operador', 'logistica'), 'badge': none,
      'icone': '<rect x="4.5" y="3" width="11" height="14" rx="1.5"/><path d="M7.5 7h5M7.5 10h5M7.5 13h3"/>'},
     {'rota': 'ciencias_dedicado', 'rotulo': 'Ciências de dedicado', 'titulo': 'Dedicado fora do dia fixo: quem já está ciente, quem falta e os avisos enviados', 'niveis': ('total', 'operador', 'logistica'), 'badge': none,
      'icone': '<path d="M10 3l6 2.5v4.5c0 3.5-2.5 5.8-6 7-3.5-1.2-6-3.5-6-7V5.5z"/><path d="M7.5 10l1.8 1.8 3.4-3.6"/>'},
-  ]),
+  ], 'Operação'),
   ('Rotas', '<circle cx="5" cy="4.5" r="2"/><circle cx="15" cy="15.5" r="2"/><path d="M7 4.5h5a3 3 0 010 6H8a3 3 0 000 5.5h5"/>', [
     {'rota': 'planejamento', 'rotulo': 'Planejamento', 'titulo': 'Planejamento de Rotas', 'niveis': NIVEIS_ROTAS + ('logistica', 'atendimento'), 'badge': none,
      'icone': '<circle cx="4.5" cy="15.5" r="1.6"/><circle cx="15.5" cy="4.5" r="1.6"/><path d="M4.5 13.9c0-3 1-4 3-5.5s3-2.5 3-4.9" stroke-dasharray="2.3 2.3"/>'},
@@ -69,50 +74,30 @@
      'icone': '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.2V10l2.6 1.8"/>'},
     {'rota': 'laboratorio_rotas', 'rotulo': 'Laboratório', 'titulo': 'Laboratório de Roteirização', 'niveis': NIVEIS_ROTAS, 'badge': none,
      'icone': '<path d="M8 3h4M8.5 3v4.2L4.8 14a1.8 1.8 0 001.6 2.6h7.2a1.8 1.8 0 001.6-2.6L11.5 7.2V3"/><path d="M6.8 12h6.4"/>'},
-  ]),
+  ], 'Operação'),
   ('Galpão', '<path d="M3.5 4v12.5M16.5 4v12.5M3.5 8h13M3.5 13h13"/><rect x="6" y="9.8" width="3" height="3.2"/><rect x="11" y="4.8" width="3" height="3.2"/>', [
-    {'sub': 'Dentro', 'rota': 'wms', 'rotulo': 'Galpão', 'titulo': 'Galpão (endereçamento)', 'niveis': ('total', 'operador', 'galpao'), 'badge': none,
+    {'rota': 'wms', 'rotulo': 'Galpão', 'titulo': 'Galpão (endereçamento)', 'niveis': ('total', 'operador', 'galpao'), 'badge': none,
      'icone': '<path d="M3.5 8.5L10 4l6.5 4.5V16h-13z"/><path d="M7 16v-4.5h6V16"/><path d="M8.5 9.2h3"/>'},
-    {'sub': 'Dentro', 'rota': 'galpao_3d', 'rotulo': 'Galpão 3D', 'titulo': 'Galpão em 3D (estado ao vivo)', 'niveis': ('total',), 'badge': none,
-     'icone': '<path d="M10 3L16.5 6.5v7L10 17l-6.5-3.5v-7z"/><path d="M3.5 6.5L10 10l6.5-3.5M10 10v7"/>'},
-    {'sub': 'Dentro', 'rota': 'wms_estoque', 'rotulo': 'Estoque', 'titulo': 'Estoque do Galpão (reservas por pedido)', 'niveis': NIVEIS_ROTAS, 'badge': none,
+    {'rota': 'wms_estoque', 'rotulo': 'Estoque', 'titulo': 'Estoque do Galpão (reservas por pedido)', 'niveis': NIVEIS_ROTAS, 'badge': none,
      'icone': '<rect x="3.5" y="8.5" width="13" height="8" rx="1"/><path d="M3.5 12.5h13"/><path d="M10 8.5v8"/><path d="M6 8.5V5.5a1 1 0 011-1h6a1 1 0 011 1v3"/>'},
-    {'sub': 'Dentro', 'rota': 'cadastro_produtos_tela', 'rotulo': 'Cadastro de produtos', 'titulo': 'Aprovar o cadastro de produto novo (veio de nota fiscal)', 'niveis': ('total', 'operador'), 'badge': none,
-     'icone': '<path d="M10 2.8l6.5 3.2v8L10 17.2 3.5 14V6z"/><path d="M3.5 6L10 9.2 16.5 6M10 9.2v8"/><path d="M7.6 11.2l1.4 1.4 2.4-2.6"/>'},
-    {'sub': 'Dentro', 'rota': 'operadores', 'rotulo': 'Operadores', 'titulo': 'Operadores do galpão: quem aparece em "Quem está operando?"', 'niveis': ('total', 'operador'), 'badge': none,
-     'icone': '<circle cx="10" cy="7" r="3"/><path d="M4 16.5c.8-3 3-4.5 6-4.5s5.2 1.5 6 4.5"/>'},
-    {'sub': 'Saída', 'rota': 'ondas', 'rotulo': 'Ondas', 'titulo': 'Ondas de separação: montar por embarcador e data, decidir faltas e acompanhar', 'niveis': ('total', 'operador'), 'badge': none,
+    {'rota': 'ondas', 'rotulo': 'Ondas', 'titulo': 'Ondas de separação: montar por embarcador e data, decidir faltas e acompanhar', 'niveis': ('total', 'operador'), 'badge': none,
      'icone': '<path d="M2.5 7c2-2.5 4-2.5 6 0s4 2.5 6 0 2.5-1.6 3-2"/><path d="M2.5 12c2-2.5 4-2.5 6 0s4 2.5 6 0 2.5-1.6 3-2"/><path d="M2.5 17c2-2.5 4-2.5 6 0s4 2.5 6 0 2.5-1.6 3-2"/>'},
-    {'sub': 'Saída', 'rota': 'expedicao', 'rotulo': 'Expedição', 'titulo': 'Expedição', 'niveis': ('total', 'operador', 'leitura', 'expedicao', 'atendimento'), 'badge': none,
+    {'rota': 'expedicao', 'rotulo': 'Expedição', 'titulo': 'Expedição', 'niveis': ('total', 'operador', 'leitura', 'expedicao', 'atendimento'), 'badge': none,
      'icone': '<rect x="4" y="3.5" width="12" height="14" rx="1.5"/><path d="M7 8h6M7 11.2h6M7 14.4h3.5"/>'},
-    {'sub': 'Saída', 'rota': 'expedicao_coletas', 'rotulo': 'Coletas', 'titulo': 'Coletas: saída de pedido de retirada, com folha e foto', 'niveis': ('total', 'operador', 'leitura', 'atendimento', 'logistica', 'expedicao', 'galpao'), 'badge': none,
+    {'rota': 'expedicao_coletas', 'rotulo': 'Coletas', 'titulo': 'Coletas: saída de pedido de retirada, com folha e foto', 'niveis': ('total', 'operador', 'leitura', 'atendimento', 'logistica', 'expedicao', 'galpao'), 'badge': none,
      'icone': '<path d="M3 6.5h9v7H3z"/><path d="M12 9h3l2 2.2v2.3h-5z"/><circle cx="6.5" cy="14.5" r="1.4"/><circle cx="14.5" cy="14.5" r="1.4"/>'},
-    {'sub': 'Saída', 'rota': 'expedicao_consulta', 'rotulo': 'Consultar pedido', 'titulo': 'Consultar se um pedido deveria estar no galpão (Vuupt + Stokki ao vivo)', 'niveis': ('total', 'operador', 'expedicao', 'galpao'), 'badge': none,
-     'icone': '<rect x="3" y="7" width="9" height="8" rx="1"/><path d="M3 10h9"/><circle cx="14" cy="12" r="2.6"/><path d="M15.9 13.9L17.5 15.5"/>'},
-    {'sub': 'Saída', 'rota': 'fila_etiquetas', 'rotulo': 'Fila de etiquetas', 'titulo': 'Fila de impressão das etiquetas de caixa', 'niveis': ('total', 'operador', 'expedicao'), 'badge': none,
+    {'rota': 'fila_etiquetas', 'rotulo': 'Fila de etiquetas', 'titulo': 'Fila de impressão das etiquetas de caixa', 'niveis': ('total', 'operador', 'expedicao'), 'badge': none,
      'icone': '<path d="M6 7V3.5h8V7"/><rect x="3.5" y="7" width="13" height="6" rx="1.2"/><path d="M6 11h8v5.5H6z"/>'},
-    {'sub': 'Volta', 'rota': 'retornos_tela', 'rotulo': 'Retornos', 'titulo': 'Recebimento de retornos (insucessos que voltam ao galpão)', 'niveis': ('total', 'operador', 'logistica', 'galpao', 'expedicao', 'atendimento', 'leitura'), 'badge': none,
+    {'rota': 'retornos_tela', 'rotulo': 'Retornos', 'titulo': 'Recebimento de retornos (insucessos que voltam ao galpão)', 'niveis': ('total', 'operador', 'logistica', 'galpao', 'expedicao', 'atendimento', 'leitura'), 'badge': none,
      'icone': '<path d="M3.5 8.5h13v8h-13z"/><path d="M3.5 8.5L6 4.5h8l2.5 4"/><path d="M12.5 12.5H7.5"/><path d="M9.3 10.6L7.4 12.5l1.9 1.9"/>'},
-  ]),
+  ], 'Operação'),
   ('Clientes', '<circle cx="7.5" cy="7.5" r="2.6"/><path d="M2.8 16c.7-2.8 2.6-4.3 4.7-4.3s4 1.5 4.7 4.3"/><circle cx="14" cy="8.5" r="2"/><path d="M13.5 12.2c2 0 3.3 1.3 3.8 3.3"/>', [
     {'rota': 'atendimento', 'rotulo': 'Atendimento', 'titulo': 'Atendimento', 'niveis': ('total', 'operador', 'logistica', 'atendimento'), 'badge': 'atendimento',
      'icone': '<path d="M17 12.5a1.5 1.5 0 01-1.5 1.5H7l-3.5 3V5A1.5 1.5 0 015 3.5h10.5A1.5 1.5 0 0117 5z"/><path d="M7 8h6M7 10.8h4"/>'},
     {'rota': 'solicitacoes_portal', 'rotulo': 'Pedidos do portal', 'titulo': 'Solicitações do cliente no portal: executar ou recusar', 'niveis': ('total', 'operador', 'logistica'), 'badge': none,
      'icone': '<rect x="3.5" y="4" width="13" height="12" rx="1.5"/><path d="M7 8h6M7 11h4"/><path d="M13.5 13.5l1.5 1.5"/>'},
-    {'rota': 'adesao_portal', 'rotulo': 'Adesão ao portal', 'titulo': 'Clientes que já entraram no portal e quem importa pedidos por lá', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
-     'icone': '<rect x="3" y="4" width="14" height="10" rx="1.5"/><path d="M7 17h6M10 14v3"/><path d="M7.5 9.2l1.8 1.8 3.4-3.6"/>'},
-    {'rota': 'embarcadores_portal', 'rotulo': 'Embarcadores', 'titulo': 'Contas dos embarcadores no portal: criar, inativar, excluir e resetar o PIN', 'niveis': ('total',), 'badge': none,
-     'icone': '<path d="M3.5 17V6.5L10 3l6.5 3.5V17"/><path d="M7.5 17v-4h5v4"/><path d="M7.5 9h1M11.5 9h1"/>'},
-    {'rota': 'clientes_agenda', 'rotulo': 'Clientes AGENDA', 'titulo': 'Clientes com agendamento (autorizar AGENDA na BD_CLIENTES)', 'niveis': ('total', 'logistica', 'atendimento'), 'badge': none,
-     'icone': '<rect x="3.5" y="4.5" width="13" height="12" rx="1.5"/><path d="M3.5 8.5h13M7 3v3M13 3v3"/><path d="M7.5 12.5l1.8 1.8 3.4-3.6"/>'},
-    {'rota': 'notificacoes', 'rotulo': 'Notificações', 'titulo': 'Liga, pilota ou desliga os envios a embarcadores e transportadoras', 'niveis': ('total',), 'badge': none,
-     'icone': '<path d="M5 8.2a5 5 0 0 1 10 0c0 3.4 1.4 4.4 1.4 4.4H3.6S5 11.6 5 8.2z"/><path d="M8.3 15.5a1.8 1.8 0 0 0 3.4 0"/>'},
-  ]),
-  ('Motoristas', '<circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="1.8"/><path d="M3.8 9h4.5M11.7 9h4.5M10 11.8v4.5"/>', [
-    {'rota': 'motoristas', 'rotulo': 'Motoristas', 'titulo': 'Motoristas (cadastros do app esperando aprovação)', 'niveis': NIVEIS_ROTAS + ('logistica',), 'badge': 'motoristas',
-     'icone': '<circle cx="10" cy="6.5" r="3"/><path d="M3.5 17c1-3.5 3.8-5.5 6.5-5.5s5.5 2 6.5 5.5"/>'},
-    {'rota': 'veiculos', 'rotulo': 'Veículos', 'titulo': 'Veículos da Vuupt e o motorista de cada um', 'niveis': NIVEIS_ROTAS + ('logistica',), 'badge': none,
-     'icone': '<path d="M2.5 13V9l1.8-3.5h8.4L14.5 9h3v4"/><path d="M2.5 13h15"/><circle cx="6" cy="14.5" r="1.5"/><circle cx="14" cy="14.5" r="1.5"/>'},
+  ], 'Operação'),
+  ('Financeiro', '<circle cx="10" cy="10" r="6.7"/><path d="M12.3 7.6c-.4-.8-1.3-1.2-2.3-1.2-1.3 0-2.3.7-2.3 1.7 0 2.4 4.8 1.2 4.8 3.7 0 1-1 1.8-2.5 1.8-1.1 0-2.1-.5-2.5-1.3"/><path d="M10 5v1.4M10 13.6V15"/>', [
     {'rota': 'pedagios', 'rotulo': 'Pedágios', 'titulo': 'Pedágios (app de motoristas)', 'niveis': NIVEIS_ROTAS + ('logistica',), 'badge': 'pedagios',
      'icone': '<rect x="3" y="5" width="14" height="10" rx="1.5"/><path d="M3 8.5h14"/><path d="M6.5 12h3"/>'},
     {'rota': 'pagamentos', 'rotulo': 'Pagamentos', 'titulo': 'Pagamentos pontuais: pedir Adiantamento ou Descarga ao financeiro', 'niveis': ('total', 'atendimento', 'logistica'), 'badge': none,
@@ -121,82 +106,220 @@
      'icone': '<rect x="3.5" y="3" width="13" height="14" rx="1.5"/><path d="M6.5 7h7M6.5 10h7M6.5 13h4"/>'},
     {'rota': 'compras_tela', 'rotulo': 'Compras', 'titulo': 'Compras: demandas do que precisa ser comprado', 'niveis': ('total',), 'badge': none,
      'icone': '<path d="M3 4h2.2l1.6 8h8l1.5-5.5H6"/><circle cx="8" cy="15.5" r="1.1"/><circle cx="14" cy="15.5" r="1.1"/>'},
-    {'rota': 'canhotos', 'rotulo': 'Canhotos', 'titulo': 'Canhotos (conferência das fotos do app)', 'niveis': NIVEIS_ROTAS + ('logistica', 'atendimento'), 'badge': 'canhotos',
-     'icone': '<path d="M5 3h10v14l-2.5-1.5L10 17l-2.5-1.5L5 17z"/><path d="M8 7.5h4"/><path d="M8 10.5h4"/>'},
-  ]),
+  ], 'Operação'),
+  ('Consultas', '<circle cx="9" cy="9" r="5.2"/><path d="M12.8 12.8L17 17"/>', [
+    {'rota': 'pedidos_tabela', 'rotulo': 'Pedidos', 'titulo': 'Todos os pedidos em tabela (estilo Serviços da Vuupt)', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
+     'icone': '<rect x="3.5" y="4" width="13" height="12" rx="1.5"/><path d="M3.5 8h13M3.5 12h13M8 4v12"/>'},
+    {'rota': 'consulta', 'rotulo': 'Consulta', 'titulo': 'Consulta de rotas e pedidos (histórico)', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
+     'icone': '<circle cx="9" cy="9" r="5.2"/><path d="M12.8 12.8L17 17"/>'},
+    {'rota': 'expedicao_consulta', 'rotulo': 'Consultar pedido', 'titulo': 'Consultar se um pedido deveria estar no galpão (Vuupt + Stokki ao vivo)', 'niveis': ('total', 'operador', 'expedicao', 'galpao'), 'badge': none,
+     'icone': '<rect x="3" y="7" width="9" height="8" rx="1"/><path d="M3 10h9"/><circle cx="14" cy="12" r="2.6"/><path d="M15.9 13.9L17.5 15.5"/>'},
+    {'rota': 'fluxo_tela', 'rotulo': 'Fluxo', 'titulo': 'Dashboard do fluxo: pedidos em cada etapa e entregas em até 3 dias', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica', 'galpao', 'expedicao'), 'badge': none,
+     'icone': '<path d="M3.5 16.5V9M8 16.5V4.5M12.5 16.5v-5.5M17 16.5V7"/>'},
+    {'rota': 'historico_tratativas', 'rotulo': 'Tratativas', 'titulo': 'Histórico de Tratativas', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
+     'icone': '<rect x="4.5" y="3.5" width="11" height="14" rx="1.5"/><path d="M7.5 3.2h5a.8.8 0 01.8.8v1H6.7v-1a.8.8 0 01.8-.8z"/><path d="M7.3 10.5l1.8 1.8 3.6-3.8"/>'},
+    {'rota': 'adesao_portal', 'rotulo': 'Adesão ao portal', 'titulo': 'Clientes que já entraram no portal e quem importa pedidos por lá', 'niveis': NIVEIS_ROTAS + ('atendimento', 'logistica'), 'badge': none,
+     'icone': '<rect x="3" y="4" width="14" height="10" rx="1.5"/><path d="M7 17h6M10 14v3"/><path d="M7.5 9.2l1.8 1.8 3.4-3.6"/>'},
+    {'rota': 'galpao_3d', 'rotulo': 'Galpão 3D', 'titulo': 'Galpão em 3D (estado ao vivo)', 'niveis': ('total',), 'badge': none,
+     'icone': '<path d="M10 3L16.5 6.5v7L10 17l-6.5-3.5v-7z"/><path d="M3.5 6.5L10 10l6.5-3.5M10 10v7"/>'},
+  ], 'Apoio'),
+  ('Cadastros', '<rect x="3" y="4.5" width="14" height="11" rx="1.5"/><circle cx="7.5" cy="9" r="1.6"/><path d="M5 13c.5-1.4 1.4-2 2.5-2s2 .6 2.5 2"/><path d="M12 8.5h3"/><path d="M12 11.5h3"/>', [
+    {'rota': 'motoristas', 'rotulo': 'Motoristas', 'titulo': 'Motoristas (cadastros do app esperando aprovação)', 'niveis': NIVEIS_ROTAS + ('logistica',), 'badge': 'motoristas',
+     'icone': '<circle cx="10" cy="6.5" r="3"/><path d="M3.5 17c1-3.5 3.8-5.5 6.5-5.5s5.5 2 6.5 5.5"/>'},
+    {'rota': 'veiculos', 'rotulo': 'Veículos', 'titulo': 'Veículos da Vuupt e o motorista de cada um', 'niveis': NIVEIS_ROTAS + ('logistica',), 'badge': none,
+     'icone': '<path d="M2.5 13V9l1.8-3.5h8.4L14.5 9h3v4"/><path d="M2.5 13h15"/><circle cx="6" cy="14.5" r="1.5"/><circle cx="14" cy="14.5" r="1.5"/>'},
+    {'rota': 'transportadoras', 'rotulo': 'Transportadoras', 'titulo': 'Cadastro de transportadoras e pendências', 'niveis': ('total', 'operador', 'logistica', 'leitura', 'atendimento'), 'badge': 'transportadoras',
+     'icone': '<path d="M3 16V7.5l4-2.5 4 2.5V16"/><path d="M11 10.5h6V16"/><path d="M2.5 16h15"/><path d="M6.5 10h1M6.5 13h1"/>'},
+    {'rota': 'embarcadores_portal', 'rotulo': 'Embarcadores', 'titulo': 'Contas dos embarcadores no portal: criar, inativar, excluir e resetar o PIN', 'niveis': ('total',), 'badge': none,
+     'icone': '<path d="M3.5 17V6.5L10 3l6.5 3.5V17"/><path d="M7.5 17v-4h5v4"/><path d="M7.5 9h1M11.5 9h1"/>'},
+    {'rota': 'clientes_agenda', 'rotulo': 'Clientes AGENDA', 'titulo': 'Clientes com agendamento (autorizar AGENDA na BD_CLIENTES)', 'niveis': ('total', 'logistica', 'atendimento'), 'badge': none,
+     'icone': '<rect x="3.5" y="4.5" width="13" height="12" rx="1.5"/><path d="M3.5 8.5h13M7 3v3M13 3v3"/><path d="M7.5 12.5l1.8 1.8 3.4-3.6"/>'},
+    {'rota': 'cadastro_produtos_tela', 'rotulo': 'Cadastro de produtos', 'titulo': 'Aprovar o cadastro de produto novo (veio de nota fiscal)', 'niveis': ('total', 'operador'), 'badge': none,
+     'icone': '<path d="M10 2.8l6.5 3.2v8L10 17.2 3.5 14V6z"/><path d="M3.5 6L10 9.2 16.5 6M10 9.2v8"/><path d="M7.6 11.2l1.4 1.4 2.4-2.6"/>'},
+    {'rota': 'operadores', 'rotulo': 'Operadores', 'titulo': 'Operadores do galpão: quem aparece em "Quem está operando?"', 'niveis': ('total', 'operador'), 'badge': none,
+     'icone': '<circle cx="10" cy="7" r="3"/><path d="M4 16.5c.8-3 3-4.5 6-4.5s5.2 1.5 6 4.5"/>'},
+    {'rota': 'acessos', 'rotulo': 'Acessos', 'titulo': 'Telas liberadas pra cada login (acesso personalizado)', 'niveis': ('total',), 'badge': none,
+     'icone': '<circle cx="7.5" cy="7" r="2.6"/><path d="M2.8 16c.7-2.8 2.6-4.3 4.7-4.3s4 1.5 4.7 4.3"/><path d="M13 8.5l1.5 1.5 3-3.2"/>'},
+  ], 'Apoio'),
   ('Sistema', '<circle cx="10" cy="10" r="2.5"/><path d="M10 3v2.5M10 14.5V17M3 10h2.5M14.5 10H17M5 5l1.8 1.8M13.2 13.2L15 15M15 5l-1.8 1.8M6.8 13.2L5 15"/>', [
     {'rota': 'liberacoes', 'rotulo': 'Liberações', 'titulo': 'Liga e desliga as chaves do sistema, com histórico', 'niveis': ('total',), 'badge': none,
      'icone': '<rect x="2.5" y="6.5" width="15" height="7" rx="3.5"/><circle cx="13.5" cy="10" r="2"/>'},
-    {'rota': 'transportadoras', 'rotulo': 'Transportadoras', 'titulo': 'Cadastro de transportadoras e pendências', 'niveis': ('total', 'operador', 'logistica', 'leitura', 'atendimento'), 'badge': 'transportadoras',
-     'icone': '<path d="M2.5 6h9v7.5h-9z"/><path d="M11.5 8.5h3l2.5 2.5v2.5h-5.5z"/><circle cx="6" cy="14.5" r="1.5"/><circle cx="14" cy="14.5" r="1.5"/>'},
-    {'rota': 'acessos', 'rotulo': 'Acessos', 'titulo': 'Telas liberadas pra cada login (acesso personalizado)', 'niveis': ('total',), 'badge': none,
-     'icone': '<circle cx="7.5" cy="7" r="2.6"/><path d="M2.8 16c.7-2.8 2.6-4.3 4.7-4.3s4 1.5 4.7 4.3"/><path d="M13 8.5l1.5 1.5 3-3.2"/>'},
+    {'rota': 'notificacoes', 'rotulo': 'Notificações', 'titulo': 'Liga, pilota ou desliga os envios a embarcadores e transportadoras', 'niveis': ('total',), 'badge': none,
+     'icone': '<path d="M5 8.2a5 5 0 0 1 10 0c0 3.4 1.4 4.4 1.4 4.4H3.6S5 11.6 5 8.2z"/><path d="M8.3 15.5a1.8 1.8 0 0 0 3.4 0"/>'},
     {'rota': 'index', 'rotulo': 'Agentes', 'titulo': 'Agentes', 'niveis': ('total',), 'badge': none,
      'icone': '<rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/>'},
     {'rota': 'historico', 'rotulo': 'Execuções', 'titulo': 'Histórico de execuções dos agentes', 'niveis': ('total',), 'badge': none,
      'icone': '<circle cx="10" cy="10.5" r="6.7"/><path d="M10 6.8V10.5l3 1.8"/><path d="M7.5 2.3h5"/>'},
-  ]),
+  ], 'Apoio'),
   ('', '', [
-    {'rota': 'aula_equipe', 'rotulo': 'Aula (vídeos)', 'titulo': 'Vídeos curtos mostrando como usar cada tela', 'todos': true, 'badge': none,
+    {'rota': 'aula_equipe', 'rotulo': 'Aula (vídeos)', 'curto': 'Aula', 'titulo': 'Vídeos curtos mostrando como usar cada tela', 'todos': true, 'badge': none,
      'icone': '<circle cx="10" cy="10" r="7"/><path d="M8.5 7.2l4.3 2.8-4.3 2.8z"/>'},
-  ]),
+  ], ''),
 ] %}
 {% set nivel = session.get('nivel_acesso') %}
-<nav aria-label="Telas do painel">
-  {% for titulo_area, icone_area, itens in AREAS_MENU %}
-    {% set visiveis = [] %}
-    {% for item in itens %}{% if item.todos or (telas_liberadas is not none and item.rota in telas_liberadas) or (telas_liberadas is none and nivel in item.niveis) %}{% set _ = visiveis.append(item) %}{% endif %}{% endfor %}
-    {# Área que ficou sem nenhum item pro nível do usuário não
-       desenha nem o cabeçalho (ex: "Sistema" fora do nível total). #}
-    {% if visiveis %}
-    {% set sanfona = titulo_area and visiveis | length > 1 %}
-    {% if sanfona %}
-    {# name= igual em todas: o navegador fecha a área aberta ao abrir outra. #}
-    <details class="grupo" name="menu-area" data-area="{{ titulo_area }}" {% if visiveis | selectattr('rota', 'equalto', request.endpoint) | list %}open{% endif %}>
-      <summary title="{{ titulo_area }}">
-        <span class="icone"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{{ icone_area | safe }}</svg></span>
-        <span class="rotulo">{{ titulo_area }}</span>
-        <span class="badge" hidden></span>
-        <svg class="seta" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.5L7 5 3.5 8.5"/></svg>
-      </summary>
-    {% else %}
-    <div class="grupo">
-    {% endif %}
-      {% set ns = namespace(sub='') %}
-      {% for item in visiveis %}
-      {% if sanfona and item.sub and item.sub != ns.sub %}<span class="grupo-titulo" aria-hidden="true">{{ item.sub }}</span>{% endif %}
-      {% set ns.sub = item.sub or '' %}
+{# Passo 1: o que este login enxerga. Área com 2+ telas vira botão do
+   trilho com painel de blocos; com 1 só, a tela sai solta no trilho. #}
+{% set entradas = [] -%}
+{% set por_rota = {} -%}
+{% set mt = namespace(area_atual='', tem_painel=false) -%}
+{% for titulo_area, icone_area, itens, secao in AREAS_MENU -%}
+  {% set visiveis = [] -%}
+  {% for item in itens %}{% if item.todos or (telas_liberadas is not none and item.rota in telas_liberadas) or (telas_liberadas is none and nivel in item.niveis) %}{% set _ = visiveis.append(item) %}{% set _ = por_rota.update({item.rota: item}) %}{% endif %}{% endfor -%}
+  {% if titulo_area and visiveis | length > 1 -%}
+    {% set _ = entradas.append({'area': titulo_area, 'icone': icone_area, 'secao': secao, 'itens': visiveis}) -%}
+    {% set mt.tem_painel = true -%}
+    {% if visiveis | selectattr('rota', 'equalto', request.endpoint) | list %}{% set mt.area_atual = titulo_area %}{% endif -%}
+  {% else -%}
+    {% for item in visiveis %}{% set _ = entradas.append({'item': item, 'secao': secao}) %}{% endfor -%}
+  {% endif -%}
+{% endfor %}
+{# Fixadas: só as que o login ainda enxerga, na ordem em que fixou. Sem
+   painel não há estrela, então não há área Fixadas. O `is defined` cobre
+   o intervalo do deploy em que o template novo roda no processo antigo. -#}
+{% set fixadas = [] -%}
+{% if mt.tem_painel and menu_fixadas is defined %}{% for rota in menu_fixadas() %}{% if rota in por_rota %}{% set _ = fixadas.append(por_rota[rota]) %}{% endif %}{% endfor %}{% endif -%}
+{% set rotas_fixadas = fixadas | map(attribute='rota') | list %}
+
+{% macro desenho(icone) %}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ icone | safe }}</svg>{% endmacro %}
+
+{% macro bloco(item, fixada) %}
       {% set ativo = request.endpoint == item.rota %}
-      <a href="{{ url_for(item.rota) }}" class="{{ 'ativo' if ativo else '' }}" title="{{ item.titulo }}"
-         {% if ativo %}aria-current="page"{% endif %}>
-        <span class="icone"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{{ item.icone | safe }}</svg></span>
-        <span class="rotulo">{{ item.rotulo }}</span>
-        {% if item.badge %}<span class="badge" data-contador="{{ item.badge }}" hidden></span>{% endif %}
+      <div class="mn-bloco" data-rota="{{ item.rota }}">
+        <a href="{{ url_for(item.rota) }}" class="mn-tela{{ ' mn-ativa' if ativo else '' }}" title="{{ item.titulo }}" data-rotulo="{{ item.rotulo }}"{% if ativo %} aria-current="page"{% endif %}>
+          <span class="mn-tchip">{{ desenho(item.icone) }}</span>
+          <span class="mn-rotulo">{{ item.rotulo }}</span>
+          {% if item.badge %}<span class="mn-badge" data-contador="{{ item.badge }}" hidden></span>{% endif %}
+        </a>
+        <button type="button" class="mn-fixar" data-rota="{{ item.rota }}" aria-pressed="{{ 'true' if fixada else 'false' }}" aria-label="{{ 'Desafixar' if fixada else 'Fixar' }} {{ item.rotulo }}" title="{{ 'Tirar das fixadas' if fixada else 'Fixar no menu (só deste login)' }}">
+          <svg viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">{{ ICONE_FIXADAS | safe }}</svg>
+        </button>
+      </div>
+{% endmacro %}
+
+<nav class="menu-trilho" aria-label="Telas do painel" data-area-atual="{{ mt.area_atual }}" data-tela-fixada="{{ '1' if request.endpoint in rotas_fixadas else '' }}">
+  <div class="mn-trilho">
+    <div class="mn-marca" aria-hidden="true"><span>P</span></div>
+    <div class="mn-lista">
+      {% set tr = namespace(secao='', fixadas=not mt.tem_painel, qtd=0) %}
+      {% for e in entradas %}
+      {% if not tr.fixadas and e.secao %}
+      <button type="button" class="mn-item mn-area" data-area="fixadas" aria-pressed="false" aria-controls="painel-menu" title="Fixadas: as telas que você marcou com a estrela">
+        <span class="mn-corte" aria-hidden="true"></span>
+        <span class="mn-chip">{{ desenho(ICONE_FIXADAS) }}</span>
+        <span class="mn-legenda">Fixadas</span>
+      </button>
+      {% set tr.fixadas = true %}{% set tr.qtd = tr.qtd + 1 %}
+      {% endif %}
+      {% if e.secao != tr.secao and tr.qtd %}<span class="mn-traco" aria-hidden="true"></span>{% endif %}
+      {% set tr.secao = e.secao %}{% set tr.qtd = tr.qtd + 1 %}
+      {% if e.area %}
+      <button type="button" class="mn-item mn-area" data-area="{{ e.area }}" aria-pressed="{{ 'true' if e.area == mt.area_atual else 'false' }}" aria-controls="painel-menu" title="{{ e.area }}">
+        <span class="mn-corte" aria-hidden="true"></span>
+        <span class="mn-chip">{{ desenho(e.icone) }}<span class="mn-badge mn-soma" hidden></span></span>
+        <span class="mn-legenda">{{ e.area }}</span>
+      </button>
+      {% else %}
+      {% set ativo = request.endpoint == e.item.rota %}
+      <a class="mn-item{{ ' mn-atual' if ativo else '' }}" href="{{ url_for(e.item.rota) }}" title="{{ e.item.titulo }}" data-rota="{{ e.item.rota }}" data-rotulo="{{ e.item.rotulo }}"{% if ativo %} aria-current="page"{% endif %}>
+        <span class="mn-chip">{{ desenho(e.item.icone) }}{% if e.item.badge %}<span class="mn-badge" data-contador="{{ e.item.badge }}" hidden></span>{% endif %}</span>
+        <span class="mn-legenda">{{ e.item.curto or e.item.rotulo }}</span>
       </a>
+      {% endif %}
       {% endfor %}
-    {% if sanfona %}</details>{% else %}</div>{% endif %}
+    </div>
+    {% if nivel %}
+    {% set ROTULOS_NIVEL = {'total': 'acesso total', 'operador': 'operação', 'leitura': 'somente leitura',
+                            'expedicao': 'expedição', 'galpao': 'galpão', 'atendimento': 'atendimento', 'logistica': 'logística'} %}
+    {% set rotulo_nivel = 'personalizado' if telas_liberadas is not none else ROTULOS_NIVEL.get(nivel, nivel) %}
+    {% set nome_usuario = g.get('nome_usuario') or session.get('usuario', '') %}
+    <div class="mn-pe">
+      <span class="mn-avatar" title="{{ nome_usuario }} — {{ rotulo_nivel }}">{{ (nome_usuario or '?')[:1] | upper }}</span>
+      {% if rodape_menu == 'completo' %}
+      <button type="button" class="alterna-sidebar" id="alterna-sidebar" title="Recolher o menu" aria-label="Recolher o menu">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>
+      </button>
+      <button type="button" class="alterna-tema" id="alterna-tema" title="Usar tema escuro" aria-label="Usar tema escuro">
+        <span class="icone icone-tema-claro"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="3.2"/><path d="M10 2.8v1.8M10 15.4v1.8M17.2 10h-1.8M4.6 10H2.8M15.1 4.9l-1.3 1.3M6.2 13.8l-1.3 1.3M15.1 15.1l-1.3-1.3M6.2 6.2L4.9 4.9"/></svg></span>
+        <span class="icone icone-tema-escuro" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 11.3A7.2 7.2 0 018.7 3a7.2 7.2 0 108.3 8.3z"/></svg></span>
+      </button>
+      <button type="button" class="abre-guia" id="tour-abrir" data-tour="{{ request.endpoint }}" hidden
+              title="Guia da tela: passo a passo de cada campo e botão" aria-label="Abrir o guia desta tela">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.2"/><path d="M7.9 7.8a2.2 2.2 0 114 1.2c-.6.8-1.8 1.1-1.8 2.3"/><path d="M10.1 14.1v.1"/></svg>
+      </button>
+      {% endif %}
+      {% if rodape_menu %}
+      <form class="sair-form" method="post" action="{{ url_for('logout') }}">
+        <button type="submit" class="sair" title="Sair" aria-label="Sair">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5H5a1.5 1.5 0 00-1.5 1.5v10A1.5 1.5 0 005 16.5h3"/><path d="M13 13.5l3.5-3.5L13 6.5"/><path d="M16.3 10H8"/></svg>
+        </button>
+      </form>
+      {% endif %}
+    </div>
     {% endif %}
-  {% endfor %}
+  </div>
+  {% if mt.tem_painel %}
+  <div class="mn-painel" id="painel-menu">
+    <button type="button" class="fecha-menu" id="fecha-menu" aria-label="Fechar menu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <section class="mn-secao" data-area="fixadas" data-secao="Só deste login" hidden>
+      <div class="mn-topo"><span class="mn-sobre">Só deste login</span><strong class="mn-titulo">Fixadas</strong></div>
+      <div class="mn-blocos">
+      {% for item in fixadas %}{{ bloco(item, true) }}{% endfor %}
+      </div>
+      <div class="mn-vazio"{% if fixadas %} hidden{% endif %}>Nenhuma tela fixada. Use a estrela de uma tela para fixar.</div>
+    </section>
+    {% for e in entradas if e.area %}
+    <section class="mn-secao" data-area="{{ e.area }}" data-secao="{{ e.secao }}"{% if e.area != mt.area_atual %} hidden{% endif %}>
+      <div class="mn-topo"><span class="mn-sobre">{{ e.secao }}</span><strong class="mn-titulo">{{ e.area }}</strong></div>
+      <div class="mn-blocos">
+      {% for item in e.itens %}{{ bloco(item, item.rota in rotas_fixadas) }}{% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+    <div class="mn-aviso" role="status" hidden></div>
+    {% if nivel %}<div class="mn-quem" title="{{ session.get('usuario', '') }} — {{ rotulo_nivel }}"><strong>{{ nome_usuario }}</strong> · {{ rotulo_nivel }}</div>{% endif %}
+  </div>
+  {% endif %}
 </nav>
 <script>
-  // Sanfona permanente (Hugo, 19/11): a area que o usuario abriu ou
-  // fechou fica assim em todas as telas (por navegador). Sem nada
-  // salvo, vale o padrao: abre a area da tela atual. Roda logo depois
-  // do <nav> pra nao piscar.
+  // Qual area o painel de blocos mostra. Roda logo depois do <nav> pra
+  // nao piscar. Vale, nesta ordem: Fixadas se a pessoa veio de la e a
+  // tela aberta esta fixada; a area da tela aberta; a ultima area que a
+  // pessoa abriu (por navegador); Fixadas se tiver alguma; a primeira.
+  // Com o menu recolhido (so o trilho) o painel abre por cima ao clicar
+  // numa area, e o trilho marca so a area da tela aberta.
   (function() {
     var CHAVE = "painel_menu_area";
-    var areas = document.querySelectorAll(".sidebar nav details.grupo[data-area]");
-    if (!areas.length) return;
-    var salvo = null;
-    try { salvo = localStorage.getItem(CHAVE); } catch (e) {}
-    if (salvo !== null) {
-      areas.forEach(function(d) { d.open = d.dataset.area === salvo; });
+    var raiz = document.documentElement;
+    var nav = document.querySelector(".sidebar nav.menu-trilho");
+    if (!nav) return;
+    var painel = nav.querySelector(".mn-painel");
+    raiz.classList.toggle("menu-sem-painel", !painel);
+    if (!painel) return;
+    var secoes = painel.querySelectorAll(".mn-secao");
+    var botoes = nav.querySelectorAll(".mn-area");
+
+    function mostrar(nome) {
+      secoes.forEach(function(s) { s.hidden = s.dataset.area !== nome; });
+      botoes.forEach(function(b) { b.setAttribute("aria-pressed", b.dataset.area === nome ? "true" : "false"); });
     }
-    areas.forEach(function(d) {
-      d.addEventListener("toggle", function() {
-        var aberta = document.querySelector(".sidebar nav details.grupo[data-area][open]");
-        try { localStorage.setItem(CHAVE, aberta ? aberta.dataset.area : ""); } catch (e) {}
-      });
-    });
+    function recolhido() {
+      return raiz.classList.contains("sidebar-recolhida") && window.matchMedia("(min-width: 761px)").matches;
+    }
+    function inicial() {
+      var atual = nav.dataset.areaAtual;
+      if (recolhido()) { mostrar(atual); return; }
+      var salvo = null;
+      try { salvo = localStorage.getItem(CHAVE); } catch (e) {}
+      var nomes = Array.prototype.map.call(secoes, function(s) { return s.dataset.area; });
+      var temFixada = !!painel.querySelector('.mn-secao[data-area="fixadas"] .mn-bloco');
+      if (salvo === "fixadas" && nav.dataset.telaFixada) mostrar("fixadas");
+      else if (atual) mostrar(atual);
+      else if (salvo && nomes.indexOf(salvo) >= 0) mostrar(salvo);
+      else mostrar(temFixada ? "fixadas" : nomes[1]);
+    }
+    inicial();
+    window.MenuTrilho = { mostrar: mostrar, inicial: inicial, recolhido: recolhido, CHAVE: CHAVE };
   })();
 </script>

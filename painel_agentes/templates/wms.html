@@ -203,19 +203,11 @@
   .shell { display: flex; align-items: stretch; min-height: 100vh; }
   .area-conteudo { flex: 1; min-width: 0; }
   {% include "_menu_lateral_estilo.html" %}
-  .sidebar .rodape { padding: 12px 14px 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 9px; }
-  .sidebar .rodape .usuario { display: flex; flex-direction: column; padding: 0 4px; overflow: hidden; }
-  .sidebar .rodape .usuario .nome { font-size: 12.5px; font-weight: 600; color: #DCDCEC; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sidebar .rodape .usuario .nivel { font-size: 10.5px; color: #7F7FA3; white-space: nowrap; }
-  .sidebar .sair-form { margin: 0; }
-  .sidebar .rodape button { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; background: none; border: 1px solid #3A3A5C; color: #C7C7E0; font-size: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-family: inherit; }
-  .sidebar .rodape button:hover { color: #fff; border-color: #C7C7E0; background: rgba(255,255,255,0.05); }
-  .sidebar .rodape button svg { width: 14px; height: 14px; flex: none; }
   .abre-menu { display: none; }
   @media (min-width: 761px) {
     /* a barra de abas fixa nao pode passar por baixo da sidebar */
-    .barra-inferior { left: 240px; }
-    .toast { left: calc(50% + 120px); }
+    .barra-inferior { left: var(--menu-largura); }
+    .toast { left: calc(50% + var(--menu-largura) / 2); }
   }
   @media (max-width: 760px) {
     .abre-menu { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex: none; border: none; border-radius: 8px; background: rgba(255,255,255,0.1); color: #fff; cursor: pointer; }
@@ -231,26 +223,7 @@
 
 <div class="shell">
 <aside class="sidebar" id="menu-lateral">
-  <div class="marca">
-    <span class="nome">Painel de Agentes</span>
-    <span class="subtitulo">Agente Stokki Freshlog</span>
-  </div>
-  <button type="button" class="fecha-menu" id="fecha-menu" aria-label="Fechar menu">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-  </button>
-  {% include "_menu_lateral_nav.html" %}
-  <div class="rodape">
-    <span class="usuario">
-      <span class="nome">{{ g.get('nome_usuario') or session.get('usuario', '') }}</span>
-      <span class="nivel">{{ session.get('nivel_acesso') }}</span>
-    </span>
-    <form class="sair-form" method="post" action="{{ url_for('logout') }}">
-      <button type="submit" title="Sair">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5H5a1.5 1.5 0 00-1.5 1.5v10A1.5 1.5 0 005 16.5h3"/><path d="M13 13.5l3.5-3.5L13 6.5"/><path d="M16.3 10H8"/></svg>
-        Sair
-      </button>
-    </form>
-  </div>
+  {% with rodape_menu = 'simples' %}{% include "_menu_lateral_nav.html" %}{% endwith %}
 </aside>
 <div class="area-conteudo">
 <div class="topo">

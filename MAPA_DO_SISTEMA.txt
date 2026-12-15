@@ -173,7 +173,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  Rota entregue que ficou aberta na Vuupt ... roteirizacao/finalizar_rotas_entregues.py (timers 23h30 e 01h, 11/11 e 09/12)
  Rota de dia anterior com pedido sem baixa . roteirizacao/avisar_rotas_abertas.py (04h, WhatsApp privado do motorista por 3 dias, 09/12)
  Botões "agentes" do painel ................ painel_agentes/agentes.py (lista AGENTES)
- Menu lateral do painel .................... painel_agentes/templates/_menu_lateral_nav.html
+ Menu lateral do painel .................... painel_agentes/templates/_menu_lateral_nav.html (trilho de áreas + blocos, 15/12)
+ Telas fixadas no menu (por login) ......... painel_agentes/menu_fixadas.py, POST /api/menu/fixar, tabela painel_menu_fixadas
  Aviso de pendências no topo (faixas) ...... painel_agentes/templates/_aviso_pendencias.html (incluído no <main> de base.html/base_mobile.html;
                                               ouve o evento do _menu_lateral_script), API /api/sidebar/contadores + /api/avisos/ignorar,
                                               tabela painel_avisos_ignorados, módulo painel_agentes/avisos_pendencias.py
@@ -2270,6 +2271,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (+GCS best-effort), tabela demandas_anexos; criar_de_sistema pro
                            Encaminhar de Pedidos Parados (origem pedidos_parados, não duplica).
  contadores_menu.py        Badges do menu lateral ('demandas' é por usuário).
+ menu_fixadas.py           Telas fixadas no menu por login (15/12): tabela
+                           painel_menu_fixadas (usuario, rota) no dados.db; a estrela de
+                           cada bloco chama POST /api/menu/fixar (caminho comum em
+                           acesso_telas). Login compartilhado divide as fixadas.
+                           Testes: test_menu_fixadas.py (banco, rota e a marcação do menu).
  pagina_inicial.py         Dados da página inicial /inicio (pendências por
                            nível, resumo do dia via snapshot da Torre,
                            rotinas do painel). Nunca chama fonte cara.
@@ -2449,12 +2455,22 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
 
  Templates compartilhados
    base.html, base_mobile.html
-   _menu_lateral_nav.html     Itens do menu, por área (AREAS_MENU, 17/11): Entregas, Rotas,
-                              Galpão, Clientes, Motoristas, Sistema; cada área é uma sanfona
-                              e só a da tela aberta nasce expandida. Tela nova entra na área
-                              dela (e no mesmo grupo em acesso_telas.TELAS). O `niveis` de
-                              cada item deve bater com o @requer_auth da rota.
+   _menu_lateral_nav.html     Itens do menu, por área (AREAS_MENU; redesenho de 15/12).
+                              Operação: Entregas, Rotas, Galpão, Clientes, Financeiro.
+                              Apoio: Consultas, Cadastros, Sistema. Soltas no trilho: Início,
+                              Demandas, Aula. Desenho: trilho escuro com um botão por área +
+                              painel de blocos com as telas da área escolhida; "Fixadas"
+                              junta as telas que o login marcou com a estrela. Área que
+                              sobra com 1 tela para o nível vira botão solto no trilho.
+                              No celular (e no base_mobile/wms) é gaveta com o trilho dentro.
+                              Tela nova entra na área dela (e no mesmo grupo em
+                              acesso_telas.TELAS; test_menu_fixadas confere os dois). O
+                              `niveis` de cada item deve bater com o @requer_auth da rota.
+                              Variável rodape_menu: 'completo' (base.html), 'simples' (wms).
    _menu_lateral_estilo.html, _menu_lateral_script.html
+                              Classes do menu levam o prefixo mn- (as telas têm CSS próprio
+                              com .chip, .bloco etc.; sem prefixo uma estraga a outra).
+                              Largura em --menu-largura (328px; 92px recolhido).
    _tour*.html                Tours guiados.
 
  Relacionados
@@ -2986,6 +3002,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              envio (rascunho_id PK, iniciado_em, processo); solta no fim; renovada pelo envio
                              vivo (heartbeat); velha após 15 min sem renovação.
    painel_execucoes          painel_agentes/executor.py
+   painel_menu_fixadas       painel_agentes/menu_fixadas.py (15/12): telas fixadas no menu por login
+                             (usuario, rota, criado_em; PK usuario+rota). Criada no 1º uso.
    wms_*                     painel_agentes/wms*.py
    wms_caixas, wms_caixa_eventos, wms_contadores   painel_agentes/wms_caixas.py
    wms_produtos (colunas do cadastro)  nucleo/cadastro_produto.py garantir_colunas: cadastro_estado (NULL = legado),

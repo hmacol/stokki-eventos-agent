@@ -8,6 +8,7 @@ import builtins
 import importlib.util
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -212,15 +213,11 @@ class TestLiberacoes(unittest.TestCase):
 
     def test_menu_liga_liberacoes_no_grupo_sistema_e_nao_no_clientes(self):
         html = self.client.get("/liberacoes").get_data(as_text=True)
-        link = html.index('href="/liberacoes"')
-        sistema = html.index('data-area="Sistema"')
-        clientes = html.index('data-area="Clientes"')
-        proximo = min(p for p in (html.find('data-area="', clientes + 1), html.find('class="grupo"', clientes + 1)) if p > 0)
-        self.assertGreater(link, sistema)
-        self.assertFalse(clientes < link < proximo, "Liberacoes nao pode ficar no grupo Clientes")
-        # primeiro item do grupo Sistema
-        primeiro_do_sistema = html.index('<a href="', html.index("</summary>", sistema))
-        self.assertEqual(primeiro_do_sistema, html.rindex('<a href="', 0, link + 10))
+        # telas de cada area do painel de blocos do menu (trilho + blocos, 15/12)
+        areas = {nome: re.findall(r'<div class="mn-bloco" data-rota="([^"]+)"', corpo)
+                 for nome, corpo in re.findall(r'<section class="mn-secao" data-area="([^"]+)"(.*?)</section>', html, re.S)}
+        self.assertEqual(areas["Sistema"][0], "liberacoes")   # primeiro item do grupo Sistema
+        self.assertNotIn("liberacoes", areas["Clientes"], "Liberacoes nao pode ficar no grupo Clientes")
 
     def test_nivel_sem_acesso_total_nao_recebe_o_item_no_menu(self):
         # /transportadoras e uma tela que o nivel leitura abre

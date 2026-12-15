@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import re
+import sqlite3
 import sys
 import threading
 import uuid
@@ -111,6 +112,7 @@ from coletas import banco as coletas_banco, folha_pdf as coletas_folha_pdf, ler_
 import acoes_pedidos
 import documentos_email
 import contadores_menu
+import menu_fixadas
 import pagina_inicial
 import wms
 import wms_pedidos
@@ -179,7 +181,24 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 def _telas_liberadas_no_template():
     """Lista de telas do acesso personalizado (None = segue o nivel), pro
     menu lateral e os links entre telas."""
-    return {"telas_liberadas": g.get("telas_liberadas")}
+    return {"telas_liberadas": g.get("telas_liberadas"), "menu_fixadas": _menu_fixadas_do_login}
+
+
+def _menu_fixadas_do_login() -> list:
+    """Telas que o login fixou no menu (menu_fixadas.py). So o menu chama, e
+    falha de banco deixa o menu sem a area Fixadas em vez de derrubar a tela."""
+    usuario = session.get("usuario")
+    if not usuario:
+        return []
+    try:
+        conn = menu_fixadas.conectar()
+        try:
+            return menu_fixadas.listar(conn, usuario)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("menu: nao deu pra ler as telas fixadas de %s", usuario)
+        return []
 
 # Roda uma vez, assim que o painel sobe -- destrava qualquer execução
 # que ficou presa em RODANDO por causa de um encerramento à força do
@@ -843,6 +862,27 @@ def api_avisos_ignorar():
         conn.close()
     ate = agora + timedelta(minutes=avisos_pendencias.IGNORAR_MINUTOS)
     return _com_cookie_aparelho(jsonify({"ok": True, "ate": ate.isoformat(timespec="seconds")}))
+
+
+@app.route("/api/menu/fixar", methods=["POST"])
+@requer_auth(niveis=_NIVEIS_AVISO)
+@exige_mesma_origem
+def api_menu_fixar():
+    """Fixa ou desafixa uma tela no menu de quem esta logado (menu_fixadas.py).
+    Aceita qualquer pagina do painel: o menu so desenha a que o login enxerga."""
+    corpo = request.get_json(silent=True) or {}
+    rota, fixar = corpo.get("rota"), corpo.get("fixar")
+    if not isinstance(rota, str) or rota not in app.view_functions:
+        return jsonify({"erro": "Tela desconhecida."}), 400
+    if not isinstance(fixar, bool):
+        return jsonify({"erro": "Faltou dizer se é pra fixar (true) ou desafixar (false)."}), 400
+    conn = menu_fixadas.conectar()
+    try:
+        menu_fixadas.definir(conn, session["usuario"], rota, fixar)
+        fixadas = menu_fixadas.listar(conn, session["usuario"])
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "fixadas": fixadas})
 
 
 # ── Pedidos do portal: executar ou recusar a solicitação do cliente ──────────

@@ -62,8 +62,8 @@ class TestNivelLogistica(unittest.TestCase):
         html = r.get_data(as_text=True)
         nav = html[html.index('aria-label="Telas do painel"'):]
         nav = nav[:nav.index("</nav>")]
-        # so os links de tela: desde o menu por area (17/11) o cabecalho da area tambem tem "rotulo"
-        telas = re.findall(r'<a [^>]*>(?:(?!</a>).)*?<span class="rotulo">([^<]+)</span>', nav, flags=re.S)
+        # so os links de tela (data-rotulo, no trilho ou em bloco -- 15/12); o botao da area nao e link
+        telas = re.findall(r'<a [^>]*data-rotulo="([^"]+)"', nav)
         self.assertEqual(set(telas), MENU_ESPERADO)
 
     def test_telas_fora_da_lista_dao_403(self):

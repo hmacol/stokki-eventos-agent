@@ -21,6 +21,11 @@
       aplicar(false);
       if (devolverFoco) botao.focus();
     }
+    // Gaveta fechada (15/12): a barra de cima mostra o nome da tela aberta
+    // no lugar de "Menu" (so o base.html tem esse texto no botao).
+    var rotuloBotao = botao.querySelector("span");
+    var telaAberta = menu.querySelector('[aria-current="page"]');
+    if (rotuloBotao && telaAberta) rotuloBotao.textContent = telaAberta.dataset.rotulo;
     botao.addEventListener("click", function() {
       var aberto = !raiz.classList.contains("menu-aberto");
       aplicar(aberto);
@@ -65,11 +70,100 @@
   })();
 </script>
 <script>
-  // Sanfona por area (17/11): com a area aberta a lista pode passar da
-  // altura da tela; garante que a tela atual nasce visivel no menu.
+  // Trilho + blocos (15/12): troca de area, painel por cima com o menu
+  // recolhido e a estrela de fixar. Qual area nasce aberta e decidido no
+  // script do proprio <nav> (_menu_lateral_nav.html -> window.MenuTrilho).
   (function() {
-    var ativo = document.querySelector(".sidebar nav a.ativo");
+    var raiz = document.documentElement;
+    var nav = document.querySelector(".sidebar nav.menu-trilho");
+    var trilho = window.MenuTrilho;
+    if (!nav || !trilho) return;
+
+    // Area com muitas telas rola: a tela aberta nasce a vista.
+    var ativo = nav.querySelector(".mn-secao:not([hidden]) a.mn-ativa");
     if (ativo) ativo.scrollIntoView({ block: "nearest" });
+
+    function fecharPainel() {
+      if (!raiz.classList.contains("menu-painel-aberto")) return;
+      raiz.classList.remove("menu-painel-aberto");
+      trilho.inicial();
+    }
+    nav.addEventListener("click", function(e) {
+      var area = e.target.closest(".mn-area");
+      if (area) {
+        var solto = trilho.recolhido();
+        if (solto && raiz.classList.contains("menu-painel-aberto") && area.getAttribute("aria-pressed") === "true") {
+          fecharPainel();
+          return;
+        }
+        trilho.mostrar(area.dataset.area);
+        try { localStorage.setItem(trilho.CHAVE, area.dataset.area); } catch (err) {}
+        raiz.classList.toggle("menu-painel-aberto", solto);
+        return;
+      }
+      var estrela = e.target.closest(".mn-fixar");
+      if (estrela) fixar(estrela);
+    });
+    // Painel aberto por cima (menu recolhido): fecha clicando fora ou no Esc.
+    document.addEventListener("click", function(e) {
+      if (!e.target.closest("#menu-lateral")) fecharPainel();
+    });
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape") fecharPainel();
+    });
+
+    // Estrela: fixa a tela na area Fixadas deste login (menu_fixadas.py).
+    // O servidor devolve a lista inteira e a area e redesenhada com copias
+    // dos blocos, sem recarregar a pagina.
+    var aviso = nav.querySelector(".mn-aviso");
+    function avisar(texto) {
+      aviso.textContent = texto;
+      aviso.hidden = !texto;
+    }
+    function pintarFixadas(rotas) {
+      nav.querySelectorAll(".mn-fixar").forEach(function(b) {
+        var fixada = rotas.indexOf(b.dataset.rota) >= 0;
+        var rotulo = b.parentNode.querySelector(".mn-rotulo").textContent;
+        b.setAttribute("aria-pressed", fixada ? "true" : "false");
+        b.setAttribute("aria-label", (fixada ? "Desafixar " : "Fixar ") + rotulo);
+        b.title = fixada ? "Tirar das fixadas" : "Fixar no menu (só deste login)";
+      });
+      var area = nav.querySelector('.mn-secao[data-area="fixadas"]');
+      var lista = area.querySelector(".mn-blocos");
+      var copias = [];
+      rotas.forEach(function(rota) {
+        var bloco = nav.querySelector('.mn-bloco[data-rota="' + rota + '"]');
+        if (!bloco) return;
+        var copia = bloco.cloneNode(true);
+        copia.querySelector(".mn-fixar").disabled = false;   // a estrela clicada esta travada ate a resposta chegar
+        copias.push(copia);
+      });
+      lista.textContent = "";
+      copias.forEach(function(c) { lista.appendChild(c); });
+      area.querySelector(".mn-vazio").hidden = copias.length > 0;
+    }
+    function fixar(botao) {
+      var fixarAgora = botao.getAttribute("aria-pressed") !== "true";
+      var oQue = fixarAgora ? "fixar" : "desafixar";
+      botao.disabled = true;
+      fetch(BASE_PATH + "/api/menu/fixar", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rota: botao.dataset.rota, fixar: fixarAgora }),
+      })
+        .then(function(r) {
+          return r.json().catch(function() { return {}; }).then(function(d) {
+            if (!r.ok || !d.fixadas) throw new Error(d.erro || "o servidor respondeu " + r.status);
+            avisar("");
+            pintarFixadas(d.fixadas);
+          });
+        })
+        .catch(function(erro) {
+          avisar("Não deu pra " + oQue + ": " + (erro.message === "Failed to fetch" ? "sem conexão com o servidor" : erro.message));
+        })
+        .then(function() { botao.disabled = false; });
+    }
   })();
 </script>
 <script>
@@ -78,8 +172,8 @@
   // página do painel e não pode atrasar nenhuma (ver contadores_menu.py).
   (function() {
     var INTERVALO_MS = 120000;  // 2 min; o lado caro tem cache de 3 min
-    var badges = document.querySelectorAll(".sidebar nav .badge[data-contador]");
-    if (!badges.length) return;
+    var SELETOR = ".sidebar nav .mn-badge[data-contador]";
+    if (!document.querySelector(SELETOR)) return;
 
     var ROTULOS = {
       torre: "na fila de ação",
@@ -90,7 +184,8 @@
     };
 
     function pintar(contadores) {
-      badges.forEach(function(el) {
+      // Lidos a cada pintura: fixar uma tela cria outro bloco com badge.
+      document.querySelectorAll(SELETOR).forEach(function(el) {
         var dado = contadores[el.dataset.contador];
         // Contador ausente = fonte falhou ou ainda não tem leitura:
         // mantém o que estava na tela em vez de piscar pra vazio.
@@ -98,23 +193,28 @@
         var qtd = dado.qtd || 0;
         el.hidden = qtd === 0;
         el.textContent = qtd > 99 ? "99+" : qtd;
-        el.classList.toggle("critico", (dado.criticas || 0) > 0);
+        el.classList.toggle("mn-critico", (dado.criticas || 0) > 0);
         el.title = qtd + " " + (ROTULOS[el.dataset.contador] || "");
         el.dataset.qtd = qtd;
         el.dataset.critico = (dado.criticas || 0) > 0 ? "1" : "";
       });
-      // Sanfona por area (17/11): o cabecalho mostra a soma dos badges
-      // das telas de dentro (o CSS esconde enquanto a area esta aberta).
-      document.querySelectorAll(".sidebar nav details.grupo").forEach(function(area) {
+      // Trilho (15/12): o botao de cada area mostra a soma dos badges das
+      // telas de dentro (o CSS esconde na area que esta escolhida).
+      document.querySelectorAll(".sidebar nav .mn-secao").forEach(function(area) {
+        var botao = null;
+        document.querySelectorAll(".sidebar nav .mn-area").forEach(function(b) {
+          if (b.dataset.area === area.dataset.area) botao = b;
+        });
+        var el = botao && botao.querySelector(".mn-badge.mn-soma");
+        if (!el) return;   // Fixadas nao soma: as telas de la ja contam na area delas
         var soma = 0, critico = false;
-        area.querySelectorAll("a .badge[data-qtd]").forEach(function(b) {
+        area.querySelectorAll("a .mn-badge[data-qtd]").forEach(function(b) {
           soma += Number(b.dataset.qtd) || 0;
           if (b.dataset.critico && Number(b.dataset.qtd)) critico = true;
         });
-        var el = area.querySelector("summary .badge");
         el.hidden = soma === 0;
         el.textContent = soma > 99 ? "99+" : soma;
-        el.classList.toggle("critico", critico);
+        el.classList.toggle("mn-critico", critico);
       });
     }
 

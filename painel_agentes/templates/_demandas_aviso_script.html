@@ -61,7 +61,7 @@
     }
 
     function pintarBadge(b) {
-      var el = document.querySelector('.sidebar nav .badge[data-contador="demandas"]');
+      var el = document.querySelector('.sidebar nav .mn-badge[data-contador="demandas"]');
       if (!el || !b) return;
       var qtd = b.qtd || 0;
       el.hidden = qtd === 0;

@@ -1,192 +1,409 @@
-{# CSS do menu lateral (23/09), compartilhado entre base.html e
-   base_mobile.html -- entra DENTRO do <style> de cada um. A gaveta
-   (menu que desliza por cima) vale so abaixo de 760px no base.html;
-   no base_mobile vale sempre ({% with gaveta_sempre = true %}). #}
+{# CSS do menu lateral, compartilhado entre base.html, base_mobile.html e
+   wms.html -- entra DENTRO do <style> de cada um. Trilho + blocos desde
+   15/12 (marcação em _menu_lateral_nav.html): um trilho escuro em pílula
+   com as áreas e, ao lado, o painel com as telas da área em blocos.
+   A gaveta (menu que desliza por cima) vale so abaixo de 760px no
+   base.html e no wms.html; no base_mobile vale sempre
+   ({% with gaveta_sempre = true %}). #}
+:root {
+  /* largura que o menu ocupa ao lado do conteudo (quem tem barra fixa
+     embaixo, como o wms.html, desconta isto) */
+  --menu-largura: 328px;
+  --menu-painel: var(--superficie);
+  --menu-pilula: var(--primaria);
+  --menu-ativo: #0B8A62;       /* circulo da area escolhida: icone branco da 4,4:1 */
+  --menu-destaque: #141428;    /* bloco da tela aberta e titulo da area */
+  --menu-estrela: #0B8A62;
+  /* medidas do trilho; encolhem em tela baixa (mais abaixo) */
+  --tr-item: 50px;      /* altura de cada entrada */
+  --tr-chip: 30px;      /* circulo do icone */
+  --tr-icone: 17px;
+  --tr-circulo: 40px;   /* circulo verde da area escolhida */
+  --tr-traco: 5px;      /* respiro em volta do traco entre secoes */
+  --tr-respiro: 16px;   /* em cima e embaixo da lista: cabem os cantos do recorte */
+}
+html.tema-escuro {
+  /* --primaria nao muda no tema escuro e sumiria em cima do painel escuro */
+  --menu-pilula: #1D2436;
+  --menu-destaque: #DCE3EC;
+  --menu-estrela: #2FD9AE;
+}
+html.menu-sem-painel { --menu-largura: 92px; }
+
 .sidebar {
   flex: none;
-  width: 240px;
-  background: var(--primaria);
-  color: #fff;
-  display: flex;
-  flex-direction: column;
   position: sticky;
   top: 0;
   align-self: flex-start;
   height: 100vh;
-  overflow: hidden;
-  transition: width 0.18s ease;
+  background: var(--menu-painel);
+  border-right: 1px solid var(--borda);
+  color: var(--texto);
 }
-.sidebar .marca {
-  padding: 24px 22px 20px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
+.sidebar nav.menu-trilho { display: flex; height: 100%; }
+.sidebar nav.menu-trilho :focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+
+/* ── Trilho: a pílula escura com as áreas ───────────────────────── */
+.sidebar .mn-trilho {
+  flex: none;
+  width: 70px;
+  margin: 12px 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  background: var(--menu-pilula);
+  border-radius: 32px;
+  color: #C7C7E0;
 }
-.sidebar .marca .nome {
-  display: block;
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  white-space: nowrap;
-}
-.sidebar .marca .subtitulo {
-  display: block;
-  font-size: 12px;
-  color: #A3A3C2;
-  margin-top: 4px;
-  white-space: nowrap;
-}
-.sidebar .marca .marca-mini {
-  display: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: var(--acento);
+.sidebar .mn-marca { flex: none; display: flex; justify-content: center; padding: 14px 0 0; }
+.sidebar .mn-marca span {
+  display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px;
+  border-radius: 10px;
+  background: var(--menu-ativo);
   color: #fff;
-  font-weight: 800;
-  font-size: 14px;
-  align-items: center;
-  justify-content: center;
+  font-weight: 800; font-size: 14px;
 }
-/* Só a LISTA rola (11/09). Com a sidebar inteira rolando, numa tela de
-   768px de altura o rodapé -- quem está logado e o botão Sair -- saía
-   de vista junto com o menu. Marca e rodapé agora ficam parados. */
-.sidebar nav {
+/* So a lista rola, e so se nao couber nem com as medidas de tela baixa. */
+.sidebar .mn-lista {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 10px 0 14px;
+  padding: var(--tr-respiro) 0;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255,255,255,0.18) transparent;
+  scrollbar-width: none;
 }
-.sidebar nav::-webkit-scrollbar { width: 6px; }
-.sidebar nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 3px; }
-.sidebar nav::-webkit-scrollbar-track { background: transparent; }
-/* Menu agrupado por momento do dia (11/09) -- 13 itens num bloco só
-   não se lê. O cabeçalho do grupo é rótulo, não link. */
-.sidebar nav .grupo { display: flex; flex-direction: column; }
-.sidebar nav .grupo + .grupo { margin-top: 0; }
-/* Sanfona por área (17/11): o cabeçalho abre/fecha, os itens ficam
-   recuados e o badge do cabeçalho (soma da área) só aparece fechado. */
-.sidebar nav details.grupo { display: block; }
-.sidebar nav summary {
+.sidebar .mn-lista::-webkit-scrollbar { display: none; }
+.sidebar .mn-item {
+  position: relative;
+  flex: none;
+  min-height: var(--tr-item);   /* legenda de duas linhas (tela solta de nome comprido) estica */
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 11px;
-  color: #E4E4F3;
-  font-size: 13.5px;
-  font-weight: 600;
-  padding: 8px 11px;
-  margin: 1px 10px;
-  border-radius: 8px;
-  white-space: nowrap;
+  justify-content: center;
+  gap: 1px;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
   cursor: pointer;
-  list-style: none;
 }
-.sidebar nav summary::-webkit-details-marker { display: none; }
-.sidebar nav summary:hover { background: rgba(255,255,255,0.06); }
-.sidebar nav summary .icone { display: flex; flex: none; }
-.sidebar nav summary .icone svg { width: 18px; height: 18px; }
-.sidebar nav summary .rotulo { flex: 1; }
-.sidebar nav summary .seta { flex: none; width: 10px; height: 10px; opacity: 0.7; transition: transform 0.15s; }
-.sidebar nav details[open] > summary .seta { transform: rotate(90deg); }
-.sidebar nav details[open] > summary .badge { display: none; }
-.sidebar nav details.grupo > a { margin-left: 24px; }
-.sidebar nav details.grupo > .grupo-titulo { display: block; padding: 8px 22px 4px 36px; }
-.sidebar nav .grupo-titulo {
+.sidebar .mn-item:focus-visible { outline-offset: -3px; border-radius: 16px; }
+.sidebar .mn-item .mn-chip {
+  position: relative;
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  width: var(--tr-chip); height: var(--tr-chip);
+  border-radius: 50%;
+  background: rgba(255,255,255,0.08);
+  color: #E4E4F3;
+  transition: background 0.15s;
+}
+.sidebar .mn-item .mn-chip svg { width: var(--tr-icone); height: var(--tr-icone); }
+.sidebar .mn-item:hover .mn-chip { background: rgba(255,255,255,0.18); }
+.sidebar .mn-item .mn-legenda {
+  flex: none;
+  max-width: 66px;
+  font-size: 10.5px;
+  line-height: 12px;
+  text-align: center;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* tela solta (Início, Demandas, Aula) que está aberta */
+.sidebar .mn-item.mn-atual { color: #fff; font-weight: 600; }
+.sidebar .mn-item.mn-atual .mn-chip { background: var(--menu-ativo); color: #fff; }
+.sidebar .mn-traco { flex: none; height: 1px; margin: var(--tr-traco) 20px; background: rgba(255,255,255,0.14); }
+
+/* Área escolhida: um recorte na cor do painel "morde" a pílula e o
+   ícone vira um círculo verde dentro dele. Os dois cantos invertidos são
+   as sombras do ::before/::after (quadrado transparente de canto
+   arredondado, com a sombra pintando o que sobra do canto). */
+.sidebar .mn-area .mn-corte { display: none; }
+.sidebar .mn-area[aria-pressed="true"] .mn-corte {
+  display: block;
+  position: absolute;
+  right: 0; top: 0;
+  width: 56px; height: 100%;
+  border-radius: 26px 0 0 26px;
+  background: var(--menu-painel);
+}
+.sidebar .mn-area .mn-corte::before,
+.sidebar .mn-area .mn-corte::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 16px; height: 16px;
+  pointer-events: none;
+}
+.sidebar .mn-area .mn-corte::before { top: -16px; border-bottom-right-radius: 16px; box-shadow: 5px 5px 0 5px var(--menu-painel); }
+.sidebar .mn-area .mn-corte::after { bottom: -16px; border-top-right-radius: 16px; box-shadow: 5px -5px 0 5px var(--menu-painel); }
+.sidebar .mn-area[aria-pressed="true"] .mn-chip {
+  position: absolute;
+  right: 8px; top: 50%;
+  transform: translateY(-50%);
+  width: var(--tr-circulo); height: var(--tr-circulo);
+  background: var(--menu-ativo);
+  color: #fff;
+}
+.sidebar .mn-area[aria-pressed="true"] .mn-chip svg { width: calc(var(--tr-icone) + 2px); height: calc(var(--tr-icone) + 2px); }
+.sidebar .mn-area[aria-pressed="true"] .mn-legenda,
+.sidebar .mn-area[aria-pressed="true"] .mn-badge { display: none; }
+
+/* Pé do trilho: quem está logado e os botões (recolher, tema, guia,
+   sair), em círculos de dois em dois. */
+.sidebar .mn-pe {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 4px 14px;
+}
+.sidebar .mn-pe .sair-form { margin: 0; display: flex; }
+.sidebar .mn-avatar,
+.sidebar .mn-pe button {
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  font: inherit;
+}
+.sidebar .mn-avatar { background: rgba(255,255,255,0.16); color: #fff; font-size: 12px; font-weight: 700; cursor: default; }
+.sidebar .mn-pe button { background: rgba(255,255,255,0.08); color: #C7C7E0; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.sidebar .mn-pe button:hover { background: rgba(255,255,255,0.18); color: #fff; }
+.sidebar .mn-pe button svg { width: 15px; height: 15px; flex: none; }
+.sidebar .mn-pe button .icone { display: flex; }
+/* O JS esconde com [hidden] o ícone do tema que não vale agora e o botão
+   Guia em tela sem roteiro; sem isto o display:flex acima ganha. */
+.sidebar .mn-pe button[hidden],
+.sidebar .mn-pe button .icone[hidden] { display: none; }
+/* Recolher é coisa do base.html no desktop (regra mais abaixo). */
+.sidebar .mn-pe button.alterna-sidebar { display: none; }
+
+/* Badge: quantos itens estão esperando ação naquela tela. Vem do JS
+   (/api/sidebar/contadores) -- nasce escondido e só aparece com
+   número > 0, senão o menu fica cheio de zeros. No trilho é a soma da
+   área (ou o número da tela solta), numa bolha no canto do ícone. */
+.sidebar nav .mn-badge {
+  box-sizing: border-box;
+  padding: 0 5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar .mn-item .mn-badge {
+  position: absolute;
+  top: -4px; right: -8px;
+  min-width: 16px; height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #fff;
+  color: #141428;
+  font-size: 10px;
+  line-height: 16px;
+}
+.sidebar .mn-bloco .mn-badge {
+  position: absolute;
+  top: 7px; right: 7px;
+  min-width: 18px;
+  border-radius: 9px;
+  background: var(--borda);
+  color: var(--texto);
+  font-size: 10.5px;
+  line-height: 18px;
+}
+/* texto escuro no badge critico: branco sobre o vermelho dava 3,0:1 (escuro) e 4,0:1 (claro) */
+.sidebar nav .mn-badge.mn-critico { background: var(--erro); color: #1A0705; }
+.sidebar nav .mn-badge[hidden] { display: none; }
+
+/* ── Painel: as telas da área escolhida, em blocos ──────────────── */
+.sidebar .mn-painel {
+  position: relative;
+  flex: none;
+  width: 236px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 10px 12px 12px;
+  background: var(--menu-painel);
+}
+.sidebar .mn-secao { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sidebar .mn-secao[hidden] { display: none; }
+.sidebar .mn-topo { flex: none; display: flex; flex-direction: column; padding: 4px 10px 12px; }
+.sidebar .mn-sobre {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.9px;
   text-transform: uppercase;
-  color: #8E8EB0;  /* era #6F6F92 = 3,8:1 sobre a sidebar; agora 5,7:1 */
-  padding: 0 22px 6px;
-  white-space: nowrap;
+  color: var(--texto-suave);
 }
-.sidebar nav a {
+.sidebar .mn-titulo { margin-top: 3px; font-size: 18px; line-height: 24px; font-weight: 800; color: var(--menu-destaque); }
+.sidebar .mn-blocos {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-content: start;
+  padding: 2px 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.sidebar .mn-bloco { position: relative; }
+.sidebar .mn-bloco .mn-tela {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 11px;
-  color: #C7C7E0;
+  justify-content: center;
+  gap: 7px;
+  height: 94px;
+  padding: 8px 6px;
+  border: 1px solid var(--borda);
+  border-radius: 14px;
+  background: var(--superficie);
+  color: var(--texto);
   text-decoration: none;
-  font-size: 13.5px;
-  padding: 8px 11px;
-  margin: 1px 10px;
-  border-radius: 8px;
-  white-space: nowrap;
-  transition: color 0.15s, background 0.15s;
-}
-.sidebar nav a .icone { display: flex; flex: none; }
-.sidebar nav a .icone svg { width: 18px; height: 18px; }
-.sidebar nav a .rotulo { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.sidebar nav a:hover { color: #fff; background: rgba(255,255,255,0.06); }
-.sidebar nav a.ativo {
-  color: #fff;
-  font-weight: 600;
-  background: rgba(14,165,117,0.18);
-}
-/* Barrinha de acento por dentro da pílula (sem ela, duas pílulas de
-   grupos diferentes ficam parecidas demais no hover). */
-.sidebar nav a.ativo::before {
-  content: "";
-  position: absolute;
-  left: 0; top: 50%;
-  transform: translateY(-50%);
-  width: 3px; height: 18px;
-  border-radius: 0 3px 3px 0;
-  background: var(--acento);
-}
-/* Badge: quantos itens estão esperando ação naquela tela. Vem do JS
-   (/api/sidebar/contadores) -- nasce escondido e só aparece com
-   número > 0, senão o menu fica cheio de zeros. */
-.sidebar nav .badge {
-  flex: none;
-  min-width: 19px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: rgba(255,255,255,0.16);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
   text-align: center;
-  font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s;
 }
-/* texto escuro no badge critico: branco sobre o vermelho dava 3,0:1 (escuro) e 4,0:1 (claro) */
-.sidebar nav .badge.critico { background: var(--erro); color: #1A0705; }
-.sidebar nav .badge[hidden] { display: none; }
-/* Botao X da gaveta (25/10): no celular o veu fica estreito (gaveta de
-   264px numa tela de 360) e o ☰ some atras da gaveta, entao nao havia
-   jeito obvio de fechar sem escolher uma tela. So aparece como gaveta. */
+.sidebar .mn-bloco .mn-tela:hover { border-color: var(--texto-suave); }
+.sidebar .mn-bloco .mn-tchip {
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px;
+  border-radius: 50%;
+  background: var(--fundo);
+  color: var(--texto);
+}
+.sidebar .mn-bloco .mn-tchip svg { width: 18px; height: 18px; }
+.sidebar .mn-bloco .mn-rotulo { font-size: 12px; line-height: 14px; }
+.sidebar .mn-bloco .mn-tela.mn-ativa { border-color: var(--menu-destaque); font-weight: 600; }
+.sidebar .mn-bloco .mn-tela.mn-ativa .mn-tchip { background: var(--menu-destaque); color: var(--superficie); }
+/* Estrela: fixa a tela na área Fixadas deste login. */
+.sidebar .mn-bloco .mn-fixar {
+  position: absolute;
+  top: 3px; left: 3px;
+  display: flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: #7B8494;
+  cursor: pointer;
+}
+.sidebar .mn-bloco .mn-fixar svg { width: 15px; height: 15px; fill: none; }
+.sidebar .mn-bloco .mn-fixar:hover { background: var(--borda); }
+.sidebar .mn-bloco .mn-fixar[aria-pressed="true"] { color: var(--menu-estrela); }
+.sidebar .mn-bloco .mn-fixar[aria-pressed="true"] svg { fill: currentColor; }
+.sidebar .mn-bloco .mn-fixar:disabled { opacity: 0.5; cursor: progress; }
+.sidebar .mn-vazio { margin: 6px 10px; font-size: 13px; line-height: 19px; color: var(--texto-suave); }
+.sidebar .mn-vazio[hidden], .sidebar .mn-aviso[hidden] { display: none; }
+.sidebar .mn-aviso { flex: none; margin: 8px 6px 0; font-size: 12px; line-height: 16px; color: var(--erro-texto); }
+/* quem está logado, com o nível -- é o que explica por que uma tela some pro colega */
+.sidebar .mn-quem {
+  flex: none;
+  margin: 10px 4px 0;
+  padding: 10px 6px 0;
+  border-top: 1px solid var(--borda);
+  font-size: 11.5px;
+  color: var(--texto-suave);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar .mn-quem strong { color: var(--texto); font-weight: 600; }
+
+/* Botao X da gaveta (25/10): no celular o veu fica estreito e o ☰ some
+   atras da gaveta, entao nao havia jeito obvio de fechar sem escolher
+   uma tela. So aparece como gaveta. */
 .fecha-menu { display: none; }
+
+{% if not gaveta_sempre %}
+/* ── Menu recolhido (so no desktop do base.html, que guarda a escolha
+   em localStorage e poe a classe no <html> ja no <head>): fica so o
+   trilho; clicar numa area abre o painel por cima da tela. */
+@media (min-width: 761px) {
+  .sidebar .mn-pe button.alterna-sidebar { display: flex; }
+  html.sidebar-recolhida { --menu-largura: 92px; }
+  html.sidebar-recolhida .sidebar .mn-painel {
+    display: none;
+    position: absolute;
+    left: 92px; top: 0; bottom: 0;
+    border-right: 1px solid var(--borda);
+    border-radius: 0 18px 18px 0;
+    box-shadow: 14px 0 30px rgba(10,10,24,0.16);
+  }
+  html.sidebar-recolhida.menu-painel-aberto .sidebar .mn-painel { display: flex; }
+  /* por cima do conteudo e das barras fixas das telas, abaixo dos modais (10000) */
+  html.sidebar-recolhida.menu-painel-aberto .sidebar { z-index: 1150; }
+  html.sidebar-recolhida .sidebar .alterna-sidebar { background: rgba(255,255,255,0.22); color: #fff; }
+}
+{% endif %}
+/* Tela baixa: as 12 entradas do trilho (login total) tem que caber sem
+   rolar. Abaixo de 850px de altura elas encolhem; abaixo de 760px
+   (notebook de 768 com as barras do navegador) a marca tambem cede o lugar. */
+@media (max-height: 849px) {
+  :root { --tr-item: 44px; --tr-chip: 26px; --tr-icone: 16px; --tr-circulo: 36px; --tr-traco: 3px; }
+}
+@media (max-height: 759px) {
+  :root { --tr-item: 40px; --tr-chip: 24px; --tr-icone: 15px; --tr-circulo: 34px; --tr-traco: 2px; --tr-respiro: 10px; }
+  .sidebar .mn-marca { display: none; }
+  .sidebar .mn-item .mn-legenda { font-size: 10px; line-height: 11px; }
+}
+
 {% if not gaveta_sempre %}@media (max-width: 760px) { {% endif %}
+  /* Gaveta com trilho (escolha do Hugo, 15/12): o trilho e os blocos
+     lado a lado, deslizando por cima da tela. */
+  .sidebar {
+    position: fixed;
+    top: 0; left: 0; bottom: 0;
+    height: 100dvh;
+    width: 346px;
+    max-width: 94vw;
+    z-index: 1200;
+    border-right: 0;
+    border-radius: 0 26px 26px 0;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+  html.menu-sem-painel .sidebar { width: 92px; border-radius: 0; }
+  .sidebar .mn-painel { flex: 1; width: auto; min-width: 0; border-radius: 0 26px 26px 0; }
+  .sidebar .mn-topo { padding-right: 50px; }
+  .sidebar .mn-titulo { font-size: 19px; line-height: 25px; }
+  .sidebar .mn-bloco .mn-tela { height: 96px; }
+  .sidebar .mn-bloco .mn-tchip { width: 40px; height: 40px; }
+  .sidebar .mn-bloco .mn-tchip svg { width: 19px; height: 19px; }
+  .sidebar .mn-bloco .mn-fixar { width: 34px; height: 34px; }
+  .sidebar .mn-avatar, .sidebar .mn-pe button { width: 30px; height: 30px; }
+  .sidebar .mn-pe { padding: 0 2px 14px; }   /* 2 circulos de 30px por linha cabem nos 70px do trilho */
   .fecha-menu {
     display: flex;
     align-items: center;
     justify-content: center;
     position: absolute;
-    top: 14px; right: 12px;
-    width: 40px; height: 40px;
+    top: 12px; right: 10px;
+    width: 44px; height: 44px;
     border: none;
-    border-radius: 8px;
-    background: rgba(255,255,255,0.08);
-    color: #fff;
+    border-radius: 12px;
+    background: var(--fundo);
+    color: var(--texto);
     cursor: pointer;
   }
-  .fecha-menu:hover, .fecha-menu:focus-visible { background: rgba(255,255,255,0.18); }
+  .fecha-menu:hover, .fecha-menu:focus-visible { background: var(--borda); }
   .fecha-menu svg { width: 18px; height: 18px; }
-  .sidebar .marca { padding-right: 60px; }
-  .sidebar {
-    position: fixed;
-    top: 0; left: 0; bottom: 0;
-    height: 100dvh;
-    width: 264px;
-    max-width: 86vw;
-    z-index: 1200;
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
-  }
   /* sombra so com a gaveta aberta: fechada, ela vazava 28px na borda
      esquerda da tela como uma faixa cinza */
   html.menu-aberto .sidebar { box-shadow: 0 0 28px rgba(0,0,0,0.4); }
