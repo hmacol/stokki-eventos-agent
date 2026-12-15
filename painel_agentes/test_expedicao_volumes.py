@@ -491,6 +491,16 @@ class TestCompletarPelaStokki(Base):
             for item in itens:
                 ev.dados_da_etiqueta(self.conn, item)
 
+    def test_reimprimir_completa_etiqueta_que_saiu_sem_destinatario(self):
+        self._so_vigia()
+        with mock.patch.object(ev, "_ler_detalhe_stokki", lambda c: None):
+            ev.etiquetar(self.conn, "PS-45964", 1, ANA)
+        self.assertEqual(ev.dados_do_pedido(self.conn, "PS-45964")["destinatario"], "")
+        ev._falhas_leitura.clear()
+        with mock.patch.object(ev, "_ler_detalhe_stokki", lambda c: DETALHE_RETIRADA):
+            ev.reimprimir(self.conn, "PS-45964", ANA)
+        self.assertNotEqual(ev.dados_do_pedido(self.conn, "PS-45964")["destinatario"], "")
+
     def test_conta_da_stokki_ocupada_so_espera_o_tempo_curto(self):
         from stokki import sessao_uso
         visto = {}
@@ -499,7 +509,7 @@ class TestCompletarPelaStokki(Base):
             return False   # ocupada
         with mock.patch.object(sessao_uso, "adquirir", adquirir):
             self.assertIsNone(_LEITOR_REAL("PS-45275"))
-        self.assertEqual(visto["esperar_segundos"], 2)
+        self.assertEqual(visto["esperar_segundos"], ev.ESPERAR_CONTA_STOKKI_S)
         self.assertLessEqual(visto["ttl_segundos"], 120)
 
     def test_detalhe_sem_destino_usa_local_de_entrega(self):

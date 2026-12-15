@@ -173,7 +173,7 @@ def dados_do_pedido(conn, codigo: str) -> dict:
 # ---------------------------------------------------------------------------
 
 REPETIR_LEITURA_APOS_MIN = 30   # pedido que a Stokki devolveu incompleto: nao reler a cada clique
-ESPERAR_CONTA_STOKKI_S = 2      # espera curta pela conta: Stokki ocupada = segue sem o dado (04/12, a tela travava 30 s)
+ESPERAR_CONTA_STOKKI_S = 8      # espera curta pela conta: Stokki ocupada = segue sem o dado (04/12, a tela travava 30 s; com 2 s o PS-46724 saiu sem dado em 15/12)
 ESPERAR_APOS_FALHA_S = 300      # Stokki ocupada/fora: nao insistir por pedido (revisao de seguranca, 04/12)
 _falhas_leitura: dict[str, float] = {}   # codigo -> time.monotonic() da ultima leitura que falhou
 
@@ -186,6 +186,7 @@ def _ler_detalhe_stokki(codigo: str) -> dict | None:
     dono = f"painel-etiqueta-volume-{uuid.uuid4().hex[:8]}"
     conta = sessao_uso.adquirir(dono, ttl_segundos=120, esperar_segundos=ESPERAR_CONTA_STOKKI_S, alternativa=True)
     if not conta:
+        logger.warning(f"[expedicao_volumes] leitura de {codigo} na Stokki sem conta livre em {ESPERAR_CONTA_STOKKI_S}s")
         return None
     try:
         import torre_controle
@@ -458,6 +459,7 @@ def reimprimir(conn, texto, operador: dict | None, numero=None) -> dict:
     """Manda de novo pra fila as etiquetas ativas (todas, ou so a caixa `numero`), com os mesmos QRs."""
     codigo = codigo_base(texto)
     nome = wms_separacao._op(operador)[1]
+    completar_pelo_stokki(conn, codigo)   # etiqueta que saiu sem destinatario sai certa na reimpressao
     with wms_separacao._tx(conn):
         ativos = _ativos(conn, codigo)
         if not ativos:
