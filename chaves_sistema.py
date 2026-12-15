@@ -114,6 +114,8 @@ _LINHAS = (
      "e-mail ao embarcador (conferir destinatário e Notificações)"),
     (_G_GAL, "Leitura de lote e validade pela câmera", "wms.leitura_etiqueta.ativo", False,
      "envia a foto da etiqueta a um modelo de IA (custo por leitura)"),
+    (_G_GAL, "Carregamento por bipagem", "expedicao.carregamento_bipado.ativo", False,
+     "ao fechar o carregamento, pedido marcado como não carregado sai da rota na Vuupt"),
     (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, "baixa documentos na Stokki"),
     (_G_FIN, "Pagamentos pontuais", "pagamentos_pontuais.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: aviso no WhatsApp", "compras.ativo", False, "aviso em grupo de WhatsApp"),
@@ -190,6 +192,8 @@ _DESCRICOES = {
         "Vigia a Estação de Impressão: avisa por e-mail e no grupo ALERTAS FRESH quando pedido faturado ou em espera fica parado além do limite.",
     "notificacao_faltas_recebimento.ativo":
         "Ao encerrar um recebimento com divergência, manda o relatório de faltas ao embarcador (e-mail; a tela Notificações e o destino de teste valem por cima).",
+    "expedicao.carregamento_bipado.ativo":
+        "Mostra o botão Carregar no app do galpão: o carregador escolhe a rota e bipa a etiqueta de cada caixa que sobe no caminhão. Ao fechar, o pedido marcado como não carregado sai da rota na Vuupt. A Torre e o planejamento passam a mostrar o selo do carregamento em cada rota.",
     "documentacao_rota.ativo":
         "Prepara em segundo plano o romaneio da rota (e baixa na Stokki os documentos que faltam) assim que a rota é criada ou muda.",
     "pagamentos_pontuais.ativo":

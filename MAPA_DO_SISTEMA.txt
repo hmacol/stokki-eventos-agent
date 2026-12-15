@@ -340,7 +340,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              (200 com ok:false se há pendência) e /reabrir. Toda ação devolve o
                                              resultado + "painel" relido. Chave
                                              expedicao.carregamento_bipado.{ativo, avisar_saida_sem_conferencia}:
-                                             DESLIGADA por padrão; desligada, tudo responde 400 "Carregamento por
+                                             DESLIGADA por padrão (o ativo se liga na /liberacoes desde 14/12; o aviso só no config); desligada, tudo responde 400 "Carregamento por
                                              bipagem desligado." e o bootstrap do /wms diz carregar_ativo:false
                                              (traz também motivos_nao_carregado). Ao FECHAR, cada parada marcada não
                                              carregada sai da rota na Vuupt (nucleo/carregamento.tirar_parada_nao_carregada,
