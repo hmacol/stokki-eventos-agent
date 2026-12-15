@@ -331,9 +331,11 @@ def _achar_id(dados) -> str:
 
 def _resolver_destinatario(page, client_id: str, envio: dict, token_csrf: str) -> tuple[str, str]:
     """(destination_id, erro). Procura pelo CNPJ/CPF (com e sem pontuação);
-    se não existir, cadastra o endereço do pedido no cliente da Stokki."""
+    se não existir, cadastra o endereço do pedido no cliente da Stokki.
+    Nunca procura pelo nome: filiais têm a mesma razão social e CNPJs diferentes, e a
+    busca devolvia o cadastro (e o endereço) de outra loja (Vila Zaira, 14/12/2026)."""
     doc = ep._so_digitos(envio.get("destinatario_doc"))
-    for busca in (ep.formatar_documento(doc), doc, (envio.get("destinatario_nome") or "")[:40]):
+    for busca in (ep.formatar_documento(doc), doc):
         if not busca:
             continue
         try:
