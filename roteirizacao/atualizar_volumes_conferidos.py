@@ -8,9 +8,11 @@ as 03h50, antes do romaneio das 04h (pedido do Hugo, 16/11): o romaneio
 mostra a caixa real conferida, nao a caixa normalizada (dimension_3 da
 Vuupt) nem o numero da nota.
 
-So LE a Stokki e a Vuupt. Nao mexe no dimension_3, no fator_ponderado nem
-em nada de faturamento. A StokkiSession entra sozinha na fila das contas
-(stokki/sessao_uso.py).
+So LE a Stokki e a Vuupt. Nao mexe no dimension_3 da Vuupt nem no
+fator_ponderado. Desde 14/12 grava as caixas do planejamento (volumes x
+fator) no nucleo e no rascunho ainda nao enviado (aplicar_caixas); a
+Vuupt recebe o numero depois, pelo pipeline. A StokkiSession entra
+sozinha na fila das contas (stokki/sessao_uso.py).
 
 Pedido sem conferencia na hora da leitura fica com o volume da NF-e e
 fonte 'nfe' (o romaneio marca com *); sem nenhum dos dois, volumes NULL.
@@ -115,8 +117,54 @@ def atualizar(sessao, ids: list[int], db_path=DB_PATH) -> dict:
             continue
         volumes, fonte = detalhe.get("quantidade_volumes"), detalhe.get("fonte_volumes")
         gravar(id_pedido, volumes, fonte, db_path)
+        if volumes:
+            aplicar_caixas(id_pedido, volumes, db_path)
         cont[fonte or "sem_numero"] += 1
     return cont
+
+
+# rascunho que ainda nao virou rota: a parada guarda copia propria das caixas
+_RASCUNHOS_VIVOS = ("RASCUNHO", "OFERTADA", "ERRO_ENVIO")
+
+
+def aplicar_caixas(id_pedido: int, volumes: int, db_path=DB_PATH) -> int:
+    """Caixas do planejamento = volumes da Stokki x fator do embarcador (mesma conta do
+    pipeline.py), gravadas direto no nucleo e na parada de rascunho ainda nao enviado, sem
+    esperar a Vuupt devolver o dimension_3 (Hugo, 14/12, PS-46676: a conferencia deu 10 e o
+    planejamento seguia com 2). So pedido ABERTO ou EM_ROTA; a reentrega (PS-N-R1) acompanha.
+    Embarcador sem linha em `interno` fica como esta. Devolve quantas linhas mudou; tabela
+    ausente ou banco ocupado = 0 (nunca derruba a leitura de volumes)."""
+    base = f"PS-{int(id_pedido)}"
+    try:
+        con = sqlite3.connect(db_path, timeout=30)
+        try:
+            mudou = 0
+            pedidos = con.execute(
+                "SELECT codigo, sender_id FROM nucleo_pedidos WHERE (codigo = ? OR codigo LIKE ?) "
+                "AND status IN ('ABERTO', 'EM_ROTA') AND excluido_em IS NULL", (base, base + "-%")).fetchall()
+            for codigo, sender_id in pedidos:
+                fator = con.execute("SELECT fator_ponderado FROM interno WHERE sender_id = ?", (sender_id,)).fetchone()
+                if fator is None:
+                    continue
+                caixas = max(1, round(volumes * float(fator[0] or 1.0)))
+                antes = mudou
+                mudou += con.execute(
+                    "UPDATE nucleo_pedidos SET caixas = ?, atualizado_em = ? WHERE codigo = ? AND caixas IS NOT ?",
+                    (caixas, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), codigo, caixas)).rowcount
+                mudou += con.execute(
+                    "UPDATE rascunhos_parada SET volume_caixas = ? WHERE codigo IN (?, ?) AND volume_caixas IS NOT ? "
+                    f"AND rascunho_id IN (SELECT id FROM rascunhos_rota WHERE status IN {_RASCUNHOS_VIVOS})",
+                    (caixas, codigo, "#" + codigo, caixas)).rowcount
+                if mudou > antes:
+                    logger.info(f"  {codigo}: {volumes} volume(s) x fator {float(fator[0] or 1.0):g} = "
+                                f"{caixas} caixa(s) no planejamento.")
+            con.commit()
+            return mudou
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        logger.warning(f"  {base}: caixas do planejamento nao atualizadas ({e})")
+        return 0
 
 
 def main(data_str: str, rota_id: int | None) -> int:

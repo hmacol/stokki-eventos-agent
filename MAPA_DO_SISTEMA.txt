@@ -806,7 +806,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  03:50                       volumes-conferidos              roteirizacao/atualizar_volumes_conferidos.py --data hoje
                                                              (só LÊ a Stokki: volume conferido pelo galpão de cada
                                                              pedido das rotas do dia -> tabela volumes_conferidos;
-                                                             o romaneio das 04h espera terminar, teto 15 min)
+                                                             o romaneio das 04h espera terminar, teto 15 min.
+                                                             14/12: cada leitura com número também grava as caixas
+                                                             do planejamento = volumes x fator do embarcador
+                                                             (aplicar_caixas) em nucleo_pedidos.caixas e na parada
+                                                             de rascunho ainda não enviado, sem passar pela Vuupt;
+                                                             o espelho da Vuupt não sobrescreve mais caixas
+                                                             (nucleo/pedidos.upsert_pedido). Vale pros dois modos)
  seg-sex 08:25..17:25 (xx:25) volumes-prontos                roteirizacao/atualizar_volumes_conferidos.py --prontos
                                                              (28/11; só LÊ a Stokki, não chama a Vuupt: pedidos em
                                                              "Waiting for Carrier" no vigia_stokki_abertos sem linha

@@ -3208,6 +3208,9 @@
   let VEICULOS_FALHOU = false;  // lista não carregou: o select avisa pra recarregar
   const TIPO_CARGA_PADRAO = "Seco";
   const PADRAO_SUFIXO_REENTREGA = /-R\d+$/;
+  // Cross = só a Quatro Estrelas (Hugo, 14/12): fica no bloco do agendamento mesmo com o pedido
+  // ainda não liberado na Stokki. Os demais não liberados vão pro bloco "Na Stokki" (secaoDoItem).
+  const SENDER_ID_CROSS = "21785428";
   // Paleta SEM nenhum tom de vermelho/rosa/coral de propósito (Hugo,
   // 12/08): vermelho é reservado pros pedidos NÃO ALOCADOS no mapa --
   // rota vermelha confundiria com pool. O verde acento também fica de
@@ -3508,6 +3511,7 @@
     // (Seco/Refrigerado/Congelado por sender_id) pro CSS do modo "só número"
     li.dataset.reentrega = PADRAO_SUFIXO_REENTREGA.test(p.codigo || "") ? "1" : "";
     li.dataset.carga = tipoCargaDoPedido(p);
+    li.dataset.cross = String(p.sender_id) === SENDER_ID_CROSS ? "1" : "";
     li.dataset.cep = cepDoEndereco(p.endereco);
     // fallback de 1 caixa pra pedido sem volume -- mesma convenção das
     // travas do servidor e do totalizador da rota
@@ -4761,9 +4765,12 @@
     // pra essa tela é sinalizar que precisa de decisão manual antes de
     // qualquer coisa (cotação/redespacho), não quando ele "venceria".
     if (li.dataset.tipoArea) return document.getElementById("lista-pool-fora-area");
+    // ainda não pronto na Stokki: vence o agendamento (Hugo, 14/12) -- a data só vale quando o
+    // pedido está liberado. Exceção: cross (Quatro Estrelas) segue o agendamento.
+    const naoPronto = li.dataset.situacaoStokki && li.dataset.cross !== "1";
+    if (naoPronto) return document.getElementById("lista-pool-" + (CAIXA_POR_SITUACAO_STOKKI[li.dataset.situacaoStokki] || "em-aberto"));
     if (li.dataset.urgencia === "futuro") return ulDiaFuturo(li.dataset.agendadoPara);
-    // ainda não pronto na Stokki (Hugo, 19/10): só tira do "hoje" -- agendado
-    // pra depois continua no bloco da data, fora de área continua vencendo
+    // cross ainda não liberado e não agendado pra depois: continua saindo do "hoje" (Hugo, 19/10)
     if (li.dataset.situacaoStokki) return document.getElementById("lista-pool-" + (CAIXA_POR_SITUACAO_STOKKI[li.dataset.situacaoStokki] || "em-aberto"));
     // visao Nova: atrasado ganha bloco próprio (separação continua vencendo:
     // pedido que o galpão ainda não liberou não dá pra rotear)

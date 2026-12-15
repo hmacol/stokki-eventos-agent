@@ -105,6 +105,10 @@ def upsert_pedido(conn: sqlite3.Connection, codigo: str, campos: dict, origem: s
     json_txt = json.dumps(dados_json, ensure_ascii=False, default=str) if dados_json is not None else None
 
     set_coalesce = ", ".join(f"{c} = COALESCE(excluded.{c}, nucleo_pedidos.{c})" for c in colunas)
+    if origem == banco.ORIGEM_VUUPT_SYNC:
+        # caixas e nossa (volumes da Stokki x fator; Hugo, 14/12): o espelho da Vuupt so preenche linha vazia
+        set_coalesce = set_coalesce.replace("caixas = COALESCE(excluded.caixas, nucleo_pedidos.caixas)",
+                                            "caixas = COALESCE(nucleo_pedidos.caixas, excluded.caixas)")
     # id_pool so no INSERT (pedido novo); contador nunca reutiliza id
     # (pedido existente com id_pool NULL, ex. linha anterior ao backfill, tambem ganha um)
     id_pool = None

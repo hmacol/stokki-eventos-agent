@@ -66,6 +66,15 @@ class TestPool(_Base):
         self.assertEqual(p["atualizado_em_provedor"], "2026-09-16 10:00:00")
         self.assertEqual(p["customer_id"], 77)
 
+    def test_caixas_do_nucleo_nao_sao_sobrescritas_pela_vuupt(self):
+        sinc.sincronizar_servicos([_servico()], self.conn)                     # linha nova: vale o da Vuupt
+        self.assertEqual(self._pedido("PS-100")["caixas"], 4)
+        self.conn.execute("UPDATE nucleo_pedidos SET caixas = 15 WHERE codigo = 'PS-100'")   # leitura da Stokki
+        sinc.sincronizar_servicos([_servico(dimension_3=2)], self.conn)
+        self.assertEqual(self._pedido("PS-100")["caixas"], 15)
+        pedidos.upsert_pedido(self.conn, "PS-100", {"caixas": 9}, origem=banco.ORIGEM_PIPELINE)   # o pipeline grava
+        self.assertEqual(self._pedido("PS-100")["caixas"], 9)
+
     def test_pedido_em_rota_e_entregue(self):
         sinc.sincronizar_servicos([_servico(status="assigned", route_id=900, driver_id=42)], self.conn)
         self.assertEqual(self._pedido("PS-100")["status"], "EM_ROTA")
