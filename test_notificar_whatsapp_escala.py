@@ -12,9 +12,11 @@ ROTAS = [{"rotulo": "Rota 3", "zona": "ZONA LESTE", "paradas": 1, "saida": "06:3
 class TextoEscala(unittest.TestCase):
     def test_amanha_com_rotas(self):
         t = nw.texto_escala_motorista("Joao", date(2026, 12, 10), ROTAS, hoje=date(2026, 12, 9))
-        self.assertIn("escalado amanhã (quinta, 10/12)", t)
-        self.assertIn("• Rota 3 · ZONA LESTE · 1 parada · saída 06:30", t)
-        self.assertIn("• Rota 5 · 12 paradas", t)
+        self.assertEqual(t, "Olá, *Joao*! 👋\nVocê está escalado *amanhã (quinta, 10/12)* na Fresh Log.\n\n"
+                            "🚚 *Rota 3*\n• Paradas: 1\n• Saída: 06:30\n\n"
+                            "🚚 *Rota 5*\n• Paradas: 12\n\n"
+                            "📲 O roteiro completo está no app.\nResponda ✅ para confirmar que viu.")
+        self.assertNotIn("ZONA", t)
 
 
 class TextoSemRota(unittest.TestCase):
@@ -23,20 +25,20 @@ class TextoSemRota(unittest.TestCase):
     def test_amanha(self):
         self.assertEqual(
             nw.texto_sem_rota_motorista("Ana", date(2026, 12, 15), hoje=date(2026, 12, 14)),
-            "Olá, Ana! Amanhã (terça, 15/12) você não tem rota na Fresh Log. "
+            "Olá, *Ana*! 👋\n*Amanhã (terça, 15/12)* você não tem rota na Fresh Log.\n\n"
             "Obrigado por confirmar a disponibilidade. Se surgir alguma rota, avisamos por aqui.")
 
     def test_hoje(self):
         t = nw.texto_sem_rota_motorista("Ana", date(2026, 12, 14), hoje=date(2026, 12, 14))
-        self.assertTrue(t.startswith("Olá, Ana! Hoje (segunda, 14/12) você não tem rota na Fresh Log."), t)
+        self.assertTrue(t.startswith("Olá, *Ana*! 👋\n*Hoje (segunda, 14/12)* você não tem rota na Fresh Log."), t)
 
     def test_outro_dia_da_semana(self):
         hoje = date(2026, 12, 14)
-        self.assertIn("Na sexta, 18/12, você não tem rota", nw.texto_sem_rota_motorista("Ana", date(2026, 12, 18), hoje=hoje))
-        self.assertIn("No sábado, 19/12, você não tem rota", nw.texto_sem_rota_motorista("Ana", date(2026, 12, 19), hoje=hoje))
+        self.assertIn("*Na sexta, 18/12* você não tem rota", nw.texto_sem_rota_motorista("Ana", date(2026, 12, 18), hoje=hoje))
+        self.assertIn("*No sábado, 19/12* você não tem rota", nw.texto_sem_rota_motorista("Ana", date(2026, 12, 19), hoje=hoje))
 
     def test_sem_nome(self):
-        self.assertTrue(nw.texto_sem_rota_motorista("", date(2026, 12, 15), hoje=date(2026, 12, 14)).startswith("Olá, motorista!"))
+        self.assertTrue(nw.texto_sem_rota_motorista("", date(2026, 12, 15), hoje=date(2026, 12, 14)).startswith("Olá, *motorista*!"))
 
 
 class TravaEscala(unittest.TestCase):

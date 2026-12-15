@@ -1290,8 +1290,7 @@ def chamados_ligado(config: dict) -> bool:
 
 def clientes_ligado(config: dict) -> bool:
     cfg = _cfg(config)
-    return bool(cfg.get("ativo") and chaves_sistema.ligado(config or {}, "whatsapp_notificacoes.clientes.ativo")
-                and integracao_openwa.configurado(cfg))
+    return bool(cfg.get("ativo") and _cfg_clientes(config).get("ativo") and integracao_openwa.configurado(cfg))
 
 
 def gateway_clientes_ok(config: dict) -> bool:
@@ -1587,23 +1586,24 @@ def avisar_motorista_oferta(oferta_id: int, agent_id: int, telefone: str, texto:
 
 
 def texto_escala_motorista(nome: str, data_alvo, rotas: list[dict], hoje=None) -> str:
-    """Informativo ao motorista escalado no dia (botao do /planejamento). `rotas`: [{rotulo, zona,
-    paradas, saida}] (saida "HH:MM" ou None). `hoje` so existe pra teste."""
+    """Informativo ao motorista escalado no dia (botao do /planejamento). `rotas`: [{rotulo, paradas,
+    saida}] (saida "HH:MM" ou None); a regiao (zona) nao entra no texto (Hugo, 14/12). `hoje` so existe
+    pra teste."""
     from datetime import date as _date
     hoje = hoje or _date.today()
     dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
-    quando = {1: "amanhã", 0: "hoje"}.get((data_alvo - hoje).days, dias[data_alvo.weekday()])
-    linhas = [f"Olá, {_uma_linha(nome, 30) or 'motorista'}! Você está escalado {quando} "
-              f"({dias[data_alvo.weekday()]}, {data_alvo:%d/%m}) na Fresh Log:"]
+    dia = f"{dias[data_alvo.weekday()]}, {data_alvo:%d/%m}"
+    quando = {1: f"amanhã ({dia})", 0: f"hoje ({dia})"}.get((data_alvo - hoje).days, dia)
+    linhas = [f"Olá, *{_uma_linha(nome, 30) or 'motorista'}*! 👋",
+              f"Você está escalado *{quando}* na Fresh Log.", ""]
     for r in rotas:
-        partes = [r["rotulo"]]
-        if r.get("zona"):
-            partes.append(str(r["zona"]))
-        partes.append(_plural(r["paradas"], "parada", "paradas"))
+        linhas.append(f"🚚 *{r['rotulo']}*")
+        linhas.append(f"• Paradas: {r['paradas']}")
         if r.get("saida"):
-            partes.append(f"saída {r['saida']}")
-        linhas.append("• " + " · ".join(partes))
-    linhas.append("O roteiro completo aparece no app. Responda ✅ para confirmar que viu.")
+            linhas.append(f"• Saída: {r['saida']}")
+        linhas.append("")
+    linhas.append("📲 O roteiro completo está no app.")
+    linhas.append("Responda ✅ para confirmar que viu.")
     return "\n".join(linhas)
 
 
@@ -1614,9 +1614,10 @@ def texto_sem_rota_motorista(nome: str, data_alvo, hoje=None) -> str:
     hoje = hoje or _date.today()
     dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
     dia = f"{dias[data_alvo.weekday()]}, {data_alvo:%d/%m}"
-    quando = {1: f"Amanhã ({dia})", 0: f"Hoje ({dia})"}.get(
-        (data_alvo - hoje).days, f"{'No' if data_alvo.weekday() >= 5 else 'Na'} {dia},")
-    return (f"Olá, {_uma_linha(nome, 30) or 'motorista'}! {quando} você não tem rota na Fresh Log. "
+    quando = {1: f"*Amanhã ({dia})*", 0: f"*Hoje ({dia})*"}.get(
+        (data_alvo - hoje).days, f"*{'No' if data_alvo.weekday() >= 5 else 'Na'} {dia}*")
+    return (f"Olá, *{_uma_linha(nome, 30) or 'motorista'}*! 👋\n"
+            f"{quando} você não tem rota na Fresh Log.\n\n"
             "Obrigado por confirmar a disponibilidade. Se surgir alguma rota, avisamos por aqui.")
 
 
