@@ -182,8 +182,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                               lista vazia; pra voltar, True + restart do painel-agentes)
  Login / níveis de acesso do painel ........ painel_agentes/painel_agentes.py (requer_auth)
  WMS do galpão ............................. painel_agentes/wms.py, wms_pedidos.py, wms_caixas.py
- Câmara fria nova CG3 (56 posições) ........ wms.py `semear-cg3` (manual, NÃO roda no semear; apaga as vazias que sobrarem): E1-E8 Parede 1,
-                                             E9-E14 Parede 3, N1-N3 = níveis do porta-palete (N1 = piso), CG3-P1..P14 = palete no piso na frente de cada E
+ Câmara fria nova CG3 (68 posições) ........ wms.py `semear-cg3` (manual, NÃO roda no semear; apaga as vazias que sobrarem): E1-E9 Parede 1,
+                                             E10-E17 Parede 3, N1-N3 = níveis do porta-palete (N1 = piso), CG3-P1..P17 = palete no piso na frente de cada E
  Recebimento por etapas (doca + Guardar) ... painel_agentes/wms_doca.py (posição DOC1-P1: a conferência lança na doca,
                                              a fila Guardar leva à posição final). Rotas GET /api/wms/guarda/fila,
                                              GET /api/wms/guarda/item, POST /api/wms/guarda/guardar; ativar caixa

@@ -431,10 +431,10 @@ def semear_estrutura_inicial(conn, criado_por: str = "sistema") -> dict:
 # Câmara fria nova (dossiê de 12/12, revisado 15/12, v3): porta-palete simples nos
 # dois lados, 3 níveis de palete (N1 = piso do porta-palete, N2, N3), sem roletes,
 # e uma posição de palete no piso na frente de cada coluna (CG3-P<n>, na frente de
-# CG3-E<n>). Paletes de 1,0 x 1,2 x 1,5 m. Estantes: E1-E8 Parede 1, E9-E14 Parede 3
+# CG3-E<n>). Paletes de 1,0 (frente) x 1,2 (profundidade) x 1,5 m. Estantes: E1-E9 Parede 1, E10-E17 Parede 3
 # (sentido da porta pro fundo). O N1 fica atrás do P de mesmo número.
 # Fora do ESTRUTURA_INICIAL de propósito: o semear roda a cada subida do painel.
-CG3_ESTANTES = 14
+CG3_ESTANTES = 17
 CG3_NIVEIS = 3
 
 
@@ -444,7 +444,7 @@ def _codigos_cg3() -> list[str]:
 
 
 def semear_cg3(conn, criado_por: str = "sistema") -> dict:
-    """Cria a área CG3 (câmara congelada nova) com 56 posições e apaga as que
+    """Cria a área CG3 (câmara congelada nova) com 68 posições e apaga as que
     sobraram do desenho anterior (só se estiverem vazias). Idempotente."""
     if not obter_area(conn, "CG3"):
         criar_area(conn, "CG3", "CAM_CONGELADA")
@@ -1271,7 +1271,7 @@ def main(argv=None) -> int:
     sub.add_parser("operadores", help="lista operadores")
     p_et = sub.add_parser("etiquetas", help="gera PDF de etiquetas de uma área")
     p_et.add_argument("area"); p_et.add_argument("saida")
-    sub.add_parser("semear-cg3", help="cria a câmara CG3 e as 56 posições (idempotente)")
+    sub.add_parser("semear-cg3", help="cria a câmara CG3 e as 68 posições (idempotente)")
     sub.add_parser("recalcular", help="reconstrói wms_saldos a partir dos movimentos")
     sub.add_parser("resumo", help="contagens gerais")
     args = ap.parse_args(argv)
