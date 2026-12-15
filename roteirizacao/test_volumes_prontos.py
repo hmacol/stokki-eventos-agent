@@ -99,5 +99,59 @@ class CompletarDestinos(unittest.TestCase):
             con.close()
 
 
+class TestAplicarCaixas(Base):
+    """14/12 (PS-46676): caixas do planejamento = volumes da Stokki x fator, sem passar pela Vuupt."""
+
+    def setUp(self):
+        super().setUp()
+        con = sqlite3.connect(self.db)
+        con.executescript("""
+            CREATE TABLE nucleo_pedidos (codigo TEXT PRIMARY KEY, sender_id INTEGER, caixas INTEGER, status TEXT,
+                                         excluido_em TEXT, atualizado_em TEXT);
+            CREATE TABLE interno (sender_id INTEGER, fator_ponderado REAL);
+            CREATE TABLE rascunhos_rota (id INTEGER PRIMARY KEY, status TEXT);
+            CREATE TABLE rascunhos_parada (rascunho_id INTEGER, codigo TEXT, volume_caixas INTEGER);
+            INSERT INTO interno VALUES (11, 1.5), (12, NULL);
+            INSERT INTO nucleo_pedidos VALUES ('PS-2', 11, 2, 'ABERTO', NULL, 'x'), ('PS-2-R1', 11, 2, 'EM_ROTA', NULL, 'x'),
+                ('PS-20', 11, 2, 'ABERTO', NULL, 'x'), ('PS-4', 12, 1, 'ABERTO', NULL, 'x'),
+                ('PS-7', 99, 3, 'ABERTO', NULL, 'x'), ('PS-8', 11, 2, 'ENTREGUE', NULL, 'x');
+            INSERT INTO rascunhos_rota VALUES (1, 'RASCUNHO'), (2, 'ENVIADO');
+            INSERT INTO rascunhos_parada VALUES (1, '#PS-2', 2), (2, '#PS-2', 2), (1, '#PS-20', 2);
+        """)
+        con.commit()
+        con.close()
+
+    def _caixas(self):
+        con = sqlite3.connect(self.db)
+        try:
+            return (dict(con.execute("SELECT codigo, caixas FROM nucleo_pedidos")),
+                    con.execute("SELECT rascunho_id, codigo, volume_caixas FROM rascunhos_parada ORDER BY 1, 2").fetchall())
+        finally:
+            con.close()
+
+    def test_grava_no_nucleo_e_no_rascunho_vivo(self):
+        self.assertEqual(avc.aplicar_caixas(2, 10, self.db), 3)   # PS-2, PS-2-R1 e a parada do rascunho 1
+        pedidos, paradas = self._caixas()
+        self.assertEqual((pedidos["PS-2"], pedidos["PS-2-R1"], pedidos["PS-20"]), (15, 15, 2))   # PS-20 nao e o PS-2
+        self.assertEqual(paradas, [(1, "#PS-2", 15), (1, "#PS-20", 2), (2, "#PS-2", 2)])        # rota enviada fica
+        self.assertEqual(avc.aplicar_caixas(2, 10, self.db), 0)                                  # nada a mudar
+
+    def test_fator_vazio_vale_1_e_sem_embarcador_ou_fechado_fica(self):
+        self.assertEqual(avc.aplicar_caixas(4, 6, self.db), 1)
+        self.assertEqual(avc.aplicar_caixas(7, 6, self.db), 0)   # sender 99 sem linha em interno
+        self.assertEqual(avc.aplicar_caixas(8, 6, self.db), 0)   # ENTREGUE
+        pedidos, _ = self._caixas()
+        self.assertEqual((pedidos["PS-4"], pedidos["PS-7"], pedidos["PS-8"]), (6, 3, 2))
+
+    def test_sem_as_tabelas_nao_derruba(self):
+        self.assertEqual(avc.aplicar_caixas(2, 10, self.db_vazio), 0)
+
+    def test_leitura_aplica_as_caixas(self):
+        detalhe = {"quantidade_volumes": 10, "fonte_volumes": "conferencia"}
+        with patch("stokki.pedidos.obter_detalhe", return_value=detalhe):
+            avc.atualizar(object(), [2], self.db)
+        self.assertEqual(self._caixas()[0]["PS-2"], 15)
+
+
 if __name__ == "__main__":
     unittest.main()
