@@ -2106,7 +2106,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            "Marcar como dedicado?" (POST
                            /api/planejamento/checar-dia-fixo, valor da
                            calculadora).
- rascunhos_rota.py         Tabelas dos rascunhos de rota.
+ rascunhos_rota.py         Tabelas dos rascunhos de rota. Volume da parada (15/12): ao listar, vale o total das
+                          etiquetas emitidas (expedicao_volumes, nao anuladas); sem etiqueta, o gravado (dimension_3).
                            aplicar_efeitos_pos_remocao: helper unico dos efeitos de tirar
                            pedido de rota enviada (Planejamento e Torre); rascunho volta a
                            RASCUNHO se a rota cancela.

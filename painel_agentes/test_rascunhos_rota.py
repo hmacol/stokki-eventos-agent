@@ -621,5 +621,66 @@ class AdicionarEmRotaEnviadaTest(_Base):
         self.adicionar.assert_not_called()
 
 
+class VolumePelasEtiquetas(_Base):
+    """Padrao 15/12: volume da parada = total das etiquetas emitidas; sem etiqueta vale o gravado."""
+
+    def _rascunho(self, paradas):
+        rid = _inserir_rascunho([(i + 1, c) for i, (c, _) in enumerate(paradas)])
+        conn = rascunhos_rota._conectar()
+        try:
+            conn.execute("CREATE TABLE IF NOT EXISTS expedicao_volumes (id_caixa TEXT, codigo TEXT, numero INTEGER, "
+                         "total INTEGER, anulado_em TEXT)")
+            for ordem, (_, vol) in enumerate(paradas):
+                conn.execute("UPDATE rascunhos_parada SET volume_caixas = ? WHERE rascunho_id = ? AND ordem = ?",
+                             (vol, rid, ordem))
+            conn.commit()
+        finally:
+            conn.close()
+        return rid
+
+    def _etiquetas(self, codigo, total, anuladas=0):
+        conn = rascunhos_rota._conectar()
+        try:
+            for n in range(1, total + 1):
+                conn.execute("INSERT INTO expedicao_volumes VALUES (?, ?, ?, ?, ?)",
+                             (f"{codigo}-{n}", codigo, n, total, "2026-12-15" if n <= anuladas else None))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _volumes(self):
+        return [p["volume_caixas"] for p in rascunhos_rota.listar_rascunhos_do_dia(
+            __import__("datetime").date(2026, 11, 27))[0]["paradas"]]
+
+    def test_usa_etiquetas_e_cai_no_gravado_sem_elas(self):
+        self._rascunho([("#PS-100", 15), ("#PS-101-R2", 6), ("#PS-102", 3)])
+        self._etiquetas("PS-100", 10)
+        self._etiquetas("PS-101", 4)
+        self.assertEqual(self._volumes(), [10, 4, 3])
+
+    def test_parada_de_varios_pedidos_soma_so_se_todos_tem_etiqueta(self):
+        self._rascunho([("#PS-200, #PS-201", 9), ("#PS-300, #PS-301", 8)])
+        self._etiquetas("PS-200", 2)
+        self._etiquetas("PS-201", 3)
+        self._etiquetas("PS-300", 5)
+        self.assertEqual(self._volumes(), [5, 8])
+
+    def test_etiqueta_anulada_nao_conta(self):
+        self._rascunho([("#PS-400", 7)])
+        conn = rascunhos_rota._conectar()
+        conn.execute("INSERT INTO expedicao_volumes VALUES ('x', 'PS-400', 1, 99, '2026-12-15')")
+        conn.commit()
+        conn.close()
+        self.assertEqual(self._volumes(), [7])
+
+    def test_tabela_ausente_segue_o_gravado(self):
+        self._rascunho([("#PS-500", 7)])
+        conn = rascunhos_rota._conectar()
+        conn.execute("DROP TABLE expedicao_volumes")
+        conn.commit()
+        conn.close()
+        self.assertEqual(self._volumes(), [7])
+
+
 if __name__ == "__main__":
     unittest.main()

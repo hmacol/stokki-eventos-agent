@@ -392,7 +392,36 @@ def _montar_rascunho(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "SELECT * FROM rascunhos_parada WHERE rascunho_id = ? ORDER BY ordem",
         (row["id"],),
     ).fetchall()
-    return {**dict(row), "paradas": [dict(p) for p in paradas]}
+    paradas = [dict(p) for p in paradas]
+    _aplicar_volumes_etiquetados(conn, paradas)
+    return {**dict(row), "paradas": paradas}
+
+
+def _aplicar_volumes_etiquetados(conn: sqlite3.Connection, paradas: list[dict]) -> None:
+    """Padrao (Hugo, 15/12): o volume da parada e o TOTAL DAS ETIQUETAS emitidas (expedicao_volumes,
+    nao anuladas); so sem etiqueta vale o gravado no rascunho (dimension_3 da Vuupt, ponderado). Parada
+    de varios pedidos soma os pedidos, e so troca se TODOS tem etiqueta. Qualquer falha = fica o gravado."""
+    try:
+        from expedicao_volumes import codigo_base
+        bases = {}
+        for p in paradas:
+            try:
+                bases[p["id"]] = [codigo_base(c) for c in str(p["codigo"] or "").split(",") if c.strip()]
+            except Exception:
+                bases[p["id"]] = []
+        todos = sorted({b for lista in bases.values() for b in lista})
+        if not todos:
+            return
+        marcas = ",".join("?" * len(todos))
+        totais = {r[0]: int(r[1]) for r in conn.execute(
+            f"SELECT codigo, MAX(total) FROM expedicao_volumes WHERE anulado_em IS NULL "
+            f"AND codigo IN ({marcas}) GROUP BY codigo", todos) if r[1]}
+        for p in paradas:
+            lista = bases[p["id"]]
+            if lista and all(b in totais for b in lista):
+                p["volume_caixas"] = sum(totais[b] for b in lista)
+    except Exception as e:
+        logger.warning(f"Volumes pelas etiquetas indisponiveis (segue o gravado no rascunho): {e}")
 
 
 def _chave_ordem_rota(nome: str | None) -> tuple:
