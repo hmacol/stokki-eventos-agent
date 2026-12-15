@@ -21,6 +21,7 @@ for _p in (_AQUI.parent, _AQUI):
 
 import chaves_sistema as cs  # noqa: E402
 import compras  # noqa: E402
+import expedicao_carregamento  # noqa: E402
 import pagamentos_pontuais  # noqa: E402
 from test_pagamentos_pontuais import painel_agentes  # noqa: E402  (importa o painel sem arquivo de segredos)
 import wms_faltas_recebimento  # noqa: E402
@@ -60,6 +61,7 @@ PONTOS = {
     "compras.aprovacao_ativa": lambda c: compras.config_compras(c)["aprovacao_ativa"],
     "itau_remessa.ativo": _itau,
     "wms.leitura_etiqueta.ativo": _leitura_etiqueta,
+    "expedicao.carregamento_bipado.ativo": lambda c: expedicao_carregamento.config_bipagem(c)["ativo"],
 }
 
 
@@ -101,6 +103,7 @@ class TestChavesPainel(unittest.TestCase):
             "compras.aprovacao_ativa": (False, False, False, True, False, True),
             "itau_remessa.ativo": (False, False, False, True, False, True),
             "wms.leitura_etiqueta.ativo": (False, False, False, True, False, True),
+            "expedicao.carregamento_bipado.ativo": (False, False, False, True, False, True),
         }
         for caminho, ponto in PONTOS.items():
             valores = ({}, _cfg_secao_sem_chave(caminho), _cfg(caminho, None), _cfg(caminho, True),

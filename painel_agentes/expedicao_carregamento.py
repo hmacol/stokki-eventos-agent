@@ -17,6 +17,7 @@ import re
 import sqlite3
 from datetime import date, datetime, timedelta
 
+import chaves_sistema
 import wms
 import wms_separacao as sep
 import expedicao_volumes as ev
@@ -92,9 +93,9 @@ SEM_CONFERENCIA, CARREGANDO, CONFERIDO, PENDENTE = "SEM_CONFERENCIA", "CARREGAND
 
 def config_bipagem(config) -> dict:
     """Chaves expedicao.carregamento_bipado.{ativo, avisar_saida_sem_conferencia}; tudo desligado
-    por padrao e o aviso so vale com a tela ligada."""
+    por padrao e o aviso so vale com a tela ligada. O ativo se liga na tela Liberacoes
+    (chaves_sistema: tela > config > padrao); o aviso continua so no config."""
     bloco = ((config or {}).get("expedicao") or {}).get("carregamento_bipado") or {}
-    import chaves_sistema
     ativo = chaves_sistema.ligado(config or {}, "expedicao.carregamento_bipado.ativo")
     return {"ativo": ativo, "avisar": ativo and bool(bloco.get("avisar_saida_sem_conferencia"))}
 
