@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """py -3.11 -m unittest nucleo.test_canhotos_manuais"""
 import io
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -231,6 +232,43 @@ class Pendentes(unittest.TestCase):
         self.assertEqual([l["codigo"] for l in cm.pendentes(self.conn, "2026-08-10", busca="ps-4")["linhas"]], ["PS-4"])
         p2 = cm.pendentes(self.conn, "2026-08-10", pagina=2, por_pagina=2)
         self.assertEqual(([l["codigo"] for l in p2["linhas"]], p2["total"]), (["PS-3", "PS-2"], 5))
+
+    def test_parada_com_cerquilha_no_codigo_casa_com_o_pedido(self):
+        pid = self.pedido("PS-1", "2026-10-01")
+        self.conn.execute("UPDATE nucleo_paradas SET codigo = '#PS-1' WHERE id = ?", (pid,))
+        self.conn.commit()
+        for com in (False, True):
+            l = cm.pendentes(self.conn, "2026-08-10", com_reprovados=com)["linhas"]
+            self.assertEqual([(x["codigo"], x["motorista"], x["data_aproximada"]) for x in l], [("PS-1", "Iago", False)])
+        self.conn.execute("INSERT INTO nucleo_comprovantes (parada_id, tipo, uuid) VALUES (?, 'CANHOTO', 'u')", (pid,))
+        self.conn.commit()
+        for com in (False, True):
+            self.assertEqual(cm.pendentes(self.conn, "2026-08-10", com_reprovados=com)["linhas"], [])
+
+    def test_consulta_nao_varre_as_paradas_inteiras(self):
+        # em producao (16 mil paradas) varrer a tabela para cada pedido entregue levava 1 minuto:
+        # a juncao por codigo tem que usar o indice idx_nucleo_paradas_codigo
+        class Espia:
+            def __init__(self, conn):
+                self._conn, self.vistos = conn, []
+
+            def execute(self, sql, params=()):
+                self.vistos.append((sql, tuple(params)))
+                return self._conn.execute(sql, params)
+
+            def __getattr__(self, nome):
+                return getattr(self._conn, nome)
+
+        self.pedido("PS-1", "2026-10-01")
+        for com in (False, True):
+            espia = Espia(self.conn)
+            cm.pendentes(espia, "2026-08-10", com_reprovados=com)
+            consultas = [(s, p) for s, p in espia.vistos if "FROM nucleo_pedidos ped" in s]
+            self.assertEqual(len(consultas), 2)
+            for sql, params in consultas:
+                plano = [r[3] for r in self.conn.execute("EXPLAIN QUERY PLAN " + sql, params)]
+                varreduras = [d for d in plano if re.search(r"\bSCAN (TABLE nucleo_paradas AS )?p2?\b", d)]
+                self.assertEqual(varreduras, [], plano)
 
 
 if __name__ == "__main__":

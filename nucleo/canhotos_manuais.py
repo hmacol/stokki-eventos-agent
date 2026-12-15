@@ -194,12 +194,12 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
         # descartar cedo quem tem checklist sem canhoto reprovado
         base = f"""
         FROM nucleo_pedidos ped
-        LEFT JOIN nucleo_paradas p ON REPLACE(p.codigo, '#', '') = ped.codigo AND p.situacao IN ('ENTREGUE', 'PARCIAL')
+        LEFT JOIN nucleo_paradas p ON p.codigo IN (ped.codigo, '#' || ped.codigo) AND p.situacao IN ('ENTREGUE', 'PARCIAL')
         LEFT JOIN nucleo_rotas r ON r.id = p.rota_id
         WHERE ped.status = 'ENTREGUE' AND {data} >= ?
           AND ped.codigo GLOB 'PS-*'   -- servico de registro (REG-...) nao e pedido
           AND (p.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM nucleo_paradas p2
-                                               WHERE REPLACE(p2.codigo, '#', '') = ped.codigo))
+                                               WHERE p2.codigo IN (ped.codigo, '#' || ped.codigo)))
           AND ped.codigo NOT IN (SELECT codigo FROM canhotos_manuais)
           AND (ped.qtd_checklists = 0 OR ped.codigo IN (SELECT REPLACE(p3.codigo,'#','') FROM nucleo_comprovantes c3 JOIN nucleo_paradas p3 ON p3.id = c3.parada_id WHERE c3.tipo='CANHOTO' AND c3.resultado_validacao='REPROVADO' AND c3.validado_por='HUMANO'))
           AND ((ped.qtd_checklists = 0 AND NOT EXISTS (SELECT 1 FROM nucleo_comprovantes c
@@ -215,12 +215,12 @@ def pendentes(conn: sqlite3.Connection, desde: str, embarcador: str = "", motori
     else:
         base = f"""
         FROM nucleo_pedidos ped
-        LEFT JOIN nucleo_paradas p ON REPLACE(p.codigo, '#', '') = ped.codigo AND p.situacao IN ('ENTREGUE', 'PARCIAL')
+        LEFT JOIN nucleo_paradas p ON p.codigo IN (ped.codigo, '#' || ped.codigo) AND p.situacao IN ('ENTREGUE', 'PARCIAL')
         LEFT JOIN nucleo_rotas r ON r.id = p.rota_id
         WHERE ped.status = 'ENTREGUE' AND ped.qtd_checklists = 0 AND {data} >= ?
           AND ped.codigo GLOB 'PS-*'   -- servico de registro (REG-...) nao e pedido
           AND (p.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM nucleo_paradas p2
-                                               WHERE REPLACE(p2.codigo, '#', '') = ped.codigo))
+                                               WHERE p2.codigo IN (ped.codigo, '#' || ped.codigo)))
           AND ped.codigo NOT IN (SELECT codigo FROM canhotos_manuais)
           AND NOT EXISTS (SELECT 1 FROM nucleo_comprovantes c
                           WHERE c.parada_id = p.id AND c.tipo IN ('CANHOTO', 'ASSINATURA'))
