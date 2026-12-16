@@ -5,7 +5,8 @@ ponte_galpao/servidor.py
 Ponte do galpao (PC Windows do recebimento): servidor HTTP so em 127.0.0.1 que a tela do galpao
 (app.freshhub.com.br) chama pelo navegador:
 
-  GET  /saude     -> {ok, impressora, versao}
+  GET  /saude     -> {ok, impressora, versao, balanca}
+  GET  /peso      -> {ok, kg, estavel} lido da balanca (ponte_galpao/balanca.py). X-Token obrigatorio; 503 sem balanca.
   POST /imprimir  -> corpo = PDF da etiqueta; imprime na impressora configurada (Elgin L42 PRO) via SumatraPDF,
                      sem janela. Cabecalho X-Token obrigatorio.
 
@@ -26,6 +27,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -70,8 +72,9 @@ def imprimir_pdf(caminho, impressora, sumatra=SUMATRA_PATH, print_settings="nosc
     executar(comando, check=True, timeout=60)
 
 
-def criar_servidor(cfg: dict, imprimir=None) -> ThreadingHTTPServer:
-    """Servidor pronto (nao iniciado). `imprimir(caminho, impressora)` pode ser trocado nos testes."""
+def criar_servidor(cfg: dict, imprimir=None, balanca=None) -> ThreadingHTTPServer:
+    """Servidor pronto (nao iniciado). `imprimir(caminho, impressora)` e `balanca` (balanca.Balanca) podem ser trocados nos testes."""
+    trava_balanca = threading.Lock()          # uma leitura por vez na porta serial
     token = str(cfg["token"]).encode("utf-8")
     impressora = cfg["impressora"]
     origens = set(cfg.get("origens") or ORIGENS_PADRAO)
@@ -120,7 +123,22 @@ def criar_servidor(cfg: dict, imprimir=None) -> ThreadingHTTPServer:
             if not self._origem_ok():
                 return self._responder(403, {"ok": False, "erro": "Origem nao permitida."})
             if self.path.split("?")[0] == "/saude":
-                return self._responder(200, {"ok": True, "impressora": impressora, "versao": VERSAO})
+                return self._responder(200, {"ok": True, "impressora": impressora, "versao": VERSAO,
+                                             "balanca": balanca is not None})
+            if self.path.split("?")[0] == "/peso":
+                if not hmac.compare_digest(self.headers.get("X-Token", "").encode("utf-8"), token):
+                    return self._responder(401, {"ok": False, "erro": "Token invalido."})
+                if balanca is None:
+                    return self._responder(503, {"ok": False, "erro": "Balanca nao configurada nesta ponte."})
+                try:
+                    with trava_balanca:
+                        lido = balanca.ler()
+                except Exception as e:                # noqa: BLE001 - a mensagem vai pra tela do operador
+                    logger.error("falha ao ler a balanca: %s", e)
+                    return self._responder(503, {"ok": False, "erro": f"Falha ao ler a balanca: {e}"})
+                if lido is None:
+                    return self._responder(503, {"ok": False, "erro": "A balanca nao respondeu."})
+                return self._responder(200, {"ok": True, **lido})
             self._responder(404, {"ok": False, "erro": "Nao encontrado."})
 
         def do_POST(self):
@@ -182,7 +200,9 @@ def main(argv=None) -> int:
     imprimir = None
     if args.modo_teste:
         imprimir = lambda caminho, nome: logger.info("[modo-teste] imprimiria %s em %s", caminho, nome)  # noqa: E731
-    servidor = criar_servidor(cfg, imprimir=imprimir)
+    sys.path.insert(0, str(_RAIZ.parent))      # rodando como script, "ponte_galpao" nao esta no path
+    from ponte_galpao.balanca import criar_balanca
+    servidor = criar_servidor(cfg, imprimir=imprimir, balanca=criar_balanca(cfg))
     logger.info("Ponte do galpao em http://127.0.0.1:%s (impressora: %s%s)", servidor.server_address[1],
                 cfg["impressora"], ", MODO TESTE" if args.modo_teste else "")
     try:

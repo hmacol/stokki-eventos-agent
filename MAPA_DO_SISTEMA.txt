@@ -213,8 +213,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              wms_etiqueta_produto (arte com peso), bloco JS puro PesadaTela em wms.html.
                                              A ponte roda no PC do galpão (config local fora do git, criar_tarefa_ponte_galpao.ps1);
                                              token e nome da impressora ficam no navegador/PC, nunca no servidor.
-                                             Falta (etapa 2): balança Urano por RS-232 -> ponte_galpao/balanca.py (precisa do
-                                             manual do protocolo). Tolerancia: produto com pesar_entrada aceita +-2% da
+                                             Balanca (etapa 2, 16/12): ponte_galpao/balanca.py + GET /peso na ponte ({kg, estavel},
+                                             X-Token; secao 'balanca' no config da ponte: porta COMx ou 'simulador'), botao "Ler da
+                                             balanca" em cada item no wms.html (so aparece se /saude diz balanca:true; peso instavel
+                                             nao preenche). PROTOCOLO PROVISORIO: so balanca.interpretar_linha muda quando chegar o
+                                             manual da Urano (+ pyserial no PC do galpao). Tolerancia: produto com pesar_entrada aceita +-2% da
                                              quantidade da NF (wms.TOLERANCIA_PESO; wms_pedidos._folga_un) em faltas_do_recebimento
                                              e resumo_encerramento -- dentro disso nao e falta nem sobra.
                                              Testes: test_wms_tolerancia_peso, test_wms_pesagem_dados, test_wms_pesada,

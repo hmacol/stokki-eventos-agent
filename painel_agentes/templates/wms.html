@@ -1425,6 +1425,7 @@
         </div>
         ${S.leituraEtiqueta ? lerEtiquetaHtml(i) : ''}
         <div class="campo"><label>Peso (kg)</label><input type="text" id="rec-peso-${i}" inputmode="decimal" placeholder="0,000" autocomplete="off"></div>
+        <div class="botoes"><button class="botao neutro" type="button" data-balanca="${i}" style="display:none">Ler da balança</button></div>
         ${faixa}
         <div class="botoes"><button class="botao" type="button" data-pesar="${i}" disabled>Pesar e etiquetar</button></div>
         <div id="rec-pesadas-${i}" class="lista"></div>`;
@@ -1787,7 +1788,8 @@
       el.textContent = 'Impressora do galpão: verificando...';
       try {
         const j = await (await fetch(p.url + '/saude')).json();
-        el.innerHTML = 'Impressora do galpão: <b>ligada</b> (' + esc(j.impressora || '') + ')';
+        el.innerHTML = 'Impressora do galpão: <b>ligada</b> (' + esc(j.impressora || '') + ')' + (j.balanca ? ' · balança: <b>ligada</b>' : '');
+        document.querySelectorAll('[data-balanca]').forEach((b) => { b.style.display = j.balanca ? '' : 'none'; });
       } catch (e) { el.innerHTML = 'Impressora do galpão: <b>fora do ar</b>. Confira se a ponte está rodando neste PC.'; }
     };
     const btnPonte = g('btn-ponte');
@@ -1867,6 +1869,17 @@
       campo.addEventListener('input', () => { PesadaTela.limparUuid(ctx.pesadaUuid, i); botaoPesar(i).disabled = PesadaTela.lerPeso(campo.value) === null; });   // peso novo = pesada nova (o mesmo uuid so vale pra repetir o mesmo peso)
       campo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!botaoPesar(i).disabled) pesarItem(i); } });
       botaoPesar(i).addEventListener('click', () => pesarItem(i));
+      const btnBal = document.querySelector('[data-balanca="' + i + '"]');
+      if (btnBal) btnBal.addEventListener('click', async () => {
+        const p = lerPonte(); btnBal.disabled = true;
+        try {
+          let r; try { r = await fetch(p.url + '/peso', { headers: { 'X-Token': p.token } }); } catch (e) { throw new Error('A ponte do galpão não respondeu. Ela está ligada neste PC?'); }
+          let j = {}; try { j = await r.json(); } catch (e) { /* sem corpo */ }
+          if (!r.ok || !j.ok) throw new Error(j.erro || 'A balança não respondeu (' + r.status + ').');
+          if (!j.estavel) return toast('Peso ainda oscilando (' + PesadaTela.formatarKg(j.kg) + '). Espere assentar e leia de novo.', true);
+          campo.value = String(j.kg).replace('.', ','); campo.dispatchEvent(new Event('input')); campo.focus();
+        } catch (e) { toast(e.message, true); } finally { btnBal.disabled = false; }
+      });
       g('rec-pesadas-' + i).addEventListener('click', async (e) => {
         const bt = e.target.closest('button'); if (!bt) return;
         const reimp = bt.dataset.reimprimir; const canc = bt.dataset.cancelarPesada;

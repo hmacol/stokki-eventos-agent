@@ -168,5 +168,92 @@ class Config(unittest.TestCase):
                                      "-silent", "C:/t/a.pdf"]])
 
 
+class InterpretarLinha(unittest.TestCase):
+    def test_estavel_instavel_e_unidades(self):
+        from ponte_galpao.balanca import interpretar_linha as i
+        self.assertEqual(i("ST,GS,   1.250 kg"), (1.25, True))
+        self.assertEqual(i("US,GS,   1.100 kg"), (1.1, False))
+        self.assertEqual(i("  1,250kg"), (1.25, None))
+        self.assertEqual(i("1250 g"), (1.25, None))
+        self.assertIsNone(i("sem numero"))
+        self.assertIsNone(i(""))
+
+
+class LerBalanca(unittest.TestCase):
+    def test_simulador_assenta_no_peso_estavel(self):
+        from ponte_galpao.balanca import Balanca, Simulador
+        self.assertEqual(Balanca(Simulador(1.25)).ler(timeout=1), {"kg": 1.25, "estavel": True})
+
+    def test_sem_marca_de_estabilidade_exige_leituras_iguais(self):
+        from ponte_galpao.balanca import Balanca
+
+        class Fonte:
+            def __init__(self, linhas): self.linhas = list(linhas)
+            def reset_input_buffer(self): pass
+            def readline(self): return self.linhas.pop(0) if self.linhas else b""
+
+        r = Balanca(Fonte([b"1.000 kg", b"1.200 kg", b"1.200 kg", b"1.200 kg"])).ler(timeout=1)
+        self.assertEqual(r, {"kg": 1.2, "estavel": True})
+        r = Balanca(Fonte([b"1.000 kg", b"1.200 kg"])).ler(timeout=0.3)      # acaba sem assentar
+        self.assertEqual(r, {"kg": 1.2, "estavel": False})
+
+    def test_nada_chegou_devolve_none(self):
+        from ponte_galpao.balanca import Balanca
+        self.assertIsNone(Balanca(type("F", (), {"reset_input_buffer": lambda s: None, "readline": lambda s: b""})()).ler(timeout=0.2))
+
+    def test_criar_balanca_sem_secao_e_simulador(self):
+        from ponte_galpao.balanca import criar_balanca
+        self.assertIsNone(criar_balanca({}))
+        self.assertEqual(criar_balanca({"balanca": {"porta": "simulador", "kg": 2}}).ler(timeout=1)["kg"], 2.0)
+
+
+class RotaPeso(Base):
+    def peso(self, token=TOKEN, origem=ORIGEM):
+        h = {}
+        if token is not None:
+            h["X-Token"] = token
+        if origem is not None:
+            h["Origin"] = origem
+        return self.req("GET", "/peso", headers=h)
+
+    def com_balanca(self, balanca):
+        self.srv.shutdown()
+        self.srv.server_close()
+        cfg = {"porta": 0, "token": TOKEN, "impressora": "Elgin L42PRO", "origens": [ORIGEM]}
+        self.srv = servidor.criar_servidor(cfg, imprimir=lambda *a: None, balanca=balanca)
+        self.porta = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def test_sem_balanca_503_e_saude_diz_false(self):
+        self.assertEqual(self.peso()[0], 503)
+        self.assertFalse(self.req("GET", "/saude", headers={"Origin": ORIGEM})[2]["balanca"])
+
+    def test_com_simulador_devolve_o_peso(self):
+        from ponte_galpao.balanca import Balanca, Simulador
+        self.com_balanca(Balanca(Simulador(1.25)))
+        status, _, j = self.peso()
+        self.assertEqual((status, j), (200, {"ok": True, "kg": 1.25, "estavel": True}))
+        self.assertTrue(self.req("GET", "/saude", headers={"Origin": ORIGEM})[2]["balanca"])
+
+    def test_token_errado_401_e_origem_errada_403(self):
+        from ponte_galpao.balanca import Balanca, Simulador
+        self.com_balanca(Balanca(Simulador(1)))
+        self.assertEqual(self.peso(token="errado")[0], 401)
+        self.assertEqual(self.peso(token=None)[0], 401)
+        self.assertEqual(self.peso(origem="https://evil.example")[0], 403)
+
+    def test_balanca_muda_ou_com_erro_503(self):
+        class Quebrada:
+            def ler(self): raise OSError("COM3 desconectada")
+        self.com_balanca(Quebrada())
+        status, _, j = self.peso()
+        self.assertEqual(status, 503)
+        self.assertIn("COM3", j["erro"])
+        self.com_balanca(type("Muda", (), {"ler": lambda s: None})())
+        self.assertEqual(self.peso()[0], 503)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,3 +9,10 @@ origens:
   - 'https://app.freshhub.com.br'
 # Argumentos de escala do SumatraPDF. "noscale" imprime no tamanho do PDF (10x5 cm): ajuste se a etiqueta sair cortada.
 print_settings: 'noscale'
+# Balanca (opcional; sem esta secao a ponte so imprime). Precisa do pyserial: py -3.11 -m pip install pyserial
+# Teste sem balanca: porta 'simulador' (devolve 'kg' depois de 2 leituras instaveis).
+# balanca:
+#   porta: 'COM3'
+#   baudrate: 9600
+#   # porta: 'simulador'
+#   # kg: 1.25
