@@ -63,7 +63,7 @@ from motivos_falha import texto_do_motivo, aprender_motivos
 from notificar_insucesso_aguardando_resposta import (
     identificar_aguardando_resposta, notificar_remetentes as notificar_insucesso_aguardando_resposta,
 )
-from email_utils import notificacoes_automaticas_ativas
+from email_utils import notificacoes_automaticas_ativas, anexar_html_com_rodape
 from vuupt_client import VuuptClient
 import tratativas
 
@@ -454,7 +454,7 @@ Freshlog Logistica -- notificacao automatica do agente de expedicao.</p>
         msg["Subject"] = assunto
         msg["From"]    = remetente
         msg["To"]      = responsavel
-        msg.attach(MIMEText(corpo, "html", "utf-8"))
+        anexar_html_com_rodape(msg, corpo)
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()
@@ -932,7 +932,7 @@ Freshlog Logistica -- notificacao automatica do agente de expedicao.</p>
         msg["Subject"] = assunto
         msg["From"]    = remetente
         msg["To"]      = destino
-        msg.attach(MIMEText(corpo, "html", "utf-8"))
+        anexar_html_com_rodape(msg, corpo)
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()
@@ -995,7 +995,7 @@ Freshlog Logistica -- notificacao automatica do agente de expedicao.</p>
         msg["Subject"] = assunto
         msg["From"]    = remetente
         msg["To"]      = destino
-        msg.attach(MIMEText(corpo, "html", "utf-8"))
+        anexar_html_com_rodape(msg, corpo)
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()

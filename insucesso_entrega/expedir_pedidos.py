@@ -36,6 +36,7 @@ _RAIZ = Path(__file__).parent
 sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "insucesso_entrega"))
 
+from email_utils import anexar_html_com_rodape
 import fingerprint_expedicao
 import fingerprint_duplicacao_insucesso
 import fingerprint_duplicacao_agendada
@@ -291,7 +292,7 @@ Freshlog Logistica -- notificacao automatica do agente de expedicao.</p>
         msg["Subject"] = assunto
         msg["From"]    = remetente
         msg["To"]      = destino
-        msg.attach(MIMEText(corpo, "html", "utf-8"))
+        anexar_html_com_rodape(msg, corpo)
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()
@@ -468,7 +469,7 @@ Freshlog Logistica -- notificacao automatica do agente de expedicao.</p>
         msg["Subject"] = assunto
         msg["From"]    = remetente
         msg["To"]      = destino
-        msg.attach(MIMEText(corpo, "html", "utf-8"))
+        anexar_html_com_rodape(msg, corpo)
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()

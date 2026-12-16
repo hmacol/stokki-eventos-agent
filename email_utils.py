@@ -37,6 +37,7 @@ def sanitizar_cabecalho(texto) -> str:
 
 _RAIZ = Path(__file__).parent
 LOGO_PATH = _RAIZ / "assets" / "logo_freshlog.png"
+LOGO_FRESHHUB_PATH = _RAIZ / "assets" / "logo_freshhub.png"   # rodape "Desenvolvido por Freshhub"
 
 # Paleta Freshlog (mesma usada em notificar_pedidos_em_espera.py)
 COR_PRIMARIA       = "#141428"
@@ -80,10 +81,57 @@ def envelope_html(conteudo: str, rodape: str = "Esta e uma mensagem automatica d
             </p>
           </td>
         </tr>
+        <tr>
+          <td align="center" style="padding:14px 32px 18px;background-color:#FFFFFF;border-top:1px solid {COR_BORDA};">
+            <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+              <td style="font-size:11px;color:{COR_TEXTO_SUAVE};padding-right:8px;">Desenvolvido por</td>
+              <td><img src="cid:logo_freshhub" alt="Freshhub" width="72" style="display:block;border:0;"></td>
+            </tr></table>
+          </td>
+        </tr>
       </table>
     </td></tr>
   </table>
 </body></html>"""
+
+
+def inserir_rodape_freshhub(corpo_html: str) -> str:
+    """Põe "Desenvolvido por Freshhub" + logo antes do </body> de qualquer HTML de e-mail.
+    Idempotente: HTML que já tem o logo (envelope_html) volta como veio. A imagem vai por
+    cid:logo_freshhub, então quem monta a mensagem precisa anexar o logo (anexar_logo_freshhub,
+    anexar_html_com_rodape ou enviar_email, que fazem isso)."""
+    if "cid:logo_freshhub" in corpo_html:
+        return corpo_html
+    bloco = (
+        '<table role="presentation" align="center" cellpadding="0" cellspacing="0" '
+        f'style="margin:16px auto;background-color:#FFFFFF;border:1px solid {COR_BORDA};border-radius:8px;">'
+        f'<tr><td style="padding:8px 8px 8px 14px;font-family:Arial,sans-serif;font-size:11px;color:{COR_TEXTO_SUAVE};">'
+        'Desenvolvido por</td>'
+        '<td style="padding:8px 14px 8px 0;"><img src="cid:logo_freshhub" alt="Freshhub" width="72" '
+        'style="display:block;border:0;"></td></tr></table>'
+    )
+    i = corpo_html.lower().rfind("</body>")
+    return corpo_html + bloco if i < 0 else corpo_html[:i] + bloco + corpo_html[i:]
+
+
+def anexar_logo_freshhub(msg) -> None:
+    """Anexa o logo da Freshhub (Content-ID logo_freshhub) a uma mensagem 'related'/'mixed'."""
+    if not LOGO_FRESHHUB_PATH.exists():
+        return
+    with open(LOGO_FRESHHUB_PATH, "rb") as f:
+        img = MIMEImage(f.read())
+    img.add_header("Content-ID", "<logo_freshhub>")
+    img.add_header("Content-Disposition", "inline", filename="logo_freshhub.png")
+    msg.attach(img)
+
+
+def anexar_html_com_rodape(msg, corpo_html: str) -> None:
+    """Para quem monta o MIME à mão (MIMEMultipart('alternative') + só o HTML): anexa o corpo
+    com o rodapé Freshhub e o logo embutido, numa parte 'related'."""
+    rel = MIMEMultipart("related")
+    rel.attach(MIMEText(inserir_rodape_freshhub(corpo_html), "html", "utf-8"))
+    anexar_logo_freshhub(rel)
+    msg.attach(rel)
 
 
 def enviar_email(destinatarios: list[str], assunto: str, corpo_html: str, config_email: dict,
@@ -104,6 +152,7 @@ def enviar_email(destinatarios: list[str], assunto: str, corpo_html: str, config
     chama decide o que fazer com o retorno).
     """
     try:
+        corpo_html = inserir_rodape_freshhub(corpo_html)   # todo e-mail sai com "Desenvolvido por Freshhub"
         msg = MIMEMultipart("related")
         msg["Subject"] = sanitizar_cabecalho(assunto)
         msg["From"]    = config_email.get("remetente", "hugo@freshlogbr.com")
@@ -124,6 +173,8 @@ def enviar_email(destinatarios: list[str], assunto: str, corpo_html: str, config
             img.add_header("Content-ID", "<logo_freshlog>")
             img.add_header("Content-Disposition", "inline", filename="logo_freshlog.png")
             msg.attach(img)
+
+        anexar_logo_freshhub(msg)
 
         for caminho, nome_arquivo in (anexos or []):
             subtipo = Path(nome_arquivo).suffix.lstrip(".").lower() or "octet-stream"

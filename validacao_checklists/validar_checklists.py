@@ -53,6 +53,7 @@ _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(Path(__file__).parent))
 
+from email_utils import anexar_html_com_rodape
 import fingerprint_validacao
 from vuupt_client import VuuptClient
 
@@ -546,7 +547,7 @@ nem reprovar. Validar (ou não) direto na tela de checklists do VUUPT.</p>
         msg["Subject"] = assunto
         msg["From"]    = remetente
         msg["To"]      = destino
-        msg.attach(MIMEText(corpo, "html", "utf-8"))
+        anexar_html_com_rodape(msg, corpo)
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()

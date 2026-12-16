@@ -588,6 +588,8 @@ def _email_na_tela(route, request):
     corpo = servidor.ARQ_EMAIL.read_text(encoding="utf-8")
     logo = base64.b64encode((RAIZ / "assets" / "logo_freshlog.png").read_bytes()).decode()
     corpo = corpo.replace("cid:logo_freshlog", f"data:image/png;base64,{logo}")
+    hub = base64.b64encode((RAIZ / "assets" / "logo_freshhub.png").read_bytes()).decode()
+    corpo = corpo.replace("cid:logo_freshhub", f"data:image/png;base64,{hub}")
     numero = (re.search(r"COT-\d+", corpo) or [""])[0]
     topo = ("<div style=\"font-family:'Segoe UI',Arial,sans-serif;background:#fff;border-bottom:1px solid #E5E7EB;"
             "padding:14px 24px;\"><div style='font-size:12px;color:#6B7280;'>Caixa de entrada</div>"

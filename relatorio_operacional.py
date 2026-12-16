@@ -65,6 +65,7 @@ from regras import feriados
 from email_utils import (
     enviar_email, COR_PRIMARIA, COR_PRIMARIA_CLARA, COR_ACENTO, COR_DESTAQUE,
     COR_TEXTO, COR_TEXTO_SUAVE, COR_FUNDO, COR_BORDA, LOGO_PATH,
+    inserir_rodape_freshhub, anexar_logo_freshhub,
 )
 from graficos_relatorio import CORES_STATUS, grafico_status_donut, grafico_tendencia_barras
 
@@ -491,7 +492,7 @@ def enviar_email_relatorio(destinatario, titulo, html, config_email,
         msg["To"] = destinatario
 
         alt = MIMEMultipart("alternative")
-        alt.attach(MIMEText(html, "html", "utf-8"))
+        alt.attach(MIMEText(inserir_rodape_freshhub(html), "html", "utf-8"))
         msg.attach(alt)
 
         for cid, caminho in [("logo_freshlog", LOGO_PATH),
@@ -503,6 +504,8 @@ def enviar_email_relatorio(destinatario, titulo, html, config_email,
                 img.add_header("Content-ID", f"<{cid}>")
                 img.add_header("Content-Disposition", "inline", filename=Path(caminho).name)
                 msg.attach(img)
+
+        anexar_logo_freshhub(msg)
 
         usuario = config_email.get("remetente", DESTINATARIO_PADRAO)
         senha = config_email.get("senha_app") or config_email.get("senha", "")

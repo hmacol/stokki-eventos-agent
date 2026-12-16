@@ -47,7 +47,8 @@ logger = logging.getLogger("enviar_relatorio_dashboard")
 import yaml
 
 from capturar_dashboard import capturar_dashboard
-from email_utils import COR_ACENTO, COR_BORDA, COR_FUNDO, COR_PRIMARIA, COR_TEXTO, COR_TEXTO_SUAVE, LOGO_PATH
+from email_utils import (COR_ACENTO, COR_BORDA, COR_FUNDO, COR_PRIMARIA, COR_TEXTO, COR_TEXTO_SUAVE, LOGO_PATH,
+                         anexar_logo_freshhub, inserir_rodape_freshhub)
 
 DESTINATARIO_PADRAO = "hugo@freshlogbr.com"
 URL_DASHBOARD_LOCAL = "http://127.0.0.1:8060/"
@@ -123,7 +124,7 @@ def enviar_relatorio(destinatario: str, config_email: dict) -> bool:
 
         relacionado = MIMEMultipart("related")
         alternativo = MIMEMultipart("alternative")
-        alternativo.attach(MIMEText(corpo_html, "html", "utf-8"))
+        alternativo.attach(MIMEText(inserir_rodape_freshhub(corpo_html), "html", "utf-8"))
         relacionado.attach(alternativo)
 
         for cid, caminho in [("logo_freshlog", LOGO_PATH), ("foto_dashboard", caminho_png)]:
@@ -134,6 +135,7 @@ def enviar_relatorio(destinatario: str, config_email: dict) -> bool:
                 img.add_header("Content-Disposition", "inline", filename=Path(caminho).name)
                 relacionado.attach(img)
 
+        anexar_logo_freshhub(relacionado)
         msg.attach(relacionado)
 
         with open(caminho_pdf, "rb") as f:
