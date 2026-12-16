@@ -9,6 +9,7 @@ import { ProvedorSessao, useSessao } from '../src/sessao';
 import * as api from '../src/api';
 import * as fila from '../src/fila';
 import * as rascunho from '../src/rascunhoParada';
+import * as rascunhoCarga from '../src/rascunhoCarregamento';
 import { cores } from '../src/tema';
 import { AvisoVersao } from '../src/avisoVersao';
 import { AlertaHost } from '../src/alertaHost';
@@ -55,8 +56,11 @@ function Guarda() {
   useEffect(() => {
     if (retomou.current || !motorista || motorista.trocar_pin || segments[0] !== '(tabs)') return;
     retomou.current = true;
-    void rascunho.ler().then((r) => {
-      if (r?.cameraAberta) router.push(`/parada/${r.paradaId}?rota=${r.rotaId}${r.grupo ? `&grupo=${r.grupo}` : ''}`);
+    void rascunho.ler().then(async (r) => {
+      if (r?.cameraAberta) return router.push(`/parada/${r.paradaId}?rota=${r.rotaId}${r.grupo ? `&grupo=${r.grupo}` : ''}`);
+      // Mesma coisa no checklist de carregamento: volta pra rota, onde a etapa recupera a foto.
+      const c = await rascunhoCarga.ler();
+      if (c) router.push(`/rota/${c.rotaId}`);
     });
   }, [motorista, segments, router]);
 

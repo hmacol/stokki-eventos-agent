@@ -15,6 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as api from './api';
 import * as fila from './fila';
 import { conferirPermissao } from './permissoes';
+import { fotoDaCamera } from './rascunhoParada';
+import * as rascunhoCarga from './rascunhoCarregamento';
 import { Botao } from './componentes';
 import { cores } from './tema';
 import { codigoComNf, nomeExibicao } from './textos';
@@ -116,13 +118,38 @@ export function CarregamentoRota({ rota, aoConfirmar }: { rota: Rota; aoConfirma
 
   const tirarFoto = async () => {
     if (!conferirPermissao(await ImagePicker.requestCameraPermissionsAsync(), 'Câmera', 'Permita o uso da câmera pra fotografar o baú.')) return;
+    // Guarda o que já foi preenchido: o Android pode fechar o app com a câmera aberta.
+    await rascunhoCarga.salvar({ rotaId: rota.id, carregador, desmarcados, tentativa });
     const r = await ImagePicker.launchCameraAsync({ quality: 0.7, allowsEditing: false, exif: false });
+    await rascunhoCarga.limpar();
     const uri = !r.canceled ? r.assets[0]?.uri : null;
     if (!uri) return;
     const n = tentativa + 1;
     setTentativa(n);
     await conferirFoto(uri, n);
   };
+
+  // Rascunho ainda gravado = o Android fechou o app com a câmera aberta: retoma
+  // o que estava preenchido e recupera a foto que a câmera entregou nesse meio.
+  useEffect(() => {
+    void (async () => {
+      const salvo = await rascunhoCarga.ler();
+      if (!salvo || salvo.rotaId !== rota.id) return;
+      await rascunhoCarga.limpar();
+      setCarregador(salvo.carregador);
+      setDesmarcados(salvo.desmarcados);
+      const pendente = await ImagePicker.getPendingResultAsync().catch(() => null);
+      const uri = (pendente && 'assets' in pendente && !pendente.canceled ? pendente.assets[0]?.uri : null)
+        ?? await fotoDaCamera(salvo.salvoEm);
+      if (!uri) {
+        setTentativa(salvo.tentativa);
+        Alert.alert('Foto não recuperada', 'O celular fechou o aplicativo enquanto a câmera estava aberta. O que você já tinha preenchido foi mantido — tire a foto de novo.');
+        return;
+      }
+      setTentativa(salvo.tentativa + 1);
+      await conferirFoto(uri, salvo.tentativa + 1);
+    })();
+  }, []);
 
   const alternarParada = (p: Parada) => {
     if (enviando || jaSairam.includes(p.id)) return;
