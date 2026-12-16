@@ -166,6 +166,7 @@ def ler(conn, texto, usuario: str, config: dict, avisar=None) -> dict:
             nome = f"CNPJ {p['cnpj']}"
         conn.execute("INSERT INTO wms_danfe_leituras (chave, numero_nf, cnpj_emitente, embarcador, estado, lido_por, lido_em) "
                      "VALUES (?, ?, ?, ?, ?, ?, ?)", (chave, p["numero"], p["cnpj"], nome, SEGURADA, usuario, _agora()))
+        conn.commit()  # solta a escrita ANTES do aviso: e-mail/WhatsApp/chamado abrem outras conexoes e esperariam por esta
         row = conn.execute("SELECT * FROM wms_danfe_leituras WHERE chave = ?", (chave,)).fetchone()
     if row["estado"] == LIBERADA:
         return _resultado(row, pe)

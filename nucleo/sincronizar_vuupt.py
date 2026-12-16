@@ -577,6 +577,7 @@ def reconciliar_rotas_sumidas(conn: sqlite3.Connection, token: str, dias: list[d
     for row in alvo:
         if row["vuupt_route_id"] in vistas:
             continue
+        conn.commit()  # solta a escrita antes da chamada de rede (nao segura o banco durante o GET)
         try:
             rota = _rota_do_corpo(buscar_rota(token, int(row["vuupt_route_id"]), include=["services"]))
         except HTTPError as e:

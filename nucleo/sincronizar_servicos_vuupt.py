@@ -296,6 +296,7 @@ def vincular_sem_service_id(conn: sqlite3.Connection, buscar_por_codigo, limite:
                           (banco.PEDIDO_ABERTO, limite)).fetchall()
     stats["sem_service_id"] = len(linhas)
     for linha in linhas:
+        conn.commit()  # solta a escrita antes da chamada de rede (nao segura o banco durante o GET)
         servico = buscar_por_codigo(linha["codigo"])
         if not servico or not servico.get("id"):
             stats["nao_achados"] += 1
@@ -322,6 +323,7 @@ def reconciliar_pool(servicos_pool: list[dict], conn: sqlite3.Connection, buscar
         if linha["vuupt_service_id"] in ids_no_pool:
             continue
         stats["conferidos"] += 1
+        conn.commit()  # solta a escrita antes da chamada de rede (nao segura o banco durante o GET)
         servico = buscar_por_id(linha["vuupt_service_id"])
         if not servico:
             conn.execute("""UPDATE nucleo_pedidos SET status = ?, excluido_em = COALESCE(excluido_em, ?),
