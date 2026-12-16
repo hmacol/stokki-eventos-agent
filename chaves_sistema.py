@@ -41,7 +41,6 @@ _CONFIRMA_DESLIGAR = {
     "api_motorista.ponte_vuupt.ativo",
     "api_motorista.ponte_vuupt.todos",
     "whatsapp_notificacoes.ativo",
-    "lalamove.sandbox",
 }
 # O que acontece ao DESLIGAR (o efeito_externo descreve o que acontece ao ligar).
 _EFEITO_DESLIGAR = {
@@ -53,22 +52,16 @@ _EFEITO_DESLIGAR = {
         "só os motoristas listados em agentes continuam operando a rota pelo app; os demais deixam de operar",
     "whatsapp_notificacoes.ativo":
         "param os avisos por WhatsApp (OpenWA) à equipe, a motoristas e a clientes",
-    "lalamove.sandbox":
-        "os pedidos Lalamove deixam de ser de teste: passam a ser reais e cobrados",
 }
 # Leitura "texto": como regras.preferencias_motoristas._parse_bool. "estrito": so True.
 # "texto_estrito": so True ou "true"/"sim"/"1" (a string "false" do config nao liga), como ciencia_dedicado fazia.
 _LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "atualizacao_motoristas.renomear_grupos", "pix_motoristas.ativo"}
-_LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo", "wms.caixas_ativo", "wms.receber_todos"}
+_LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo"}
 _LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
 # Folha None ou "" vale como AUSENTE (cai no padrao), como portal_cliente.cotacao.regras_de sempre fez.
 # Nas demais chaves a folha None continua valendo desligado.
 _VAZIO_E_AUSENTE = {"portal_cliente.cotacao.considerar_retorno", "portal_cliente.cotacao.abrir_chamado_no_aceite",
                     "portal_cliente.cotacao.visivel_cliente"}
-
-# Chaves cujo valor "no config" mora no chaves.yaml (raiz, versionado, sem segredo), nao no config.yaml.
-_CHAVES_YAML = {"expedicao.reentrega_automatica", "finalizar_rotas_entregues.fechar_app_nao_iniciada",
-                "finalizar_rotas_entregues.fechar_nao_iniciada"}
 
 # (grupo, rotulo, caminho, padrao, efeito_externo)  -- ordem = ordem da tela
 _LINHAS = (
@@ -91,10 +84,6 @@ _LINHAS = (
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
      "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
-    (_G_POR, "Status do pedido pelo núcleo", "portal_cliente.status_nucleo.ativo", False,
-     "muda o status que o cliente vê no acompanhamento"),
-    (_G_POR, "Acompanhamento lido do núcleo", "portal_cliente.fonte_nucleo.ativo", False,
-     "o acompanhamento deixa de consultar a Vuupt e lê rotas, pedidos sem rota e histórico do nosso banco"),
     (_G_POR, "Endereço de entrega do XML", "portal_cliente.envios.endereco_entrega_ativo", False,
      "muda o endereço que vai à Stokki"),
     (_G_POR, "Bloqueio de área no envio", "portal_cliente.envios.bloqueio_area_ativo", True,
@@ -109,20 +98,6 @@ _LINHAS = (
      "e-mail e WhatsApp a embarcadores (conforme a tela Notificações)"),
     (_G_POR, "Consulta de transportadora", "consulta_transportadora.ativo", False,
      "segura o pedido e avisa o embarcador por e-mail e WhatsApp"),
-    (_G_POR, "E-mails automáticos aos embarcadores: chave geral", "notificacoes_automaticas.ativo", True,
-     "e-mail a embarcadores e transportadoras (o destino de teste vale por cima)"),
-    (_G_POR, "E-mail de pedido em rota", "notificacao_em_rota.ativo", True,
-     "e-mail ao embarcador (o destino de teste vale por cima)"),
-    (_G_POR, "E-mail de entregue ao cliente", "notificacao_entregas.ativo", False,
-     "e-mail ao embarcador/cliente (o destino de teste vale por cima)"),
-    (_G_POR, "E-mail das 07h com as NFs em rota", "notificacao_nfs_em_rota.ativo", True,
-     "e-mail ao embarcador (o destino de teste vale por cima)"),
-    (_G_POR, "Resumo diário do embarcador (20h)", "resumo_diario_embarcador.ativo", True,
-     "e-mail ao embarcador (o destino de teste vale por cima)"),
-    (_G_POR, "Cobrança de XML dos pedidos em espera", "notificacao_pedidos_em_espera.ativo", True,
-     "e-mail ao embarcador (08:20 e 15:20)"),
-    (_G_POR, "E-mail às transportadoras", "notificacao_transportadoras.ativo", False,
-     "e-mail às transportadoras"),
     (_G_GAL, "Estação informa a NF no portal", "estacao_impressao.informar_nf_portal.ativo", False,
      "informa a NF na Stokki"),
     (_G_GAL, "Estação anexa a etiqueta do portal na Stokki", "estacao_impressao.anexar_etiqueta_portal.ativo", False,
@@ -135,18 +110,7 @@ _LINHAS = (
      "e-mail ao embarcador (conferir destinatário e Notificações)"),
     (_G_GAL, "Leitura de lote e validade pela câmera", "wms.leitura_etiqueta.ativo", False,
      "envia a foto da etiqueta a um modelo de IA (custo por leitura)"),
-    (_G_GAL, "Carregamento por bipagem", "expedicao.carregamento_bipado.ativo", False,
-     "ao fechar o carregamento, pedido marcado como não carregado sai da rota na Vuupt"),
     (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, "baixa documentos na Stokki"),
-    (_G_GAL, "Reentrega automática do insucesso", "expedicao.reentrega_automatica", False,
-     "cria sozinho o serviço de reentrega na Vuupt e na Stokki"),
-    (_G_GAL, "Fechar rota do app não iniciada", "finalizar_rotas_entregues.fechar_app_nao_iniciada", False,
-     "fecha a rota na Vuupt pela troca de agente"),
-    (_G_GAL, "Fechar rota de motorista não iniciada", "finalizar_rotas_entregues.fechar_nao_iniciada", False,
-     "fecha a rota na Vuupt pela troca de agente"),
-    (_G_GAL, "Galpão: caixas liberadas", "wms.caixas_ativo", False, ""),
-    (_G_GAL, "Galpão: Receber liberado a todos os embarcadores", "wms.receber_todos", False, ""),
-    (_G_GAL, "Lalamove em ambiente de teste (sandbox)", "lalamove.sandbox", True, ""),
     (_G_FIN, "Pagamentos pontuais", "pagamentos_pontuais.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: aviso no WhatsApp", "compras.ativo", False, "aviso em grupo de WhatsApp"),
     (_G_FIN, "Compras: exigir aprovação", "compras.aprovacao_ativa", False, ""),
@@ -154,15 +118,10 @@ _LINHAS = (
     (_G_FIN, "Dedicados para o financeiro", "financeiro.ativo", True, "e-mail interno"),
     (_G_AVI, "WhatsApp: chave geral", "whatsapp_notificacoes.ativo", False,
      "envios por WhatsApp (OpenWA) à equipe, a motoristas e a clientes"),
-    (_G_AVI, "WhatsApp: canal de clientes", "whatsapp_notificacoes.clientes.ativo", False,
-     "WhatsApp a clientes (precisa da chave geral; o destino de teste vale por cima)"),
     (_G_AVI, "WhatsApp: avisar chamados", "whatsapp_notificacoes.avisar_chamados", True,
      "aviso em grupo interno de WhatsApp"),
     (_G_AVI, "Alerta de falha de rotina", "alertas_jobs.ativo", True, "e-mail interno"),
     (_G_AVI, "Aviso de execução", "notificacao_execucao.ativo", True, "e-mail interno"),
-    (_G_AVI, "Canhoto reprovado espera a validação antes de ir ao cliente",
-     "notificacao_entregas.validacao_canhoto.ativo", False,
-     "muda o e-mail de entregue ao cliente: canhoto reprovado ou de baixa em grupo deixa de ir anexado"),
 )
 
 
@@ -171,7 +130,7 @@ _DESCRICOES = {
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":
-        "Botão Avisar motoristas do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia e de quem confirmou presença e ficou sem rota. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
+        "Botão Avisar motoristas escalados do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
     "api_motorista.rota_sem_aceite.todos":
         "Desligada, só motoristas da ponte (agentes) recebem a oferta de rota; ligada, todos com login ativo.",
     "api_motorista.ponte_vuupt.ativo":
@@ -181,7 +140,7 @@ _DESCRICOES = {
     "api_motorista.validacao_fotos.ativo":
         "Confere nitidez e NF das fotos de canhoto e pedágio no ato; foto reprovada faz o motorista refazer no app.",
     "api_motorista.checklist_carregamento.ativo":
-        "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia.",
+        "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia. Só ligue com todos os pilotos na versão do app de 15/12 (a anterior perde a foto se o Android fechar o app com a câmera aberta, e o motorista não consegue finalizar) e depois de testar a foto do baú num aparelho com rota real.",
     "api_motorista.chegada_carregamento.trava":
         "No app dos motoristas, a rota operada pelo app só pode ser iniciada depois do botão \"Cheguei para carregar\". Desligada, o botão aparece e registra, mas não trava. Só ligue com todos os motoristas na versão do app que tem o botão.",
     "cadastro_motorista_link.ativo":
@@ -194,10 +153,6 @@ _DESCRICOES = {
         "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar). Ligar só abre a página; não manda mensagem.",
     "portal_cliente.alteracao_entrega.ativo":
         "Libera o cliente a alterar data e endereço do pedido pelo portal; clientes em piloto_cnpjs têm acesso mesmo desligada.",
-    "portal_cliente.status_nucleo.ativo":
-        "Acompanhamento do cliente: Em rota = o carro saiu do galpão, Próxima entrega = o motorista está indo para aquele cliente, e o pedido em rota que ainda não saiu aparece como Aguardando saída (some o Programado). Desligada, o status segue o da Vuupt. O e-mail das 07h e o aviso Em rota usam os mesmos nomes do portal; o resumo das 20h não muda.",
-    "portal_cliente.fonte_nucleo.ativo":
-        "Acompanhamento do cliente lê rotas, pedidos aguardando saída e o histórico de 30 dias do nosso banco (núcleo) em vez de consultar a Vuupt ao vivo. Pedido que o núcleo não tem aberto deixa de aparecer como Aguardando saída, e a tentativa 'Não coletado' passa a aparecer como insucesso. Desligada, lê da Vuupt. O aviso Em rota segue a mesma fonte do portal; o e-mail das 07h e o resumo das 20h não mudam.",
     "portal_cliente.envios.endereco_entrega_ativo":
         "Na prévia do envio por XML o cliente pode trocar o endereço de entrega; o escolhido entra como grupo <entrega> no XML que vai à Stokki.",
     "portal_cliente.envios.bloqueio_area_ativo":
@@ -224,8 +179,6 @@ _DESCRICOES = {
         "Vigia a Estação de Impressão: avisa por e-mail e no grupo ALERTAS FRESH quando pedido faturado ou em espera fica parado além do limite.",
     "notificacao_faltas_recebimento.ativo":
         "Ao encerrar um recebimento com divergência, manda o relatório de faltas ao embarcador (e-mail; a tela Notificações e o destino de teste valem por cima).",
-    "expedicao.carregamento_bipado.ativo":
-        "Mostra o botão Carregar no app do galpão: o carregador escolhe a rota e bipa a etiqueta de cada caixa que sobe no caminhão. Ao fechar, o pedido marcado como não carregado sai da rota na Vuupt. A Torre e o planejamento passam a mostrar o selo do carregamento em cada rota.",
     "documentacao_rota.ativo":
         "Prepara em segundo plano o romaneio da rota (e baixa na Stokki os documentos que faltam) assim que a rota é criada ou muda.",
     "pagamentos_pontuais.ativo":
@@ -248,36 +201,6 @@ _DESCRICOES = {
         "E-mail de resumo ao fim de cada rotina do agente (etapas, duração e erros).",
     "consulta_transportadora.ativo":
         "Pedido com transportadora fora do cadastro fica parado até o embarcador informar como ela atende; avisa e lembra por e-mail e WhatsApp.",
-    "notificacoes_automaticas.ativo":
-        "Chave-mestra dos e-mails automáticos que vão para fora (embarcador e transportadora). Desligada, esses e-mails não saem, a não ser os que já têm destino de teste definido; os alertas internos não passam por ela.",
-    "notificacao_em_rota.ativo":
-        "E-mail ao embarcador quando o pedido sai em rota. Sai para o destino de teste do config enquanto ele estiver preenchido.",
-    "notificacao_entregas.ativo":
-        "E-mail ao embarcador quando o pedido é entregue, com o canhoto. Sai para o destino de teste do config enquanto ele estiver preenchido; embarcadores piloto podem receber à parte.",
-    "notificacao_nfs_em_rota.ativo":
-        "E-mail das 07h ao embarcador com as NFs previstas para o dia. Sai para o destino de teste do config enquanto ele estiver preenchido.",
-    "resumo_diario_embarcador.ativo":
-        "Resumo diário (20h) ao embarcador com as entregas do dia. Não depende da chave-mestra de e-mails; sai para o destino de teste do config enquanto ele estiver preenchido.",
-    "notificacao_pedidos_em_espera.ativo":
-        "Cobra o XML do embarcador por e-mail nos pedidos em espera (08:20 e 15:20). Independe da chave-mestra de e-mails.",
-    "notificacao_transportadoras.ativo":
-        "E-mail às transportadoras com a rota do dia. Exige também a chave-mestra de e-mails ligada.",
-    "expedicao.reentrega_automatica":
-        "A expedição (a cada 30 min) cria sozinha o serviço de reentrega do insucesso que ficou 12 h sem resposta. Desligada, a reentrega só nasce por decisão de alguém (Torre, /pedidos, Pedidos Parados ou resposta do embarcador). Hoje o valor vem do chaves.yaml.",
-    "finalizar_rotas_entregues.fechar_app_nao_iniciada":
-        "Timer 23h30: rota operada pelo nosso app que ficou 'não iniciada' na Vuupt, com tudo finalizado, é fechada pela troca de agente. Hoje o valor vem do chaves.yaml.",
-    "finalizar_rotas_entregues.fechar_nao_iniciada":
-        "Timers 23h30 e 01h: rota de motorista fora do nosso app, nunca iniciada, de dia anterior e com tudo finalizado, é fechada pela troca de agente. Hoje o valor vem do chaves.yaml.",
-    "wms.caixas_ativo":
-        "Galpão: libera o modo de caixas com serial para o embarcador piloto padrão do config (os pilotos listados em wms.pilotos têm o seu próprio ajuste).",
-    "wms.receber_todos":
-        "Galpão: libera a etapa Receber para todos os embarcadores, não só para os pilotos com etapas.",
-    "lalamove.sandbox":
-        "Lalamove usando o ambiente de teste (sandbox). Desligada, os pedidos vão para o Lalamove real e são cobrados. Na dúvida, deixe ligada.",
-    "whatsapp_notificacoes.clientes.ativo":
-        "Canal de WhatsApp para clientes (embarcadores), dentro da chave geral do WhatsApp. O destino de teste do config vale por cima.",
-    "notificacao_entregas.validacao_canhoto.ativo":
-        "E-mail de entregue ao cliente: canhoto reprovado (pela IA ou pela equipe) ou de baixa em grupo ainda sem conferência deixa de ir anexado; o e-mail sai na hora dizendo que o canhoto está em validação e o pedido fica pendente até o canhoto ser aprovado na página Canhotos, quando vai em outro e-mail. Sem foto depois da espera, o e-mail diz que o canhoto ainda não está disponível e também fica pendente. Canhoto manual passa a ir anexado já no primeiro e-mail. Só ligue com a equipe revisando a página Canhotos todo dia: senão o cliente fica sem o canhoto. Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",
 }
 
 
@@ -470,10 +393,8 @@ def estado(conn, config) -> list:
     registros = {r[0]: (bool(r[1]), r[2], r[3])
                  for r in conn.execute("SELECT caminho, ligado, por, em FROM chaves_sistema")}
     itens = []
-    yaml_chaves = _dados_chaves_yaml()
     for caminho, item in CATALOGO.items():
-        config_da_chave = yaml_chaves if caminho in _CHAVES_YAML else config
-        valor = _valor_no_config(config_da_chave, caminho)
+        valor = _valor_no_config(config, caminho)
         valor_config = None if valor is _FALTA else _interpretar(valor, item["leitura"])
         if caminho in registros:
             efetivo, por, em = registros[caminho]
@@ -482,7 +403,7 @@ def estado(conn, config) -> list:
             por = em = None
             efetivo = item["padrao"] if valor_config is None else valor_config
             origem = "padrao" if valor_config is None else "config"
-        mae = _valor_no_config(config_da_chave, caminho.rsplit(".", 1)[0]) if "." in caminho else _FALTA
+        mae = _valor_no_config(config, caminho.rsplit(".", 1)[0]) if "." in caminho else _FALTA
         mae = None if mae is _FALTA else mae
         itens.append({
             "caminho": caminho, "grupo": item["grupo"], "rotulo": item["rotulo"],
@@ -507,19 +428,19 @@ def historico(conn, limite: int = 50) -> list:
              "de": d, "para": p, "por": por, "em": em} for c, d, p, por, em in linhas]
 
 
-def _dados_chaves_yaml(raiz=None) -> dict:
-    """Conteudo do chaves.yaml (raiz do projeto): a camada "config" das chaves de _CHAVES_YAML.
-    Ausente ou ilegivel = {} (ilegivel com aviso)."""
+def _chave_yaml(raiz: Path, secao: str, campo: str) -> bool:
+    """chaves.yaml (raiz, versionado, sem segredo). Ausente = desligado; ilegivel = desligado, com aviso.
+    bool(), como expedir_pedidos.reentrega_automatica_ligada e finalizar_rotas_entregues."""
     try:
         import yaml
-        with open(Path(raiz or _RAIZ) / "chaves.yaml", encoding="utf-8") as f:
+        with open(Path(raiz) / "chaves.yaml", encoding="utf-8") as f:
             dados = yaml.safe_load(f) or {}
-        return dados if isinstance(dados, dict) else {}
+        return bool((dados.get(secao) or {}).get(campo))
     except FileNotFoundError:
-        return {}
+        return False
     except Exception as exc:
         logger.warning("chaves_sistema: chaves.yaml ilegivel, valor tratado como desligado (%s)", exc)
-        return {}
+        return False
 
 
 def consulta(config, raiz=None) -> list:
@@ -534,13 +455,15 @@ def consulta(config, raiz=None) -> list:
         v = str(v).strip().lower() if v else "vuupt"
         return nomes[v if v in validas else "vuupt"]
 
+    def onoff(valor):
+        return "Ligado" if valor else "Desligado"
+
     return [
         {"rotulo": "Pool do planejamento",
          "valor": fonte("planejamento", "fonte_pool", ("vuupt", "nucleo", "freshhub", "stokki"))},
         {"rotulo": "Resultado da expedição", "valor": fonte("expedicao", "fonte_resultado", ("vuupt", "nucleo"))},
-        {"rotulo": "Rotas do dia (planejamento)",
-         "valor": fonte("planejamento", "fonte_rotas_do_dia", ("vuupt", "nucleo"))},
-        {"rotulo": "Resultado do e-mail de entrega",
-         "valor": fonte("notificacao_entregas", "fonte_resultado", ("vuupt", "nucleo"))},
-        {"rotulo": "Torre de Controle", "valor": fonte("torre", "fonte_dados", ("vuupt", "nucleo"))},
+        {"rotulo": "Reentrega automática",
+         "valor": onoff(_chave_yaml(raiz, "expedicao", "reentrega_automatica"))},
+        {"rotulo": "Fechar rota do app não iniciada",
+         "valor": onoff(_chave_yaml(raiz, "finalizar_rotas_entregues", "fechar_app_nao_iniciada"))},
     ]
