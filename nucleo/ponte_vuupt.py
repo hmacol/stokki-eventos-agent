@@ -285,6 +285,26 @@ def _executar(conn: sqlite3.Connection, vuupt, cfg: dict, item, raiz: Path, agor
     return "acao_desconhecida"
 
 
+def _travado(e: Exception) -> bool:
+    return isinstance(e, sqlite3.OperationalError) and "locked" in str(e).lower()
+
+
+def _gravar(conn: sqlite3.Connection, item, sql: str, params: tuple) -> bool:
+    """Grava e comita. Se o banco continuar travado depois da espera (30 s), avisa com o id do
+    item e devolve False: a rodada acaba sem marcar o item, que volta na proxima. Outro erro sobe."""
+    try:
+        conn.execute(sql, params)
+        conn.commit()
+        return True
+    except sqlite3.OperationalError as e:
+        if not _travado(e):
+            raise
+        conn.rollback()
+        logger.warning("Ponte: banco travado ao gravar o item %s (%s, servico %s); fim da rodada, "
+                       "o item volta na proxima: %s", item["id"], item["acao"], item["service_id"], e)
+        return False
+
+
 def processar_fila(conn: sqlite3.Connection, vuupt, cfg: dict | None = None, raiz: Path | None = None,
                    agora: datetime | None = None, limite: int = 60) -> dict:
     """Esvazia a fila em ordem. Item que falhou ou espera segura os seguintes
@@ -308,29 +328,35 @@ def processar_fila(conn: sqlite3.Connection, vuupt, cfg: dict | None = None, rai
         try:
             resultado = _executar(conn, vuupt, cfg, item, raiz, agora)
         except _Adiar as a:
-            conn.execute("UPDATE nucleo_ponte_vuupt SET proxima_em = ?, ultimo_erro = ? WHERE id = ?",
-                         ((agora + timedelta(minutes=1)).strftime(FMT), str(a), item["id"]))
-            conn.commit()
+            if not _gravar(conn, item, "UPDATE nucleo_ponte_vuupt SET proxima_em = ?, ultimo_erro = ? WHERE id = ?",
+                           ((agora + timedelta(minutes=1)).strftime(FMT), str(a), item["id"])):
+                return stats
             segurados.add(chave)
             stats["adiados"] += 1
             continue
         except Exception as e:  # noqa: BLE001 -- um item com erro nao para a fila
+            if _travado(e):  # lock nao e falha do item: nao gasta tentativa, a rodada acaba e ele volta
+                conn.rollback()
+                logger.warning("Ponte: banco travado no item %s (%s, servico %s); fim da rodada, "
+                               "o item volta na proxima: %s", item["id"], item["acao"], item["service_id"], e)
+                return stats
             tentativas = item["tentativas"] + 1
             desistiu = isinstance(e, _Desistir) or tentativas >= MAX_TENTATIVAS
             proxima = agora + timedelta(minutes=RECUO_MIN[min(tentativas, len(RECUO_MIN)) - 1])
-            conn.execute("UPDATE nucleo_ponte_vuupt SET tentativas = ?, ultimo_erro = ?, proxima_em = ?, status = ? WHERE id = ?",
-                         (tentativas, str(e)[:500], proxima.strftime(FMT),
-                          banco.PONTE_DESISTIU if desistiu else banco.PONTE_PENDENTE, item["id"]))
-            conn.commit()
+            if not _gravar(conn, item, "UPDATE nucleo_ponte_vuupt SET tentativas = ?, ultimo_erro = ?, proxima_em = ?, status = ? WHERE id = ?",
+                           (tentativas, str(e)[:500], proxima.strftime(FMT),
+                            banco.PONTE_DESISTIU if desistiu else banco.PONTE_PENDENTE, item["id"])):
+                return stats
             logger.warning("Ponte: item %s (%s, servico %s) falhou (%s/%s): %s", item["id"], item["acao"],
                            item["service_id"], tentativas, MAX_TENTATIVAS, e)
             stats["desistiu" if desistiu else "erros"] += 1
             if not desistiu:
                 segurados.add(chave)
             continue
-        conn.execute("UPDATE nucleo_ponte_vuupt SET status = ?, resultado = ?, feito_em = ?, ultimo_erro = NULL WHERE id = ?",
-                     (banco.PONTE_FEITO, resultado, banco.agora(), item["id"]))
-        conn.commit()
+        if not _gravar(conn, item, "UPDATE nucleo_ponte_vuupt SET status = ?, resultado = ?, feito_em = ?, ultimo_erro = NULL WHERE id = ?",
+                       (banco.PONTE_FEITO, resultado, banco.agora(), item["id"])):
+            logger.warning("Ponte: item %s ja foi repetido na Vuupt (%s) mas nao foi marcado como feito", item["id"], resultado)
+            return stats
         stats["feitos"] += 1
         logger.info("Ponte: item %s (%s, servico %s) -> %s", item["id"], item["acao"], item["service_id"], resultado)
     return stats
