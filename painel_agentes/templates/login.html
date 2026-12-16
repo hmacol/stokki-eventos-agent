@@ -35,12 +35,7 @@
     text-align: center;
     margin-bottom: 28px;
   }
-  .marca .nome {
-    font-size: 19px;
-    font-weight: 800;
-    color: var(--primaria);
-    letter-spacing: 0.3px;
-  }
+  .marca img { display: block; height: 54px; width: auto; margin: 0 auto; }
   .marca .subtitulo {
     font-size: 13px;
     color: var(--texto-suave);
@@ -98,8 +93,8 @@
 <body>
 <div class="caixa">
   <div class="marca">
-    <div class="nome">Painel de Agentes</div>
-    <div class="subtitulo">Agente Stokki Freshlog</div>
+    <img src="{{ url_for('static', filename='freshhub_logo.png') }}" alt="Fresh Hub" width="191" height="54">
+    <div class="subtitulo">Painel de Agentes · Agente Stokki Freshlog</div>
   </div>
   {% if erro %}<div class="erro">{{ erro }}</div>{% endif %}
   {% if trocar %}

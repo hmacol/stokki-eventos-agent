@@ -55,13 +55,11 @@ html.menu-sem-painel { --menu-largura: 92px; }
   color: #C7C7E0;
 }
 .sidebar .mn-marca { flex: none; display: flex; justify-content: center; padding: 14px 0 0; }
-.sidebar .mn-marca span {
-  display: flex; align-items: center; justify-content: center;
+.sidebar .mn-marca img {
+  display: block;
   width: 34px; height: 34px;
   border-radius: 10px;
-  background: var(--menu-ativo);
-  color: #fff;
-  font-weight: 800; font-size: 14px;
+  background: #fff;   /* o logo e escuro + verde: precisa de fundo claro em cima da pilula */
 }
 /* So a lista rola, e so se nao couber nem com as medidas de tela baixa. */
 .sidebar .mn-lista {
@@ -354,13 +352,14 @@ html.menu-sem-painel { --menu-largura: 92px; }
 {% endif %}
 /* Tela baixa: as 12 entradas do trilho (login total) tem que caber sem
    rolar. Abaixo de 850px de altura elas encolhem; abaixo de 760px
-   (notebook de 768 com as barras do navegador) a marca tambem cede o lugar. */
+   (notebook de 768 com as barras do navegador) a marca encolhe, mas fica. */
 @media (max-height: 849px) {
   :root { --tr-item: 44px; --tr-chip: 26px; --tr-icone: 16px; --tr-circulo: 36px; --tr-traco: 3px; }
 }
 @media (max-height: 759px) {
   :root { --tr-item: 40px; --tr-chip: 24px; --tr-icone: 15px; --tr-circulo: 34px; --tr-traco: 2px; --tr-respiro: 10px; }
-  .sidebar .mn-marca { display: none; }
+  .sidebar .mn-marca { padding-top: 8px; }
+  .sidebar .mn-marca img { width: 26px; height: 26px; border-radius: 8px; }
   .sidebar .mn-item .mn-legenda { font-size: 10px; line-height: 11px; }
 }
 

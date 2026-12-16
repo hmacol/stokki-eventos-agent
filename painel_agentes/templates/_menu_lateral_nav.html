@@ -198,7 +198,7 @@
 
 <nav class="menu-trilho" aria-label="Telas do painel" data-area-atual="{{ mt.area_atual }}" data-tela-fixada="{{ '1' if request.endpoint in rotas_fixadas else '' }}">
   <div class="mn-trilho">
-    <div class="mn-marca" aria-hidden="true"><span>P</span></div>
+    <div class="mn-marca" aria-hidden="true"><img src="{{ url_for('static', filename='freshhub_marca.png') }}" alt=""></div>
     <div class="mn-lista">
       {% set tr = namespace(secao='', fixadas=not mt.tem_painel, qtd=0) %}
       {% for e in entradas %}
