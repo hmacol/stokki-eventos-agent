@@ -423,6 +423,15 @@ class TestChatMotorista(unittest.TestCase):
         # abrir a conversa zera o não lido
         self.assertEqual(self.cli.get("/api/atendimento/nao-lidas", headers=h).get_json()["nao_lidas"], 0)
 
+    def test_app_que_informa_versao_abre_a_conversa(self):
+        # 16/12: com X-App-Versao/X-App-Plataforma repetidos a requisicao segurava a escrita do
+        # banco e o marcar_lidas (outra conexao) esperava 30 s por ela mesma e devolvia 500.
+        cabecalhos = {"X-App-Versao": "1.2.0", "X-App-Plataforma": "android"}
+        r = self.cli.post("/api/login", json={"cpf": CPF, "pin": PIN}, headers=cabecalhos)
+        h = {"Authorization": f"Bearer {r.get_json()['acesso']}", **cabecalhos}
+        chamado_id = self._iniciar(h)["chamado"]["id"]
+        self.assertEqual(self.cli.get(f"/api/atendimento/chamados/{chamado_id}", headers=h).status_code, 200)
+
     def test_motorista_nao_ve_conversa_de_outro(self):
         h1, h2 = self._auth(), self._auth(CPF2, PIN2)
         meu = self._iniciar(h1)["chamado"]["id"]
