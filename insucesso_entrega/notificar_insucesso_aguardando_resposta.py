@@ -49,6 +49,7 @@ embutido de um jeito ligeiramente diferente do resto do projeto.
 """
 import html
 import logging
+import sqlite3
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -290,7 +291,7 @@ def notificar_remetentes(pendentes: list[dict], config_email: dict, config_respo
     não foi perguntado). modo_teste ignora a tela (ensaio pro Hugo).
     """
     from motivos_falha import texto_do_motivo
-    from fingerprint_aguardando_resposta import marcar_notificado
+    from fingerprint_aguardando_resposta import reservar_notificacao, desfazer_reserva
 
     if modo_teste and not mestra:
         logger.info(f"Notificações automáticas desativadas -- {len(pendentes)} pedido(s) "
@@ -361,6 +362,23 @@ def notificar_remetentes(pendentes: list[dict], config_email: dict, config_respo
                        f"(original: {emb['emails']}) | {len(pedidos)} pedido(s): "
                        f"{[p.get('code') for p in pedidos]}")
 
+        # Reserva a marca ANTES de enviar: lock do banco depois do e-mail nao pode gerar reenvio na
+        # rodada seguinte. Sem reserva (banco travado depois das retentativas), nao envia: tenta no proximo ciclo.
+        reservas = {}
+        if not (modo_teste or piloto):
+            for p in pedidos:
+                ok, anterior = reservar_notificacao(p["id"], failed_reason_id, sender_id=sender_id, code=p.get("code"))
+                if not ok:
+                    logger.warning(f"  {emb['nome']}: pedido {p.get('code') or p['id']} sem reserva (banco travado) -- "
+                                   f"e-mail do grupo NAO enviado neste ciclo.")
+                    break
+                reservas[p["id"]] = anterior
+            if len(reservas) < len(pedidos):
+                for pid, anterior in reservas.items():
+                    desfazer_reserva(pid, anterior)
+                falhas += 1
+                continue
+
         if enviar_email(destinos, assunto, corpo, config_email):
             enviados += 1
             if piloto:
@@ -369,16 +387,23 @@ def notificar_remetentes(pendentes: list[dict], config_email: dict, config_respo
                 logger.info(f"  {emb['nome']} ({motivo_texto}): cópia de piloto -> {destinos[0]} "
                             f"(original: {emb['emails']}); pedidos NÃO marcados como notificados.")
             elif not modo_teste:
-                for p in pedidos:
-                    marcar_notificado(p["id"], failed_reason_id, sender_id=sender_id, code=p.get("code"))
+                for p in pedidos:  # a marca ja foi gravada na reserva; o evento e so historico
                     if p.get("code"):
-                        tratativas.registrar_evento(
-                            p["code"], "INSUCESSO_ENTREGA", "AVISO_ENVIADO",
-                            service_id=p.get("id"), motivo_id=failed_reason_id,
-                            motivo_texto=motivo_texto, remetente_email=", ".join(emb["emails"]),
-                            texto=f"Pergunta de reenvio enviada a {emb['nome']} ({', '.join(emb['emails'])}) sobre {motivo_texto}.",
-                        )
+                        try:
+                            tratativas.registrar_evento(
+                                p["code"], "INSUCESSO_ENTREGA", "AVISO_ENVIADO",
+                                service_id=p.get("id"), motivo_id=failed_reason_id,
+                                motivo_texto=motivo_texto, remetente_email=", ".join(emb["emails"]),
+                                texto=f"Pergunta de reenvio enviada a {emb['nome']} ({', '.join(emb['emails'])}) sobre {motivo_texto}.",
+                            )
+                        except sqlite3.OperationalError as e:
+                            if "locked" not in str(e).lower():
+                                raise
+                            logger.warning(f"  pedido {p['code']}: e-mail enviado e marcado, mas o evento AVISO_ENVIADO "
+                                           f"nao foi gravado (banco travado): {e}")
         else:
             falhas += 1
+            for pid, anterior in reservas.items():
+                desfazer_reserva(pid, anterior)
 
     return {"enviados": enviados, "falhas": falhas, "sem_email": sem_email, "desligados": desligados}

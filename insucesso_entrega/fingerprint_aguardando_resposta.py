@@ -91,6 +91,67 @@ def marcar_notificado(service_id: int, failed_reason_id, sender_id=None, code=No
     conn.close()
 
 
+ESPERAS_LOCK = (2, 5, 10)   # segundos entre tentativas, depois dos 30 s de espera da fabrica
+
+
+def _com_retentativa(operacao, descricao: str):
+    """Roda operacao(); se o banco seguir travado, tenta de novo (ESPERAS_LOCK). Devolve (ok, resultado).
+    Depois da ultima tentativa nao levanta: registra aviso e devolve (False, None). Outro erro sobe."""
+    import logging
+    import time
+    for i in range(len(ESPERAS_LOCK) + 1):
+        try:
+            return True, operacao()
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e).lower():
+                raise
+            if i == len(ESPERAS_LOCK):
+                logging.getLogger(__name__).warning("%s: banco travado depois de %s tentativas: %s", descricao, i + 1, e)
+                return False, None
+            time.sleep(ESPERAS_LOCK[i])
+
+
+def reservar_notificacao(service_id: int, failed_reason_id, sender_id=None, code=None):
+    """Grava a marca ANTES do e-mail ("enviando"): se o envio sai e a gravacao travaria depois, o aviso
+    nao seria reenviado na rodada seguinte. Devolve (True, anterior) -- `anterior` e None se a linha nao
+    existia, senao a ultima_notificacao_em de antes (pra desfazer se o envio falhar) -- ou (False, None)."""
+    def _reservar():
+        conn = _conectar()
+        try:
+            row = conn.execute("SELECT ultima_notificacao_em FROM insucessos_aguardando_resposta WHERE service_id = ?",
+                               (service_id,)).fetchone()
+            anterior = row["ultima_notificacao_em"] if row else None
+            agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute("""
+                INSERT INTO insucessos_aguardando_resposta
+                    (service_id, code, failed_reason_id, sender_id, status, primeira_notificacao_em, ultima_notificacao_em)
+                VALUES (?, ?, ?, ?, 'PENDENTE', ?, ?)
+                ON CONFLICT(service_id) DO UPDATE SET ultima_notificacao_em = excluded.ultima_notificacao_em
+            """, (service_id, code, failed_reason_id, sender_id, agora, agora))
+            conn.commit()
+            return anterior
+        finally:
+            conn.close()
+    return _com_retentativa(_reservar, f"reserva do aviso de insucesso (servico {service_id})")
+
+
+def desfazer_reserva(service_id: int, anterior) -> bool:
+    """O envio falhou: volta a marca ao que era (apaga a linha se a reserva a criou)."""
+    def _desfazer():
+        conn = _conectar()
+        try:
+            if anterior is None:
+                conn.execute("DELETE FROM insucessos_aguardando_resposta WHERE service_id = ? AND status = 'PENDENTE'",
+                             (service_id,))
+            else:
+                conn.execute("UPDATE insucessos_aguardando_resposta SET ultima_notificacao_em = ? WHERE service_id = ?",
+                             (anterior, service_id))
+            conn.commit()
+        finally:
+            conn.close()
+    return _com_retentativa(_desfazer, f"desfazer reserva do aviso de insucesso (servico {service_id})")[0]
+
+
 def buscar_pendentes_por_grupo(sender_id: int, failed_reason_id: int) -> list[dict]:
     """Todos os service_id ainda PENDENTES (sem resposta) desse grupo
     (mesmo remetente + mesmo motivo) -- usado quando uma resposta
