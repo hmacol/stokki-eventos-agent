@@ -2712,6 +2712,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            Vuupt) pergunta "Teve despesa?"; "Lançar" leva a /financeiro?rota=<id>.
  src/carregamentoRota.tsx  Etapa de carregamento antes do "Iniciar rota" (foto do baú +
                            desmarcar paradas com motivo) -> POST /api/rotas/<id>/carregamento.
+ src/rascunhoCarregamento.ts  Rascunho da etapa enquanto a câmera está aberta (15/12): se o
+                           Android fecha o app, _layout.tsx volta pra rota e a etapa recupera a foto.
  app/parada/[id].tsx       Entregue / Parcial / Não entregue / Reagendar,
                            checklist e fotos.
                            BAIXA EM GRUPO (26/11): pedidos pendentes da rota com a mesma chave
