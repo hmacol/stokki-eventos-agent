@@ -719,7 +719,7 @@ def regioes():
 
 @app.route("/regioes/logo.png")
 def regioes_logo():
-    return send_file(_RAIZ / "assets" / "logo_freshlog.png", mimetype="image/png", max_age=86400)
+    return send_file(_RAIZ / "assets" / "logo_freshhub.png", mimetype="image/png", max_age=3600)
 
 
 # ── Página pública: aula em vídeo (Hugo, 06/11) ────────────────────────────────

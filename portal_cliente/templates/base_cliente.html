@@ -47,7 +47,8 @@
 
   .cab { display: flex; align-items: center; gap: 16px; padding: 12px 28px; background: var(--primaria); color: #fff; }
   .cab .marca { display: flex; align-items: center; gap: 10px; }
-  .cab .marca .mini { width: 32px; height: 32px; border-radius: 8px; background: #0EA575; color: #fff; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .cab .marca .mini { width: 36px; height: 36px; border-radius: 9px; background: #fff; overflow: hidden; flex: none; }
+  .cab .marca .mini img { width: 100%; height: 100%; display: block; }
   .cab .marca .nome { font-size: 15px; font-weight: 800; letter-spacing: 0.3px; display: block; }
   .cab .marca .sub { font-size: 11.5px; color: #A3A3C2; display: block; }
   .cab .cliente { display: flex; flex-direction: column; gap: 1px; padding-left: 16px; border-left: 1px solid rgba(255,255,255,0.14); min-width: 0; }
@@ -68,8 +69,8 @@
 <body>
 <header class="cab">
   <div class="marca">
-    <div class="mini">FL</div>
-    <div><span class="nome">Fresh Log</span><span class="sub">Acompanhamento de entregas</span></div>
+    <div class="mini"><img src="{{ url_for('static', filename='freshhub_marca.png') }}" alt="Fresh Hub"></div>
+    <div><span class="nome">Fresh Hub</span><span class="sub">Acompanhamento de entregas</span></div>
   </div>
   {% if cliente %}
   <div class="cliente">
