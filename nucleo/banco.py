@@ -24,7 +24,10 @@ Scripts manuais na VPS: sempre `sudo -u www-data`, senão o
 -wal/-shm nasce de root e os serviços ficam "readonly database".
 """
 import logging
+import os
 import sqlite3
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -811,11 +814,82 @@ def garantir_esquema(conn: sqlite3.Connection):
     conn.commit()
 
 
+LIMIAR_LOCK_S = 5.0   # acima disso, espera por lock ou escrita aberta vira aviso no log
+_log_lock = logging.getLogger("nucleo.banco.lock")
+
+
+def _quem() -> str:
+    return f"pid={os.getpid()} script={os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else '?'}"
+
+
+class _ConexaoVigiada(sqlite3.Connection):
+    """Conexao que denuncia, no log, o DONO de um lock longo do dados.db (16/12: 90 s de lock sem
+    dono achado). Dois avisos: (1) ESPERA -- um execute levou mais de LIMIAR_LOCK_S (esperou o lock, ou o comando e lento);
+    (2) DONO -- uma transacao de escrita ficou aberta mais de LIMIAR_LOCK_S DEPOIS de obter o lock, ate o
+    commit/rollback/close, com o primeiro comando que a abriu. Nao muda o comportamento: so mede. Cobre `conn.execute`,
+    `executemany`, `commit`, `rollback`, `close` e `with conn`; `conn.cursor().execute` nao passa por aqui."""
+    _escrita_desde = None
+    _escrita_sql = ""
+
+    def _abriu_escrita(self, sql: str, antes: float):
+        if self.in_transaction and self._escrita_desde is None:
+            self._escrita_desde = antes
+            self._escrita_sql = " ".join(str(sql).split())[:120]
+
+    def _fechou_escrita(self, como: str):
+        desde, sql = self._escrita_desde, self._escrita_sql
+        self._escrita_desde, self._escrita_sql = None, ""
+        if desde is not None:
+            segurou = time.monotonic() - desde
+            if segurou > LIMIAR_LOCK_S:
+                _log_lock.warning("LOCK DONO: transacao de escrita ficou aberta %.1f s ate o %s (%s); abriu com: %s",
+                                  segurou, como, _quem(), sql)
+
+    def _medir(self, nome, sql, args):
+        antes = time.monotonic()
+        try:
+            return getattr(super(), nome)(sql, *args)
+        finally:
+            gasto = time.monotonic() - antes
+            if gasto > LIMIAR_LOCK_S:
+                _log_lock.warning("LOCK ESPERA: %s levou %.1f s, esperando o lock ou comando lento (%s): %s", nome, gasto, _quem(), " ".join(str(sql).split())[:120])
+            self._abriu_escrita(sql, time.monotonic())  # conta a partir de quando o lock foi obtido
+
+    def execute(self, sql, *args):
+        return self._medir("execute", sql, args)
+
+    def executemany(self, sql, *args):
+        return self._medir("executemany", sql, args)
+
+    def commit(self):
+        try:
+            return super().commit()
+        finally:
+            self._fechou_escrita("commit")
+
+    def rollback(self):
+        try:
+            return super().rollback()
+        finally:
+            self._fechou_escrita("rollback")
+
+    def close(self):
+        self._fechou_escrita("close sem commit")
+        return super().close()
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self._fechou_escrita("fim do with")
+
+
 def abrir(caminho: Path | str) -> sqlite3.Connection:
     """Fabrica unica de conexao com o dados.db: espera ate 30 s por lock
     (os timers e os servicos da VPS escrevem no mesmo arquivo) e confirma WAL.
-    Sem row_factory nem esquema: quem precisa deles usa `conectar`."""
-    conn = sqlite3.connect(caminho, timeout=30)
+    Sem row_factory nem esquema: quem precisa deles usa `conectar`.
+    A conexao avisa no log (logger nucleo.banco.lock) quem espera (LOCK ESPERA) e quem segura (LOCK DONO) lock > 5 s."""
+    conn = sqlite3.connect(caminho, timeout=30, factory=_ConexaoVigiada)
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA journal_mode = WAL")  # o banco ja esta em WAL; so confirma
     return conn
