@@ -198,10 +198,20 @@ def registrar_versao_app(conn: sqlite3.Connection, cpf: str, versao: str | None)
     versao = str(versao or "").strip()[:20]
     if not re.fullmatch(r"\d+(\.\d+){0,3}", versao):
         return
-    cur = conn.execute("UPDATE motoristas SET app_versao = ? WHERE cpf = ? AND COALESCE(app_versao, '') <> ?",
-                       (versao, normalizar_cpf(cpf), versao))
-    if cur.rowcount:
-        conn.commit()
+    _gravar_se_mudou(conn, "app_versao", cpf, versao)
+
+
+def _gravar_se_mudou(conn: sqlite3.Connection, coluna: str, cpf: str, valor: str) -> None:
+    """Le antes de escrever. Roda em toda chamada autenticada do app: o UPDATE de 0 linhas sem
+    commit deixava a transacao de escrita aberta ate o fim da requisicao e travava o dados.db
+    (16/12: o chat do motorista esperava 30 s por ela mesma e derrubava painel e timers)."""
+    cpf = normalizar_cpf(cpf)
+    mudou = conn.execute(f"SELECT 1 FROM motoristas WHERE cpf = ? AND COALESCE({coluna}, '') <> ?",
+                         (cpf, valor)).fetchone()
+    if not mudou:
+        return
+    conn.execute(f"UPDATE motoristas SET {coluna} = ? WHERE cpf = ?", (valor, cpf))
+    conn.commit()
 
 
 PLATAFORMAS_APP = ("web", "android", "ios")
@@ -214,10 +224,7 @@ def registrar_plataforma(conn: sqlite3.Connection, cpf: str, plataforma: str | N
     plataforma = str(plataforma or "").strip().lower()
     if plataforma not in PLATAFORMAS_APP:
         return
-    cur = conn.execute("UPDATE motoristas SET plataforma = ? WHERE cpf = ? AND COALESCE(plataforma, '') <> ?",
-                       (plataforma, normalizar_cpf(cpf), plataforma))
-    if cur.rowcount:
-        conn.commit()
+    _gravar_se_mudou(conn, "plataforma", cpf, plataforma)
 
 
 # ── Tokens ─────────────────────────────────────────────────────────────────────

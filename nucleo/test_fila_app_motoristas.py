@@ -90,6 +90,18 @@ class VersaoAppTest(unittest.TestCase):
         auth.registrar_versao_app(conn, "123", None)
         self.assertEqual(conn.execute("SELECT app_versao FROM motoristas").fetchone()[0], "1.2.0")
 
+    def test_nao_deixa_transacao_aberta(self):
+        # 16/12: UPDATE de 0 linhas sem commit segurava a escrita do dados.db ate o fim da requisicao
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE motoristas (cpf TEXT PRIMARY KEY, app_versao TEXT)")
+        conn.execute("INSERT INTO motoristas VALUES ('123', '1.2.0')")
+        conn.commit()
+        auth.registrar_versao_app(conn, "123", "1.2.0")     # mesma versao: nem escreve
+        self.assertFalse(conn.in_transaction)
+        auth.registrar_versao_app(conn, "123", "1.3.0")
+        self.assertFalse(conn.in_transaction)
+        self.assertEqual(conn.execute("SELECT app_versao FROM motoristas").fetchone()[0], "1.3.0")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,15 @@ class PlataformaTest(unittest.TestCase):
             auth.registrar_plataforma(conn, "123", lixo)
         self.assertEqual(conn.execute("SELECT plataforma FROM motoristas").fetchone()[0], "web")
 
+    def test_nao_deixa_transacao_aberta(self):
+        # 16/12: UPDATE de 0 linhas sem commit segurava a escrita do dados.db ate o fim da requisicao
+        conn = self._conn()
+        conn.commit()
+        auth.registrar_plataforma(conn, "123", "web")
+        self.assertFalse(conn.in_transaction)
+        auth.registrar_plataforma(conn, "123", "web")       # mesma plataforma: nem escreve
+        self.assertFalse(conn.in_transaction)
+
 
 if __name__ == "__main__":
     unittest.main()
