@@ -149,7 +149,8 @@ def _buscar_dados_embarcador_banco(stkkc_id: int) -> dict:
     if not DB_PATH.exists():
         return padrao
     try:
-        conn = sqlite3.connect(DB_PATH)
+        from nucleo.banco import abrir as _abrir_db
+        conn = _abrir_db(DB_PATH)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT sender_id, apelido, nome_remetente, habilidade, "
@@ -491,7 +492,8 @@ def _liberar_parado_transportadora(res: dict, config_app: dict | None, modo_test
     if not config_consulta(config_app or {})["ativo"]:
         return
     try:
-        conn = sqlite3.connect(str(DB_PATH))
+        from nucleo.banco import abrir as _abrir_db
+        conn = _abrir_db(str(DB_PATH))
         try:
             if consulta_transportadora.liberar_pedido(conn, res["codigo_ps"]):
                 logger.info(f"  {res['codigo_ps']}: saiu da lista de parados por transportadora nova.")

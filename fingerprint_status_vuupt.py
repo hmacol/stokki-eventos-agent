@@ -42,7 +42,8 @@ def _normalizar_codigo(codigo_ps: str) -> str:
 
 def _conectar():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    from nucleo.banco import abrir as _abrir_db
+    conn = _abrir_db(DB_PATH)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS pedidos_atribuidos_vuupt (
             codigo_ps       TEXT PRIMARY KEY,

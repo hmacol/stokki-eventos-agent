@@ -81,7 +81,8 @@ _TRAVA_LOCAL = threading.Lock()
 
 
 def _conectar() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, timeout=30)
+    from nucleo.banco import abrir
+    conn = abrir(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS stokki_sessao_uso (

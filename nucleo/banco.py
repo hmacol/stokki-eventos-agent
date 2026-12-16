@@ -17,10 +17,10 @@ A tabela `motoristas` (cpf + PIN com hash, criada em junho e vazia) é
 reaproveitada como cadastro de login do app -- ganha colunas novas por
 ALTER TABLE, sem mexer nas existentes.
 
-journal_mode NÃO é alterado aqui (é uma mudança persistente no arquivo,
-feita uma vez na VPS em 11/09/2026: `PRAGMA journal_mode=WAL` como
-www-data -- ver seção 2.6 do doc). Só se aplica busy_timeout pra conviver
-com os jobs. Scripts manuais na VPS: sempre `sudo -u www-data`, senão o
+O WAL foi ligado uma vez na VPS em 11/09/2026 (`PRAGMA journal_mode=WAL`
+como www-data -- ver seção 2.6 do doc); `abrir` só reafirma (no-op se já
+estiver em WAL) e aplica busy_timeout de 30 s pra conviver com os jobs.
+Scripts manuais na VPS: sempre `sudo -u www-data`, senão o
 -wal/-shm nasce de root e os serviços ficam "readonly database".
 """
 import logging
@@ -811,15 +811,23 @@ def garantir_esquema(conn: sqlite3.Connection):
     conn.commit()
 
 
+def abrir(caminho: Path | str) -> sqlite3.Connection:
+    """Fabrica unica de conexao com o dados.db: espera ate 30 s por lock
+    (os timers e os servicos da VPS escrevem no mesmo arquivo) e confirma WAL.
+    Sem row_factory nem esquema: quem precisa deles usa `conectar`."""
+    conn = sqlite3.connect(caminho, timeout=30)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA journal_mode = WAL")  # o banco ja esta em WAL; so confirma
+    return conn
+
+
 def conectar(caminho: Path | str | None = None) -> sqlite3.Connection:
-    """Conexão com row_factory=Row, foreign keys ligadas e busy_timeout de
-    5s (os timers da VPS escrevem no mesmo arquivo). `caminho` só é usado
-    em teste; produção sempre usa DB_PATH."""
+    """Conexao do nucleo: `abrir` + row_factory=Row, foreign keys ligadas e
+    esquema garantido. `caminho` so e usado em teste; producao sempre usa DB_PATH."""
     db = Path(caminho) if caminho else DB_PATH
     db.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db, timeout=5)
+    conn = abrir(db)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
     garantir_esquema(conn)
     return conn

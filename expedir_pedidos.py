@@ -692,7 +692,8 @@ def _ids_tratados_na_torre(codigos: list[str]) -> set[str]:
         return set()
     try:
         import sqlite3
-        conn = sqlite3.connect(_RAIZ / "dados" / "dados.db")
+        from nucleo.banco import abrir as _abrir_db
+        conn = _abrir_db(_RAIZ / "dados" / "dados.db")
         try:
             marcas = ",".join("?" * len(ids))
             linhas = conn.execute(f"SELECT id FROM torre_excecoes_tratadas WHERE id IN ({marcas})",

@@ -20,7 +20,8 @@ DB_PATH = _RAIZ / "dados" / "dados.db"
 
 def _conectar():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    from nucleo.banco import abrir as _abrir_db
+    conn = _abrir_db(DB_PATH)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS pedidos_roteirizados (
             service_id      INTEGER PRIMARY KEY,

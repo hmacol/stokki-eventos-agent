@@ -43,7 +43,8 @@ def _calcular_hash(payload: dict) -> str:
 
 def _db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    from nucleo.banco import abrir as _abrir_db
+    conn = _abrir_db(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS fingerprint_importacao_vuupt (
