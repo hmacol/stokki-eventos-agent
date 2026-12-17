@@ -2969,8 +2969,13 @@ def pedidos_parados():
     Triagem. Página sobe só com a casca; os dados chegam por
     /api/pedidos-parados/* via JS (a Vuupt pode levar alguns segundos,
     não deve travar o load -- mesmo padrão da Torre)."""
+    cadastradas = pedidos_parados_triagem.classificacoes_cadastradas()
     return render_template(
         "pedidos_parados_triagem.html",
+        classificacoes=[c["nome"] for c in cadastradas],
+        criam_demanda=[c["nome"] for c in cadastradas if c["cria_demanda"]],
+        # sem demanda e sem botao proprio: so o rotulo, que ja encerra o caso
+        encerram_caso=[c["nome"] for c in cadastradas if not c["cria_demanda"] and not c["demanda_travada"]],
         pode_editar=g.nivel_acesso in ("total", "operador", "logistica", "atendimento"),
         pode_registrar=g.nivel_acesso in NIVEIS_PP_REGISTRAR,
         aba_inicial="registrar" if g.nivel_acesso in ("galpao", "expedicao") else "triagem",
@@ -2984,13 +2989,8 @@ def api_pedidos_parados_registros_hoje():
     return jsonify(pedidos_parados_triagem.registros_hoje(session.get("usuario") or g.nivel_acesso))
 
 
-    cadastradas = pedidos_parados_triagem.classificacoes_cadastradas()
 @app.route("/api/pedidos-parados/registrar", methods=["POST"])
 @requer_auth(niveis=NIVEIS_PP_REGISTRAR)
-        classificacoes=[c["nome"] for c in cadastradas],
-        criam_demanda=[c["nome"] for c in cadastradas if c["cria_demanda"]],
-        # sem demanda e sem botao proprio: so o rotulo, que ja encerra o caso
-        encerram_caso=[c["nome"] for c in cadastradas if not c["cria_demanda"] and not c["demanda_travada"]],
 @exige_mesma_origem
 def api_pedidos_parados_registrar():
     """Registra um pedido parado (multipart: order_number, volumes, foto
