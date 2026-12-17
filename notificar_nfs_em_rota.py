@@ -25,9 +25,11 @@ Tela de Notificacoes (controle_notificacoes.py): vale POR CIMA do config --
 Travas:
   - config.yaml notificacao_nfs_em_rota.ativo (default True) desliga so
     esta rotina.
+  - chave notificacao_nfs_em_rota.envio_real (tela /liberacoes, nasce
+    desligada): ligada = envio real pro cliente, por cima do forcar_destino.
   - config.yaml notificacao_nfs_em_rota.forcar_destino: enquanto preenchido,
     TODO e-mail vai so pra ele. SEM a secao no config o padrao e o e-mail
-    do Hugo: envio real pro cliente exige `forcar_destino: ""` explicito.
+    do Hugo: envio real pro cliente exige a chave acima ou `forcar_destino: ""`.
   - chave-mestra notificacoes_automaticas.ativo vale pro envio real (o
     redirecionado nao sai de casa, entao nao depende dela).
   - notificacoes_enviadas (tipo + chave sender|data): rodar duas vezes no
@@ -96,8 +98,12 @@ def rotina_ativa(config: dict) -> bool:
 
 
 def forcar_destino_do_config(config: dict) -> str:
-    """Sem a chave no config.yaml o padrao e redirecionar pro Hugo (piloto):
-    ligar o envio real pro cliente e decisao dele, com forcar_destino: ""."""
+    """Chave notificacao_nfs_em_rota.envio_real (tela /liberacoes) ligada = envio real pro cliente.
+    Desligada vale o config: sem forcar_destino no config.yaml o padrao e redirecionar pro Hugo
+    (piloto); forcar_destino: "" explicito tambem e envio real."""
+    import chaves_sistema
+    if chaves_sistema.ligado(config or {}, "notificacao_nfs_em_rota.envio_real"):
+        return ""
     secao = _secao(config)
     if "forcar_destino" not in secao:
         return EMAIL_TESTE

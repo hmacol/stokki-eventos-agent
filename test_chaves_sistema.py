@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
 
 class TesteSemBanco(Base):
     def test_catalogo_tem_55_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 55)
+        self.assertEqual(len(cs.CATALOGO), 56)
         self.assertFalse(cs.ligado({}, "notificacao_entregas.validacao_canhoto.ativo"))
         self.assertIn("Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu "
                       "que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",

@@ -176,6 +176,18 @@ class TestDestinos(unittest.TestCase):
         self.assertEqual(mod.forcar_destino_do_config({}), mod.EMAIL_TESTE)
         self.assertEqual(mod.forcar_destino_do_config({"notificacao_nfs_em_rota": {"forcar_destino": ""}}), "")
 
+    def test_chave_envio_real_da_liberacoes_tira_do_piloto(self):
+        # chave notificacao_nfs_em_rota.envio_real (tela /liberacoes) ligada = envio real, vence o destino de teste
+        self.assertEqual(mod.forcar_destino_do_config({"notificacao_nfs_em_rota": {"envio_real": True}}), "")
+        self.assertEqual(mod.forcar_destino_do_config(
+            {"notificacao_nfs_em_rota": {"envio_real": True, "forcar_destino": "piloto@f.com"}}), "")
+
+    def test_chave_envio_real_desligada_segue_o_config(self):
+        self.assertEqual(mod.forcar_destino_do_config({"notificacao_nfs_em_rota": {"envio_real": False}}),
+                         mod.EMAIL_TESTE)
+        self.assertEqual(mod.forcar_destino_do_config(
+            {"notificacao_nfs_em_rota": {"envio_real": False, "forcar_destino": "piloto@f.com"}}), "piloto@f.com")
+
 
 class TestExecutar(unittest.TestCase):
     def setUp(self):

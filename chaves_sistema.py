@@ -70,6 +70,9 @@ _VAZIO_E_AUSENTE = {"portal_cliente.cotacao.considerar_retorno", "portal_cliente
 _CHAVES_YAML = {"expedicao.reentrega_automatica", "finalizar_rotas_entregues.fechar_app_nao_iniciada",
                 "finalizar_rotas_entregues.fechar_nao_iniciada"}
 
+# Chaves "envio real": ligadas, o destino de teste da secao deixa de valer.
+_ENVIO_REAL = {"escala_motoristas.envio_real", "notificacao_nfs_em_rota.envio_real"}
+
 # (grupo, rotulo, caminho, padrao, efeito_externo)  -- ordem = ordem da tela
 _LINHAS = (
     (_G_MOT, "Rota ofertada aos motoristas", "api_motorista.rota_sem_aceite.ativo", False, "mensagem a motoristas"),
@@ -117,6 +120,8 @@ _LINHAS = (
      "e-mail ao embarcador/cliente (o destino de teste vale por cima)"),
     (_G_POR, "E-mail das 07h com as NFs em rota", "notificacao_nfs_em_rota.ativo", True,
      "e-mail ao embarcador (o destino de teste vale por cima)"),
+    (_G_POR, "E-mail das 07h: envio real ao embarcador", "notificacao_nfs_em_rota.envio_real", False,
+     "e-mail das 07h passa a sair para os embarcadores, não só para o destino de teste"),
     (_G_POR, "Resumo diário do embarcador (20h)", "resumo_diario_embarcador.ativo", True,
      "e-mail ao embarcador (o destino de teste vale por cima)"),
     (_G_POR, "Cobrança de XML dos pedidos em espera", "notificacao_pedidos_em_espera.ativo", True,
@@ -255,7 +260,9 @@ _DESCRICOES = {
     "notificacao_entregas.ativo":
         "E-mail ao embarcador quando o pedido é entregue, com o canhoto. Sai para o destino de teste do config enquanto ele estiver preenchido; embarcadores piloto podem receber à parte.",
     "notificacao_nfs_em_rota.ativo":
-        "E-mail das 07h ao embarcador com as NFs previstas para o dia. Sai para o destino de teste do config enquanto ele estiver preenchido.",
+        "E-mail das 07h ao embarcador com as NFs previstas para o dia. Sai para o destino de teste do config enquanto ele estiver preenchido, a não ser que a chave de envio real abaixo esteja ligada.",
+    "notificacao_nfs_em_rota.envio_real":
+        "E-mail das 07h com as NFs em rota. Ligada, sai para o e-mail de cada embarcador que tem nota no dia e deixou o aviso ligado no portal (exige também a chave-mestra de e-mails e a chave da rotina ligadas). Desligada, é piloto: vale o destino de teste do config, que sem nada configurado é hugo@. A tela Notificações continua valendo por cima (tipo ou embarcador em piloto ou bloqueado).",
     "resumo_diario_embarcador.ativo":
         "Resumo diário (20h) ao embarcador com as entregas do dia. Não depende da chave-mestra de e-mails; sai para o destino de teste do config enquanto ele estiver preenchido.",
     "notificacao_pedidos_em_espera.ativo":
@@ -493,8 +500,8 @@ def estado(conn, config) -> list:
             "valor_config": valor_config,
             "diverge": origem == "tela" and valor_config is not None and valor_config != efetivo,
             "piloto": _tem_lista_piloto(mae),
-            # na chave da escala o numero de teste so vale com ela desligada (ligada = envio real)
-            "destino_teste": _tem_destino_teste(mae) and not (caminho == "escala_motoristas.envio_real" and efetivo),
+            # nas chaves de envio real o destino de teste so vale com ela desligada (ligada = envio real)
+            "destino_teste": _tem_destino_teste(mae) and not (caminho in _ENVIO_REAL and efetivo),
         })
     return itens
 
