@@ -4142,6 +4142,11 @@
     return !enviada || mostrarEnviadasNoMapa;
   }
 
+  // filtro de nível do mapa nas paradas de rota: parada selecionada sempre aparece
+  function marcadorPassaNivel(m) {
+    return niveisNoMapa.size === 0 || SELECIONADOS_ROTA.has(m.serviceId) || niveisNoMapa.has(m.nivel);
+  }
+
   function redesenharRota(rascunhoId) {
     limparGrupoMapa(rascunhoId);
     const ul = document.getElementById(`lista-parada-${rascunhoId}`);
@@ -4162,10 +4167,12 @@
     const markers = paradas.map((p, idx) => {
       const serviceId = Number(p.li.dataset.serviceId);
       const marker = new google.maps.Marker({
-        position: { lat: p.lat, lng: p.lng }, map: visivel ? map : null,
+        position: { lat: p.lat, lng: p.lng }, map: null,
         icon: iconeNumerado(idx + 1, SELECIONADOS_ROTA.has(serviceId) ? COR_SELECIONADO : cor), title: p.codigo,
       });
       marker.serviceId = serviceId;
+      marker.nivel = p.li.dataset.nivelDificuldade || "1";
+      if (visivel && marcadorPassaNivel(marker)) marker.setMap(map);
       marker.numero = idx + 1;
       marker.addListener("click", () => {
         // rota ainda em rascunho (celular na aba Mapa; desktop desde
@@ -4277,6 +4284,10 @@
   // igual ao "Futuros" (Hugo, 23/10).
   let mostrarSeparacaoNoMapa = localStorage.getItem("planejamento.mostrarSeparacaoNoMapa") === "1";
   let botaoSeparacaoMapa = null;
+  // filtro por nível de dificuldade (1-4), multisseleção; vazio = todos
+  let niveisNoMapa = new Set(
+    (localStorage.getItem("planejamento.niveisNoMapa") || "").split(",").filter(n => /^[1-4]$/.test(n)));
+  const botoesNivelMapa = {};
 
   // Toggle "rotas enviadas no mapa" -- rota já enviada à VUUPT (motorista
   // a caminho) continua aparecendo no card, mas por padrão segue no mapa
@@ -4531,8 +4542,9 @@
       // selecionado (seleção explícita sempre aparece, mesmo filtrada)
       const ocultoPorFuturo = li.dataset.urgencia === "futuro" && !mostrarFuturosNoMapa;
       const ocultoPorSeparacao = !!li.dataset.situacaoStokki && !mostrarSeparacaoNoMapa;
+      const ocultoPorNivel = niveisNoMapa.size > 0 && !niveisNoMapa.has(li.dataset.nivelDificuldade || "1");
       const mostrar = !isNaN(lat) && !isNaN(lng) &&
-        (selecionado || (mostrarPool && liVisivelNoPool(li) && !ocultoPorFuturo && !ocultoPorSeparacao));
+        (selecionado || (mostrarPool && liVisivelNoPool(li) && !ocultoPorFuturo && !ocultoPorSeparacao && !ocultoPorNivel));
       const existente = marcadoresPreview[id];
       if (!mostrar) {
         if (existente) { existente.setMap(null); delete marcadoresPreview[id]; }
@@ -5114,7 +5126,7 @@
       const g = gruposMapa[id];
       const visivel = grupoVisivelNoMapa(id);
       if (g.renderer) g.renderer.setMap(visivel ? map : null);
-      g.markers.forEach(m => m.setMap(visivel ? map : null));
+      g.markers.forEach(m => m.setMap(visivel && marcadorPassaNivel(m) ? map : null));
     });
   }
 
@@ -5136,6 +5148,18 @@
       botaoFuturosMapa.classList.toggle("ativo", valor);
     }
     atualizarPreviewPool();
+  }
+
+  function alternarNivelNoMapa(n) {
+    if (niveisNoMapa.has(n)) niveisNoMapa.delete(n); else niveisNoMapa.add(n);
+    localStorage.setItem("planejamento.niveisNoMapa", [...niveisNoMapa].join(","));
+    pintarBotoesNivelMapa();
+    atualizarPreviewPool();
+    aplicarVisibilidadeGrupos();
+  }
+
+  function pintarBotoesNivelMapa() {
+    Object.entries(botoesNivelMapa).forEach(([n, b]) => b.classList.toggle("ativo", niveisNoMapa.has(n)));
   }
 
   function definirMostrarSeparacaoNoMapa(valor) {
@@ -5280,6 +5304,24 @@
     container.appendChild(botaoFuturosMapa);
     container.appendChild(botaoSeparacaoMapa);
     container.appendChild(botaoEnviadasMapa);
+    // filtro de nível de dificuldade (multisseleção; nenhum marcado = todos)
+    const separadorNivel = document.createElement("span");
+    separadorNivel.className = "separador-controle";
+    container.appendChild(separadorNivel);
+    const rotuloNivel = document.createElement("span");
+    rotuloNivel.textContent = "Nível";
+    rotuloNivel.style.cssText = "font-size:11.5px;font-weight:600;color:var(--texto-suave);padding:0 3px";
+    container.appendChild(rotuloNivel);
+    ["1", "2", "3", "4"].forEach(n => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = n;
+      b.title = "Mostrar no mapa só os não alocados de nível " + n + " (pode marcar mais de um; nenhum marcado = todos os níveis)";
+      b.addEventListener("click", () => alternarNivelNoMapa(n));
+      botoesNivelMapa[n] = b;
+      container.appendChild(b);
+    });
+    pintarBotoesNivelMapa();
     container.appendChild(separador);
     container.appendChild(botaoPoligono);
     map.controls[google.maps.ControlPosition.TOP_CENTER].push(container);
@@ -5766,7 +5808,7 @@
       const apagada = id !== null && !alvo;
       const visivel = alvo || grupoVisivelNoMapa(rid);
       g.markers.forEach(m => {
-        m.setMap(visivel ? map : null);
+        m.setMap(visivel && marcadorPassaNivel(m) ? map : null);
         m.setOpacity(apagada && !SELECIONADOS_ROTA.has(m.serviceId) ? 0.3 : 1);
       });
       if (!g.renderer) return;
