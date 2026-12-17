@@ -273,13 +273,23 @@ class TestExclusoes(_ComBanco):
         prefs = pn.salvar(self.conn, CNPJ_A, ["a@alfa.com", "c@alfa.com"], {}, "t")
         self.assertEqual(prefs["exclusoes"], {})
 
-    def test_orfa_do_cadastro_e_limpa_ao_abrir(self):
+    def test_orfa_do_cadastro_some_ao_abrir_e_e_apagada_no_salvar(self):
         self._tirar("nfs_em_rota", "logistica@alfa.com")
         self.conn.execute("UPDATE interno SET email='fiscal@alfa.com; novo@alfa.com' WHERE cnpj_embarcador=?", (CNPJ_A,))
         self.conn.commit()
         self.assertEqual(self._emails("nfs_em_rota"), ["fiscal@alfa.com", "novo@alfa.com"])
         self.assertEqual(pn.ler(self.conn, CNPJ_A)["exclusoes"], {})
+        pn.salvar(self.conn, CNPJ_A, [], {}, "t")
         self.assertEqual(self.conn.execute("SELECT count(*) FROM preferencias_notificacao_exclusoes").fetchone()[0], 0)
+
+    def test_ler_nao_confirma_a_transacao_de_quem_chama(self):
+        # cadastro_embarcador.aprovar faz UPDATE, chama ler() e pode dar rollback: ler nao pode commitar
+        self._tirar("nfs_em_rota", "logistica@alfa.com")
+        self.conn.execute("UPDATE interno SET email='fiscal@alfa.com; novo@alfa.com' WHERE cnpj_embarcador=?", (CNPJ_A,))
+        pn.ler(self.conn, CNPJ_A)
+        self.conn.rollback()
+        email = self.conn.execute("SELECT email FROM interno WHERE cnpj_embarcador=?", (CNPJ_A,)).fetchone()[0]
+        self.assertEqual(email, "fiscal@alfa.com; logistica@alfa.com")
 
     def test_rede_de_seguranca_nunca_esvazia(self):
         self._tirar("nfs_em_rota", "logistica@alfa.com")

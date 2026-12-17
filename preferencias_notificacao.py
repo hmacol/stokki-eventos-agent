@@ -177,8 +177,9 @@ def _tabela_existe(conn: sqlite3.Connection, nome: str = "preferencias_notificac
 
 
 def _exclusoes_validas(conn: sqlite3.Connection, cnpj: str, em_uso: list[str]) -> dict:
-    """{tipo: [email]} gravadas pro embarcador, na ordem da lista em uso. Apaga as
-    orfas (e-mail fora da lista em uso ou tipo que nao e de e-mail), sem commit."""
+    """{tipo: [email]} gravadas pro embarcador, na ordem da lista em uso. Ignora as
+    orfas (e-mail fora da lista em uso ou tipo que nao e de e-mail): quem apaga e o
+    salvar(), que reescreve o conjunto. So le: nao mexe na transacao de quem chama."""
     linhas = conn.execute(
         "SELECT email, tipo FROM preferencias_notificacao_exclusoes WHERE cnpj_embarcador = ?", (cnpj,)
     ).fetchall()
@@ -186,9 +187,6 @@ def _exclusoes_validas(conn: sqlite3.Connection, cnpj: str, em_uso: list[str]) -
     for email, tipo in linhas:
         if email in em_uso and tipo in TIPOS_EMAIL:
             validas.setdefault(tipo, set()).add(email)
-        else:
-            conn.execute("DELETE FROM preferencias_notificacao_exclusoes "
-                         "WHERE cnpj_embarcador = ? AND email = ? AND tipo = ?", (cnpj, email, tipo))
     return {t: [e for e in em_uso if e in validas[t]] for t in TIPOS_EMAIL if t in validas}
 
 
@@ -275,7 +273,6 @@ def ler(conn: sqlite3.Connection, cnpj) -> dict:
     emails = _emails_do_campo(row[0]) if row else []
     em_uso = _minusculas_unicas(emails or _emails_do_campo(email_cadastro))
     exclusoes = _exclusoes_validas(conn, cnpj_cadastro, em_uso)
-    conn.commit()  # orfas apagadas
     return {
         "cnpj": cnpj_cadastro,
         "emails": emails,

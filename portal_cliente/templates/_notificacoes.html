@@ -145,9 +145,9 @@
     $('ntf-whatsapp').value = formatarTelefone(dados.whatsapp || '');
     $('ntf-whatsapp').disabled = !!dados.somente_leitura;
     $('ntf-salvar').disabled = !!dados.somente_leitura;
-    const cadastro = (dados.emails_cadastro || []).join(', ');
+    const textoCadastro = (dados.emails_cadastro || []).join(', ');
     $('ntf-ajuda-email').textContent = 'Até ' + dados.max_emails + ' endereços, um por linha. ' +
-      (cadastro ? 'Se deixar em branco, usamos o e-mail do cadastro: ' + cadastro + '.' : 'Sem e-mail aqui nem no cadastro, nenhum aviso é enviado.');
+      (textoCadastro ? 'Se deixar em branco, usamos o e-mail do cadastro: ' + textoCadastro + '.' : 'Sem e-mail aqui nem no cadastro, nenhum aviso é enviado.');
     desenharEtiquetas();
     status(dados.somente_leitura ? 'Seu usuário só tem acesso de leitura.' : '');
   }
