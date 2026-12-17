@@ -82,7 +82,7 @@ function Guarda() {
   return (
     <View style={{ flex: 1 }}>
       <AvisoVersao />
-    <Stack screenOptions={{ headerStyle: { backgroundColor: cores.primaria }, headerTintColor: '#fff', headerTitleStyle: { fontWeight: '700' } }}>
+    <Stack screenOptions={{ headerStyle: { backgroundColor: cores.primaria }, headerTintColor: '#fff', headerTitleStyle: { fontWeight: '700' }, orientation: 'portrait' }}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -92,6 +92,8 @@ function Guarda() {
       <Stack.Screen name="rota/[id]" options={{ title: 'Rota' }} />
       <Stack.Screen name="parada/[id]" options={{ title: 'Parada' }} />
       <Stack.Screen name="mapa/[id]" options={{ title: 'Mapa da rota' }} />
+      {/* Câmera própria (canhoto e baú): única tela que gira pra horizontal. */}
+      <Stack.Screen name="camera" options={{ headerShown: false, orientation: 'all', gestureEnabled: false, animation: 'fade' }} />
     </Stack>
     </View>
   );

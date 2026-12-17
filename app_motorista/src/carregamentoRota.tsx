@@ -9,12 +9,13 @@
 // ("este pedido não saiu da rota") reenvia com o MESMO uuid.
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import * as api from './api';
 import * as fila from './fila';
-import { conferirPermissao } from './permissoes';
+import { abrirCamera } from './cameraResultado';
 import { fotoDaCamera } from './rascunhoParada';
 import * as rascunhoCarga from './rascunhoCarregamento';
 import { Botao } from './componentes';
@@ -50,6 +51,7 @@ const pedidosDa = (p: Parada) => (p.codigo ?? '').split(',').map((c) => c.trim()
 export function CarregamentoRota({ rota, aoConfirmar }: { rota: Rota; aoConfirmar: (rotaAtualizada: Rota) => void }) {
   // Uma vez por tela: o reenvio ("Tentar de novo") reaproveita o mesmo uuid.
   const [uuid] = useState(() => fila.novoUuid());
+  const router = useRouter();
   const paradas = rota.paradas.filter((p) => p.situacao !== 'CANCELADA');
 
   const [carregador, setCarregador] = useState('');
@@ -117,12 +119,11 @@ export function CarregamentoRota({ rota, aoConfirmar }: { rota: Rota; aoConfirma
   };
 
   const tirarFoto = async () => {
-    if (!conferirPermissao(await ImagePicker.requestCameraPermissionsAsync(), 'Câmera', 'Permita o uso da câmera pra fotografar o baú.')) return;
-    // Guarda o que já foi preenchido: o Android pode fechar o app com a câmera aberta.
+    // Guarda o que já foi preenchido: se o Android fechar o app mesmo assim, a etapa retoma daqui.
     await rascunhoCarga.salvar({ rotaId: rota.id, carregador, desmarcados, tentativa });
-    const r = await ImagePicker.launchCameraAsync({ quality: 0.7, allowsEditing: false, exif: false });
+    // Câmera própria do app (gira pra horizontal, avisa se está firme e reto); a permissão é pedida lá.
+    const uri = await abrirCamera(router, 'bau');
     await rascunhoCarga.limpar();
-    const uri = !r.canceled ? r.assets[0]?.uri : null;
     if (!uri) return;
     const n = tentativa + 1;
     setTentativa(n);

@@ -19,6 +19,7 @@ import * as rascunho from '../../src/rascunhoParada';
 import { carregarRotas } from '../../src/rotasStore';
 import { Deslizar } from '../../src/deslizar';
 import { conferirPermissao } from '../../src/permissoes';
+import { abrirCamera } from '../../src/cameraResultado';
 import { Botao, Cartao, Carregando } from '../../src/componentes';
 import { cores, hoje } from '../../src/tema';
 import { codigoComNf } from '../../src/textos';
@@ -252,6 +253,15 @@ export default function RegistroParada() {
   // substituir=true (documento): a nova foto toma o lugar da anterior;
   // senão ela é acrescentada à lista do campo.
   const tirarFoto = async (chave: string, substituir = false) => {
+    // Canhoto: câmera própria (moldura, firme/reto, gira pra horizontal). Ela
+    // fica dentro do app, então não há câmera do sistema pra o Android matar.
+    if (chaveBase(chave) === 'foto_canhoto') {
+      const foto = await abrirCamera(router, 'canhoto');
+      if (!foto) return;
+      if (validacaoAtiva) return conferirFoto(chave, foto, substituir);
+      guardarFoto(chave, foto, substituir);
+      return;
+    }
     if (!conferirPermissao(await ImagePicker.requestCameraPermissionsAsync(), 'Câmera', 'Permita o uso da câmera pra fotografar o comprovante.')) return;
     // Marca no rascunho que a câmera está aberta: se o Android fechar o
     // app agora, a reabertura volta pra cá e busca a foto pendente.
