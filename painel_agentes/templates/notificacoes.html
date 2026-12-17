@@ -30,6 +30,13 @@
   .pilula.DESLIGADO { background: var(--nunca-bg); color: var(--texto-suave); }
   .pilula.config { background: var(--teste-bg); color: var(--teste-texto); }
   .pilula.erro { background: var(--erro-bg); color: var(--erro-texto); }
+  /* 17/12: etiquetas por aviso no editor do embarcador (quem recebe cada e-mail) */
+  .etq-avisos { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .etq-aviso .rot { font-size: 12px; font-weight: 600; margin-bottom: 3px; }
+  .etq-aviso .rot.off { color: var(--texto-suave); font-weight: 400; }
+  .etq-lista { display: flex; flex-wrap: wrap; gap: 5px; }
+  .etq { min-height: 26px; padding: 2px 9px; border-radius: 100px; border: 1px solid var(--acento); background: var(--sucesso-bg); color: var(--texto); font: inherit; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+  .etq[aria-pressed="false"] { border-color: var(--borda); background: var(--superficie); color: var(--texto-suave); text-decoration: line-through; }
 
   .tabela-rolavel { overflow-x: auto; }
   table.tipos { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -409,10 +416,38 @@
     // Salvar so liga depois que a leitura deu certo: senao um clique cedo (ou depois
     // de uma falha) mandaria campos vazios e apagaria a lista do cliente.
     const salvar = el("button", { type: "button", class: "botao pequeno", text: "Salvar", disabled: true });
+    // Etiquetas por aviso: fora[tipo] = e-mails tirados daquele aviso (a mesma regra do portal).
+    const avisos = el("div", { class: "etq-avisos" });
+    let lido = null, fora = {};
+    function emailsEmUso() {
+      const digitados = campoEmails.value.split(/[\n,;]+/).map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@"));
+      const lista = digitados.length ? digitados : lido.emails_cadastro.map((e) => e.toLowerCase());
+      return lista.filter((e, i) => lista.indexOf(e) === i);
+    }
+    function desenharAvisos() {
+      if (!lido) return;
+      const emails = emailsEmUso();
+      avisos.replaceChildren(el("span", { class: "msg", text: "Quem recebe cada aviso (clique tira ou põe):" }),
+        ...lido.etiquetas.map((tipo) => {
+          const rotulo = lido.rotulos[tipo] || tipo;
+          if (!lido.tipos[tipo]) return el("div", { class: "etq-aviso" }, el("div", { class: "rot off", text: rotulo + " · desligado no portal" }));
+          const tirados = (fora[tipo] || []).filter((e) => emails.includes(e));
+          return el("div", { class: "etq-aviso" }, el("div", { class: "rot", text: rotulo }),
+            el("div", { class: "etq-lista" }, emails.map((e) => el("button", {
+              type: "button", class: "etq", text: e, "aria-pressed": tirados.includes(e) ? "false" : "true",
+              onclick: () => {
+                const lista = fora[tipo] || (fora[tipo] = []);
+                if (lista.includes(e)) lista.splice(lista.indexOf(e), 1); else lista.push(e);
+                desenharAvisos();
+              } }))));
+        }));
+    }
+    campoEmails.addEventListener("input", desenharAvisos);
     caixa.replaceChildren(
       el("label", {}, "E-mails de notificação (a mesma lista do portal; vazio usa o e-mail do cadastro)", campoEmails),
       dicaCadastro,
       el("label", { style: "margin-top:8px" }, "WhatsApp (com DDD)", campoZap),
+      avisos,
       el("div", { class: "linha-acoes" }, salvar, aviso));
     aviso.textContent = "Carregando...";
     chamar(URLS.embarcador.replace("__C__", destino.chave)).then((r) => {
@@ -421,17 +456,25 @@
       campoZap.value = r.dados.whatsapp || "";
       dicaCadastro.textContent = r.dados.emails.length ? "" : "Sem e-mail próprio: usa o do cadastro ("
         + (r.dados.emails_cadastro.join(", ") || "nenhum") + ").";
+      lido = r.dados;
+      fora = JSON.parse(JSON.stringify(r.dados.exclusoes || {}));
+      desenharAvisos();
       aviso.textContent = "";
       salvar.disabled = false;
     });
     salvar.addEventListener("click", async () => {
       if (salvar.disabled) return;
       aviso.className = "msg"; aviso.textContent = "Salvando...";
+      const emails = emailsEmUso(), exclusoes = {};
+      Object.keys(fora).forEach((t) => { exclusoes[t] = fora[t].filter((e) => emails.includes(e)); });
       const r = await chamar(URLS.embarcador.replace("__C__", destino.chave),
-        { emails: campoEmails.value, whatsapp: campoZap.value });
+        { emails: campoEmails.value, whatsapp: campoZap.value, exclusoes: exclusoes });
       if (!r.ok) { aviso.className = "msg erro"; aviso.textContent = r.dados.erro || "Falha ao salvar."; return; }
       campoEmails.value = r.dados.emails.join("\n");
       campoZap.value = r.dados.whatsapp || "";
+      lido = Object.assign({}, lido, r.dados);
+      fora = JSON.parse(JSON.stringify(r.dados.exclusoes || {}));
+      desenharAvisos();
       aviso.textContent = "Salvo.";
     });
   }

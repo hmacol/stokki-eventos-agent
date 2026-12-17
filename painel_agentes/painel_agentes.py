@@ -2791,7 +2791,11 @@ def api_notificacoes_embarcador(cnpj):
     import preferencias_notificacao as pn
     conn = nt.conectar_preferencias()
     try:
-        return jsonify(pn.ler(conn, cnpj))
+        dados = pn.ler(conn, cnpj)
+        # etiquetas por aviso: quais tipos tem etiqueta e o rotulo de cada um (o mesmo do portal)
+        dados["etiquetas"] = list(pn.TIPOS_EMAIL)
+        dados["rotulos"] = {t: i["rotulo"] for t, i in pn.TIPOS.items()}
+        return jsonify(dados)
     except ValueError as e:
         return jsonify({"erro": str(e)}), 400
     finally:

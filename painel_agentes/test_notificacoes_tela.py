@@ -378,6 +378,44 @@ class TestRotas(_Base):
         ultimo = self.cliente.get("/api/notificacoes/historico").get_json()[0]
         self.assertEqual(post("/api/notificacoes/desfazer", {"id": ultimo["id"]}).status_code, 200)
 
+    # --- etiquetas por aviso (spec 2026-12-17-emails-por-aviso)
+    def _post_emb(self, corpo):
+        return self.cliente.post(f"/api/notificacoes/embarcador/{CNPJ_A}", json=corpo, headers=ORIGEM)
+
+    def test_exclusao_pelo_painel_grava_e_vai_pro_historico(self):
+        self._logar("total")
+        r = self._post_emb({"exclusoes": {"nfs_em_rota": ["fin@a.com"]}})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        dados = self.cliente.get(f"/api/notificacoes/embarcador/{CNPJ_A}").get_json()
+        self.assertEqual(dados["exclusoes"], {"nfs_em_rota": ["fin@a.com"]})
+        self.assertEqual(dados["emails_em_uso"], ["log@a.com", "fin@a.com"])
+        self.assertEqual(dados["rotulos"]["nfs_em_rota"], "Previsão do dia")
+        self.assertIn("nfs_em_rota", dados["etiquetas"])
+        self.assertNotIn("chamado_sem_resposta", dados["etiquetas"])
+        linha = self.cliente.get("/api/notificacoes/historico").get_json()[0]
+        self.assertEqual(linha["alvo"], "_emails")
+        self.assertIn("Previsão do dia: sem fin@a.com", linha["para"])
+        self.assertEqual(pn.carregar_embarcadores("nfs_em_rota", db_path=self.db)[101]["emails"], ["log@a.com"])
+
+    def test_salvar_contato_sem_exclusoes_mantem(self):
+        self._logar("total")
+        self._post_emb({"exclusoes": {"nfs_em_rota": ["fin@a.com"]}})
+        self.assertEqual(self._post_emb({"whatsapp": ""}).status_code, 200)
+        dados = self.cliente.get(f"/api/notificacoes/embarcador/{CNPJ_A}").get_json()
+        self.assertEqual(dados["exclusoes"], {"nfs_em_rota": ["fin@a.com"]})
+
+    def test_exclusao_invalida_da_400_e_nao_grava(self):
+        self._logar("total")
+        for exclusoes in (["x"], {"nfs_em_rota": ["log@a.com", "fin@a.com"]}, {"nfs_em_rota": ["outro@a.com"]}):
+            with self.subTest(exclusoes=exclusoes):
+                r = self._post_emb({"exclusoes": exclusoes})
+                self.assertEqual(r.status_code, 400)
+                self.assertTrue(r.get_json()["erro"])
+        self.assertEqual(self.cliente.get(f"/api/notificacoes/embarcador/{CNPJ_A}").get_json()["exclusoes"], {})
+
+    def test_tela_tem_as_etiquetas_no_editor(self):
+        self.assertIn("exclusoes", (_AQUI / "templates" / "notificacoes.html").read_text(encoding="utf-8"))
+
     def test_edicao_de_emails_vai_pro_historico_e_nao_tem_desfazer(self):
         self._logar("total")
         post = lambda url, corpo: self.cliente.post(url, json=corpo, headers=ORIGEM)

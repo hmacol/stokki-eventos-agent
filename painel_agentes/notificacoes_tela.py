@@ -231,7 +231,11 @@ def separar_emails(valor) -> list[str]:
 
 
 def _texto_contato(pref: dict) -> str:
-    return f"e-mails: {', '.join(pref['emails']) or '—'}; WhatsApp: {pref['whatsapp'] or '—'}"
+    texto = f"e-mails: {', '.join(pref['emails']) or '—'}; WhatsApp: {pref['whatsapp'] or '—'}"
+    for tipo, info in pn.TIPOS.items():
+        if pref.get("exclusoes", {}).get(tipo):
+            texto += f"; {info['rotulo']}: sem {', '.join(pref['exclusoes'][tipo])}"
+    return texto
 
 
 # ----------------------------------------------------------- disparar agora
@@ -444,8 +448,12 @@ def salvar_contato(cnpj, corpo: dict, por: str) -> dict:
     try:
         antes = pn.ler(conn, cnpj)
         emails = separar_emails(corpo["emails"]) if "emails" in corpo else antes["emails"]
+        exclusoes = corpo.get("exclusoes")  # ausente = mantem; {tipo: [email]} = quem sai de cada aviso
+        if exclusoes is not None and not isinstance(exclusoes, dict):
+            raise ValueError("Dados inválidos.")
         depois = pn.salvar(conn, cnpj, emails, {}, por,
-                           whatsapp=str(corpo["whatsapp"] or "") if "whatsapp" in corpo else None)
+                           whatsapp=str(corpo["whatsapp"] or "") if "whatsapp" in corpo else None,
+                           exclusoes=exclusoes)
     finally:
         conn.close()
     de, para = _texto_contato(antes), _texto_contato(depois)
