@@ -4162,7 +4162,7 @@
     const markers = paradas.map((p, idx) => {
       const serviceId = Number(p.li.dataset.serviceId);
       const marker = new google.maps.Marker({
-        position: { lat: p.lat, lng: p.lng }, map: null,
+        position: { lat: p.lat, lng: p.lng }, map: visivel ? map : null,
         icon: iconeNumerado(idx + 1, SELECIONADOS_ROTA.has(serviceId) ? COR_SELECIONADO : cor), title: p.codigo,
       });
       marker.serviceId = serviceId;
@@ -4230,11 +4230,6 @@
     // "precisa sair no dia" = tem agendamento pra data em edição ou
     // anterior (atrasado) -- compromisso que não pode ficar de fora.
     // Atualiza o contador sempre; só esconde itens se a flag estiver ativa.
-  // filtro de nível do mapa nas paradas de rota: parada selecionada sempre aparece
-  function marcadorPassaNivel(m) {
-    return niveisNoMapa.size === 0 || SELECIONADOS_ROTA.has(m.serviceId) || niveisNoMapa.has(m.nivel);
-  }
-
     const ativo = document.getElementById("flag-precisa-sair").checked;
     let precisamSair = 0;
     document.querySelectorAll("#lista-pool .item-parada").forEach(li => {
@@ -4259,8 +4254,6 @@
   // perder o toggle a cada rota criada atrapalharia o fluxo
   // polígono -> criar rota -> polígono de montar o dia inteiro.
   let mostrarPoolNoMapa = localStorage.getItem("planejamento.mostrarPoolNoMapa") === "1";
-      marker.nivel = p.li.dataset.nivelDificuldade || "1";
-      if (visivel && marcadorPassaNivel(marker)) marker.setMap(map);
   let botaoPoolMapa = null;
   let botaoPoligono = null;
   // pontos/trajetos das rotas já alocadas somem do mapa mas continuam
@@ -4372,10 +4365,6 @@
   }
 
   function alternarColuna(c, colapsar) {
-  // filtro por nível de dificuldade (1-4), multisseleção; vazio = todos
-  let niveisNoMapa = new Set(
-    (localStorage.getItem("planejamento.niveisNoMapa") || "").split(",").filter(n => /^[1-4]$/.test(n)));
-  const botoesNivelMapa = {};
     layoutColunas[c].colapsada = colapsar;
     salvarLayoutColunas();
     aplicarLayoutColunas();
@@ -4543,7 +4532,7 @@
       const ocultoPorFuturo = li.dataset.urgencia === "futuro" && !mostrarFuturosNoMapa;
       const ocultoPorSeparacao = !!li.dataset.situacaoStokki && !mostrarSeparacaoNoMapa;
       const mostrar = !isNaN(lat) && !isNaN(lng) &&
-        (selecionado || (mostrarPool && liVisivelNoPool(li) && !ocultoPorFuturo && !ocultoPorSeparacao && !ocultoPorNivel));
+        (selecionado || (mostrarPool && liVisivelNoPool(li) && !ocultoPorFuturo && !ocultoPorSeparacao));
       const existente = marcadoresPreview[id];
       if (!mostrar) {
         if (existente) { existente.setMap(null); delete marcadoresPreview[id]; }
@@ -4644,7 +4633,6 @@
     // enviada à VUUPT nunca é candidata)
     const botaoIncrementar = document.getElementById("botao-incrementar-selecao");
     const temRascunhoEditavel = RASCUNHOS.some(r => r.status === "RASCUNHO");
-      const ocultoPorNivel = niveisNoMapa.size > 0 && !niveisNoMapa.has(li.dataset.nivelDificuldade || "1");
     botaoIncrementar.disabled = SELECIONADOS.size === 0 || !temRascunhoEditavel;
     botaoIncrementar.textContent = SELECIONADOS.size ? `Incrementar (${SELECIONADOS.size})` : "Incrementar";
     document.getElementById("botao-editar-endereco-selecao").disabled = SELECIONADOS.size === 0;
@@ -5126,7 +5114,7 @@
       const g = gruposMapa[id];
       const visivel = grupoVisivelNoMapa(id);
       if (g.renderer) g.renderer.setMap(visivel ? map : null);
-      g.markers.forEach(m => m.setMap(visivel && marcadorPassaNivel(m) ? map : null));
+      g.markers.forEach(m => m.setMap(visivel ? map : null));
     });
   }
 
@@ -5276,18 +5264,6 @@
     botaoEnviadasMapa = document.createElement("button");
     botaoEnviadasMapa.type = "button";
     botaoEnviadasMapa.title = "Mostrar/ocultar no mapa os pontos e trajetos das rotas já ENVIADAS à VUUPT -- os cards continuam intactos, só a exibição no mapa muda";
-  function alternarNivelNoMapa(n) {
-    if (niveisNoMapa.has(n)) niveisNoMapa.delete(n); else niveisNoMapa.add(n);
-    localStorage.setItem("planejamento.niveisNoMapa", [...niveisNoMapa].join(","));
-    pintarBotoesNivelMapa();
-    atualizarPreviewPool();
-    aplicarVisibilidadeGrupos();
-  }
-
-  function pintarBotoesNivelMapa() {
-    Object.entries(botoesNivelMapa).forEach(([n, b]) => b.classList.toggle("ativo", niveisNoMapa.has(n)));
-  }
-
     botaoEnviadasMapa.addEventListener("click", () => definirMostrarEnviadasNoMapa(!mostrarEnviadasNoMapa));
 
     botaoPoligono = document.createElement("button");
@@ -5430,24 +5406,6 @@
     const mover = itensRota.filter(i => i.rascunho_origem_id !== rascunhoId)
       .map(({ service_id, rascunho_origem_id }) => ({ service_id, rascunho_origem_id }));
     if (mover.length) await postJSON("/api/planejamento/mover-paradas", { itens: mover, rascunho_destino_id: rascunhoId });
-    // filtro de nível de dificuldade (multisseleção; nenhum marcado = todos)
-    const separadorNivel = document.createElement("span");
-    separadorNivel.className = "separador-controle";
-    container.appendChild(separadorNivel);
-    const rotuloNivel = document.createElement("span");
-    rotuloNivel.textContent = "Nível";
-    rotuloNivel.style.cssText = "font-size:11.5px;font-weight:600;color:var(--texto-suave);padding:0 3px";
-    container.appendChild(rotuloNivel);
-    ["1", "2", "3", "4"].forEach(n => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = n;
-      b.title = "Mostrar no mapa só os não alocados de nível " + n + " (pode marcar mais de um; nenhum marcado = todos os níveis)";
-      b.addEventListener("click", () => alternarNivelNoMapa(n));
-      botoesNivelMapa[n] = b;
-      container.appendChild(b);
-    });
-    pintarBotoesNivelMapa();
     return recusas;
   }
 
@@ -5808,7 +5766,7 @@
       const apagada = id !== null && !alvo;
       const visivel = alvo || grupoVisivelNoMapa(rid);
       g.markers.forEach(m => {
-        m.setMap(visivel && marcadorPassaNivel(m) ? map : null);
+        m.setMap(visivel ? map : null);
         m.setOpacity(apagada && !SELECIONADOS_ROTA.has(m.serviceId) ? 0.3 : 1);
       });
       if (!g.renderer) return;
