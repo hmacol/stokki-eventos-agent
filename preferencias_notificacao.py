@@ -108,6 +108,9 @@ TIPOS = {
 }
 TIPOS_OPT_IN_SE_NOTIFICAR_EMAIL_0 = ("nfs_em_rota", "entrega_concluida", "resumo_diario",
                                      "faltas_recebimento", "chegada_recebimento")
+# Tipos que saem por e-mail: so neles da pra tirar um e-mail do aviso (etiquetas por
+# aviso, spec 2026-12-17-emails-por-aviso). Sem linha na tabela de exclusoes = recebe.
+TIPOS_EMAIL = tuple(t for t, info in TIPOS.items() if info["grupo"] != "whatsapp")
 CHAVES = ("sender_id", "stkkc_id")
 MAX_EMAILS = 5
 
@@ -127,6 +130,15 @@ def _so_digitos(valor) -> str:
 def _emails_do_campo(raw) -> list[str]:
     """Mesmo split do interno.email usado no resto do projeto."""
     return [e.strip() for e in re.split(r"[,;\t]+", str(raw or "")) if e.strip() and "@" in e]
+
+
+def _minusculas_unicas(emails) -> list[str]:
+    unicos = []
+    for bruto in emails or []:
+        email = str(bruto or "").strip().lower()
+        if email and email not in unicos:
+            unicos.append(email)
+    return unicos
 
 
 def _colunas(conn: sqlite3.Connection) -> set:
@@ -152,12 +164,51 @@ def _garantir_tabela(conn: sqlite3.Connection) -> None:
         if tipo not in existentes:
             conn.execute(f"ALTER TABLE preferencias_notificacao ADD COLUMN {tipo} "
                          f"INTEGER NOT NULL DEFAULT {int(info['default'])}")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS preferencias_notificacao_exclusoes ("
+        "cnpj_embarcador TEXT, email TEXT, tipo TEXT, PRIMARY KEY (cnpj_embarcador, email, tipo))"
+    )
 
 
-def _tabela_existe(conn: sqlite3.Connection) -> bool:
+def _tabela_existe(conn: sqlite3.Connection, nome: str = "preferencias_notificacao") -> bool:
     return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='preferencias_notificacao'"
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (nome,)
     ).fetchone() is not None
+
+
+def _exclusoes_validas(conn: sqlite3.Connection, cnpj: str, em_uso: list[str]) -> dict:
+    """{tipo: [email]} gravadas pro embarcador, na ordem da lista em uso. Apaga as
+    orfas (e-mail fora da lista em uso ou tipo que nao e de e-mail), sem commit."""
+    linhas = conn.execute(
+        "SELECT email, tipo FROM preferencias_notificacao_exclusoes WHERE cnpj_embarcador = ?", (cnpj,)
+    ).fetchall()
+    validas = {}
+    for email, tipo in linhas:
+        if email in em_uso and tipo in TIPOS_EMAIL:
+            validas.setdefault(tipo, set()).add(email)
+        else:
+            conn.execute("DELETE FROM preferencias_notificacao_exclusoes "
+                         "WHERE cnpj_embarcador = ? AND email = ? AND tipo = ?", (cnpj, email, tipo))
+    return {t: [e for e in em_uso if e in validas[t]] for t in TIPOS_EMAIL if t in validas}
+
+
+def _validar_exclusoes(exclusoes, em_uso: list[str]) -> dict:
+    """Forma e conteudo do que veio da tela. ValueError com mensagem pronta."""
+    if not isinstance(exclusoes, dict):
+        raise ValueError("Dados inválidos.")
+    limpas = {}
+    for tipo, emails in exclusoes.items():
+        if tipo not in TIPOS_EMAIL:
+            raise ValueError(f"Tipo de notificação desconhecido: {str(tipo)[:40]}.")
+        if not isinstance(emails, list) or not all(isinstance(e, str) for e in emails):
+            raise ValueError("Dados inválidos.")
+        tirados = _minusculas_unicas(emails)
+        for email in tirados:
+            if email not in em_uso:
+                raise ValueError(f"O e-mail {email[:80]} não está na lista de e-mails.")
+        if tirados:
+            limpas[tipo] = [e for e in em_uso if e in tirados]
+    return limpas
 
 
 def _validar_emails(emails) -> list[str]:
@@ -221,10 +272,16 @@ def ler(conn: sqlite3.Connection, cnpj) -> dict:
     tipos = {tipo: _default_do_tipo(tipo, notificar_email) for tipo in TIPOS}
     if row:
         tipos = {tipo: bool(row[4 + i]) for i, tipo in enumerate(TIPOS)}
+    emails = _emails_do_campo(row[0]) if row else []
+    em_uso = _minusculas_unicas(emails or _emails_do_campo(email_cadastro))
+    exclusoes = _exclusoes_validas(conn, cnpj_cadastro, em_uso)
+    conn.commit()  # orfas apagadas
     return {
         "cnpj": cnpj_cadastro,
-        "emails": _emails_do_campo(row[0]) if row else [],
+        "emails": emails,
         "emails_cadastro": _emails_do_campo(email_cadastro),
+        "emails_em_uso": em_uso,
+        "exclusoes": exclusoes,
         "whatsapp": (row[3] or "") if row else "",
         "tipos": tipos,
         "atualizado_em": row[1] if row else None,
@@ -232,10 +289,14 @@ def ler(conn: sqlite3.Connection, cnpj) -> dict:
     }
 
 
-def salvar(conn: sqlite3.Connection, cnpj, emails, flags: dict, por: str, whatsapp=None) -> dict:
+def salvar(conn: sqlite3.Connection, cnpj, emails, flags: dict, por: str, whatsapp=None,
+           exclusoes=None) -> dict:
     """Valida e grava (upsert). `flags` pode ser parcial: tipo nao informado
-    mantem o que ja estava; `whatsapp` None mantem, '' apaga. Levanta
-    ValueError com mensagem pronta pra tela; com erro, nada e gravado."""
+    mantem o que ja estava; `whatsapp` None mantem, '' apaga; `exclusoes`
+    ({tipo: [email]}) None mantem as atuais (menos as de e-mail que saiu da
+    lista), dict substitui todas. Aviso ligado nao pode ficar com todos os
+    e-mails tirados. Levanta ValueError com mensagem pronta pra tela; com
+    erro, nada e gravado."""
     desconhecidos = [t for t in (flags or {}) if t not in TIPOS]
     if desconhecidos:
         raise ValueError(f"Tipo de notificação desconhecido: {', '.join(map(str, desconhecidos))}.")
@@ -245,6 +306,16 @@ def salvar(conn: sqlite3.Connection, cnpj, emails, flags: dict, por: str, whatsa
 
     tipos = dict(atuais["tipos"])
     tipos.update({t: bool(v) for t, v in (flags or {}).items()})
+
+    em_uso = _minusculas_unicas(limpos or atuais["emails_cadastro"])
+    if exclusoes is None:
+        tiradas = {t: [e for e in es if e in em_uso] for t, es in atuais["exclusoes"].items()}
+        tiradas = {t: es for t, es in tiradas.items() if es}
+    else:
+        tiradas = _validar_exclusoes(exclusoes, em_uso)
+    for tipo in TIPOS_EMAIL:
+        if tipos[tipo] and em_uso and set(em_uso) <= set(tiradas.get(tipo, [])):
+            raise ValueError(f"Deixe ao menos um e-mail em {TIPOS[tipo]['rotulo']} ou desligue o aviso.")
 
     colunas = ", ".join(TIPOS)
     marcadores = ", ".join("?" for _ in TIPOS)
@@ -256,6 +327,10 @@ def salvar(conn: sqlite3.Connection, cnpj, emails, flags: dict, por: str, whatsa
         f"{atualizacoes}, atualizado_em = excluded.atualizado_em, atualizado_por = excluded.atualizado_por",
         (atuais["cnpj"], ", ".join(limpos), numero, *(int(tipos[t]) for t in TIPOS), _agora(), str(por or "")[:40]),
     )
+    conn.execute("DELETE FROM preferencias_notificacao_exclusoes WHERE cnpj_embarcador = ?", (atuais["cnpj"],))
+    conn.executemany(
+        "INSERT INTO preferencias_notificacao_exclusoes (cnpj_embarcador, email, tipo) VALUES (?, ?, ?)",
+        [(atuais["cnpj"], e, t) for t, es in tiradas.items() for e in es])
     conn.commit()
     return ler(conn, cnpj)
 
@@ -318,15 +393,24 @@ def carregar_embarcadores(tipo: str, chave: str = "sender_id", db_path=None) -> 
             f"SELECT i.cnpj_embarcador, i.{chave} AS chave, i.nome_remetente, i.apelido, i.email, "
             f"i.notificar_email, {campos} FROM interno i {juncao} WHERE i.{chave} IS NOT NULL"
         ).fetchall()
+        tirados = {}
+        if tipo in TIPOS_EMAIL and _tabela_existe(conn, "preferencias_notificacao_exclusoes"):
+            for cnpj, email in conn.execute(
+                    "SELECT cnpj_embarcador, email FROM preferencias_notificacao_exclusoes WHERE tipo = ?", (tipo,)):
+                tirados.setdefault(cnpj, set()).add(email)
     finally:
         conn.close()
 
     embs = {}
     for r in rows:
         ligado = _default_do_tipo(tipo, r["notificar_email"]) if r["ligado"] is None else bool(r["ligado"])
+        emails = _emails_do_campo(r["emails_notificacao"]) or _emails_do_campo(r["email"])
+        fora = tirados.get(r["cnpj_embarcador"], set())
+        # rede de seguranca: se as exclusoes tirariam todo mundo, nao valem (lista inteira, como antes)
+        emails = [e for e in emails if e.strip().lower() not in fora] or emails
         embs[r["chave"]] = {
             "nome": r["apelido"] or r["nome_remetente"] or "",
-            "emails": _emails_do_campo(r["emails_notificacao"]) or _emails_do_campo(r["email"]),
+            "emails": emails,
             "cnpj": _so_digitos(r["cnpj_embarcador"]),
             "desligado": not ligado,
         }

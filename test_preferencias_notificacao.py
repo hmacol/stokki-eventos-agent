@@ -212,5 +212,88 @@ class TestCarregarEmbarcadores(_ComBanco):
         self.assertFalse(pn.carregar_embarcadores("insucesso", db_path=self.db)[101]["desligado"])
 
 
+class TestExclusoes(_ComBanco):
+    """E-mail por aviso: quem foi tirado de cada tipo (spec 2026-12-17-emails-por-aviso)."""
+    AMBOS = ["fiscal@alfa.com", "logistica@alfa.com"]
+
+    def _emails(self, tipo):
+        return pn.carregar_embarcadores(tipo, db_path=self.db)[101]["emails"]
+
+    def _tirar(self, tipo, *emails, flags=None):
+        return pn.salvar(self.conn, CNPJ_A, [], flags or {}, "t", exclusoes={tipo: list(emails)})
+
+    def test_tipos_email_nao_tem_o_de_whatsapp(self):
+        self.assertNotIn("chamado_sem_resposta", pn.TIPOS_EMAIL)
+        self.assertIn("nfs_em_rota", pn.TIPOS_EMAIL)
+        self.assertEqual(len(pn.TIPOS_EMAIL), len(pn.TIPOS) - 1)
+
+    def test_sem_exclusao_nada_muda(self):
+        prefs = pn.ler(self.conn, CNPJ_A)
+        self.assertEqual(prefs["exclusoes"], {})
+        self.assertEqual(prefs["emails_em_uso"], self.AMBOS)
+        self.assertEqual(self._emails("nfs_em_rota"), self.AMBOS)
+
+    def test_tirar_um_email_de_um_aviso(self):
+        prefs = self._tirar("nfs_em_rota", "logistica@alfa.com")
+        self.assertEqual(prefs["exclusoes"], {"nfs_em_rota": ["logistica@alfa.com"]})
+        self.assertEqual(self._emails("nfs_em_rota"), ["fiscal@alfa.com"])
+        self.assertEqual(self._emails("insucesso"), self.AMBOS)
+
+    def test_maiuscula_e_espaco_no_cadastro(self):
+        self.conn.execute("UPDATE interno SET email='Fiscal@Alfa.com ; logistica@alfa.com' WHERE cnpj_embarcador=?",
+                          (CNPJ_A,))
+        self.conn.commit()
+        self._tirar("nfs_em_rota", "FISCAL@alfa.com")
+        self.assertEqual(self._emails("nfs_em_rota"), ["logistica@alfa.com"])
+
+    def test_aviso_ligado_sem_ninguem_da_erro_e_nao_grava(self):
+        with self.assertRaises(ValueError) as erro:
+            self._tirar("nfs_em_rota", *self.AMBOS)
+        self.assertEqual(str(erro.exception), "Deixe ao menos um e-mail em Previsão do dia ou desligue o aviso.")
+        self.assertEqual(pn.ler(self.conn, CNPJ_A)["exclusoes"], {})
+
+    def test_aviso_desligado_pode_ficar_sem_ninguem_e_religar_da_erro(self):
+        self._tirar("nfs_em_rota", *self.AMBOS, flags={"nfs_em_rota": False})
+        self.assertEqual(pn.ler(self.conn, CNPJ_A)["exclusoes"], {"nfs_em_rota": self.AMBOS})
+        with self.assertRaises(ValueError):
+            pn.salvar(self.conn, CNPJ_A, [], {"nfs_em_rota": True}, "t")
+
+    def test_email_fora_da_lista_da_erro(self):
+        with self.assertRaises(ValueError):
+            self._tirar("nfs_em_rota", "outro@alfa.com")
+
+    def test_tipo_whatsapp_ou_desconhecido_da_erro(self):
+        for tipo in ("chamado_sem_resposta", "xyz"):
+            with self.subTest(tipo=tipo), self.assertRaises(ValueError):
+                self._tirar(tipo, "fiscal@alfa.com")
+
+    def test_trocar_lista_e_exclusao_no_mesmo_salvar(self):
+        pn.salvar(self.conn, CNPJ_A, ["a@alfa.com", "b@alfa.com"], {}, "t", exclusoes={"nfs_em_rota": ["b@alfa.com"]})
+        self.assertEqual(self._emails("nfs_em_rota"), ["a@alfa.com"])
+        prefs = pn.salvar(self.conn, CNPJ_A, ["a@alfa.com", "c@alfa.com"], {}, "t")
+        self.assertEqual(prefs["exclusoes"], {})
+
+    def test_orfa_do_cadastro_e_limpa_ao_abrir(self):
+        self._tirar("nfs_em_rota", "logistica@alfa.com")
+        self.conn.execute("UPDATE interno SET email='fiscal@alfa.com; novo@alfa.com' WHERE cnpj_embarcador=?", (CNPJ_A,))
+        self.conn.commit()
+        self.assertEqual(self._emails("nfs_em_rota"), ["fiscal@alfa.com", "novo@alfa.com"])
+        self.assertEqual(pn.ler(self.conn, CNPJ_A)["exclusoes"], {})
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM preferencias_notificacao_exclusoes").fetchone()[0], 0)
+
+    def test_rede_de_seguranca_nunca_esvazia(self):
+        self._tirar("nfs_em_rota", "logistica@alfa.com")
+        self.conn.execute("UPDATE interno SET email='logistica@alfa.com' WHERE cnpj_embarcador=?", (CNPJ_A,))
+        self.conn.commit()
+        self.assertEqual(self._emails("nfs_em_rota"), ["logistica@alfa.com"])
+
+    def test_leitura_sem_tabela_de_exclusoes(self):
+        # banco que so teve preferencias gravadas antes desta versao: a rotina nao pode quebrar
+        self.conn.execute("CREATE TABLE preferencias_notificacao (cnpj_embarcador TEXT PRIMARY KEY, "
+                          "emails TEXT NOT NULL DEFAULT '', nfs_em_rota INTEGER NOT NULL DEFAULT 1)")
+        self.conn.commit()
+        self.assertEqual(self._emails("nfs_em_rota"), self.AMBOS)
+
+
 if __name__ == "__main__":
     unittest.main()
