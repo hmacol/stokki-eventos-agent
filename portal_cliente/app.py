@@ -973,8 +973,10 @@ def api_responder():
 def _resposta_notificacoes(prefs: dict):
     return jsonify({
         "tipos": [{"tipo": tipo, "grupo": info["grupo"], "rotulo": info["rotulo"], "descricao": info["descricao"],
-                   "ligado": prefs["tipos"][tipo]} for tipo, info in preferencias.TIPOS.items()],
+                   "ligado": prefs["tipos"][tipo], "etiquetas": tipo in preferencias.TIPOS_EMAIL,
+                   "fora": prefs["exclusoes"].get(tipo, [])} for tipo, info in preferencias.TIPOS.items()],
         "emails": prefs["emails"],
+        "emails_em_uso": prefs["emails_em_uso"],
         "emails_cadastro": prefs["emails_cadastro"],
         "whatsapp": prefs["whatsapp"],
         "max_emails": preferencias.MAX_EMAILS,
@@ -1001,19 +1003,26 @@ def api_notificacoes_salvar():
     corpo = request.get_json(silent=True) or {}
     emails, tipos = corpo.get("emails", ""), corpo.get("tipos", {})
     whatsapp = corpo.get("whatsapp")  # ausente = mantém o que está
+    exclusoes = corpo.get("exclusoes")  # ausente = mantém; {tipo: [email]} = quem sai de cada aviso
     if isinstance(emails, str):
         emails = emails.replace(";", "\n").replace(",", "\n").splitlines()
     if not isinstance(emails, list) or not isinstance(tipos, dict) or not isinstance(whatsapp, (str, type(None))):
         return jsonify({"erro": "Dados inválidos."}), 400
+    if exclusoes is not None and (not isinstance(exclusoes, dict)
+                                  or sum(len(v) for v in exclusoes.values() if isinstance(v, list))
+                                  > len(preferencias.TIPOS) * preferencias.MAX_EMAILS * 2):
+        return jsonify({"erro": "Dados inválidos."}), 400
     conn = auth.conectar()
     try:
-        prefs = preferencias.salvar(conn, g.cliente["cnpj"], emails, tipos, _quem_envia(), whatsapp=whatsapp)
+        prefs = preferencias.salvar(conn, g.cliente["cnpj"], emails, tipos, _quem_envia(), whatsapp=whatsapp,
+                                    exclusoes=exclusoes)
     except ValueError as e:
         return jsonify({"erro": str(e)}), 400
     finally:
         conn.close()
     logger.info(f"notificacoes cnpj={g.cliente['cnpj']} por={_quem_envia()} tipos={prefs['tipos']} "
-                f"emails={len(prefs['emails'])} whatsapp={'sim' if prefs['whatsapp'] else 'nao'}")
+                f"emails={len(prefs['emails'])} whatsapp={'sim' if prefs['whatsapp'] else 'nao'} "
+                f"exclusoes={sum(len(v) for v in prefs['exclusoes'].values())}")
     return _resposta_notificacoes(prefs)
 
 

@@ -171,6 +171,63 @@ class TestApiNotificacoes(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertFalse(self._prefs(CNPJ_B)["tipos"]["resumo_diario"])
 
+    # --- etiquetas por aviso (spec 2026-12-17-emails-por-aviso)
+    DOIS = "a@alfa.com\nb@alfa.com"
+
+    def _post(self, corpo):
+        return self.tc.post("/api/notificacoes", headers=ORIGEM, json=corpo)
+
+    def test_get_devolve_emails_em_uso_e_fora_vazio(self):
+        self._entrar_como_cliente()
+        corpo = self.tc.get("/api/notificacoes").get_json()
+        self.assertEqual(corpo["emails_em_uso"], ["cadastro@alfa.com"])
+        self.assertTrue(all(t["fora"] == [] for t in corpo["tipos"]))
+        etiquetas = {t["tipo"]: t["etiquetas"] for t in corpo["tipos"]}
+        self.assertFalse(etiquetas["chamado_sem_resposta"])
+        self.assertTrue(etiquetas["nfs_em_rota"])
+
+    def test_post_grava_exclusao_e_devolve(self):
+        self._entrar_como_cliente()
+        r = self._post({"tipos": {}, "emails": self.DOIS, "exclusoes": {"nfs_em_rota": ["b@alfa.com"]}})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        fora = {t["tipo"]: t["fora"] for t in r.get_json()["tipos"]}
+        self.assertEqual(fora["nfs_em_rota"], ["b@alfa.com"])
+        self.assertEqual(self._prefs(CNPJ_A)["exclusoes"], {"nfs_em_rota": ["b@alfa.com"]})
+
+    def test_post_sem_exclusoes_mantem(self):
+        self._entrar_como_cliente()
+        self._post({"tipos": {}, "emails": self.DOIS, "exclusoes": {"nfs_em_rota": ["b@alfa.com"]}})
+        r = self._post({"tipos": {"resumo_diario": True}, "emails": self.DOIS})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self._prefs(CNPJ_A)["exclusoes"], {"nfs_em_rota": ["b@alfa.com"]})
+
+    def test_exclusoes_malformadas_da_400_e_nao_grava(self):
+        self._entrar_como_cliente()
+        for exclusoes in (["x"], {"nfs_em_rota": "a@alfa.com"}, {"nfs_em_rota": [1]},
+                          {"chamado_sem_resposta": ["a@alfa.com"]}, {"nfs_em_rota": ["fora@lista.com"]}):
+            with self.subTest(exclusoes=exclusoes):
+                r = self._post({"tipos": {}, "emails": self.DOIS, "exclusoes": exclusoes})
+                self.assertEqual(r.status_code, 400)
+                self.assertTrue(r.get_json()["erro"])
+        self.assertEqual(self._prefs(CNPJ_A)["exclusoes"], {})
+
+    def test_aviso_ligado_sem_ninguem_da_400_com_a_mensagem(self):
+        self._entrar_como_cliente()
+        r = self._post({"tipos": {}, "emails": self.DOIS, "exclusoes": {"nfs_em_rota": ["a@alfa.com", "b@alfa.com"]}})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["erro"], "Deixe ao menos um e-mail em Previsão do dia ou desligue o aviso.")
+
+    def test_equipe_so_leitura_nao_grava_exclusao(self):
+        self._entrar_como_equipe(nivel="leitura")
+        r = self._post({"tipos": {}, "exclusoes": {"nfs_em_rota": ["cadastro@beta.com"]}})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self._prefs(CNPJ_B)["exclusoes"], {})
+
+    def test_html_do_botao_tem_as_etiquetas(self):
+        html = (_AQUI / "templates" / "_notificacoes.html").read_text(encoding="utf-8")
+        self.assertIn("ntf-etiquetas", html)
+        self.assertIn("exclusoes", html)
+
     def test_tela_inicial_tem_o_botao_notificacoes(self):
         self._entrar_como_cliente()
         with patch.object(portal.dados, "montar_dia", return_value={}):

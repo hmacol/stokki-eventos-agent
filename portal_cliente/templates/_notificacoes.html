@@ -38,6 +38,16 @@
   #ntf-modal .ntf-status.ok { color: var(--acento-texto); font-weight: 600; }
   html.tema-escuro #ntf-modal .ntf-status.erro { color: var(--st-falha); }
   html.tema-escuro #ntf-modal .ntf-status.ok { color: var(--st-sucesso); }
+  /* 17/12: etiquetas por aviso -- quem recebe cada e-mail (clique tira/põe). */
+  #ntf-modal .ntf-bloco { border-top: 1px solid var(--borda); }
+  #ntf-modal .ntf-bloco > .ntf-item { border-top: none; }
+  #ntf-modal .ntf-etiquetas { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 11px; }
+  #ntf-modal .ntf-etiquetas:empty { display: none; }
+  #ntf-modal .ntf-etq { min-height: 28px; padding: 3px 10px; border-radius: 100px; border: 1px solid var(--acento); background: var(--sucesso-bg); color: var(--texto); font: inherit; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+  #ntf-modal .ntf-etq[aria-pressed="false"] { border-color: var(--borda); background: var(--superficie); color: var(--texto-suave); text-decoration: line-through; }
+  #ntf-modal .ntf-etq.todos { border-style: dashed; }
+  #ntf-modal .ntf-etq:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+  #ntf-modal .ntf-etq:disabled { cursor: not-allowed; opacity: 0.6; }
   @media (prefers-reduced-motion: reduce) { #ntf-modal .ntf-chave, #ntf-modal .ntf-chave::after { transition: none; } }
 </style>
 
@@ -46,7 +56,7 @@
     <div class="ntf-cab">
       <div>
         <h2 id="ntf-titulo">Notificações</h2>
-        <p>Escolha quais avisos a sua empresa recebe, em qual e-mail e em qual WhatsApp.</p>
+        <p>Escolha quais avisos a sua empresa recebe, quem recebe cada um e em qual WhatsApp.</p>
       </div>
       <button type="button" class="ntf-x" id="ntf-fechar" aria-label="Fechar">&times;</button>
     </div>
@@ -89,13 +99,45 @@
     el.className = 'ntf-status' + (classe ? ' ' + classe : '');
   }
 
+  // Etiquetas por aviso: fora[tipo] = e-mails tirados daquele aviso; aberto[tipo] = já mostrou as etiquetas.
+  let fora = {}, aberto = {}, cadastro = [], soLeitura = false;
+
+  // Mesma regra do servidor: a caixa de e-mails; vazia, os do cadastro.
+  function emailsEmUso() {
+    const digitados = $('ntf-emails').value.split(/[\n,;]+/).map(e => e.trim().toLowerCase()).filter(e => e.includes('@'));
+    const lista = digitados.length ? digitados : cadastro;
+    return lista.filter((e, i) => lista.indexOf(e) === i);
+  }
+
+  function desenharEtiquetas() {
+    const emails = emailsEmUso();
+    modal.querySelectorAll('.ntf-etiquetas').forEach(function (caixa) {
+      const tipo = caixa.dataset.tipo, chave = modal.querySelector('.ntf-chave[data-tipo="' + tipo + '"]');
+      const tirados = (fora[tipo] || []).filter(e => emails.includes(e));
+      if (!chave || !chave.checked || !emails.length) { caixa.innerHTML = ''; return; }
+      const dis = soLeitura ? ' disabled' : '';
+      if (!aberto[tipo] && !tirados.length) {
+        caixa.innerHTML = '<button type="button" class="ntf-etq todos" data-acao="abrir"' + dis + '>todos os e-mails · personalizar</button>';
+        return;
+      }
+      caixa.innerHTML = emails.map(e => '<button type="button" class="ntf-etq" data-email="' + esc(e) + '" aria-pressed="' +
+        (tirados.includes(e) ? 'false' : 'true') + '" title="Clique pra tirar ou pôr este e-mail no aviso"' + dis + '>' + esc(e) + '</button>').join('');
+    });
+  }
+
   function desenhar(dados) {
     let html = '', grupoAtual = null;
+    fora = {}; aberto = {};
+    cadastro = (dados.emails_cadastro || []).map(e => e.toLowerCase());
+    soLeitura = !!dados.somente_leitura;
     dados.tipos.forEach(function (t) {
       if (t.grupo !== grupoAtual) { grupoAtual = t.grupo; html += '<div class="ntf-grupo">' + esc(GRUPOS[t.grupo] || '') + '</div>'; }
-      html += '<label class="ntf-item"><span class="txt"><b>' + esc(t.rotulo) + '</b><span class="desc">' + esc(t.descricao) + '</span></span>' +
+      if (t.etiquetas) fora[t.tipo] = (t.fora || []).slice();
+      html += '<div class="ntf-bloco"><label class="ntf-item"><span class="txt"><b>' + esc(t.rotulo) + '</b><span class="desc">' + esc(t.descricao) + '</span></span>' +
               '<input type="checkbox" role="switch" class="ntf-chave" data-tipo="' + esc(t.tipo) + '"' +
-              (t.ligado ? ' checked' : '') + (dados.somente_leitura ? ' disabled' : '') + '></label>';
+              (t.ligado ? ' checked' : '') + (dados.somente_leitura ? ' disabled' : '') + '></label>' +
+              (t.etiquetas ? '<div class="ntf-etiquetas" data-tipo="' + esc(t.tipo) + '" aria-label="Quem recebe: ' + esc(t.rotulo) + '"></div>' : '') +
+              '</div>';
     });
     $('ntf-lista').innerHTML = html;
     $('ntf-emails').value = (dados.emails || []).join('\n');
@@ -106,6 +148,7 @@
     const cadastro = (dados.emails_cadastro || []).join(', ');
     $('ntf-ajuda-email').textContent = 'Até ' + dados.max_emails + ' endereços, um por linha. ' +
       (cadastro ? 'Se deixar em branco, usamos o e-mail do cadastro: ' + cadastro + '.' : 'Sem e-mail aqui nem no cadastro, nenhum aviso é enviado.');
+    desenharEtiquetas();
     status(dados.somente_leitura ? 'Seu usuário só tem acesso de leitura.' : '');
   }
 
@@ -127,6 +170,18 @@
   function fechar() { if (modal.open) modal.close(); botao.focus(); }
 
   botao.addEventListener('click', abrir);
+  $('ntf-emails').addEventListener('input', desenharEtiquetas);
+  $('ntf-lista').addEventListener('change', function (ev) { if (ev.target.classList.contains('ntf-chave')) desenharEtiquetas(); });
+  $('ntf-lista').addEventListener('click', function (ev) {
+    const etq = ev.target.closest('.ntf-etq');
+    if (!etq || etq.disabled) return;
+    const tipo = etq.closest('.ntf-etiquetas').dataset.tipo;
+    if (etq.dataset.acao === 'abrir') { aberto[tipo] = true; desenharEtiquetas(); return; }
+    const e = etq.dataset.email, lista = fora[tipo] || (fora[tipo] = []);
+    if (lista.includes(e)) lista.splice(lista.indexOf(e), 1); else lista.push(e);
+    aberto[tipo] = true;
+    desenharEtiquetas();
+  });
   $('ntf-fechar').addEventListener('click', fechar);
   $('ntf-cancelar').addEventListener('click', fechar);
   // clique no fundo escuro fecha (o alvo do clique é o próprio <dialog>)
@@ -136,12 +191,14 @@
     ev.preventDefault();
     const tipos = {};
     modal.querySelectorAll('.ntf-chave').forEach(function (c) { tipos[c.dataset.tipo] = c.checked; });
+    const emails = emailsEmUso(), exclusoes = {};
+    Object.keys(fora).forEach(function (t) { exclusoes[t] = fora[t].filter(e => emails.includes(e)); });
     $('ntf-salvar').disabled = true;
     status('Salvando…');
     try {
       const r = await fetch(URL_API, { method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tipos: tipos, emails: $('ntf-emails').value, whatsapp: $('ntf-whatsapp').value }) });
+        body: JSON.stringify({ tipos: tipos, emails: $('ntf-emails').value, whatsapp: $('ntf-whatsapp').value, exclusoes: exclusoes }) });
       const dados = await r.json();
       if (!r.ok) throw new Error(dados.erro || 'Não foi possível salvar.');
       desenhar(dados);
