@@ -57,6 +57,7 @@ import yaml
 
 import email_utils
 import tratativas
+import pedidos_parados_classificacoes as cadastro_classificacoes
 from retornos import MAX_FOTO_BYTES, _extensao_imagem  # mesma validação de foto dos retornos
 from vuupt_client import VuuptClient, VuuptAPIError
 from lovable.pedidos_parados import normalizar_order_number
@@ -70,21 +71,13 @@ PASTA_FOTOS = _RAIZ / "dados" / "pedidos_parados"
 # depois fica como histórico.
 PRAZO_APAGAR_MIN = 15
 
-CLASSIFICACOES_VALIDAS = ("Cancelados", "Devolução Parcial", "Reenvio", "Agendado", "Descartar", "Retornar para Estoque", "Verificar com Cliente", "Na Vuupt", "Em Rota", "Cliente Retira", "Entregue")
-CLASSIFICACOES_QUE_CRIAM_DEMANDA = ("Cancelados", "Devolução Parcial", "Descartar", "Retornar para Estoque", "Verificar com Cliente")
 # Hugo, 24/10: encaminhamento às Demandas do Fresh Hub (Lovable) pausado
 # junto com a saída do Lovable. 26/10: religado, agora criando a demanda na
 # tela Demandas do painel (demandas.criar_de_sistema). False volta a recusar
 # e a tela conta a classificação como tratada (sem botão Encaminhar).
 ENCAMINHAMENTO_DEMANDAS_ATIVO = True
-# Título da demanda por classificação (as categorias que o Lovable usava) e a
-# equipe já sugerida no botão Encaminhar (as outras a pessoa escolhe na hora).
-TITULO_DEMANDA = {"Cancelados": "Cancelamento de Pedido e Retorno ao Estoque",
-                  "Devolução Parcial": "Devolução Parcial",
-                  "Descartar": "Cancelamento de Pedido e Retorno ao Estoque",
-                  "Retornar para Estoque": "Retorno ao Estoque",  # Hugo, 29/10
-                  "Verificar com Cliente": "Verificar Pedido com Cliente"}
-EQUIPE_PADRAO_POR_CLASSIFICACAO = {"Verificar com Cliente": "Atendimento"}
+# Opções, título da demanda e equipe sugerida moram no cadastro
+# (pedidos_parados_classificacoes, tela /classificacoes-pedidos-parados).
 
 DIAS_PRIORIDADE = 2  # pedido do Hugo, 24/08
 
@@ -243,6 +236,7 @@ def _conectar():
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_pp_registros_num ON pedidos_parados_registros (order_number, criado_em)")
+    cadastro_classificacoes.garantir(conn)
     conn.commit()
     _migrar_chaves_com_prefixo_ps(conn)
     return conn
@@ -1036,14 +1030,25 @@ def listar_historico(busca: str = "", de: str = "", ate: str = "") -> list[dict]
 
 # ── Ações ──────────────────────────────────────────────────────────────────────
 
+def classificacoes_cadastradas() -> list[dict]:
+    """Cadastro de classificações (seletor da triagem e tela de cadastro)."""
+    conn = _conectar()
+    try:
+        return cadastro_classificacoes.listar(conn)
+    finally:
+        conn.close()
+
+
 def classificar(order_number: str, freshhub_id: str, classificacao: str, usuario: str) -> None:
-    if classificacao not in CLASSIFICACOES_VALIDAS:
+    conn = _conectar()
+    validas = [c["nome"] for c in cadastro_classificacoes.listar(conn)]
+    if classificacao not in validas:
+        conn.close()
         raise ValueError(
             f"Classificação inválida: {classificacao!r} "
-            f"(válidas: {', '.join(CLASSIFICACOES_VALIDAS)})"
+            f"(válidas: {', '.join(validas)})"
         )
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _conectar()
     conn.execute("""
         INSERT INTO pedidos_parados_classificacao
             (order_number, freshhub_id, classificacao, classificado_por, classificado_em, acao_status)
@@ -1139,7 +1144,12 @@ def encaminhar_operacao(order_number: str, classificacao: str, usuario: str, equ
     um nome que não resolveu)."""
     if not ENCAMINHAMENTO_DEMANDAS_ATIVO:
         raise ValueError("Encaminhamento às Demandas pausado (Hugo, 24/10).")
-    if classificacao not in CLASSIFICACOES_QUE_CRIAM_DEMANDA:
+    conn_cad = _conectar()
+    try:
+        cadastro = cadastro_classificacoes.obter(conn_cad, classificacao)
+    finally:
+        conn_cad.close()
+    if not cadastro or not cadastro["cria_demanda"]:
         raise ValueError(f"Classificação {classificacao!r} não cria Demanda.")
     if not equipe_id:
         raise ValueError("Escolha a equipe que vai receber a demanda.")
@@ -1166,7 +1176,7 @@ def encaminhar_operacao(order_number: str, classificacao: str, usuario: str, equ
     conn = demandas.conectar()
     try:
         criada = demandas.criar_de_sistema(
-            conn, titulo=f"{TITULO_DEMANDA[classificacao]} — {client_name}"[:demandas.TITULO_MAX],
+            conn, titulo=f"{cadastro_classificacoes.titulo_da_demanda(cadastro)} — {client_name}"[:demandas.TITULO_MAX],
             equipe_id=int(equipe_id), origem="pedidos_parados", origem_ref=f"{order_number}:{classificacao}",
             usuario=usuario, autor=autor or usuario, prioridade="ALTA", pedido_codigo=pedido_code or order_number,
             descricao=f"Pedido parado {order_number} classificado como \"{classificacao}\" na triagem de Pedidos Parados.")

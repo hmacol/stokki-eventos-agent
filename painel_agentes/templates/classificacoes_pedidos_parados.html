@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block titulo %}Classificações de pedidos parados{% endblock %}
+
+{% block estilo_extra %}
+<style>
+  main { max-width: 1100px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitulo { color: var(--texto-suave); font-size: 13px; margin: 0 0 18px; }
+  .barra { display: flex; justify-content: space-between; align-items: center; margin: 0 0 14px; gap: 12px; flex-wrap: wrap; }
+  .tabela-wrap { overflow-x: auto; background: var(--superficie); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; min-width: 760px; }
+  th, td { text-align: left; padding: 10px 14px; font-size: 13px; border-bottom: 1px solid var(--borda); vertical-align: middle; }
+  th { color: var(--texto-suave); font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.4px; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 100px; font-size: 11px; font-weight: 700;
+           letter-spacing: 0.3px; text-transform: uppercase; white-space: nowrap; background: var(--teste-bg); color: var(--teste-texto); }
+  .sim { color: #15803D; font-weight: 700; }
+  .nao { color: var(--texto-suave); }
+  .btn { padding: 8px 14px; border: none; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; background: var(--primaria); }
+  .btn.sec { background: transparent; color: var(--primaria); border: 1px solid var(--borda); }
+  .btn.perigo { background: transparent; color: var(--erro); border: 1px solid var(--borda); }
+  .acoes { display: flex; gap: 6px; }
+  dialog { border: none; border-radius: 12px; padding: 22px; width: min(460px, 92vw); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog h2 { margin: 0 0 14px; font-size: 16px; }
+  dialog label.campo { display: block; font-size: 12px; color: var(--texto-suave); margin: 12px 0 4px; }
+  dialog input[type=text], dialog select { width: 100%; padding: 8px; border: 1px solid var(--borda); border-radius: 6px; font-size: 13px; box-sizing: border-box; }
+  dialog .marcar { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; }
+  dialog .dica { font-size: 12px; color: var(--texto-suave); margin: 4px 0 0; }
+  dialog .rodape { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .erro-form { color: var(--erro); font-size: 12px; margin-top: 10px; min-height: 16px; }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<h1>Classificações de pedidos parados</h1>
+<p class="subtitulo">As opções que aparecem ao classificar um pedido em Pedidos Parados. Cada uma pode ou não abrir uma demanda em Demandas.</p>
+
+<div class="barra">
+  <span class="subtitulo" style="margin:0">As marcadas como <span class="badge">sistema</span> têm função própria no painel (consulta Stokki/Vuupt, Duplicar, e-mail): não mudam de nome nem saem da lista.</span>
+  <button class="btn" onclick="abrirForm()">+ Nova classificação</button>
+</div>
+
+<div class="tabela-wrap">
+  <table>
+    <thead><tr><th>Classificação</th><th>Cria demanda?</th><th>Título da demanda</th><th>Equipe sugerida</th><th>Pedidos</th><th></th></tr></thead>
+    <tbody id="corpo"><tr><td colspan="6" style="text-align:center;padding:30px;color:var(--texto-suave)">Carregando…</td></tr></tbody>
+  </table>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" onsubmit="return false">
+    <h2 id="dlg-titulo">Nova classificação</h2>
+    <label class="campo" for="f-nome">Nome</label>
+    <input type="text" id="f-nome" maxlength="40">
+    <p class="dica" id="dica-nome"></p>
+    <div class="marcar"><input type="checkbox" id="f-demanda" onchange="atualizarCamposDemanda()"><label for="f-demanda">Criar uma demanda em Demandas</label></div>
+    <p class="dica" id="dica-demanda"></p>
+    <div id="campos-demanda">
+      <label class="campo" for="f-titulo">Título da demanda</label>
+      <input type="text" id="f-titulo" maxlength="120" placeholder="Se vazio, usa o nome da classificação">
+      <label class="campo" for="f-equipe">Equipe sugerida ao encaminhar</label>
+      <select id="f-equipe"></select>
+    </div>
+    <div class="erro-form" id="erro-form"></div>
+    <div class="rodape">
+      <button type="button" class="btn sec" onclick="document.getElementById('dlg').close()">Cancelar</button>
+      <button type="button" class="btn" onclick="salvar()">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const URL_LISTA = "{{ url_for('api_classificacoes_pp') }}";
+const URL_SALVAR = "{{ url_for('api_classificacoes_pp_salvar') }}";
+const URL_EXCLUIR = "{{ url_for('api_classificacoes_pp_excluir') }}";
+let itens = [], equipes = [], editando = null;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+async function carregar() {
+  const r = await fetch(URL_LISTA, { credentials: "same-origin" });
+  const j = await r.json();
+  if (!r.ok) { document.getElementById("corpo").innerHTML = `<tr><td colspan="6">${esc(j.erro || "Falha ao carregar.")}</td></tr>`; return; }
+  itens = j.classificacoes; equipes = j.equipes;
+  document.getElementById("corpo").innerHTML = itens.map((c, i) => `
+    <tr>
+      <td><b>${esc(c.nome)}</b> ${c.sistema ? '<span class="badge">sistema</span>' : ""}</td>
+      <td>${c.cria_demanda ? '<span class="sim">Sim</span>' : '<span class="nao">Não</span>'}</td>
+      <td>${c.cria_demanda ? esc(c.titulo_demanda || c.nome) : "—"}</td>
+      <td>${c.cria_demanda && c.equipe_padrao ? esc(c.equipe_padrao) : "—"}</td>
+      <td>${c.em_uso}</td>
+      <td class="acoes">
+        <button class="btn sec" onclick="abrirForm(${i})">Editar</button>
+        ${c.sistema ? "" : `<button class="btn perigo" onclick="excluir(${i})">Excluir</button>`}
+      </td>
+    </tr>`).join("");
+}
+
+function atualizarCamposDemanda() {
+  document.getElementById("campos-demanda").style.display = document.getElementById("f-demanda").checked ? "" : "none";
+}
+
+function abrirForm(i) {
+  const c = i === undefined ? null : itens[i];
+  editando = c;
+  document.getElementById("dlg-titulo").textContent = c ? "Editar classificação" : "Nova classificação";
+  const nome = document.getElementById("f-nome");
+  nome.value = c ? c.nome : ""; nome.disabled = !!(c && c.sistema);
+  document.getElementById("dica-nome").textContent = c && c.sistema ? "Usada pelo sistema: o nome não muda." : (c && c.em_uso ? `Mudar o nome atualiza os ${c.em_uso} pedido(s) já classificados.` : "");
+  const marca = document.getElementById("f-demanda");
+  marca.checked = c ? c.cria_demanda : false; marca.disabled = !!(c && c.demanda_travada);
+  document.getElementById("dica-demanda").textContent = c && c.demanda_travada ? "Esta classificação já tem botão próprio na tela (não vira demanda)." : "";
+  document.getElementById("f-titulo").value = c ? c.titulo_demanda : "";
+  const sel = document.getElementById("f-equipe");
+  const atual = c ? c.equipe_padrao : "";
+  const nomes = atual && !equipes.includes(atual) ? [atual, ...equipes] : equipes;
+  sel.innerHTML = '<option value="">(escolher na hora)</option>' + nomes.map(n => `<option ${n === atual ? "selected" : ""}>${esc(n)}</option>`).join("");
+  document.getElementById("erro-form").textContent = "";
+  atualizarCamposDemanda();
+  document.getElementById("dlg").showModal();
+}
+
+async function enviar(url, corpo) {
+  const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, j };
+}
+
+async function salvar() {
+  const { ok, j } = await enviar(URL_SALVAR, {
+    id: editando ? editando.id : null,
+    nome: document.getElementById("f-nome").value,
+    cria_demanda: document.getElementById("f-demanda").checked,
+    titulo_demanda: document.getElementById("f-titulo").value,
+    equipe_padrao: document.getElementById("f-equipe").value,
+  });
+  if (!ok) { document.getElementById("erro-form").textContent = j.erro || "Falha ao salvar."; return; }
+  document.getElementById("dlg").close();
+  carregar();
+}
+
+async function excluir(i) {
+  const c = itens[i];
+  const aviso = c.em_uso ? `\n\n${c.em_uso} pedido(s) já classificados continuam com esse rótulo no histórico.` : "";
+  if (!confirm(`Excluir a classificação “${c.nome}”? Ela some do seletor.${aviso}`)) return;
+  const { ok, j } = await enviar(URL_EXCLUIR, { id: c.id });
+  if (!ok) { alert(j.erro || "Falha ao excluir."); return; }
+  carregar();
+}
+
+carregar();
+</script>
+{% endblock %}

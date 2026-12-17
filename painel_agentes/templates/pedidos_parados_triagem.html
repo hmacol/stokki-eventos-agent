@@ -256,7 +256,8 @@ const PODE_REGISTRAR = {{ 'true' if pode_registrar else 'false' }};
 const ABA_INICIAL = "{{ aba_inicial }}";
 // Espelha ENCAMINHAMENTO_DEMANDAS_ATIVO em pedidos_parados_triagem.py (Hugo, 24/10).
 const ENCAMINHAMENTO_ATIVO = {{ 'true' if encaminhamento_ativo else 'false' }};
-const CLASSIFICACOES = ["Cancelados", "Devolução Parcial", "Reenvio", "Agendado", "Descartar", "Retornar para Estoque", "Verificar com Cliente", "Na Vuupt", "Em Rota", "Cliente Retira", "Entregue"];
+// Opções vêm do cadastro (tela Classificações de pedidos parados).
+const CLASSIFICACOES = {{ classificacoes | tojson }};
 // "Na Vuupt" (Hugo, 30/10): no pool da Vuupt, fora de rota. Fica pendente de
 // propósito (fora de SO_REVISA e CONTAM_COMO_TRATADAS) até entrar numa rota.
 // Classificações que só marcam como revisado, sem duplicar nem criar Demanda.
@@ -267,8 +268,9 @@ const SO_REVISA = { "Agendado": "manter agendamento", "Em Rota": "já está em r
 // Demanda, notificar) promove pra 'concluida', então sem isto essas
 // linhas apareciam como "✓ revisado" e mesmo assim não sumiam do filtro.
 // Cliente Retira entra mesmo sem a notificação ter sido enviada.
-const CONTAM_COMO_TRATADAS = ["Cliente Retira", "Em Rota", "Agendado", "Entregue"];
-const CRIAM_DEMANDA = ["Cancelados", "Devolução Parcial", "Descartar", "Retornar para Estoque", "Verificar com Cliente"];
+// Somado às que o cadastro marca sem demanda e sem botão próprio (só rótulo).
+const CONTAM_COMO_TRATADAS = ["Cliente Retira", "Em Rota", "Agendado", "Entregue", ...{{ encerram_caso | tojson }}];
+const CRIAM_DEMANDA = {{ criam_demanda | tojson }};
 // Encaminhar (26/10): cria a demanda na tela Demandas do painel, pra equipe
 // escolhida na hora (a sugerida vem de EQUIPE_PADRAO_POR_CLASSIFICACAO).
 
@@ -370,7 +372,8 @@ function renderTabela() {
 
   alvo.innerHTML = linhas.map(p => {
     const opcoes = `<option value="">-- classificar --</option>` +
-      CLASSIFICACOES.map(c => `<option value="${c}" ${p.classificacao === c ? "selected" : ""}>${c}</option>`).join("");
+      (p.classificacao && !CLASSIFICACOES.includes(p.classificacao) ? [p.classificacao, ...CLASSIFICACOES] : CLASSIFICACOES)
+        .map(c => `<option value="${esc(c)}" ${p.classificacao === c ? "selected" : ""}>${esc(c)}</option>`).join("");
 
     const selectHtml = PODE_EDITAR
       ? `<select class="classificacao" onchange="classificar(${esc(JSON.stringify(p.order_number))}, ${esc(JSON.stringify(p.freshhub_id))}, this.value)">${opcoes}</select>`

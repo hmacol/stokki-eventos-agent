@@ -55,6 +55,7 @@ TELAS = [
     ("ciencias_dedicado", "Ciências de dedicado", "Entregas", [r"^/ciencias-dedicado$", r"^/api/ciencias-dedicado/.*$"]),
     ("pedidos_parados", "Pedidos Parados", "Entregas", [r"^/pedidos-parados$", r"^/pedidos-parados/foto/", r"^/api/pedidos-parados/"]),
     ("historico_tratativas", "Tratativas", "Consultas", [r"^/historico-tratativas$"]),
+    ("classificacoes_pp", "Classificações de pedidos parados", "Entregas", [r"^/classificacoes-pedidos-parados$", r"^/api/classificacoes-pedidos-parados(/|$)"]),
     ("consulta", "Consulta", "Consultas", [r"^/consulta(/|$)", r"^/canhotos/\d+/foto$",
                                             r"^/financeiro/pedagios/\d+/foto$"]),
     ("pedidos_tabela", "Pedidos", "Consultas", [r"^/pedidos(/|$)", r"^/api/pedidos/", r"^/canhotos/\d+/foto$"]),

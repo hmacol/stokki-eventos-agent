@@ -2984,8 +2984,13 @@ def api_pedidos_parados_registros_hoje():
     return jsonify(pedidos_parados_triagem.registros_hoje(session.get("usuario") or g.nivel_acesso))
 
 
+    cadastradas = pedidos_parados_triagem.classificacoes_cadastradas()
 @app.route("/api/pedidos-parados/registrar", methods=["POST"])
 @requer_auth(niveis=NIVEIS_PP_REGISTRAR)
+        classificacoes=[c["nome"] for c in cadastradas],
+        criam_demanda=[c["nome"] for c in cadastradas if c["cria_demanda"]],
+        # sem demanda e sem botao proprio: so o rotulo, que ja encerra o caso
+        encerram_caso=[c["nome"] for c in cadastradas if not c["cria_demanda"] and not c["demanda_travada"]],
 @exige_mesma_origem
 def api_pedidos_parados_registrar():
     """Registra um pedido parado (multipart: order_number, volumes, foto
@@ -3108,7 +3113,68 @@ def api_pedidos_parados_equipes_demanda():
         equipes = demandas.equipes_ativas(conn)
     finally:
         conn.close()
-    return jsonify({"equipes": equipes, "padrao": pedidos_parados_triagem.EQUIPE_PADRAO_POR_CLASSIFICACAO})
+    padrao = {c["nome"]: c["equipe_padrao"] for c in pedidos_parados_triagem.classificacoes_cadastradas()
+              if c["equipe_padrao"]}
+    return jsonify({"equipes": equipes, "padrao": padrao})
+
+
+# Cadastro das classificacoes (17/12, Hugo): editar/excluir/criar opcoes e dizer
+# se cada uma cria demanda. Tela fora do nivel total so por /acessos.
+@app.route("/classificacoes-pedidos-parados")
+@requer_auth
+def classificacoes_pp():
+    return render_template("classificacoes_pedidos_parados.html")
+
+
+@app.route("/api/classificacoes-pedidos-parados")
+@requer_auth
+def api_classificacoes_pp():
+    conn = pedidos_parados_triagem._conectar()
+    dem = demandas.conectar()
+    try:
+        itens = pedidos_parados_triagem.cadastro_classificacoes.listar(conn)
+        for c in itens:
+            c["em_uso"] = pedidos_parados_triagem.cadastro_classificacoes.em_uso(conn, c["nome"])
+        equipes = demandas.equipes_ativas(dem)
+    finally:
+        conn.close()
+        dem.close()
+    return jsonify({"classificacoes": itens, "equipes": [e["nome"] for e in equipes]})
+
+
+@app.route("/api/classificacoes-pedidos-parados/salvar", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_classificacoes_pp_salvar():
+    """Cria (sem id) ou edita (com id)."""
+    b = request.get_json(force=True, silent=True) or {}
+    cad = pedidos_parados_triagem.cadastro_classificacoes
+    usuario = session.get("usuario") or g.nivel_acesso
+    conn = pedidos_parados_triagem._conectar()
+    try:
+        args = (b.get("nome"), bool(b.get("cria_demanda")), b.get("titulo_demanda"), b.get("equipe_padrao"), usuario)
+        item = cad.editar(conn, int(b["id"]), *args) if b.get("id") else cad.criar(conn, *args)
+    except cad.ErroClassificacao as e:
+        return jsonify({"erro": str(e)}), 400
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "classificacao": item})
+
+
+@app.route("/api/classificacoes-pedidos-parados/excluir", methods=["POST"])
+@requer_auth
+@exige_mesma_origem
+def api_classificacoes_pp_excluir():
+    b = request.get_json(force=True, silent=True) or {}
+    cad = pedidos_parados_triagem.cadastro_classificacoes
+    conn = pedidos_parados_triagem._conectar()
+    try:
+        nome = cad.excluir(conn, int(b.get("id") or 0))
+    except cad.ErroClassificacao as e:
+        return jsonify({"erro": str(e)}), 400
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "nome": nome})
 
 
 @app.route("/api/pedidos-parados/encaminhar", methods=["POST"])

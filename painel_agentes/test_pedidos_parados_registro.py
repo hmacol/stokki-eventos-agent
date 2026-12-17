@@ -319,6 +319,33 @@ class TestRotas(_Base):
         c.environ_base["HTTP_ORIGIN"] = "http://localhost"  # exige_mesma_origem
         return c
 
+    def test_cadastro_de_classificacoes_pela_tela(self):
+        # 17/12: so o total entra; salvar cria/edita, excluir tira da triagem
+        import acesso_telas
+        import demandas
+        for alvo in (demandas, acesso_telas):
+            p = mock.patch.object(alvo, "DB_PATH", self.db)
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertEqual(self._cliente("operador", "op").get("/classificacoes-pedidos-parados").status_code, 403)
+        c = self._cliente("total", "hugo")
+        self.assertEqual(c.get("/classificacoes-pedidos-parados").status_code, 200)
+        lista = c.get("/api/classificacoes-pedidos-parados").get_json()
+        self.assertEqual(len(lista["classificacoes"]), 11)
+        r = c.post("/api/classificacoes-pedidos-parados/salvar", json={"nome": "Avaria", "cria_demanda": True,
+                                                                         "titulo_demanda": "Tratar avaria"})
+        self.assertEqual(r.status_code, 200, r.data)
+        novo = r.get_json()["classificacao"]
+        r = c.post("/api/classificacoes-pedidos-parados/salvar", json={"nome": "Avaria", "cria_demanda": False})
+        self.assertEqual(r.status_code, 400)   # nome repetido
+        tri = c.get("/pedidos-parados").get_data(as_text=True)
+        self.assertIn('"Avaria"', tri)
+        r = c.post("/api/classificacoes-pedidos-parados/excluir", json={"id": novo["id"]})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn('"Avaria"', c.get("/pedidos-parados").get_data(as_text=True))
+        sistema = next(i for i in lista["classificacoes"] if i["nome"] == "Reenvio")
+        self.assertEqual(c.post("/api/classificacoes-pedidos-parados/excluir", json={"id": sistema["id"]}).status_code, 400)
+
     def test_registrar_e_listar(self):
         c = self._cliente()
         r = c.post("/api/pedidos-parados/registrar", data={"order_number": "PS-1", "volumes": "2"})

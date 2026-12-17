@@ -2227,6 +2227,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e assinatura em dados/retornos/<id>/ (+GCS best-effort),
                            divergência, alerta no grupo "Alertas" (cria se faltar).
                            Tabelas retornos_descargas, retornos_recebidos,
+ pedidos_parados_classificacoes.py  Cadastro das classificações (17/12): tabela
+                           pedidos_parados_classificacoes (semeada com as 11 de antes) diz
+                           quais existem, se criam demanda, título e equipe sugerida;
+                           7 do SISTEMA (Cancelados, Reenvio, Agendado, Na Vuupt, Em Rota,
+                           Cliente Retira, Entregue) não renomeiam nem saem. Tela
+                           /classificacoes-pedidos-parados (só nível total; os demais
+                           logins por /acessos, tela classificacoes_pp). Testes:
+                           test_pedidos_parados_classificacoes.py.
                            retornos_alertas_atraso, retornos_config (inicio =
                            dia do 1º uso: insucesso anterior não entra, já foi
                            lançado no Lovable). Lalamove fica de fora. Confirmar: total/operador/logistica/
