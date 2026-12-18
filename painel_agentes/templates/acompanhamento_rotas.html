@@ -145,7 +145,8 @@
   <h2 id="ac-cancelar-titulo">Cancelar finalização</h2>
   <div class="corpo">
     <p><strong id="ac-cancelar-pedido" style="color:var(--texto)"></strong></p>
-    <p>A Vuupt não reabre um serviço concluído. O pedido é <b>duplicado</b> como serviço novo (código com -R), entra nesta mesma rota e aparece no app do motorista para ele fazer a baixa de novo, do início.</p>
+    <p id="ac-cancelar-texto">A Vuupt não reabre um serviço concluído. O pedido é <b>duplicado</b> como serviço novo (código com -R), entra nesta mesma rota e aparece no app do motorista para ele fazer a baixa de novo, do início.</p>
+    <p id="ac-reabrir-texto" hidden>A rota já foi concluída. Ela <b>volta para em andamento</b> e o pedido aparece de novo no app do motorista, como parada nova, para ele fazer a baixa do início. Tudo só no nosso sistema: a Vuupt não é alterada. A rota fecha sozinha quando a baixa for feita. Vale por 24 horas depois da conclusão.</p>
     <p>A baixa anterior <b>não é apagada</b>: fica guardada com o resultado, os horários e as fotos. O que já saiu por causa dela (e-mail ao cliente, expedição na Stokki) não é desfeito.</p>
     <label for="ac-cancelar-motivo">Motivo (fica no histórico)</label>
     <input type="text" id="ac-cancelar-motivo" maxlength="300" autocomplete="off" placeholder="Ex.: motorista baixou o pedido errado">
@@ -281,7 +282,7 @@
         '<div class="dest" style="margin-left:28px">' + esc(p.destinatario || "") + "</div>" + tempos +
         (p.ocorrencia ? '<div class="ac-ocorrencia">' + esc(p.ocorrencia) + "</div>" : "") +
         (p.lat == null || p.lng == null ? '<div class="fino">sem coordenada: fora do mapa</div>' : "") +
-        (p.finalizacao_cancelada ? '<div class="fino">finalização cancelada: a nova baixa é na parada duplicada (-R)</div>' : "") +
+        (p.finalizacao_cancelada ? '<div class="fino">finalização cancelada: a nova baixa é na parada nova</div>' : "") +
         acoes(p, r) + "</div>";
     }).join("") : '<div class="ac-vazio">Rota sem paradas.</div>';
 
@@ -314,6 +315,8 @@
     if (PODE_DOCS && CODIGO_PS.test(p.codigo || "")) h += '<button type="button" class="ac-botao" data-docs="' + esc(p.codigo) + '">Documentos por e-mail</button> ';
     if (r.pode_cancelar_finalizacao && FINALIZADA[p.situacao] && !p.finalizacao_cancelada)
       h += '<button type="button" class="ac-botao" data-cancelar="' + esc(p.parada_id) + '">Cancelar finalização</button>';
+    else if (r.pode_reabrir && FINALIZADA[p.situacao] && !p.finalizacao_cancelada)
+      h += '<button type="button" class="ac-botao" data-cancelar="' + esc(p.parada_id) + '" data-reabrir="1">Reabrir rota e refazer</button>';
     return h ? '<div class="ac-acoes">' + h + "</div>" : "";
   }
 
@@ -514,22 +517,25 @@
   // ── Cancelar finalizacao: duplica o servico na Vuupt e o motorista refaz a baixa ──
   (function () {
     const modal = el("ac-modal-cancelar"), erro = el("ac-cancelar-erro"), botao = el("ac-cancelar-confirmar"), campo = el("ac-cancelar-motivo");
-    let parada = null;
+    let parada = null, reabrir = false;
     const falhar = (t) => { erro.textContent = t; erro.hidden = !t; };
     document.addEventListener("click", (e) => {
       const b = e.target.closest("[data-cancelar]");
       if (!b || !detalheAtual) return;
       parada = detalheAtual.paradas.find((p) => String(p.parada_id) === b.dataset.cancelar);
       if (!parada) return;
+      reabrir = b.dataset.reabrir === "1";
+      el("ac-cancelar-titulo").textContent = reabrir ? "Reabrir rota e refazer a baixa" : "Cancelar finalização";
+      el("ac-cancelar-texto").hidden = reabrir; el("ac-reabrir-texto").hidden = !reabrir;
       el("ac-cancelar-pedido").textContent = (parada.codigo || "") + " · NF " + (parada.nf || "—") + " · " + (parada.destinatario || "") + " · " + (SITUACAO[parada.situacao] || parada.situacao);
-      campo.value = ""; falhar(""); botao.disabled = false; botao.textContent = "Cancelar finalização";
+      campo.value = ""; falhar(""); botao.disabled = false; botao.textContent = reabrir ? "Reabrir rota" : "Cancelar finalização";
       modal.showModal(); campo.focus();
     });
     el("ac-cancelar-fechar").addEventListener("click", () => modal.close());
     botao.addEventListener("click", async () => {
       const motivo = campo.value.trim();
       if (motivo.length < 5) { falhar("Escreva o motivo."); campo.focus(); return; }
-      falhar(""); botao.disabled = true; botao.textContent = "Duplicando na Vuupt...";
+      falhar(""); botao.disabled = true; botao.textContent = reabrir ? "Reabrindo..." : "Duplicando na Vuupt...";
       let d = null, r;
       try {
         r = await fetch(URL_CANCELAR.replace("/0/", "/" + parada.parada_id + "/"), { method: "POST", credentials: "same-origin",
@@ -538,12 +544,13 @@
       } catch (e) { r = null; }
       if (!r || !r.ok) {
         falhar((d && d.erro) || "Não consegui falar com o painel. Confira a rota antes de tentar de novo.");
-        botao.disabled = false; botao.textContent = "Cancelar finalização";
+        botao.disabled = false; botao.textContent = reabrir ? "Reabrir rota" : "Cancelar finalização";
         carregarRota();
         return;
       }
       modal.close();
-      el("ac-atualizado").textContent = "Finalização cancelada: nova parada " + d.novo_codigo + " na rota.";
+      el("ac-atualizado").textContent = reabrir ? "Rota reaberta: " + d.novo_codigo + " voltou como parada nova para o motorista."
+        : "Finalização cancelada: nova parada " + d.novo_codigo + " na rota.";
       carregarLista(); carregarRota();
     });
   })();

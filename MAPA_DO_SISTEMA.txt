@@ -2196,6 +2196,18 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            "Cancelar finalizacao", ENTREGUE/INSUCESSO): POST /api/torre/cancelar-finalizacao
                            e /api/pedidos/acao/cancelar-finalizacao {service_id, motivo} -> acha a baixa
                            mais recente do servico em nucleo_paradas e cai no mesmo modulo (24/11).
+ reabrir_rota.py           "Reabrir rota e refazer" (18/12): rota CONCLUIDA do nosso app (provedor APP ou
+                           ponte da Vuupt), ha menos de 24h. TUDO NO NUCLEO, a Vuupt nao e tocada: rota
+                           volta pra EM_ROTA (evento ROTA_REABERTA) e nasce parada nova PENDENTE, mesmo
+                           codigo, SEM service_id (a ponte nao repete la, o sync nao mexe). A antiga fica
+                           intacta + evento FINALIZACAO_CANCELADA (esconde o botao). Baixada a nova, a rota
+                           fecha sozinha (operacao.registrar_evento_parada). nucleo/sincronizar_vuupt.py
+                           segura EM_ROTA enquanto houver parada sem service_id pendente. E o MESMO botao/
+                           POST do cancelar-finalizacao: _cancelar_finalizacao_da_parada desvia pra ca
+                           quando a rota esta CONCLUIDA; GET /api/acompanhamento/rota/<id> traz
+                           rota.pode_reabrir. Rota feita no app da Vuupt: lancar pedido novo la e finalizar.
+                           Nao desfaz e-mail nem expedicao. Testes: test_reabrir_rota.py,
+                           nucleo/test_espelho_fiel.py (TestRotaReaberta).
  motoristas.py             Tela de motoristas.
                            /veiculos (10/12, veiculos.html): carros da Vuupt (cache 10 min) + motorista de cada
                            um (vehicle_id do cadastro) + rodizio de hoje; so leitura, busca/filtros no navegador;

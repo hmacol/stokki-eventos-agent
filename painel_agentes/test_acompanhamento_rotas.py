@@ -504,6 +504,27 @@ class TestTela(_Base):
         self._logar("logistica")
         self.assertFalse(self.cliente.get(f"/api/acompanhamento/rota/{concluida}").get_json()["rota"]["pode_cancelar_finalizacao"])
 
+    def test_rota_concluida_do_app_reabre_pelo_mesmo_botao(self):
+        """18/12: rota concluida (nosso app, ha menos de 24h) mostra 'Reabrir rota' e o POST reabre no nucleo."""
+        from nucleo import ponte_vuupt
+        rid = self.rota(status="CONCLUIDA", nome="Rota 9")
+        pid = self.parada(rid, 1, f"{DIA} 08:30:00")
+        self.conn.execute("UPDATE nucleo_rotas SET concluida_em = datetime('now','localtime') WHERE id = ?", (rid,))
+        self.conn.commit()
+        with mock.patch.object(ponte_vuupt, "rota_operavel", return_value=True), \
+                mock.patch.object(painel_agentes.tratativas, "registrar_evento"):
+            self._logar("leitura")
+            self.assertFalse(self.cliente.get(f"/api/acompanhamento/rota/{rid}").get_json()["rota"]["pode_reabrir"])
+            self._logar("logistica")
+            d = self.cliente.get(f"/api/acompanhamento/rota/{rid}").get_json()
+            self.assertTrue(d["rota"]["pode_reabrir"])
+            self.assertFalse(d["rota"]["pode_cancelar_finalizacao"])
+            r = self._post_cancelar(pid)
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            self.assertTrue(r.get_json()["reaberta"])
+        status = self.conn.execute("SELECT status FROM nucleo_rotas WHERE id = ?", (rid,)).fetchone()["status"]
+        self.assertEqual(status, "EM_ROTA")
+
     def test_api_rota_inexistente_404(self):
         self._logar()
         self.assertEqual(self.cliente.get("/api/acompanhamento/rota/999").status_code, 404)

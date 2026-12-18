@@ -74,6 +74,7 @@ from mapa_rotas import buscar_rotas_para_mapa
 import acompanhamento_rotas
 import chaves_sistema
 import cancelar_finalizacao
+import reabrir_rota
 from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
     buscar_dados_planejamento, buscar_pool_e_agendados, sincronizar_pool_agora, gerar_romaneio_pdf,
@@ -5075,11 +5076,15 @@ def api_acompanhamento_rota(rota_id):
     conn = nucleo_banco.conectar()
     try:
         detalhe = acompanhamento_rotas.detalhe_rota(conn, rota_id, com_despesas=_acompanhamento_ve_despesas())
+        rota_row = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (rota_id,)).fetchone()
+        pode_reabrir = rota_row is not None and reabrir_rota.pode_reabrir(rota_row)
     finally:
         conn.close()
     if detalhe is None:
         return jsonify({"erro": "Rota não encontrada."}), 404
     detalhe["rota"]["pode_cancelar_finalizacao"] = _acompanhamento_pode_cancelar(rota_id, detalhe["rota"]["status"])
+    # Rota ja concluida do nosso app: o mesmo botao vira "Reabrir rota" (painel_agentes/reabrir_rota.py).
+    detalhe["rota"]["pode_reabrir"] = g.nivel_acesso in cancelar_finalizacao.NIVEIS and pode_reabrir
     return jsonify(detalhe)
 
 
@@ -5106,6 +5111,27 @@ def _cancelar_finalizacao_da_parada(parada_id, motivo, origem="ACOMPANHAMENTO"):
     import fingerprint_duplicacao_insucesso as fp
     usuario = session.get("usuario") or g.nivel_acesso
     try:
+        conn = nucleo_banco.conectar()
+        try:
+            linha = conn.execute("SELECT r.status FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id "
+                                 "WHERE p.id = ?", (parada_id,)).fetchone()
+            if linha is not None and linha["status"] == nucleo_banco.ROTA_CONCLUIDA:
+                # Rota ja fechada: reabre no nucleo, sem Vuupt (painel_agentes/reabrir_rota.py).
+                r = reabrir_rota.reabrir_para_refazer(conn, parada_id, usuario, str(body.get("motivo") or ""))
+                codigo = r["novo_codigo"]
+                reabriu = True
+            else:
+                reabriu = False
+        finally:
+            conn.close()
+        if reabriu:
+            try:
+                tratativas.registrar_evento(
+                    codigo, origem, "REENVIO_MANUAL",
+                    texto=f"Rota reaberta por {usuario}: {str(body.get('motivo') or '').strip()}")
+            except Exception:
+                logging.getLogger(__name__).exception("tratativa da reabertura de rota nao gravou")
+            return jsonify(r)
         token = (_carregar_config().get("vuupt_api") or {}).get("token", "")
         expedir = torre_controle._expedir_pedidos_raiz()
 

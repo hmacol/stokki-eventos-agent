@@ -234,6 +234,32 @@ class TestSincronizarCorrigido(_BaseTemp):
         self.assertEqual(pedidos.buscar_pedido("PS-1", conn=self.conn)["status"], "ENTREGUE")
 
 
+class TestRotaReaberta(_BaseTemp):
+    """18/12: rota reaberta no painel (painel_agentes/reabrir_rota.py). A Vuupt ainda diz 'finished'; o sync nao
+    pode fechar a rota enquanto a parada refeita (sem service_id) esta pendente."""
+
+    def _reaberta(self, situacao_nova="PENDENTE"):
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], self.conn)
+        self.conn.execute("UPDATE nucleo_rotas SET operada_app = 1, status = 'EM_ROTA'")
+        self.conn.execute("INSERT INTO nucleo_paradas (rota_id, ordem, service_id, codigo, situacao) VALUES (1, 2, NULL, 'PS-1', ?)",
+                          (situacao_nova,))
+        self.conn.commit()
+
+    def _status(self):
+        return self.conn.execute("SELECT status FROM nucleo_rotas").fetchone()["status"]
+
+    def test_sync_nao_fecha_a_rota_com_parada_refeita_pendente(self):
+        self._reaberta()
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], self.conn)
+        self.assertEqual(self._status(), "EM_ROTA")
+        self.assertEqual(self.conn.execute("SELECT situacao FROM nucleo_paradas WHERE service_id IS NULL").fetchone()[0], "PENDENTE")
+
+    def test_sync_fecha_quando_a_parada_refeita_foi_baixada(self):
+        self._reaberta("ENTREGUE")
+        sincronizar_vuupt.sincronizar_rotas([_rota_vuupt()], self.conn)
+        self.assertEqual(self._status(), "CONCLUIDA")
+
+
 class TestRotaDeTeste(_BaseTemp):
     def _montar_replica(self):
         self.conn.execute("""INSERT INTO nucleo_rotas (id, data_rota, nome, provedor, agent_id, status, dados_json)

@@ -439,6 +439,12 @@ def _sincronizar_rota(ctx: _Contexto, rota: dict, stats: dict):
     if operada_app and status_novo != banco.ROTA_CANCELADA and \
             _ORDEM_STATUS_ROTA.get(status_anterior, 0) > _ORDEM_STATUS_ROTA.get(status_novo, 0):
         status_novo = status_anterior
+    # Rota reaberta no painel (painel_agentes/reabrir_rota.py): a Vuupt ainda diz que fechou, mas a parada
+    # refeita so existe no nucleo (sem service_id). Segura EM_ROTA ate o motorista baixar ela.
+    if status_novo == banco.ROTA_CONCLUIDA and status_anterior == banco.ROTA_EM_ROTA and conn.execute(
+            "SELECT 1 FROM nucleo_paradas WHERE rota_id = ? AND service_id IS NULL "
+            "AND situacao IN ('PENDENTE', 'EM_DESLOCAMENTO', 'EM_ROTA')", (rota_id,)).fetchone():
+        status_novo = banco.ROTA_EM_ROTA
     # ACEITA que a Vuupt nao confirma veio do nosso app (aqui ACEITA so nasce
     # do 'accepted' dela): o aceite do motorista vale enquanto a rota for dele.
     # Recusa pelo app ja grava PLANEJADA; troca de motorista derruba o aceite.
