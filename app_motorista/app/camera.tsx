@@ -6,6 +6,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as Haptics from 'expo-haptics';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { responderCamera, type ModoCamera } from '../src/cameraResultado';
@@ -16,6 +18,45 @@ const VERDE = '#3DDC84';
 const VERMELHO = '#FF6B5F';
 const ALIVIO_MS = 8000;
 const PROPORCAO = 2.3;   // largura / altura da moldura do canhoto (tira + um pouco do DANFE)
+const FOLGA_X = 0.08;    // folga do recorte em volta da moldura (fração da largura dela)
+const FOLGA_Y = 0.3;     // a moldura é baixa: folga maior em cima e embaixo
+const LADO_MAX = 1600;   // maior lado da foto enviada (px): arquivo leve pra sinal fraco
+
+type Caixa = { x: number; y: number; w: number; h: number };
+
+/** Recorta a foto na moldura (com folga) e diminui o arquivo. A prévia da câmera
+ * preenche a tela ("cover"), então a moldura na tela vira um retângulo na foto
+ * pela mesma escala. Se a foto e a tela não estiverem na mesma orientação,
+ * ou qualquer coisa falhar, manda a foto sem recorte: nunca perde a foto. */
+async function prepararFoto(f: { uri: string; width: number; height: number }, moldura: Caixa | null, W: number, H: number): Promise<string> {
+  try {
+    const ctx = ImageManipulator.manipulate(f.uri);
+    let largura = f.width;
+    let altura = f.height;
+    if (moldura && (f.width > f.height) === (W > H)) {
+      const esc = Math.max(W / f.width, H / f.height);
+      const offX = (f.width * esc - W) / 2;
+      const offY = (f.height * esc - H) / 2;
+      const x0 = Math.max(0, (moldura.x - moldura.w * FOLGA_X + offX) / esc);
+      const y0 = Math.max(0, (moldura.y - moldura.h * FOLGA_Y + offY) / esc);
+      const x1 = Math.min(f.width, (moldura.x + moldura.w * (1 + FOLGA_X) + offX) / esc);
+      const y1 = Math.min(f.height, (moldura.y + moldura.h * (1 + FOLGA_Y) + offY) / esc);
+      if (x1 - x0 > 50 && y1 - y0 > 50) {
+        largura = Math.floor(x1 - x0);
+        altura = Math.floor(y1 - y0);
+        ctx.crop({ originX: Math.floor(x0), originY: Math.floor(y0), width: largura, height: altura });
+      }
+    }
+    if (Math.max(largura, altura) > LADO_MAX) {
+      ctx.resize(largura >= altura ? { width: LADO_MAX, height: null } : { width: null, height: LADO_MAX });
+    }
+    const img = await ctx.renderAsync();
+    const r = await img.saveAsync({ compress: 0.75, format: SaveFormat.JPEG });
+    return r.uri;
+  } catch {
+    return f.uri;
+  }
+}
 
 export default function Camera() {
   const { modo: modoParam } = useLocalSearchParams<{ modo?: string }>();
@@ -33,6 +74,13 @@ export default function Camera() {
 
   const conf = useConferenciaCamera(!!perm?.granted);
   const bom = conf.firme && conf.reto;
+
+  // Vibra quando fica verde: no sol nem sempre dá pra ver a cor da moldura.
+  const eraBom = useRef(false);
+  useEffect(() => {
+    if (bom && conf.sensor && !eraBom.current) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    eraBom.current = bom;
+  }, [bom, conf.sensor]);
 
   const sair = (uri: string | null) => {
     if (respondido.current) return;
@@ -70,8 +118,10 @@ export default function Camera() {
     if (tirando || !pronta || !ref.current) return;
     setTirando(true);
     try {
-      const f = await ref.current.takePictureAsync({ quality: 0.7, exif: false });
-      sair(f?.uri ?? null);
+      const f = await ref.current.takePictureAsync({ quality: 0.85, exif: false });
+      if (!f?.uri) { sair(null); return; }
+      const moldura = modo === 'canhoto' ? { x: mx, y: my, w: mw, h: mh } : null;
+      sair(await prepararFoto(f, moldura, W, H));
     } catch {
       setTirando(false);
     }
