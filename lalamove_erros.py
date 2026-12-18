@@ -24,8 +24,12 @@ _REGRAS = [
     ("LAL-02", "Rota nao esta pronta pra lancar",
      "conferir se a rota foi enviada a Vuupt, tem paradas e esta com o motorista virtual LALAMOVE",
      None, r"n[aã]o encontrado|sem paradas|ainda n[aã]o enviada|n[aã]o est[aá] com o motorista virtual"),
+    ("LAL-08", "Lalamove recusou as credenciais (sandbox ligado)",
+     "a chave 'Lalamove em ambiente de teste (sandbox)' esta LIGADA em Liberacoes e as credenciais "
+     "do config sao de producao -- desligar a chave (ou 'Voltar a seguir o config') e lancar de novo",
+     None, r"HTTP 40[13]\b.*ambiente: sandbox"),
     ("LAL-08", "Lalamove recusou as credenciais",
-     "conferir api_key/secret e se sandbox/producao estao corretos no config.yaml",
+     "conferir api_key/secret no config.yaml e a chave 'Lalamove em ambiente de teste (sandbox)' em Liberacoes",
      None, r"HTTP 40[13]\b|unauthori[sz]ed|forbidden"),
     ("LAL-09", "Limite de requisicoes da Lalamove",
      "esperar alguns minutos e lancar de novo",

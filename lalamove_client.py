@@ -109,6 +109,10 @@ class LalamoveClient:
             erros = payload.get("errors") or []
             detalhe = "; ".join(f"{e.get('id', '')}: {e.get('message', '')} {e.get('detail', '')}".strip()
                                 for e in erros) or resp.text[:300]
+            # credencial recusada: diz o ambiente usado (a chave sandbox de
+            # Liberacoes ligada com credencial de producao da 401) -- LAL-08
+            if resp.status_code in (401, 403):
+                detalhe += f" (ambiente: {'sandbox' if self.sandbox else 'producao'})"
             logger.error(f"Lalamove {metodo} {path} -> HTTP {resp.status_code}: {detalhe}")
             raise LalamoveAPIError(f"HTTP {resp.status_code}: {detalhe}", resp.status_code, erros)
         return payload.get("data", payload)

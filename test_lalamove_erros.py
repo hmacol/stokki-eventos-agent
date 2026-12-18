@@ -29,6 +29,15 @@ class TestLalamoveErros(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(self.cod(texto), esperado)
 
+    def test_401_com_sandbox_ligado_aponta_liberacoes(self):
+        c = classificar("HTTP 401: ERR_AUTHENTICATE: Please verify (ambiente: sandbox)")
+        self.assertEqual(c["codigo"], "LAL-08")
+        self.assertIn("sandbox ligado", c["titulo"])
+        self.assertIn("Liberacoes", c["acao"])
+        c = classificar("HTTP 401: ERR_AUTHENTICATE: Please verify (ambiente: producao)")
+        self.assertEqual(c["codigo"], "LAL-08")
+        self.assertNotIn("sandbox ligado", c["titulo"])
+
     def test_aceita_excecao(self):
         self.assertEqual(self.cod(LalamoveAPIError("HTTP 429: x", 429)), "LAL-09")
 
