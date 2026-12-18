@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "306788353761",
+    "project_id": "freshlog-motorista",
+    "storage_bucket": "freshlog-motorista.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:306788353761:android:3c7a0b7ecdf0f5828719a0",
+        "android_client_info": {
+          "package_name": "br.com.freshlog.motorista"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA_GGXgAiSf-eagl4rgFJzumwonXtBZuTg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
