@@ -1303,6 +1303,13 @@ def validar_item(conn: sqlite3.Connection, item: dict, cnpj_cliente: str,
 
 # ── Destinatários: horário de recebimento + agendamento (item 8) ───────────────
 
+# Embarcador cujo destinatário sem horário conhecido já sai com este, sem o
+# portal perguntar (Hugo, 18/12). Ajuste do destinatário (portal ou cadastro)
+# continua valendo; o padrão não é gravado como ajuste.
+HORARIO_PADRAO_EMBARCADOR = {
+    "50478796000160": ("08:00", "18:00"),   # Padrão Puro
+}
+
 def _conjunto_agendamento(config: dict | None) -> set[str]:
     """Documentos flegados como "Agendamento" na planilha BD_CLIENTES
     (mesma fonte da roteirização)."""
@@ -1358,6 +1365,8 @@ def info_destinatarios(conn: sqlite3.Connection, cnpj_embarcador: str, itens: li
         elif doc in externos:
             ini, fim = externos[doc]
             conhecido, origem = True, "cadastro"
+        elif emb in HORARIO_PADRAO_EMBARCADOR:
+            (ini, fim), conhecido, origem = HORARIO_PADRAO_EMBARCADOR[emb], True, "padrao"
         else:
             ini, fim, conhecido, origem = "", "", False, ""
         saida[doc] = {
