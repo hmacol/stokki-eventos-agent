@@ -60,7 +60,7 @@ _EFEITO_DESLIGAR = {
 # "texto_estrito": so True ou "true"/"sim"/"1" (a string "false" do config nao liga), como ciencia_dedicado fazia.
 _LEITURA_TEXTO = {"atualizacao_motoristas.ativo", "atualizacao_motoristas.renomear_grupos", "pix_motoristas.ativo"}
 _LEITURA_TEXTO_ESTRITO = {"ciencia_dedicado.ativo", "wms.caixas_ativo", "wms.receber_todos"}
-_LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo"}
+_LEITURA_ESTRITO = {"stokki.devolucao_cancelamento.ativo", "cadastro_produtos.stokki_ativo"}
 # Folha None ou "" vale como AUSENTE (cai no padrao), como portal_cliente.cotacao.regras_de sempre fez.
 # Nas demais chaves a folha None continua valendo desligado.
 _VAZIO_E_AUSENTE = {"portal_cliente.cotacao.considerar_retorno", "portal_cliente.cotacao.abrir_chamado_no_aceite",
@@ -93,6 +93,10 @@ _LINHAS = (
      "renomeia de verdade os grupos de WhatsApp dos motoristas"),
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
      "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
+    (_G_MOT, "Rota de amanhã só com presença confirmada", "disponibilidade_confirmacao.exigir", False,
+     "motorista que não confirmou presença fica fora da alocação da rota de amanhã"),
+    (_G_MOT, "Trava de motorista sem carro", "planejamento.trava_sem_carro", False,
+     "o planejamento recusa enviar rota ou trocar para motorista sem carro cadastrado"),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
     (_G_POR, "Status do pedido pelo núcleo", "portal_cliente.status_nucleo.ativo", False,
      "muda o status que o cliente vê no acompanhamento"),
@@ -143,6 +147,8 @@ _LINHAS = (
     (_G_GAL, "Carregamento por bipagem", "expedicao.carregamento_bipado.ativo", False,
      "ao fechar o carregamento, pedido marcado como não carregado sai da rota na Vuupt"),
     (_G_GAL, "Documentação da rota", "documentacao_rota.ativo", True, "baixa documentos na Stokki"),
+    (_G_GAL, "Cadastro de produto na Stokki", "cadastro_produtos.stokki_ativo", False,
+     "cria na Stokki os produtos aprovados no cadastro próprio"),
     (_G_GAL, "Reentrega automática do insucesso", "expedicao.reentrega_automatica", False,
      "cria sozinho o serviço de reentrega na Vuupt e na Stokki"),
     (_G_GAL, "Fechar rota do app não iniciada", "finalizar_rotas_entregues.fechar_app_nao_iniciada", False,
@@ -195,6 +201,12 @@ _DESCRICOES = {
         "Página pública de atualização de cadastro, pelo link enviado ao motorista.",
     "atualizacao_motoristas.renomear_grupos":
         "Permite renomear os grupos de WhatsApp dos motoristas; só renomeia de verdade com o WhatsApp ligado e sem destino de teste, senão fica só na prévia.",
+    "disponibilidade_confirmacao.exigir":
+        "A rota de amanhã só aceita motorista que confirmou presença na aba Agenda do app (o pedido de confirmação sai às 14h no grupo Rotas FRESHLOG). Vale na alocação automática e no planejamento. Desligada, a escala segue normal e a confirmação só informa.",
+    "planejamento.trava_sem_carro":
+        "No planejamento, o envio da rota e a troca de motorista recusam motorista sem carro cadastrado. Desligada, só avisam; o selo \"sem carro\" do card aparece do mesmo jeito. Ligue depois que a lista de motoristas e carros estiver acertada.",
+    "cadastro_produtos.stokki_ativo":
+        "O job de cadastro cria na Stokki os produtos do cadastro próprio que estão aprovados e os marca como já na Stokki. Desligada, os aprovados esperam.",
     "pix_motoristas.ativo":
         "Página pública de troca de chave PIX pelo motorista (vira pedido pendente para a equipe aprovar). Ligar só abre a página; não manda mensagem.",
     "portal_cliente.alteracao_entrega.ativo":

@@ -3,7 +3,8 @@
 test_chaves_galpao_avisos.py
 
 Tela de Liberacoes, grupos "Galpao, Stokki e impressao", "Financeiro e escritorio" (parte da raiz) e
-"Avisos internos": cada ponto de leitura decide pela tela (chaves_sistema) antes do config, a cada
+"Avisos internos" (e as chaves que entraram em 17/12: WhatsApp de clientes, cadastro de produto na
+Stokki, trava de motorista sem carro e confirmacao de presenca): cada ponto de leitura decide pela tela (chaves_sistema) antes do config, a cada
 chamada (sem reiniciar). Banco temporario. Os pontos de painel_agentes ficam em
 painel_agentes/test_chaves_painel.py.
     py -3.11 -m unittest test_chaves_galpao_avisos -v
@@ -34,6 +35,8 @@ import notificar_whatsapp  # noqa: E402
 import vigia_fila_impressao  # noqa: E402
 from retiradas import regras_retirada  # noqa: E402
 from stokki import anexar_etiqueta_portal, devolucao_estoque, informar_nf_portal  # noqa: E402
+import cadastrar_produtos_stokki  # noqa: E402
+from regras import disponibilidade_motoristas, veiculos  # noqa: E402
 
 
 def _cfg(caminho, valor):
@@ -132,6 +135,20 @@ def _wa_chamados(config):
     return notificar_whatsapp.chamados_ligado(base)
 
 
+def _wa_clientes(config):
+    """clientes_ligado com a chave geral e o gateway ja resolvidos: so clientes.ativo decide."""
+    base = copy.deepcopy(config)
+    wa = dict(base.get("whatsapp_notificacoes") or {})
+    wa.update(ativo=True, base_url="http://x", api_key="k", sessao="s")
+    base["whatsapp_notificacoes"] = wa
+    return notificar_whatsapp.clientes_ligado(base)
+
+
+def _confirmacao_presenca(config):
+    hoje = datetime.date(2026, 12, 17)
+    return disponibilidade_motoristas.confirmacao_exigida(hoje + datetime.timedelta(days=1), config, hoje)
+
+
 # caminho -> funcao(config) que devolve o que o ponto de leitura decide
 PONTOS = {
     "estacao_impressao.informar_nf_portal.ativo": _nf_portal,
@@ -145,6 +162,10 @@ PONTOS = {
     "whatsapp_notificacoes.avisar_chamados": _wa_chamados,
     "alertas_jobs.ativo": _alertas,
     "notificacao_execucao.ativo": _execucao,
+    "whatsapp_notificacoes.clientes.ativo": _wa_clientes,
+    "cadastro_produtos.stokki_ativo": cadastrar_produtos_stokki.ativo,
+    "planejamento.trava_sem_carro": veiculos.trava_sem_carro_ligada,
+    "disponibilidade_confirmacao.exigir": _confirmacao_presenca,
 }
 
 
@@ -195,6 +216,10 @@ class TestChavesGalpaoAvisos(Base):
             "whatsapp_notificacoes.avisar_chamados": (True, True, False, True, False, True),
             "alertas_jobs.ativo": (True, True, False, True, False, True),
             "notificacao_execucao.ativo": (True, True, False, True, False, True),
+            "whatsapp_notificacoes.clientes.ativo": (False, False, False, True, False, True),
+            "cadastro_produtos.stokki_ativo": (False, False, False, True, False, False),
+            "planejamento.trava_sem_carro": (False, False, False, True, False, True),
+            "disponibilidade_confirmacao.exigir": (False, False, False, True, False, True),
         }
         for caminho, ponto in PONTOS.items():
             valores = ({}, _cfg_secao_sem_chave(caminho), _cfg(caminho, None), _cfg(caminho, True),
@@ -206,6 +231,7 @@ class TestChavesGalpaoAvisos(Base):
         for caminho in PONTOS:
             self.assertIn(caminho, cs.CATALOGO)
         self.assertEqual(cs.CATALOGO["stokki.devolucao_cancelamento.ativo"]["leitura"], "estrito")
+        self.assertEqual(cs.CATALOGO["cadastro_produtos.stokki_ativo"]["leitura"], "estrito")
 
 
 class TestWhatsappGeral(Base):
@@ -241,7 +267,7 @@ class TestWhatsappGeral(Base):
         cs.definir(self.conn, "whatsapp_notificacoes.avisar_chamados", False, "teste")
         self.assertFalse(notificar_whatsapp.chamados_ligado(config))
 
-    def test_clientes_ativo_continua_vindo_so_do_config(self):
+    def test_clientes_ativo_sem_tela_vale_o_config(self):
         wa = {"ativo": True, "base_url": "http://x", "api_key": "k", "sessao": "s", "clientes": {"ativo": False}}
         self.assertFalse(notificar_whatsapp.clientes_ligado({"whatsapp_notificacoes": wa}))
 

@@ -1094,7 +1094,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                               carregar_embarcadores filtra, mas se tirar todo mundo a
                               lista inteira vale. Edita no portal (Notificações) e no
                               painel (/notificacoes, editor do embarcador).
- chaves_sistema.py             Catálogo das 35 chaves liga/desliga (rótulo, grupo, padrão,
+ chaves_sistema.py             Catálogo das 59 chaves liga/desliga (rótulo, grupo, padrão,
                                efeito externo) e a decisão única de cada uma:
                                TELA > CONFIG > PADRÃO (ligado(config, caminho)).
                                A leitura não cria o banco nem tabela (em banco WAL pode
@@ -3253,7 +3253,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.
- - Chaves do catálogo de chaves_sistema.py (33 liga/desliga): regra TELA > CONFIG > PADRÃO.
+ - Chaves do catálogo de chaves_sistema.py (59 liga/desliga): regra TELA > CONFIG > PADRÃO.
    Depois de mexida na tela /liberacoes, o config NÃO vale mais para aquela chave até
    "Voltar a seguir o config" (apaga a linha da tabela chaves_sistema). Sem linha ou sem
    tabela = vale o config como sempre valeu.

@@ -58,8 +58,8 @@ def _intervalo_datas(data_inicio: date, data_fim: date) -> list[date]:
 
 def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date | None = None) -> bool:
     """True quando a rota de `data_alvo` so aceita motorista que confirmou
-    presenca (Hugo, 07/12): a chave `disponibilidade_confirmacao.exigir` do
-    config esta ligada e a data e AMANHA. Outras datas seguem a escala normal.
+    presenca (Hugo, 07/12): a chave `disponibilidade_confirmacao.exigir` (tela
+    /liberacoes, senao o config) esta ligada e a data e AMANHA. Outras datas seguem a escala normal.
     Sem config.yaml ou sem a chave: False (comportamento de sempre)."""
     if config is None:
         try:
@@ -68,8 +68,8 @@ def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date 
             config = (yaml.safe_load(caminho.read_text(encoding="utf-8")) or {}) if caminho.exists() else {}
         except Exception:
             return False
-    secao = (config or {}).get("disponibilidade_confirmacao") or {}
-    if not secao.get("exigir"):
+    import chaves_sistema
+    if not chaves_sistema.ligado(config or {}, "disponibilidade_confirmacao.exigir"):
         return False
     return data_alvo == (hoje or date.today()) + timedelta(days=1)
 

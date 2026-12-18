@@ -97,7 +97,8 @@ def limpar_cache():
 
 
 def trava_sem_carro_ligada(config) -> bool:
-    """planejamento.trava_sem_carro (padrao desligada, spec secao 4: so liga depois que a
+    """planejamento.trava_sem_carro (tela /liberacoes, senao o config; padrao desligada, spec secao 4: so liga depois que a
     lista de motoristas/carros estiver acertada). Desligada: o envio manual e a troca de
     motorista nao recusam, so avisam; o selo "sem carro" do card aparece do mesmo jeito."""
-    return bool(((config or {}).get("planejamento") or {}).get("trava_sem_carro", False))
+    import chaves_sistema
+    return chaves_sistema.ligado(config or {}, "planejamento.trava_sem_carro")

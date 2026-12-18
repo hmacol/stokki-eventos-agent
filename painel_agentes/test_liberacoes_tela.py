@@ -91,7 +91,7 @@ class TestLiberacoes(unittest.TestCase):
 
     def test_tela_lista_todos_os_grupos_e_as_55_chaves(self):
         html = self.client.get("/liberacoes").get_data(as_text=True)
-        self.assertEqual(len(cs.CATALOGO), 56)
+        self.assertEqual(len(cs.CATALOGO), 59)
         for g in cs.GRUPOS:
             self.assertIn(g.replace("&", "&amp;"), html)
         for item in cs.CATALOGO.values():

@@ -3,8 +3,8 @@
 cadastrar_produtos_stokki.py
 
 Cria na Stokki os produtos do cadastro proprio em estado APROVADO e os marca
-NA_STOKKI. So roda com `cadastro_produtos.stokki_ativo` verdadeiro no config
-(ausente = desligado). Falha num produto: continua APROVADO, motivo no evento,
+NA_STOKKI. So roda com a chave `cadastro_produtos.stokki_ativo` ligada (tela /liberacoes,
+senao o config; ausente = desligado). Falha num produto: continua APROVADO, motivo no evento,
 segue pro proximo.
 
     venv/bin/python cadastrar_produtos_stokki.py
@@ -24,6 +24,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import yaml
 
+import chaves_sistema
 from nucleo import cadastro_produto as cp
 from stokki.criar_produto import criar_produto
 
@@ -37,7 +38,7 @@ def _carregar_config() -> dict:
 
 
 def ativo(config: dict) -> bool:
-    return (((config or {}).get("cadastro_produtos") or {}).get("stokki_ativo")) is True
+    return chaves_sistema.ligado(config or {}, "cadastro_produtos.stokki_ativo")
 
 
 def _registrar_falha(conn, produto_id: int, motivo: str) -> None:
