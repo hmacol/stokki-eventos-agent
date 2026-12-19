@@ -901,7 +901,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              com fluxo cross (menos Jersey Vale, 79) de Aberto
                                                              a Aguardando Transportador; fila da provider.
                                                              Pedido de armazenagem (itens reais, sem SKU XD)
-                                                             fica como está e não conta como falha (01/12)
+                                                             fica como está e não conta como falha (01/12).
+                                                             Cross via Pedido de Entrada é pulado (avança na contagem)
  19:40                      cross-incremento                roteirizacao/rodada_cross_incremento.py (30/11): roda
                                                              o Cross de novo (pega o que a importação das 18:50
                                                              criou), lista os Cross em Aguardando Transportador e

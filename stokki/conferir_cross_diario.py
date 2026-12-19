@@ -12,6 +12,9 @@ pedido nao trava os demais; no fim sai com codigo 1 se algum falhou (OnFailure a
 Desde 30/11 a rodada das 19h40 (roteirizacao/rodada_cross_incremento.py) chama rodar() de novo,
 pra alcancar o que a importacao criou depois das 18:06, e incrementa as rotas com a selecao.
 
+Pedido que veio por Pedido de Entrada (nucleo/cross_entrada) NUNCA e avancado aqui: quem avanca e
+o fluxo da contagem no galpao. Os Cross antigos seguem como sempre.
+
     venv/bin/python stokki/conferir_cross_diario.py              # so mostra o plano
     venv/bin/python stokki/conferir_cross_diario.py --confirmar
 """
@@ -28,6 +31,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import yaml  # noqa: E402
 
+from nucleo import cross_entrada  # noqa: E402
 from nucleo.fluxo_embarcador import fluxos_do_embarcador  # noqa: E402
 from stokki import conferir_cross as cc  # noqa: E402
 from stokki import pedidos as stokki_pedidos  # noqa: E402
@@ -49,14 +53,15 @@ def embarcadores_cross() -> list[dict]:
 
 
 def rodar(confirmar: bool, sessao=None) -> dict:
-    """Avanca os Cross em aberto e devolve {"abertos", "avancados", "falhas", "armazenagem"} (sem
+    """Avanca os Cross em aberto e devolve {"abertos", "avancados", "falhas", "armazenagem", "via_entrada"} (sem
     `confirmar` nada avanca). "armazenagem" = pedidos de itens reais que a trava de SKU deixou como
     estavam; nao contam como falha. A rodada das 19h40 (roteirizacao/rodada_cross_incremento.py) usa
-    a contagem."""
+    a contagem. "via_entrada" = pedidos pulados por terem vindo de Pedido de Entrada (contam em abertos)."""
     if sessao is None:
         config = yaml.safe_load((_RAIZ / "config.yaml").read_text(encoding="utf-8")) or {}
         sessao = StokkiSession(config)
-    abertos = avancados = falhas = armazenagem = 0
+    abertos = avancados = falhas = armazenagem = via_entrada = 0
+    ids_via_entrada = cross_entrada.carregar_ids_stokki_via_entrada()
     for emb in embarcadores_cross():
         if not emb["codigo_xd"]:
             print(f"-- {emb['apelido']} (stkkc {emb['stkkc']}): sem XD ({emb['erro_xd']}) -- pulado")
@@ -68,6 +73,10 @@ def rodar(confirmar: bool, sessao=None) -> dict:
         cc.PERFIL.update(sku=emb["codigo_xd"], linha="", conferencia="")
         abertos += len(pids)
         for pid in pids:
+            if pid in ids_via_entrada:
+                print(f"   pulado: Cross via Pedido de Entrada ({pid})")
+                via_entrada += 1
+                continue
             codigo = cc.executar([pid], confirmar)
             if codigo == cc.SEM_XD:
                 armazenagem += 1   # pedido de armazenagem: fica como esta, nao e falha (01/12)
@@ -76,7 +85,8 @@ def rodar(confirmar: bool, sessao=None) -> dict:
             elif confirmar:
                 avancados += 1
     print(f"fim: {falhas} pedido(s) com falha, {armazenagem} de armazenagem deixado(s) como esta(o)")
-    return {"abertos": abertos, "avancados": avancados, "falhas": falhas, "armazenagem": armazenagem}
+    return {"abertos": abertos, "avancados": avancados, "falhas": falhas, "armazenagem": armazenagem,
+            "via_entrada": via_entrada}
 
 
 def main() -> int:
