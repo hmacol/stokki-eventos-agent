@@ -481,7 +481,7 @@
       (decisao ? kv('Decisão', decisao) : '') + (e.decisao_texto ? `<div class="nota">“${esc(e.decisao_texto)}”</div>` : '') +
       (e.estado === 'ABERTA' ? `<button type="button" class="botao secundario" data-espera-abrir="${e.id}">Registrar decisão do embarcador</button>
         <div class="oculto" data-espera-form="${e.id}">
-          <select data-espera-decisao aria-label="Decisão do embarcador">${Object.entries(BOOT.decisoes_espera).map(([k, r]) => `<option value="${k}">${esc(r)}</option>`).join('')}</select>
+          <select data-espera-decisao aria-label="Decisão do embarcador"><option value="" selected>Escolha…</option>${Object.entries(BOOT.decisoes_espera).map(([k, r]) => `<option value="${k}">${esc(r)}</option>`).join('')}</select>
           <textarea class="oculto" data-espera-texto rows="3" maxlength="500" placeholder="Orientação do embarcador" aria-label="Orientação do embarcador"></textarea>
           <div class="nota oculto" data-espera-aviso>${esc(AVISO_RETORNO)}</div>
           <button type="button" class="botao" data-espera-enviar="${e.id}">Registrar</button>
@@ -493,6 +493,7 @@
     const enviar = e.target.closest('[data-espera-enviar]'); if (!enviar || !st.chamado) return;
     const form = enviar.closest('[data-espera-form]');
     const decisao = form.querySelector('[data-espera-decisao]').value, texto = form.querySelector('[data-espera-texto]').value.trim();
+    if (!decisao) { alert('Escolha a decisão do embarcador.'); return; }
     if (decisao === 'OUTRA' && texto.length < 3) { alert('Escreva a orientação do embarcador.'); return; }
     if (decisao === 'RETORNAR' && !confirm(AVISO_RETORNO + '\n\nConfirmar o retorno da mercadoria?')) return;
     enviar.disabled = true;

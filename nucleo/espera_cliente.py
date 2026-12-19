@@ -37,6 +37,7 @@ DECISOES = ("RESOLVIDO", "AGUARDAR_15", "AGUARDAR_30", "RETORNAR", "OUTRA")
 ESTADOS = ("ABERTA", "AGUARDANDO_PRAZO", "DECIDIDA", "ENCERRADA")
 MIN_COBRANCA_1, MIN_COBRANCA_2, MIN_ESCALADA, MIN_PERGUNTA = 7, 14, 21, 30
 MAX_PERGUNTA = 60   # a pergunta dos 30 min so sai com 30 <= minutos no local < 60 (chegada antiga nao pergunta)
+HORAS_EXPIRA = 12   # espera aberta ha mais que isso (ou rota concluida) encerra calada: EXPIRADA
 
 _PRAZO_MIN = {"RESOLVIDO": 15, "AGUARDAR_15": 15, "AGUARDAR_30": 30}
 _EM_ABERTO = ("PENDENTE", "EM_DESLOCAMENTO", "EM_ROTA")
@@ -327,13 +328,16 @@ def decidir(conn, espera_id: int, decisao: str, por: str, via: str, texto: str =
 
 
 def encerrar(conn, espera_id: int, motivo: str, agora: datetime | None = None) -> dict:
+    """Devolve a espera fresca com "encerrou": True so se ESTA chamada a encerrou (quem chama
+    so manda a linha de encerramento nesse caso: nunca duas vezes)."""
     agora = agora or datetime.now()
     garantir_tabelas(conn)
-    conn.execute("UPDATE esperas_cliente SET estado = 'ENCERRADA', encerrada_em = ?, encerrada_motivo = ?, "
-                 "atualizado_em = ? WHERE id = ? AND estado != 'ENCERRADA'",
-                 (_txt(agora), motivo, _txt(agora), espera_id))
+    cur = conn.execute("UPDATE esperas_cliente SET estado = 'ENCERRADA', encerrada_em = ?, encerrada_motivo = ?, "
+                       "atualizado_em = ? WHERE id = ? AND estado != 'ENCERRADA'",
+                       (_txt(agora), motivo, _txt(agora), espera_id))
     conn.commit()
-    return detalhe(conn, espera_id)
+    fresca = detalhe(conn, espera_id)
+    return dict(fresca, encerrou=cur.rowcount > 0) if fresca else fresca
 
 
 def reabrir(conn, espera_id: int, agora: datetime) -> dict:
@@ -418,13 +422,18 @@ def responder_pergunta(conn, parada_id: int, resposta: str) -> None:
 
 # ── O que esta devido agora ────────────────────────────────────────────────────
 
-def motivo_encerramento(conn, espera: dict) -> str | None:
-    """Por que a espera ja deveria estar encerrada (BAIXA, CANCELADA, REAGENDADA,
-    CHAMADO_RESOLVIDO), ou None. `espera` como devolvida por detalhe()."""
-    return _motivo_encerramento(conn, espera)
+def motivo_encerramento(conn, espera: dict, agora: datetime | None = None) -> str | None:
+    """Por que a espera ja deveria estar encerrada (EXPIRADA, BAIXA, CANCELADA, REAGENDADA,
+    CHAMADO_RESOLVIDO), ou None. `espera` como devolvida por detalhe(). EXPIRADA encerra
+    calada: aberta ha mais de HORAS_EXPIRA horas, ou rota concluida com parada sem baixa."""
+    return _motivo_encerramento(conn, espera, agora)
 
 
-def _motivo_encerramento(conn, e: dict) -> str | None:
+def _motivo_encerramento(conn, e: dict, agora: datetime | None = None) -> str | None:
+    agora = agora or datetime.now()
+    criada = _ler(e.get("criado_em"))
+    if criada and agora - criada > timedelta(hours=HORAS_EXPIRA):
+        return "EXPIRADA"
     ids = [p["parada_id"] for p in e["paradas"]]
     if not ids:
         return None
@@ -442,6 +451,8 @@ def _motivo_encerramento(conn, e: dict) -> str | None:
     inicio = {p["parada_id"]: p["tentativas_no_inicio"] for p in e["paradas"]}
     if any((p["tentativas"] or 0) > inicio.get(p["id"], 0) for p in paradas):
         return "REAGENDADA"
+    if rota and rota["status"] == "CONCLUIDA":   # banco.ROTA_CONCLUIDA (operacao._concluir); parada ficou sem baixa
+        return "EXPIRADA"
     if e["chamado_id"]:
         try:
             ch = conn.execute("SELECT status FROM portal_chamados WHERE id = ?", (e["chamado_id"],)).fetchone()
@@ -459,7 +470,7 @@ def pendencias(conn, agora: datetime) -> list[tuple[str, dict]]:
     saida = []
     for r in conn.execute("SELECT id FROM esperas_cliente WHERE estado != 'ENCERRADA' ORDER BY id").fetchall():
         e = detalhe(conn, r["id"])
-        fim = _motivo_encerramento(conn, e)
+        fim = _motivo_encerramento(conn, e, agora)
         if fim:
             saida.append(("ENCERRAR", dict(e, motivo_encerramento=fim)))
             continue

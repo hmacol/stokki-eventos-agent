@@ -41,7 +41,10 @@ _ROTULO_DECISAO = {"RESOLVIDO": "Já resolvi com o destinatário, vão receber a
 _ENCERRADA = {"BAIXA": "Esta espera foi encerrada: a entrega já foi registrada.",
               "CANCELADA": "Esta espera foi encerrada: o pedido ou a rota foi cancelado.",
               "REAGENDADA": "Esta espera foi encerrada: a entrega foi reagendada.",
-              "CHAMADO_RESOLVIDO": "Esta espera foi encerrada: a Fresh Log já resolveu a situação."}
+              "CHAMADO_RESOLVIDO": "Esta espera foi encerrada: a situação foi resolvida.",
+              "EXPIRADA": "Esta espera foi encerrada sem decisão."}
+_ERRO_TEXTO_OUTRO_BOTAO = ("Você escreveu uma orientação e tocou em outro botão. Para enviar o texto, toque em "
+                           "“Enviar outra orientação”. Para usar o outro botão, apague o texto.")
 _EXT_IMAGEM = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 
 
@@ -119,10 +122,12 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
         if e["estado"] == "AGUARDANDO_PRAZO" and e["prazo_ate"]:
             frases.append(f"Aguardando até {_hora(e['prazo_ate'])}.")
         if e["estado"] == "ENCERRADA":
-            frases.append(_ENCERRADA.get(e["encerrada_motivo"], "Esta espera foi encerrada."))
+            # EXPIRADA tambem fecha espera ja decidida (12 h): ai "sem decisao" contradiria a linha de cima
+            motivo = None if e["decisao"] and e["encerrada_motivo"] == "EXPIRADA" else e["encerrada_motivo"]
+            frases.append(_ENCERRADA.get(motivo, "Esta espera foi encerrada."))
         return frases or ["Esta espera não está mais aguardando decisão."]
 
-    def _pagina(conn, token, e, *, erro=None, nome="", texto="", confirmar=False, status=200):
+    def _pagina(conn, token, e, *, erro=None, nome="", texto="", confirmar=False, nao_registrada=False, status=200):
         abertas = e["estado"] == "ABERTA"
         codigos = [c.strip() for c in str(e["codigos"] or "").split(",") if c.strip()]
         nfs = nf_pedido.nf_por_codigo(codigos, conn)
@@ -138,7 +143,11 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
             rotulo_pedidos="Pedidos" if len(codigos) > 1 else "Pedido",
             destinatario=e["destinatario_nome"] or "", motivo=ec.MOTIVOS.get(e["motivo"], {}).get("rotulo", e["motivo"]),
             minutos=minutos, fotos=fotos, aberta=abertas, registro=[] if abertas else _registro(e),
-            erro=erro, nome=nome, texto=texto, confirmar=confirmar), status
+            erro=erro, nome=nome, texto=texto, confirmar=confirmar, nao_registrada=nao_registrada), status
+
+    def _nao_registrada(token):
+        """Resposta que chegou tarde (a espera ja nao aguardava decisao): o modo leitura diz que nao valeu."""
+        return redirect(url_for("espera_pagina", token=token, nao_registrada=1), code=303)
 
     @app.route("/espera/<token>")
     def espera_pagina(token):
@@ -147,7 +156,8 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
             return _erro()
         with closing(_conectar()) as conn:
             e = ec.detalhe(conn, espera_id)
-            return _erro() if e is None else _pagina(conn, token, e)
+            return _erro() if e is None else _pagina(conn, token, e,
+                                                     nao_registrada=request.args.get("nao_registrada") == "1")
 
     @app.route("/espera/<token>/decidir", methods=["POST"])
     def espera_decidir(token):
@@ -163,14 +173,16 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
                 return _erro()
             # primeiro o estado: espera que ja nao esta aberta mostra o modo leitura, seja qual for o form
             if e["estado"] != "ABERTA":
-                return redirect(url_for("espera_pagina", token=token), code=303)
+                logger.info(f"espera {espera_id}: resposta recusada (espera ja {e['estado']})")
+                return _nao_registrada(token)
             fim = ec.motivo_encerramento(conn, e)
             if fim:   # a parada ja foi baixada (ou cancelada...) e a rotina ainda nao encerrou: nada ao motorista
                 fresca = ec.encerrar(conn, espera_id, fim)
-                from nucleo import espera_cliente_avisos   # import tardio: o modulo importa este
-                ch.em_segundo_plano(espera_cliente_avisos.comunicar_encerramento, fresca, config)
-                logger.info(f"espera {espera_id}: resposta depois do fim ({fim}), encerrada sem decisao")
-                return redirect(url_for("espera_pagina", token=token), code=303)
+                if fresca and fresca.get("encerrou"):   # a rotina pode ter encerrado no meio: uma linha so
+                    from nucleo import espera_cliente_avisos   # import tardio: o modulo importa este
+                    ch.em_segundo_plano(espera_cliente_avisos.comunicar_encerramento, fresca, config)
+                logger.info(f"espera {espera_id}: resposta recusada, chegou depois do fim ({fim}): encerrada sem decisao")
+                return _nao_registrada(token)
             erro = None
             if decisao is None:
                 erro = _ERRO_DECISAO
@@ -178,6 +190,8 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
                 erro = _ERRO_NOME
             elif decisao == "OUTRA" and not 3 <= len(texto) <= 500:
                 erro = _ERRO_TEXTO
+            elif texto and decisao != "OUTRA":   # antes da confirmacao do retorno: o texto nao some calado
+                erro = _ERRO_TEXTO_OUTRO_BOTAO
             if erro:
                 logger.info(f"espera {espera_id}: resposta recusada ({erro})")
                 return _pagina(conn, token, e, erro=erro, nome=nome[:80], texto=texto[:500], status=400)
@@ -185,8 +199,9 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
                 return _pagina(conn, token, e, nome=nome, confirmar=True)
             try:
                 e = ec.decidir(conn, espera_id, decisao, nome, "LINK", texto if decisao == "OUTRA" else "")
-            except ec.ErroEspera:   # outra resposta ou a logistica decidiu no meio
-                return redirect(url_for("espera_pagina", token=token), code=303)
+            except ec.ErroEspera as exc:   # outra resposta ou a logistica decidiu no meio
+                logger.info(f"espera {espera_id}: resposta recusada ({exc})")
+                return _nao_registrada(token)
             logger.info(f"espera {espera_id}: {decisao} por {nome}")
         try:   # a decisao ja esta gravada: falha ao avisar nunca a desfaz nem a esconde
             comunicar(e, config)

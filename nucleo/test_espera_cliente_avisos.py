@@ -316,8 +316,13 @@ class TestCobrancaEscalada(Base):
         av.cobrar(self.conn, e, 1, self.config, agora=AGORA + timedelta(minutes=7), envios=self.duplo.envios())
         zaps = self.duplo.de("whatsapp")
         self.assertEqual([(z["etapa"], z["grupo_id"]) for z in zaps], [("COBRANCA_1", GRUPO_EMB)])
-        self.assertIn("Ainda sem resposta · motorista há 7 min no local", zaps[0]["texto"])
+        # sem chegada registrada (rereview N4): "aguardando há", nunca "no local"
+        self.assertIn("Ainda sem resposta · motorista aguardando há 7 min*", zaps[0]["texto"])
+        self.assertNotIn("no local", zaps[0]["texto"])
         self.assertIn("/espera/", zaps[0]["texto"])
+        com_chegada = av.texto_cobranca_embarcador(dict(e, tem_chegada=1), "https://x/espera/t",
+                                                   AGORA + timedelta(minutes=7))
+        self.assertIn("Ainda sem resposta · motorista há 7 min no local*", com_chegada)
         self.assertEqual(ec.detalhe(self.conn, e["id"])["cobrancas"], 1)
         ultima = self.msgs_assistente()[-1]
         self.assertEqual(ultima["texto"], "Cobramos o embarcador de novo às 10:07. Aguarde mais um instante.")
@@ -473,12 +478,81 @@ class TestDecisaoEncerramento(Base):
             linha = av.texto_encerramento_embarcador(dict(fim, encerrada_motivo=motivo))
             self.assertTrue(linha)
             self.assertNotIn("\n", linha)
+        # rereview N8: chamado resolvido pode ter sido o proprio motorista: texto neutro
+        linha = av.texto_encerramento_embarcador(dict(fim, encerrada_motivo="CHAMADO_RESOLVIDO"))
+        self.assertTrue(linha.startswith("Atendimento encerrado às 10:59: a situação foi resolvida · Pedidos PS-100"),
+                        linha)
+        self.assertNotIn("logística", linha)
+        self.assertNotIn("Fresh Log", linha)
         # canal nunca foi GRUPO: nada sai
         duplo = Duplo(self.conn)
         e2 = self.com_canal(self.abrir("PS-200"), "EMAIL")
         av.comunicar_encerramento(self.conn, ec.encerrar(self.conn, e2["id"], "CANCELADA", AGORA), self.config,
                                   envios=duplo.envios())
         self.assertEqual(duplo.chamadas, [])
+
+
+class TestRereview(Base):
+    """Segunda revisao: decisao durante o envio (N1), resultado por pedido no encerramento (N5) e
+    encerramento calado da espera vencida (N2)."""
+
+    def _decide_no_envio(self, e, tipo, etapa):
+        """Envios cujo `tipo` (whatsapp|logistica) decide a espera no meio da etapa, como o embarcador
+        que toca o link enquanto o despachar dorme."""
+        def decide(*args):
+            if args[1] == etapa and ec.detalhe(self.conn, e["id"])["estado"] == "ABERTA":
+                ec.decidir(self.conn, e["id"], "RETORNAR", "Fulano", "LINK", agora=AGORA + timedelta(minutes=8))
+            return getattr(self.duplo, "_" + tipo)(*args)
+        campos = {"whatsapp": self.duplo._whatsapp, "email": self.duplo._email, "logistica": self.duplo._logistica}
+        campos[tipo] = decide
+        return av.Envios(**campos)
+
+    def textos_chat(self):
+        return [m["texto"] for m in self.msgs_assistente()]
+
+    def test_cobranca_decidida_durante_o_envio_nao_manda_aguarde_ao_motorista(self):
+        e = self.com_canal(self.abrir("PS-100"))
+        envios = self._decide_no_envio(e, "whatsapp", "COBRANCA_1")
+        av.cobrar(self.conn, e, 1, self.config, agora=AGORA + timedelta(minutes=7), envios=envios)
+        self.assertEqual(ec.detalhe(self.conn, e["id"])["cobrancas"], 1)          # a marca continua
+        self.assertFalse(any(t.startswith("Cobramos o embarcador") for t in self.textos_chat()))
+
+    def test_escalada_decidida_durante_o_envio_nao_manda_aguarde_ao_motorista(self):
+        e = self.com_canal(self.abrir("PS-100"))
+        envios = self._decide_no_envio(e, "logistica", "LOGISTICA_ESCALADA")
+        av.escalar(self.conn, e, self.config, agora=AGORA + timedelta(minutes=21), envios=envios)
+        self.assertTrue(ec.detalhe(self.conn, e["id"])["escalada_em"])
+        self.assertNotIn(av.TEXTO_ESCALADA, self.textos_chat())
+        self.assertNotIn("MOTORISTA_ESCALADA", [z["etapa"] for z in self.duplo.de("whatsapp")])
+
+    def test_primeiro_aviso_decidido_durante_o_envio_nao_manda_ja_avisamos(self):
+        e = self.abrir("PS-100")
+        envios = self._decide_no_envio(e, "whatsapp", "AVISO")
+        self.assertEqual(av.iniciar_envios(self.conn, [e["id"]], self.config, envios=envios), ["GRUPO"])
+        self.assertEqual(ec.detalhe(self.conn, e["id"])["canal"], "GRUPO")
+        self.assertEqual([z["etapa"] for z in self.duplo.de("whatsapp")], ["AVISO"])   # nada no grupo do motorista
+        self.assertFalse(any(t.startswith("Já avisamos") for t in self.textos_chat()))
+
+    def test_encerramento_com_resultados_diferentes_diz_o_de_cada_pedido(self):
+        e = self.com_canal(self.abrir("PS-100"))
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE', completed_at = '2026-12-18 10:50:00' "
+                          "WHERE id = ?", (self.ids["PS-100"],))
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'INSUCESSO', completed_at = '2026-12-18 10:58:00' "
+                          "WHERE id = ?", (self.ids["PS-101"],))
+        self.conn.commit()
+        self.assertEqual(ec.motivo_encerramento(self.conn, e, AGORA), "BAIXA")
+        fim = ec.encerrar(self.conn, e["id"], "BAIXA", AGORA + timedelta(minutes=59))
+        av.comunicar_encerramento(self.conn, fim, self.config, envios=self.duplo.envios())
+        [zap] = self.duplo.de("whatsapp")
+        self.assertEqual(zap["texto"], "Atendimento encerrado às 10:58 · PS-100 entregue · PS-101 não entregue")
+        self.assertNotIn("Entrega concluída", zap["texto"])
+
+    def test_espera_expirada_encerra_sem_avisar_ninguem(self):
+        e = self.com_canal(self.abrir("PS-100"))
+        fim = ec.encerrar(self.conn, e["id"], "EXPIRADA", AGORA + timedelta(hours=13))
+        av.comunicar_encerramento(self.conn, fim, self.config, envios=self.duplo.envios())
+        self.assertEqual(self.duplo.chamadas, [])
+        self.assertEqual(self.msgs_assistente(), [])
 
 
 class TestReaberturaEFalhas(Base):

@@ -3472,3 +3472,9 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
      * Foto no link público só aparece se foi enviada pelo motorista depois de a espera abrir e se o chamado só tem
        esperas de um embarcador.
      * Timer stokki-espera-cliente (a cada minuto): unit NOVA, NÃO INSTALADA na VPS; instalar só no deploy.
+     * A chave também segura o WhatsApp (avisar_espera): desligada, nada sai por WhatsApp nem para espera já aberta;
+       a decisão tomada pelo link ou pelo painel ainda chega no chat do app do motorista.
+     * Espera aberta há mais de 12 h (HORAS_EXPIRA) ou com a rota CONCLUIDA e parada sem baixa encerra calada
+       (encerrada_motivo EXPIRADA): nada ao embarcador, ao motorista nem à logística; o link mostra "encerrada sem decisão".
+     * A lista nova ("Que tipo de ajuda você precisa?") só aparece com a rota EM_ROTA (iniciada); antes, vale a de hoje.
+     * A pergunta dos 30 min não sai em local que já teve espera, em qualquer estado (mesmo encerrada).

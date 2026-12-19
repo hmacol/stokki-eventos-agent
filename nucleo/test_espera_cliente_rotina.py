@@ -119,6 +119,56 @@ class TestRotina(RotinaBase):
         self.assertEqual((r["encerradas"], r["cobranca_1"]), (0, 0))
         self.assertEqual(len(self.duplo.de("whatsapp")), 1)
 
+    # rereview N2/N7 -------------------------------------------------------------
+    def test_espera_de_13_horas_encerra_calada(self):
+        e = self.abrir_em()
+        r = self.rodar(13 * 60)
+        self.assertEqual((r["encerradas"], r["escaladas"], r["cobranca_1"], r["erros"]), (1, 0, 0, 0))
+        fim = self.estado(e["id"])
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"]), ("ENCERRADA", "EXPIRADA"))
+        self.assertEqual(self.duplo.chamadas, [])
+        self.assertEqual(self.msgs_assistente(), [])
+
+    def test_espera_de_11_horas_nao_expira(self):
+        e = self.abrir_em()
+        r = self.rodar(11 * 60)
+        self.assertEqual(r["encerradas"], 0)
+        self.assertEqual(self.estado(e["id"])["estado"], "ABERTA")
+
+    def test_rota_concluida_com_parada_pendente_encerra_calada(self):
+        e = self.abrir_em()
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CONCLUIDA' WHERE id = ?", (self.rota_id,))
+        self.conn.commit()
+        self.assertEqual(self.rodar(3)["encerradas"], 1)
+        self.assertEqual(self.estado(e["id"])["encerrada_motivo"], "EXPIRADA")
+        self.assertEqual(self.duplo.chamadas, [])
+
+    def test_baixa_em_espera_recente_continua_com_a_linha_de_encerramento(self):
+        e = self.abrir_em()
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE', completed_at = ? WHERE id IN "
+                          "(SELECT parada_id FROM esperas_cliente_paradas WHERE espera_id = ?)", (str(_min(3)), e["id"]))
+        self.conn.commit()
+        self.assertEqual(self.rodar(5)["encerradas"], 1)
+        self.assertEqual(self.estado(e["id"])["encerrada_motivo"], "BAIXA")
+        [zap] = self.duplo.de("whatsapp")
+        self.assertTrue(zap["texto"].startswith("Entrega concluída às 10:03"), zap["texto"])
+
+    def test_encerrada_por_outro_no_meio_da_rodada_nao_repete_a_linha(self):
+        e = self.abrir_em()
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE', completed_at = ? WHERE id IN "
+                          "(SELECT parada_id FROM esperas_cliente_paradas WHERE espera_id = ?)", (str(_min(3)), e["id"]))
+        self.conn.commit()
+        original = ec.pendencias
+
+        def link_encerra_antes(conn, agora):
+            saida = original(conn, agora)
+            ec.encerrar(conn, e["id"], "BAIXA", agora)    # o link encerrou (e mandou a linha) entre a lista e a acao
+            return saida
+
+        with mock.patch.object(ec, "pendencias", side_effect=link_encerra_antes):
+            self.rodar(5)
+        self.assertEqual(self.duplo.de("whatsapp"), [])
+
     def test_espera_sem_canal_ha_mais_de_5_minutos_e_enviada_pela_rotina(self):
         e = self.abrir_em(canal=None)
         self.assertEqual(self.rodar(6)["reenviadas"], 1)
@@ -330,6 +380,20 @@ class TestPergunta30PorLocal(RotinaBase):
             "VALUES (?, 'fechado', 'MOTORISTA', 'GRUPO', ?, ?, ?, ?)", (self.rota_id, *[str(_min(-2))] * 4))
         self.conn.execute("INSERT INTO esperas_cliente_paradas (espera_id, parada_id) VALUES (?, ?)",
                           (cur.lastrowid, self.ids["PS-400"]))   # so a irma tem espera
+        self.conn.commit()
+        self.assertEqual(self.rodar(0)["perguntas"], 0)
+        self.assertEqual(self.perguntas(), {})
+        self.assertEqual(self.duplo.chamadas, [])
+
+    def test_local_com_espera_ja_encerrada_nao_pergunta(self):
+        # rereview N6: espera encerrada por CHAMADO_RESOLVIDO e a parada ainda em aberto aos 35 min
+        self.chegou("PS-200", 35)
+        cur = self.conn.execute(
+            "INSERT INTO esperas_cliente (rota_id, motivo, origem, estado, canal, inicio_em, ciclo_em, criado_em, "
+            "atualizado_em, encerrada_em, encerrada_motivo) VALUES (?, 'nota', 'MOTORISTA', 'ENCERRADA', 'GRUPO', "
+            "?, ?, ?, ?, ?, 'CHAMADO_RESOLVIDO')", (self.rota_id, *[str(_min(-20))] * 4, str(_min(-5))))
+        self.conn.execute("INSERT INTO esperas_cliente_paradas (espera_id, parada_id) VALUES (?, ?)",
+                          (cur.lastrowid, self.ids["PS-200"]))
         self.conn.commit()
         self.assertEqual(self.rodar(0)["perguntas"], 0)
         self.assertEqual(self.perguntas(), {})

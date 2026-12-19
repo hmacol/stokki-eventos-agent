@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """py -3.11 -m unittest test_notificar_whatsapp_espera"""
+import os
 import sqlite3
 import unittest
 from datetime import datetime
@@ -13,12 +14,20 @@ WA = {"ativo": True, "base_url": "http://x", "api_key": "k", "sessao": "s", "gru
 
 
 def _config(forcar="ausente", **extra):
+    """Com a trava, a chave espera_cliente.ativo vem ligada (sem ela nada sai)."""
     config = {"whatsapp_notificacoes": dict(WA)}
     if forcar != "ausente":
-        config["espera_cliente"] = {"forcar_destino_whatsapp": forcar, **extra}
+        config["espera_cliente"] = {"ativo": True, "forcar_destino_whatsapp": forcar, **extra}
     elif extra:
         config["espera_cliente"] = dict(extra)
     return config
+
+
+def _sem_tela(caso):
+    """A chave le so o config do teste (nunca a tela do banco de verdade)."""
+    p = mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "1"})
+    p.start()
+    caso.addCleanup(p.stop)
 
 
 def _avisar(config, espera_id=5, etapa="AVISO", conn=None, **kw):
@@ -28,6 +37,7 @@ def _avisar(config, espera_id=5, etapa="AVISO", conn=None, **kw):
 
 class Envio(unittest.TestCase):
     def setUp(self):
+        _sem_tela(self)
         self.conn = sqlite3.connect(":memory:")
         self.addCleanup(self.conn.close)
 
@@ -36,6 +46,16 @@ class Envio(unittest.TestCase):
             with mock.patch.object(nw, "despachar") as d:
                 self.assertEqual(_avisar(config), "desligado")
             d.assert_not_called()
+
+    def test_chave_desligada_nao_envia_nem_com_a_trava_de_envio_real(self):
+        # rereview N3: chave desligada com espera ainda aberta (decisao pelo link ou pelo painel)
+        for config in (_config("", ativo=False), {"whatsapp_notificacoes": dict(WA),
+                                                   "espera_cliente": {"forcar_destino_whatsapp": ""}}):
+            with mock.patch.object(nw, "despachar") as d, \
+                    mock.patch.object(nw.integracao_openwa, "enviar_texto") as env:
+                self.assertEqual(_avisar(config), "desligado")
+            d.assert_not_called()
+            env.assert_not_called()
 
     def test_piloto_manda_pro_numero_com_o_grupo_na_primeira_linha(self):
         with mock.patch.object(nw, "despachar", return_value="enviado") as d:
@@ -79,6 +99,7 @@ class Logistica(unittest.TestCase):
     copia de piloto com o nome do grupo e o mesmo balde de 150/dia (nao o interno de 20)."""
 
     def setUp(self):
+        _sem_tela(self)
         self.conn = sqlite3.connect(":memory:")
         self.addCleanup(self.conn.close)
         from nucleo import espera_cliente_avisos   # import tardio: so esta classe precisa do nucleo

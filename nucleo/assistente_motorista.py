@@ -251,12 +251,16 @@ def _opcoes_paradas(paradas: list[dict]) -> list[dict]:
 
 def _parada_em_espera(conn, chamado: dict, motorista: dict, config: dict) -> dict | None:
     """A parada do chamado quando a ajuda por espera vale pra ela: chave ligada, motorista
-    no piloto (ou envio real) e parada em aberto. None = vale a lista de hoje."""
+    no piloto (ou envio real), parada em aberto e rota iniciada (EM_ROTA, o status que
+    operacao.iniciar_rota e o 1o evento de parada gravam). None = vale a lista de hoje."""
     agent_id = motorista.get("agent_id")
     if not chamado.get("parada_id") or not espera_cliente.fluxo_ligado(config, agent_id):
         return None
     p = parada_do_motorista(conn, chamado["parada_id"], agent_id)
-    return p if p and espera_cliente.parada_em_aberto(p) else None
+    if not p or not espera_cliente.parada_em_aberto(p):
+        return None
+    rota = conn.execute("SELECT status FROM nucleo_rotas WHERE id = ?", (p["rota_id"],)).fetchone()
+    return p if rota and rota["status"] == banco.ROTA_EM_ROTA else None
 
 
 def _opcoes_problemas(conn, chamado: dict, motorista: dict, config: dict) -> tuple[str, list[dict]]:

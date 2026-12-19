@@ -1746,10 +1746,13 @@ def avisar_espera(espera_id: int, etapa: str, grupo_id: str, grupo_nome: str, te
                   modo_teste: bool = False, **kw) -> str:
     """Manda o aviso/cobranca de espera no grupo (do embarcador ou do motorista). Situacoes:
     desligado | modo_teste | enviado | falhou | nao_enviado. Uma mensagem por espera e etapa
-    (assinatura espera:<id>:<etapa>). Trava: espera_cliente.forcar_destino_whatsapp (ausente =
-    desligado, numero = piloto com '[teste -> grupo X]' na frente, "" = grupo real). Nunca levanta."""
+    (assinatura espera:<id>:<etapa>). Chave espera_cliente.ativo desligada = desligado, mesmo para
+    espera ja aberta. Trava: espera_cliente.forcar_destino_whatsapp (ausente = desligado, numero =
+    piloto com '[teste -> grupo X]' na frente, "" = grupo real). Nunca levanta."""
     try:
         from nucleo import espera_cliente  # import tardio: evita ciclo
+        if not chaves_sistema.ligado(config, espera_cliente.CHAVE):
+            return "desligado"
         destino = espera_cliente.destino_whatsapp(config)
         if destino is None or not grupo_id or not gateway_clientes_ok(config):
             return "desligado"

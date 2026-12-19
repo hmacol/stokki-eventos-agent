@@ -68,6 +68,13 @@ AVISO_REENTREGA = "O retorno da mercadoria gera cobrança de reentrega conforme 
 CONFIG = {}
 # horarios fixos das fotos em relacao a abertura da espera (nada depende do relogio)
 ANTES, ABERTA_EM, DEPOIS = "2026-12-18 09:00:00", "2026-12-18 10:00:00", "2026-12-18 10:30:00"
+AGORA_NUCLEO = datetime(2026, 12, 18, 10, 40)   # o "agora" do nucleo (validade de 12 h da espera) fica fixo
+
+
+class _Relogio(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return AGORA_NUCLEO
 
 
 class PaginaEspera(unittest.TestCase):
@@ -76,7 +83,8 @@ class PaginaEspera(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name) / "dados.db"
         self.pasta = Path(tmp.name) / "chamados"
-        for p in (mock.patch.object(ch, "DB_PATH", self.db), mock.patch.object(ch, "PASTA_ANEXOS", self.pasta)):
+        for p in (mock.patch.object(ch, "DB_PATH", self.db), mock.patch.object(ch, "PASTA_ANEXOS", self.pasta),
+                  mock.patch.object(ec, "datetime", _Relogio)):
             p.start()
             self.addCleanup(p.stop)
         self.conn = ch.conectar()      # cria as tabelas do chamado no banco de teste
@@ -334,7 +342,9 @@ class PaginaEspera(unittest.TestCase):
         with mock.patch.object(ch, "em_segundo_plano", lambda fn, *a, **k: fundo.append((fn.__name__, a))):
             r = self._decidir(self._cliente(), eid, nome="Maria Souza", decisao="retornar", confirmo_retorno="1")
         self.assertEqual(r.status_code, 303)
-        self.assertEqual(link_espera.ler(r.headers["Location"].rsplit("/", 1)[1], SEGREDO), eid)
+        caminho, _, query = r.headers["Location"].partition("?")
+        self.assertEqual(link_espera.ler(caminho.rsplit("/", 1)[1], SEGREDO), eid)
+        self.assertEqual(query, "nao_registrada=1")                     # rereview W5: a resposta nao valeu
         e = self._estado(eid)
         self.assertEqual((e["estado"], e["encerrada_motivo"], e["decisao"]), ("ENCERRADA", "BAIXA", None))
         self.assertEqual(self.comunicados, [])
@@ -354,6 +364,122 @@ class PaginaEspera(unittest.TestCase):
         self.conn.commit()
         for eid in (decidida, encerrada, sem_chegada):
             self.assertNotIn("Motorista no local há", c.get(self._url(eid)).get_data(as_text=True), eid)
+
+    # rereview ------------------------------------------------------------------
+    NAO_REGISTRADA = ("Sua resposta não foi registrada: esta espera já não aguardava decisão. "
+                      "Veja abaixo o que ficou registrado.")
+
+    def _confere_nao_registrada(self, c, eid, r):
+        """Redirect com o aviso; a pagina mostra a frase so com o aviso na URL."""
+        self.assertEqual(r.status_code, 303)
+        self.assertTrue(r.headers["Location"].endswith("?nao_registrada=1"), r.headers["Location"])
+        com = c.get(self._url(eid) + "?nao_registrada=1").get_data(as_text=True)
+        self.assertIn(self.NAO_REGISTRADA, com)
+        self.assertIn('<div class="erro" role="alert">' + self.NAO_REGISTRADA, com)
+        self.assertNotIn('name="nome"', com)
+        self.assertNotIn(self.NAO_REGISTRADA, c.get(self._url(eid)).get_data(as_text=True))
+
+    def test_enter_no_nome_nao_manda_ja_resolvi(self):
+        # W1: botao padrao desabilitado antes do "resolvido" bloqueia o envio implicito (Enter / Ir)
+        pagina = self._cliente().get(self._url(self._espera())).get_data(as_text=True)
+        form = pagina.index("<form")
+        trava = pagina.index('<button type="submit" disabled hidden aria-hidden="true"></button>')
+        self.assertLess(form, trava)
+        self.assertLess(trava, pagina.index('value="resolvido"'))
+        self.assertLess(trava, pagina.index('name="nome"'))
+
+    def test_resposta_tardia_em_espera_ja_decidida_avisa_que_nao_valeu(self):
+        eid = self._espera()
+        c = self._cliente()
+        self._decidir(c, eid, nome="Maria Souza", decisao="retornar", confirmo_retorno="1")
+        with self.assertLogs("portal_cliente.link_espera", "INFO") as log:
+            r = self._decidir(c, eid, nome="Outra Pessoa", decisao="aguardar_15")
+        self.assertIn("recusada", log.output[0])
+        self._confere_nao_registrada(c, eid, r)
+        self.assertEqual(self._estado(eid)["decisao_por"], "Maria Souza")
+
+    def test_resposta_com_a_espera_encerrada_na_hora_avisa_que_nao_valeu(self):
+        eid = self._espera()
+        self._parada_entregue(eid)
+        c = self._cliente()
+        with mock.patch.object(ch, "em_segundo_plano", lambda fn, *a, **k: None), \
+                self.assertLogs("portal_cliente.link_espera", "INFO") as log:
+            r = self._decidir(c, eid, nome="Maria Souza", decisao="aguardar_15")
+        self.assertIn("BAIXA", log.output[0])
+        self._confere_nao_registrada(c, eid, r)
+
+    def test_resposta_que_perde_a_corrida_no_decidir_avisa_que_nao_valeu(self):
+        eid = self._espera()
+        c = self._cliente()
+        with mock.patch.object(ec, "decidir", side_effect=ec.ErroEspera("ja decidida")), \
+                self.assertLogs("portal_cliente.link_espera", "INFO") as log:
+            r = self._decidir(c, eid, nome="Maria Souza", decisao="aguardar_15")
+        self.assertIn("ja decidida", log.output[0])
+        self.assertEqual(self.comunicados, [])
+        ec.decidir(self.conn, eid, "RESOLVIDO", "Logistica", "PAINEL")   # quem ganhou a corrida
+        self._confere_nao_registrada(c, eid, r)
+
+    def test_texto_escrito_com_outro_botao_volta_400_e_nao_grava(self):
+        eid = self._espera()
+        c = self._cliente()
+        frase = ("Você escreveu uma orientação e tocou em outro botão. Para enviar o texto, toque em "
+                 "“Enviar outra orientação”. Para usar o outro botão, apague o texto.")
+        for decisao in ("aguardar_15", "resolvido", "retornar"):   # retornar: antes da confirmacao
+            with self.assertLogs("portal_cliente.link_espera", "INFO") as log:
+                r = self._decidir(c, eid, nome="Maria Souza", decisao=decisao, texto="Deixe na portaria")
+            self.assertEqual(r.status_code, 400, decisao)
+            pagina = r.get_data(as_text=True)
+            self.assertIn(frase, pagina)
+            self.assertNotIn("Confirmar retorno", pagina)
+            self.assertIn('value="Maria Souza"', pagina)
+            self.assertIn("Deixe na portaria</textarea>", pagina)
+            self.assertIn("recusada", log.output[0])
+        e = self._estado(eid)
+        self.assertEqual((e["estado"], e["decisao"]), ("ABERTA", None))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM esperas_cliente_decisoes").fetchone()[0], 0)
+        self.assertEqual(self.comunicados, [])
+
+    def test_espera_ja_encerrada_pela_rotina_no_meio_nao_agenda_segunda_linha(self):
+        # N7: a rotina encerrou (e mandou a linha) entre a leitura do link e o encerrar dele
+        eid = self._espera()
+        self._parada_entregue(eid)
+        fundo = []
+        real = ec.motivo_encerramento
+
+        def rotina_encerra_antes(conn, e, *a):
+            fim = real(conn, e, *a)
+            ec.encerrar(self.conn, eid, fim)
+            return fim
+
+        with mock.patch.object(ec, "motivo_encerramento", side_effect=rotina_encerra_antes), \
+                mock.patch.object(ch, "em_segundo_plano", lambda fn, *a, **k: fundo.append(fn.__name__)):
+            r = self._decidir(self._cliente(), eid, nome="Maria Souza", decisao="aguardar_15")
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(fundo, [])
+        self.assertEqual(self._estado(eid)["encerrada_motivo"], "BAIXA")
+
+    def test_espera_vencida_nao_aceita_decisao_e_diz_sem_decisao(self):
+        # N2: aberta ha mais de 12 h (o agora do nucleo e AGORA_NUCLEO)
+        eid = self._espera()
+        self.conn.execute("UPDATE esperas_cliente SET criado_em = '2026-12-17 22:00:00' WHERE id = ?", (eid,))
+        self.conn.commit()
+        c = self._cliente()
+        with mock.patch.object(ch, "em_segundo_plano", lambda fn, *a, **k: None), \
+                self.assertLogs("portal_cliente.link_espera", "INFO"):
+            r = self._decidir(c, eid, nome="Maria Souza", decisao="aguardar_15")
+        self.assertEqual(r.status_code, 303)
+        e = self._estado(eid)
+        self.assertEqual((e["estado"], e["encerrada_motivo"], e["decisao"]), ("ENCERRADA", "EXPIRADA", None))
+        self.assertEqual(self.comunicados, [])
+        self.assertIn("Esta espera foi encerrada sem decisão.", c.get(self._url(eid)).get_data(as_text=True))
+
+    def test_chamado_resolvido_tem_frase_neutra(self):
+        # N8: quem resolveu pode ter sido o proprio motorista
+        eid = self._espera()
+        ec.encerrar(self.conn, eid, "CHAMADO_RESOLVIDO")
+        pagina = self._cliente().get(self._url(eid)).get_data(as_text=True)
+        self.assertIn("Esta espera foi encerrada: a situação foi resolvida.", pagina)
+        self.assertNotIn("Fresh Log já resolveu", pagina)
 
     def test_token_invalido_404_em_todas_as_rotas(self):
         c = self._cliente()

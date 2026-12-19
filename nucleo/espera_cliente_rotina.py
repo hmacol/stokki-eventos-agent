@@ -52,11 +52,19 @@ def _sem_canal(conn, agora: datetime) -> dict[int | None, list[int]]:
     return grupos
 
 
+def _local_teve_espera(conn, do_local: list[dict]) -> bool:
+    """Alguma parada do local (baixada ou nao) tem ou ja teve espera, em qualquer estado, mesmo encerrada."""
+    ids = [p["id"] for p in do_local]
+    return bool(ids) and conn.execute(
+        f"SELECT 1 FROM esperas_cliente_paradas WHERE parada_id IN ({','.join('?' * len(ids))}) LIMIT 1",
+        ids).fetchone() is not None
+
+
 def _candidatas_30(conn, config: dict, agora: datetime) -> list[tuple[dict, dict, dict, list[int]]]:
     """(parada, rota, motorista, irmas) por local (espera_cliente.chave_local: mesma rota,
     destinatario e endereco). Pergunta na parada de chegada mais antiga do local, com
-    30 <= minutos no local < 60, e so se nenhuma parada do local tem pergunta ou espera nao
-    encerrada. irmas = ids de todas as paradas em aberto do local."""
+    30 <= minutos no local < 60, e so se nenhuma parada do local tem pergunta ou espera
+    (em qualquer estado, mesmo encerrada). irmas = ids de todas as paradas em aberto do local."""
     saida, vistas = [], set()
     for r in conn.execute(
             "SELECT p.id FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id "
@@ -71,9 +79,10 @@ def _candidatas_30(conn, config: dict, agora: datetime) -> list[tuple[dict, dict
             if not ec.parada_em_aberto(parada):
                 continue
             chave = ec.chave_local(conn, parada)
-            local = [dict(p) for p in conn.execute("SELECT * FROM nucleo_paradas WHERE rota_id = ? ORDER BY id",
-                                                   (parada["rota_id"],))
-                     if ec.parada_em_aberto(p) and (p["id"] == parada["id"] or (chave and ec.chave_local(conn, p) == chave))]
+            do_local = [dict(p) for p in conn.execute("SELECT * FROM nucleo_paradas WHERE rota_id = ? ORDER BY id",
+                                                      (parada["rota_id"],))
+                        if p["id"] == parada["id"] or (chave and ec.chave_local(conn, p) == chave)]
+            local = [p for p in do_local if ec.parada_em_aberto(p)]
             vistas.update(p["id"] for p in local)
             chegadas = [(ec._ler(p["arrived_at"]), p["id"], p) for p in local if ec._ler(p["arrived_at"])]
             if not chegadas:
@@ -81,7 +90,7 @@ def _candidatas_30(conn, config: dict, agora: datetime) -> list[tuple[dict, dict
             chegada, _, alvo = min(chegadas, key=lambda c: (c[0], c[1]))
             if not ec.MIN_PERGUNTA * 60 <= (agora - chegada).total_seconds() < ec.MAX_PERGUNTA * 60:
                 continue
-            if any(ec.pergunta_feita(conn, p["id"]) or ec.espera_da_parada(conn, p["id"]) for p in local):
+            if any(ec.pergunta_feita(conn, p["id"]) for p in local) or _local_teve_espera(conn, do_local):
                 continue
             rota = dict(conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (alvo["rota_id"],)).fetchone())
             if not ec.fluxo_ligado(config, rota["agent_id"]):
@@ -175,7 +184,8 @@ def _rodar(conn, config: dict, agora: datetime, modo_teste: bool, envios) -> dic
             if not modo_teste:
                 if acao == "ENCERRAR":
                     fresca = ec.encerrar(conn, e["id"], e["motivo_encerramento"], agora)
-                    av.comunicar_encerramento(conn, fresca, config, envios=envios)
+                    if fresca and fresca.get("encerrou"):   # o link ou o painel pode ter encerrado no meio
+                        av.comunicar_encerramento(conn, fresca, config, envios=envios)
                 elif acao == "REABRIR":
                     fresca = ec.reabrir(conn, e["id"], agora)
                     av.comunicar_reabertura(conn, fresca, config, envios=envios)

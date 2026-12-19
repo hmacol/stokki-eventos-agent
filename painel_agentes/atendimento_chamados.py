@@ -135,6 +135,7 @@ ROTULOS_DECISAO = {
 ROTULOS_CANAL = {"GRUPO": "Grupo de WhatsApp", "EMAIL": "E-mail", "NENHUM": "Aviso não saiu"}
 ROTULOS_ESTADO_ESPERA = {"ABERTA": "Aguardando o embarcador", "AGUARDANDO_PRAZO": "Prazo dado pelo embarcador",
                          "DECIDIDA": "Decisão registrada", "ENCERRADA": "Encerrada"}
+ROTULO_ESPERA_EXPIRADA = "Esta espera foi encerrada sem decisão."   # 12 h aberta ou rota concluida (EXPIRADA)
 
 
 def _hora(txt) -> str:
@@ -154,7 +155,9 @@ def espera_para_tela(conn, e: dict) -> dict:
         e, embarcador_curto=nome or e.get("embarcador_nome") or "",
         motivo_rotulo=(espera_cliente.MOTIVOS.get(e["motivo"]) or {}).get("rotulo", e["motivo"]),
         canal_rotulo=ROTULOS_CANAL.get(e.get("canal"), "Ainda não enviado"),
-        estado_rotulo=ROTULOS_ESTADO_ESPERA.get(e["estado"], e["estado"]),
+        estado_rotulo=(ROTULO_ESPERA_EXPIRADA
+                       if e["estado"] == "ENCERRADA" and e.get("encerrada_motivo") == "EXPIRADA" and not e.get("decisao")
+                       else ROTULOS_ESTADO_ESPERA.get(e["estado"], e["estado"])),
         decisao_rotulo=ROTULOS_DECISAO.get(e.get("decisao"), ""),
         inicio_hora=_hora(e.get("inicio_em")), decisao_hora=_hora(e.get("decisao_em")),
         minutos_no_local=max(0, int((fim - inicio).total_seconds() // 60)) if inicio and e.get("tem_chegada") else None)
@@ -488,11 +491,12 @@ def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
             ultima = conn.execute("SELECT MAX(id) FROM portal_chamados_mensagens WHERE chamado_id = ?", (chamado_id,)).fetchone()[0] or 0
             fim = ec.motivo_encerramento(conn, espera) if espera["estado"] == "ABERTA" else None
             if fim:   # a parada ja foi baixada (ou cancelada...) e a rotina ainda nao encerrou: nada ao motorista
-                ch.em_segundo_plano(espera_cliente_avisos.comunicar_encerramento, ec.encerrar(conn, espera_id, fim),
-                                    config)
+                fresca = ec.encerrar(conn, espera_id, fim)
+                if fresca and fresca.get("encerrou"):   # a rotina pode ter encerrado no meio: uma linha so
+                    ch.em_segundo_plano(espera_cliente_avisos.comunicar_encerramento, fresca, config)
                 return recusar(409, "Esta espera já foi encerrada.")
-            try:
-                espera = ec.decidir(conn, espera_id, decisao, _nome(), "PAINEL", texto)
+            try:   # texto so vale na OUTRA: nas outras decisoes nao fica gravado
+                espera = ec.decidir(conn, espera_id, decisao, _nome(), "PAINEL", texto if decisao == "OUTRA" else "")
             except ec.ErroEspera as e:
                 atual = ec.detalhe(conn, espera_id) or {}
                 if atual.get("estado") == "ENCERRADA":

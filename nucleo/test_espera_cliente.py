@@ -300,6 +300,42 @@ class TestPendencias(Base):
         self.assertEqual(e["chamado_id"], 9)
 
 
+class TestRereview(Base):
+    """Segunda revisao: espera vencida (N2) e encerrar dizendo se encerrou (N7)."""
+
+    def test_encerrar_diz_se_esta_chamada_encerrou(self):
+        e = self.abrir("PS-200")
+        primeiro = ec.encerrar(self.conn, e[0]["id"], "BAIXA", AGORA)
+        segundo = ec.encerrar(self.conn, e[0]["id"], "CANCELADA", AGORA + timedelta(minutes=1))
+        self.assertIs(primeiro["encerrou"], True)
+        self.assertIs(segundo["encerrou"], False)
+        self.assertEqual((segundo["estado"], segundo["encerrada_motivo"]), ("ENCERRADA", "BAIXA"))
+
+    def test_espera_com_mais_de_12_horas_expira(self):
+        e = self.abrir("PS-200")[0]
+        self.assertEqual(ec.HORAS_EXPIRA, 12)
+        self.assertEqual(ec.pendencias(self.conn, AGORA + timedelta(hours=11)), [("ESCALAR", ec.detalhe(self.conn, e["id"]))])
+        [(acao, d)] = ec.pendencias(self.conn, AGORA + timedelta(hours=13))
+        self.assertEqual((acao, d["motivo_encerramento"]), ("ENCERRAR", "EXPIRADA"))
+        # a publica continua com dois argumentos (o link e o painel) e aceita a hora
+        self.assertEqual(ec.motivo_encerramento(self.conn, e, AGORA + timedelta(hours=13)), "EXPIRADA")
+        self.assertIsNone(ec.motivo_encerramento(self.conn, e, AGORA + timedelta(hours=11)))
+        with mock.patch.object(ec, "datetime", wraps=datetime) as relogio:
+            relogio.now.return_value = AGORA + timedelta(hours=13)
+            self.assertEqual(ec.motivo_encerramento(self.conn, e), "EXPIRADA")
+
+    def test_rota_concluida_com_parada_sem_baixa_expira(self):
+        e = self.abrir("PS-200")[0]
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CONCLUIDA' WHERE id = ?", (self.rota_id,))
+        self.conn.commit()
+        self.assertEqual(ec.motivo_encerramento(self.conn, e, AGORA), "EXPIRADA")
+        # baixa vem antes: rota concluida com a parada entregue continua BAIXA
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE', completed_at = '2026-12-18 10:05:00' "
+                          "WHERE id = ?", (self.ids["PS-200"],))
+        self.conn.commit()
+        self.assertEqual(ec.motivo_encerramento(self.conn, e, AGORA), "BAIXA")
+
+
 class TestFluxoEPergunta(Base):
     def test_fluxo_ligado_chave_piloto_e_real(self):
         base = {"espera_cliente": {}}

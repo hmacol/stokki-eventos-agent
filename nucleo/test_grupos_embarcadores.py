@@ -86,10 +86,21 @@ class TestGruposEmbarcadores(unittest.TestCase):
         self.assertEqual([s["grupo_id"] for s in por_id[11]["sugestoes"]], ["g-f"])
         self.assertEqual(por_id[11]["grupo"], {"grupo_id": "g-x", "grupo_nome": "Outro grupo"})
 
+    def test_primeira_palavra_em_comum_nao_sugere_o_grupo_do_outro(self):
+        # rereview W2: "DISTRIBUIDORA ALFA" nao ganha o grupo da "Distribuidora Beta"
+        self._emb(10, "1", "", "DISTRIBUIDORA ALFA")
+        self._emb(11, "2", "", "Distribuidora Beta")
+        self._emb(12, "3", "", "MARCHEF ALIMENTOS LTDA")                       # o nome completo nao bate
+        grupos = {"g-b": "Distribuidora Beta Entregas", "g-m": "Marchef Operação", "g-a": "Grupo Distribuidora Alfa"}
+        por_id = {e["sender_id"]: e for e in ge.listar(self.conn, CFG, listar_grupos=_listar(grupos))["embarcadores"]}
+        self.assertEqual([s["grupo_id"] for s in por_id[10]["sugestoes"]], ["g-a"])     # so pelo nome completo
+        self.assertEqual([s["grupo_id"] for s in por_id[11]["sugestoes"]], ["g-b"])     # so pelo nome completo
+        self.assertEqual([s["grupo_id"] for s in por_id[12]["sugestoes"]], ["g-m"])     # primeira palavra unica
+
     def test_listar_com_gateway_fora_devolve_erro(self):
         self._emb(10, "11111111000100", "Marchef", "MARCHEF LTDA")
         res = ge.listar(self.conn, CFG, listar_grupos=lambda cfg: None)
-        self.assertTrue(res["erro"])
+        self.assertEqual(res["erro"], "Gateway do WhatsApp indisponível: não foi possível ler os grupos.")
         self.assertEqual(res["grupos"], [])
         self.assertEqual(res["embarcadores"], [])
 

@@ -146,7 +146,10 @@ def texto_aviso_embarcador(espera: dict, link: str, agora: datetime) -> str:
 
 
 def texto_cobranca_embarcador(espera: dict, link: str, agora: datetime) -> str:
-    return (f"⏰ *Ainda sem resposta · motorista há {_minutos(espera, agora)} min no local*\n"
+    """Sem chegada registrada nao diz "no local" (conta do toque do motorista)."""
+    tempo = (f"há {_minutos(espera, agora)} min no local" if espera.get("tem_chegada")
+             else f"aguardando há {_minutos(espera, agora)} min")
+    return (f"⏰ *Ainda sem resposta · motorista {tempo}*\n"
             f"{_linha_pedidos(espera)}\nDestinatário: {espera.get('destinatario_nome') or ''}\n\n"
             f"Diga o que o motorista deve fazer: {link}")
 
@@ -158,19 +161,23 @@ def texto_reabertura_embarcador(espera: dict, link: str) -> str:
 
 
 def texto_encerramento_embarcador(espera: dict) -> str:
-    """Uma linha. Na BAIXA, `baixa_situacao`/`baixa_em` vem de comunicar_encerramento."""
+    """Uma linha. Na BAIXA, `baixa_situacao`/`baixa_em` (e `baixa_por_codigo` quando as paradas
+    tiveram resultados diferentes) vem de comunicar_encerramento."""
     motivo = espera.get("encerrada_motivo")
     hora = _hora(espera.get("encerrada_em"))
     if motivo == "BAIXA":
         hora = _hora(espera.get("baixa_em")) or hora
+        if espera.get("baixa_por_codigo"):   # um entregue e outro nao: o resultado de cada pedido
+            return f"Atendimento encerrado às {hora} · " + " · ".join(
+                f"{codigo} {rotulo}" for codigo, rotulo in espera["baixa_por_codigo"])
         entregue = espera.get("baixa_situacao") in ("ENTREGUE", "PARCIAL")
         inicio = f"Entrega concluída às {hora}" if entregue else f"Não entregue às {hora}"
     elif motivo == "REAGENDADA":
         inicio = f"Entrega reagendada às {hora}: o motorista seguiu a rota"
     elif motivo == "CANCELADA":
         inicio = f"Entrega cancelada às {hora}"
-    else:
-        inicio = f"Atendimento encerrado pela logística da Fresh Log às {hora}"
+    else:   # CHAMADO_RESOLVIDO: quem resolveu pode ser a logistica ou o proprio motorista
+        inicio = f"Atendimento encerrado às {hora}: a situação foi resolvida"
     return f"{inicio} · {_linha_pedidos(espera)} ({espera.get('destinatario_nome') or ''})"
 
 
@@ -248,7 +255,8 @@ def _motivo_whatsapp(situacao: str) -> str | None:
     if situacao == "enviado":
         return None
     if situacao == "desligado":
-        return "WhatsApp desligado (trava espera_cliente.forcar_destino_whatsapp ausente ou gateway fora)."
+        return ("WhatsApp desligado (chave espera_cliente.ativo desligada, trava "
+                "espera_cliente.forcar_destino_whatsapp ausente ou gateway fora).")
     return f"WhatsApp não saiu ({situacao})."
 
 
@@ -345,6 +353,13 @@ def _fila(conn, espera: dict, config: dict) -> None:
         ch.em_segundo_plano(ch.email_para_atendimento, c, msg, config, novo=True)
 
 
+def _ainda_aberta(conn, espera_id: int) -> bool:
+    """Relida depois de um envio que pode dormir ate 20 s: o embarcador pode ter decidido no meio
+    e o "aguarde" ao motorista nao pode chegar depois da orientacao."""
+    fresca = ec.detalhe(conn, espera_id)
+    return bool(fresca) and fresca["estado"] == "ABERTA"
+
+
 def _motorista_grupo(conn, envios: Envios, espera: dict, etapa: str, config: dict) -> str:
     """Grupo de WhatsApp do motorista. Sem grupo vinculado ele so le pelo chat."""
     grupo = gm.grupo_do_motorista(conn, espera.get("agent_id"))
@@ -384,7 +399,7 @@ def avisar_inicio(conn, espera: dict, config: dict, *, agora=None, envios: "Envi
         canal = "EMAIL" if _email_embarcador(conn, envios, e, "AVISO", assunto, intro, link, config) else "NENHUM"
     ec.marcar_canal(conn, e["id"], canal)
     e["canal"] = canal
-    if canal in ("GRUPO", "EMAIL"):
+    if canal in ("GRUPO", "EMAIL") and _ainda_aberta(conn, e["id"]):
         _motorista_grupo(conn, envios, e, "AVISO", config)
     if canal != "GRUPO":
         _escalar(conn, e, config, agora, envios, avisar_motorista=False)
@@ -417,7 +432,8 @@ def iniciar_envios(conn, espera_ids: list[int], config: dict, *, envios=None) ->
             novos = True
         esperas.append(e)
         canais.append(e["canal"])
-    if novos and esperas:
+    # decidida (ou encerrada) durante o envio: o "Ja avisamos... Aguarde" nao vem depois da orientacao
+    if novos and esperas and any(_ainda_aberta(conn, e["id"]) for e in esperas):
         c = _chamado(conn, esperas[0])
         if c:
             mensagem_inicial_chat(conn, c, esperas, canais)
@@ -433,7 +449,8 @@ def cobrar(conn, espera: dict, numero: int, config: dict, *, agora=None, envios=
     situacao = _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", etapa, _etapa(e, etapa), _grupo_embarcador(conn, e),
                          texto_cobranca_embarcador(e, link_da_espera(e["id"], config), agora), config)
     ec.marcar_cobranca(conn, e["id"], numero)
-    if situacao == "enviado":   # o motorista nunca le "cobramos" sem que algo tenha saido
+    # o motorista nunca le "cobramos" sem que algo tenha saido, nem depois da decisao
+    if situacao == "enviado" and _ainda_aberta(conn, e["id"]):
         _chat(conn, e, TEXTO_COBRANCA_CHAT.format(hora=agora.strftime("%H:%M")))
 
 
@@ -457,7 +474,7 @@ def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisa
         assunto = f"Motorista aguardando no destinatário, sem resposta: {', '.join(_codigos(e))}"
         intro = "O motorista da Fresh Log continua aguardando no destinatário e ainda não recebemos a sua orientação."
         _email_embarcador(conn, envios, e, "ESCALADA", assunto, intro, link_da_espera(e["id"], config), config)
-    if avisar_motorista:
+    if avisar_motorista and _ainda_aberta(conn, e["id"]):   # decidida durante os envios: nada de "aguarde"
         _chat(conn, e, TEXTO_ESCALADA)
         _motorista_grupo(conn, envios, e, "ESCALADA", config)
 
@@ -474,9 +491,12 @@ def comunicar_decisao(conn, espera: dict, config: dict, *, envios=None) -> None:
     envios = _env(envios)
     fresca = ec.detalhe(conn, espera["id"])
     if fresca and fresca["estado"] != "ENCERRADA":
-        fim = ec.motivo_encerramento(conn, fresca)
+        # a validade (HORAS_EXPIRA) conta ate a hora da decisao: quem decidiu ja passou pela checagem do link/painel
+        fim = ec.motivo_encerramento(conn, fresca, ec._ler(fresca.get("decisao_em")))
         if fim:   # a parada foi baixada (ou cancelada...) antes da rotina encerrar: nada ao motorista
-            comunicar_encerramento(conn, ec.encerrar(conn, fresca["id"], fim), config, envios=envios)
+            fechada = ec.encerrar(conn, fresca["id"], fim)
+            if fechada and fechada.get("encerrou"):   # a rotina pode ter encerrado no meio: uma linha so
+                comunicar_encerramento(conn, fechada, config, envios=envios)
             return
     e = _completa(conn, fresca or espera)
     if e.get("estado") == "ENCERRADA" or not e.get("decisao"):
@@ -507,19 +527,29 @@ def comunicar_reabertura(conn, espera: dict, config: dict, *, envios=None) -> No
 
 
 def comunicar_encerramento(conn, espera: dict, config: dict, *, envios=None) -> None:
-    """Uma linha no grupo do embarcador. Nada se o canal nunca foi GRUPO."""
-    if espera.get("canal") != "GRUPO":
+    """Uma linha no grupo do embarcador. Nada se o canal nunca foi GRUPO. EXPIRADA (12 h ou rota
+    concluida) encerra calada: nada a ninguem."""
+    if espera.get("canal") != "GRUPO" or espera.get("encerrada_motivo") == "EXPIRADA":
         return
     envios = _env(envios)
     e = dict(espera)
     if e.get("encerrada_motivo") == "BAIXA":
         ids = [p["parada_id"] for p in e.get("paradas") or []]
         if ids:
-            paradas = conn.execute(f"SELECT situacao, completed_at FROM nucleo_paradas WHERE id IN "
-                                   f"({','.join('?' * len(ids))})", ids).fetchall()
+            paradas = conn.execute(f"SELECT codigo, situacao, completed_at FROM nucleo_paradas WHERE id IN "
+                                   f"({','.join('?' * len(ids))}) ORDER BY id", ids).fetchall()
             situacoes = [p["situacao"] for p in paradas]
             e["baixa_situacao"] = next((s for s in ("ENTREGUE", "PARCIAL") if s in situacoes), "INSUCESSO")
             e["baixa_em"] = max((p["completed_at"] for p in paradas if p["completed_at"]), default=None)
+            if not set(situacoes) <= {"ENTREGUE", "PARCIAL"} and len(set(situacoes)) > 1:
+                from nucleo import assistente_motorista   # import tardio: assistente importa este modulo
+                por_codigo = []
+                for p in paradas:
+                    item = (nf_pedido.codigo_base(p["codigo"]) or str(p["codigo"] or ""),
+                            assistente_motorista.SITUACAO_ROTULO.get(p["situacao"], str(p["situacao"] or "")).lower())
+                    if item not in por_codigo:
+                        por_codigo.append(item)
+                e["baixa_por_codigo"] = por_codigo
     _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", "ENCERRAMENTO", "ENCERRAMENTO", _grupo_embarcador(conn, e),
               texto_encerramento_embarcador(e), config)
 

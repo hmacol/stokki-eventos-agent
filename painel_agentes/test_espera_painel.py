@@ -11,6 +11,7 @@ import io
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +24,7 @@ for _p in (_RAIZ, _RAIZ / "portal_cliente", _AQUI):
         sys.path.insert(0, str(_p))
 
 from test_pagamentos_pontuais import painel_agentes  # noqa: E402  (importa o painel sem arquivo de segredos)
+import acesso_telas  # noqa: E402
 import chamados as ch  # noqa: E402
 from nucleo import assistente_motorista, espera_cliente as ec, espera_cliente_avisos, grupos_embarcadores as ge  # noqa: E402
 from portal_cliente import auth_cliente as contas  # noqa: E402
@@ -33,6 +35,13 @@ AVISO_RETORNO = "O retorno da mercadoria gera cobrança de reentrega conforme a 
 GRUPOS_GATEWAY = [{"id": "111@g.us", "name": "Mercado Bom Preco Entregas"},
                   {"id": "222@g.us", "name": "Outro Cliente"},
                   {"id": "333@g.us", "name": "FRESHLOG + Joao"}]
+AGORA_NUCLEO = datetime(2026, 12, 18, 10, 40)   # o "agora" do nucleo (validade de 12 h da espera) fica fixo
+
+
+class _Relogio(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return AGORA_NUCLEO
 
 
 class Base(unittest.TestCase):
@@ -40,7 +49,9 @@ class Base(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self._tmp.cleanup)
         db = Path(self._tmp.name) / "dados.db"
-        for alvo in (ch, contas):
+        # banco temporario para o atendimento (chamados), as contas do portal e os acessos por tela;
+        # outros modulos do painel que abram o proprio DB_PATH nao sao trocados aqui
+        for alvo in (ch, contas, acesso_telas):
             p = mock.patch.object(alvo, "DB_PATH", db)
             p.start()
             self.addCleanup(p.stop)
@@ -48,12 +59,16 @@ class Base(unittest.TestCase):
         p = mock.patch.object(contas_pacote, "DB_PATH", db)
         p.start()
         self.addCleanup(p.stop)
+        p = mock.patch.object(ec, "datetime", _Relogio)
+        p.start()
+        self.addCleanup(p.stop)
         p = mock.patch.object(painel_agentes, "_carregar_config", side_effect=lambda: CFG)
         p.start()
         self.addCleanup(p.stop)
         # As rotas do atendimento guardam a _carregar_config original, que faz open() de config.yaml no
-        # namespace do modulo do painel. Troca so esse `open` (nao o builtins), sempre: o config.yaml real
-        # nunca e aberto, exista ou nao. Qualquer outro caminho segue pro open de verdade.
+        # namespace do modulo do painel. Troca so esse `open` (nao o builtins): o painel_agentes nao abre o
+        # config.yaml real; outro modulo que abra o arquivo por conta propria nao passa por aqui.
+        # Qualquer outro caminho segue pro open de verdade.
         abrir = builtins.open
 
         def _open(arq, *a, **kw):
@@ -145,7 +160,7 @@ class TestGrupoDoEmbarcador(Base):
         ge.confirmar(self.conn, 7, "111@g.us", "Mercado Bom Preco Entregas", "maria")
         with self._listar_com_gateway(None):
             dados = self.cliente().get("/api/embarcadores/grupos").get_json()
-        self.assertIn("indisponivel", dados["erro"])
+        self.assertEqual(dados["erro"], "Gateway do WhatsApp indisponível: não foi possível ler os grupos.")
         self.assertIn("Mercado Bom Preco Entregas", self.cliente().get("/embarcadores").get_data(as_text=True))
 
     def test_tela_embarcadores_sem_vinculo_diz_sem_grupo(self):
@@ -232,6 +247,29 @@ class TestDecisaoPeloPainel(Base):
         self.assertEqual(self._decidir(decisao="OUTRA", texto="Pode deixar com o porteiro").status_code, 200)
         self.assertEqual(ec.detalhe(self.conn, self.espera_id)["decisao_texto"], "Pode deixar com o porteiro")
 
+    def test_texto_de_decisao_que_nao_e_outra_nao_fica_gravado(self):
+        # rereview W3
+        self.assertEqual(self._decidir(decisao="AGUARDAR_15", texto="ligar antes").status_code, 200)
+        e = ec.detalhe(self.conn, self.espera_id)
+        self.assertEqual(e["decisao"], "AGUARDAR_15")
+        self.assertFalse(e["decisao_texto"])
+        self.assertFalse(self.conn.execute("SELECT texto FROM esperas_cliente_decisoes").fetchone()[0])
+
+    def test_espera_expirada_mostra_encerrada_sem_decisao(self):
+        # rereview N2: rotulo do card
+        ec.encerrar(self.conn, self.espera_id, "EXPIRADA")
+        self.assertEqual(self._contexto()["esperas"][0]["estado_rotulo"], "Esta espera foi encerrada sem decisão.")
+
+    def test_espera_vencida_nao_aceita_decisao_pelo_painel(self):
+        # rereview N2: aberta ha mais de 12 h encerra calada (comunicar_encerramento nao manda nada na EXPIRADA)
+        self.conn.execute("UPDATE esperas_cliente SET criado_em = '2026-12-17 22:00:00' WHERE id = ?", (self.espera_id,))
+        self.conn.commit()
+        with self.assertLogs("painel.atendimento", level="WARNING"):
+            resp = self._decidir()
+        self.assertEqual((resp.status_code, resp.get_json()["erro"]), (409, "Esta espera já foi encerrada."))
+        e = ec.detalhe(self.conn, self.espera_id)
+        self.assertEqual((e["estado"], e["encerrada_motivo"], e["decisao"]), ("ENCERRADA", "EXPIRADA", None))
+
     def test_corpo_invalido_da_400_com_mensagem(self):
         for ruim in ({"decisao": "XYZ"}, {"espera_id": "1"}, {"espera_id": None}, {"texto": 5}):
             resp = self._decidir(**ruim)
@@ -309,6 +347,10 @@ class TestTelasCarregam(Base):
             self.assertIn("Registrar decisão do embarcador", html, caminho)
             self.assertIn(AVISO_RETORNO, html, caminho)
             self.assertIn("espera/decidir", html, caminho)
+            # rereview W4: o select comeca vazio e o vazio e recusado sem chamar o servidor
+            self.assertIn('<select data-espera-decisao aria-label="Decisão do embarcador">'
+                          '<option value="" selected>Escolha…</option>', html, caminho)
+            self.assertIn("if (!decisao) { alert('Escolha a decisão do embarcador.'); return; }", html, caminho)
 
     def test_embarcadores_renderiza_com_a_coluna_do_grupo(self):
         html = self.cliente().get("/embarcadores").get_data(as_text=True)

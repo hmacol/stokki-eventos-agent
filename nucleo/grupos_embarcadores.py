@@ -62,9 +62,19 @@ def contato_do_embarcador(conn: sqlite3.Connection, sender_id: int | None) -> di
     return {"nome": r[0] or r[1] or "", "emails": emails}
 
 
-def _sugestoes(nome: str, grupos: list[dict]) -> list[dict]:
+def _primeira_palavra(nome: str) -> str:
+    """Primeira palavra de 4+ letras do nome (sem acento, maiuscula), ou ""."""
+    return next((p for p in re.split(r"[^A-Z0-9]+", _sem_acento(nome).strip()) if len(p) >= 4), "")
+
+
+def _sugestoes(nome: str, grupos: list[dict], primeiras: dict[str, int]) -> list[dict]:
+    """Grupo cujo nome contem o nome completo do embarcador, ou a primeira palavra dele quando
+    ela e a primeira palavra de UM embarcador so da lista (`primeiras`: contagem por palavra;
+    "DISTRIBUIDORA ALFA" nao ganha o grupo da "Distribuidora Beta")."""
     completo = _sem_acento(nome).strip()
-    primeira = next((p for p in re.split(r"[^A-Z0-9]+", completo) if len(p) >= 4), "")
+    primeira = _primeira_palavra(nome)
+    if primeiras.get(primeira, 0) != 1:
+        primeira = ""
     achados = []
     for g in grupos:
         alvo = _sem_acento(g["grupo_nome"])
@@ -77,21 +87,26 @@ def listar(conn: sqlite3.Connection, cfg_openwa: dict, *, listar_grupos=integrac
     """Embarcadores (linhas de `interno` com sender_id) com o grupo confirmado e sugestoes. Nao grava nada."""
     lista = listar_grupos(cfg_openwa)
     if lista is None:
-        return {"erro": "Gateway do WhatsApp indisponivel: nao foi possivel ler os grupos.",
+        return {"erro": "Gateway do WhatsApp indisponível: não foi possível ler os grupos.",
                 "grupos": [], "embarcadores": []}
     grupos = [{"grupo_id": g["id"], "grupo_nome": g.get("name") or ""} for g in lista
               if isinstance(g, dict) and g.get("id") and not _de_motorista(g.get("name"))]
     grupos.sort(key=lambda g: _sem_acento(g["grupo_nome"]))
-    embarcadores, vistos = [], set()
+    linhas, vistos = [], set()
     for r in conn.execute("SELECT sender_id, cnpj_embarcador, apelido, nome_remetente FROM interno "
                           "WHERE sender_id IS NOT NULL ORDER BY sender_id"):
         sid = int(r[0])
         if sid in vistos:
             continue
         vistos.add(sid)
-        nome = r[2] or r[3] or f"Remetente {sid}"
-        embarcadores.append({"sender_id": sid, "cnpj": r[1], "nome": nome,
-                             "grupo": grupo_do_embarcador(conn, sid), "sugestoes": _sugestoes(nome, grupos)})
+        linhas.append((sid, r[1], r[2] or r[3] or f"Remetente {sid}"))
+    primeiras: dict[str, int] = {}
+    for _, _, nome in linhas:
+        palavra = _primeira_palavra(nome)
+        if palavra:
+            primeiras[palavra] = primeiras.get(palavra, 0) + 1
+    embarcadores = [{"sender_id": sid, "cnpj": cnpj, "nome": nome, "grupo": grupo_do_embarcador(conn, sid),
+                     "sugestoes": _sugestoes(nome, grupos, primeiras)} for sid, cnpj, nome in linhas]
     return {"erro": None, "grupos": grupos, "embarcadores": embarcadores}
 
 

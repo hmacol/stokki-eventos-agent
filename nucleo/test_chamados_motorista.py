@@ -547,6 +547,7 @@ class TestEsperaNoChat(unittest.TestCase):
         self.config["espera_cliente"] = {"ativo": True, "forcar_destino_whatsapp": ""}
         conn = ch.conectar()
         conn.execute("UPDATE nucleo_paradas SET sender_id = 11, remetente_nome = 'EMB A'")
+        conn.execute("UPDATE nucleo_rotas SET status = ?", (banco.ROTA_EM_ROTA,))   # a lista nova so vale em rota iniciada
         conn.execute("CREATE TABLE interno (sender_id INTEGER, cnpj_embarcador TEXT, apelido TEXT, "
                      "nome_remetente TEXT, email TEXT)")
         conn.execute("INSERT INTO interno VALUES (11, '1', 'Emb A', 'EMB A LTDA', 'a@emb.com')")
@@ -621,6 +622,36 @@ class TestEsperaNoChat(unittest.TestCase):
     def test_parada_ja_entregue_mostra_a_lista_de_hoje(self):
         self._marcar("PS-100", "ENTREGUE")
         self._lista_de_hoje(self._pela_parada(self._auth())["mensagens"][-1])
+
+    def test_rota_nao_iniciada_mostra_a_lista_de_hoje_e_nao_abre_espera(self):
+        # rereview N4: olhando a rota de amanha a noite, o motivo nao aciona o embarcador
+        def status_da_rota(status):
+            conn = ch.conectar()
+            conn.execute("UPDATE nucleo_rotas SET status = ?", (status,))
+            conn.commit()
+            conn.close()
+
+        status_da_rota(banco.ROTA_PLANEJADA)
+        h = self._auth()
+        r = self._pela_parada(h)
+        self._lista_de_hoje(r["mensagens"][-1])
+        patch, _ = self._modelo()
+        with patch:
+            self._falar(h, r["chamado"]["id"], "Problema de nota fiscal confirmado com o cliente", "problema:nota")
+        self.assertEqual(self._esperas(), [])
+        self.assertEqual(self.em_fundo, [])
+        self.assertEqual(self.envios.chamadas, [])
+        # aceita mas nao iniciada tambem nao vale
+        status_da_rota(banco.ROTA_ACEITA)
+        conn = ch.conectar()
+        try:
+            self.assertIsNone(assistente_motorista._parada_em_espera(
+                conn, {"parada_id": self.ids["PS-200"]}, {"agent_id": AGENT}, self.config))
+        finally:
+            conn.close()
+        # rota em andamento: lista nova
+        status_da_rota(banco.ROTA_EM_ROTA)
+        self._lista_nova(self._pela_parada(h, "PS-200")["mensagens"][-1])
 
     def test_motivo_que_aciona_nao_chama_o_modelo_e_responde_recebido(self):
         h = self._auth()

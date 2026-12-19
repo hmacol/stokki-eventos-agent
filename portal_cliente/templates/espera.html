@@ -45,6 +45,7 @@
 {% endif %}
 
 {% if not aberta %}
+{% if nao_registrada %}<div class="erro" role="alert">Sua resposta não foi registrada: esta espera já não aguardava decisão. Veja abaixo o que ficou registrado.</div>{% endif %}
 {% for frase in registro %}<div class="ok" role="status">{{ frase }}</div>{% endfor %}
 {% elif confirmar %}
 <form method="post" action="{{ url_for('espera_decidir', token=token) }}">
@@ -57,6 +58,7 @@
 <a class="voltar" href="{{ url_for('espera_pagina', token=token) }}">Voltar</a>
 {% else %}
 <form method="post" action="{{ url_for('espera_decidir', token=token) }}">
+  <button type="submit" disabled hidden aria-hidden="true"></button>
   <label for="nome">Seu nome</label>
   <input type="text" id="nome" name="nome" minlength="3" maxlength="80" required autocomplete="name" value="{{ nome }}">
 
