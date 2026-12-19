@@ -44,6 +44,19 @@ class TestAnotarSituacao(unittest.TestCase):
         self.assertIsNone(pool[0]["situacao_stokki"])
 
 
+class TestAnotarAguardandoChegada(unittest.TestCase):
+
+    def test_pool_marca_aguardando_chegada(self):
+        pool = [{"codigo": "#PS-43354"}, {"codigo": "#PS-1"}, {"codigo": "PS-43354-R1"}]
+        pr.anotar_aguardando_chegada(pool, {"PS-43354"})
+        self.assertEqual([p["aguardando_chegada"] for p in pool], [True, False, True])
+
+    def test_conjunto_vazio_marca_tudo_false(self):
+        pool = [{"codigo": "#PS-43354"}, {"codigo": None}]
+        pr.anotar_aguardando_chegada(pool, set())
+        self.assertEqual([p["aguardando_chegada"] for p in pool], [False, False])
+
+
 class TestCarregarRetrato(unittest.TestCase):
 
     def test_le_codigos_e_hora_da_ultima_listagem(self):

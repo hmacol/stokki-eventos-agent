@@ -542,6 +542,14 @@
     color: var(--rodando-texto);
   }
   .secao-pool-separacao .cabecalho-secao-pool { color: var(--rodando-texto); }
+  /* Cross aguardando chegada: mesmo âmbar da Stokki (sem vermelho/verde); vazia some */
+  .item-parada .badge-cross-chegada {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700;
+    padding: 1px 7px; border-radius: 100px; margin-top: 3px;
+    background: var(--rodando-bg); color: var(--rodando-texto);
+  }
+  .secao-pool-cross-chegada .cabecalho-secao-pool { color: var(--rodando-texto); }
+  .secao-pool-cross-chegada:not(:has(.item-parada)) { display: none; }
   /* caixas por situação da Stokki (Hugo, 13/12): vazia some, pra não sobrar 4 cabeçalhos zerados */
   .secao-pool-separacao:not(:has(.item-parada)),
   .secao-pool-separacao .sub-situacao:not(:has(.item-parada)) { display: none; }
@@ -3007,6 +3015,15 @@
       <span><b style="background:#234C6A"></b>congelado</span>
     </div>
     <div id="lista-pool">
+      {# Cross via Pedido de Entrada: o PS existe, mas a mercadoria da entrada ainda nao foi contada.
+         Vence todas as outras secoes (ver secaoDoItem). Vazia some. Sem botao Selecionar: nao da pra rotear. #}
+      <div class="secao-pool secao-pool-cross-chegada" data-secao="cross-chegada" id="secao-pool-cross-chegada">
+        <div class="cabecalho-secao-pool" title="Pedidos de Cross cuja entrada ainda não foi contada no recebimento. Saem daqui sozinhos quando a mercadoria é contada.">
+          <span class="seta-secao">▾</span>
+          <span class="titulo-secao-pool">Cross: aguardando chegada (<span id="contagem-secao-cross-chegada">0</span>)</span>
+        </div>
+        <ul class="lista-paradas pool" id="lista-pool-cross-chegada" data-list-id="pool"></ul>
+      </div>
       <div class="secao-pool secao-pool-atrasados" data-secao="atrasados" id="secao-pool-atrasados">
         <div class="cabecalho-secao-pool">
           <span class="seta-secao">▾</span>
@@ -3370,6 +3387,7 @@
       partes.push(`<span class="badge-fora-area">⚠ ${ROTULO_TIPO_AREA[p.tipo_area] || "Fora de área"}</span>`);
     }
     if (p.situacao_stokki) partes.push(badgeSeparacaoHtml(p));
+    if (p.aguardando_chegada) partes.push(`<span class="badge-cross-chegada" title="A entrada do Cross ainda não foi contada no recebimento">⏳ Aguardando chegada</span>`);
     // Corte da roteirização (28/11): no pool, o pedido que sai hoje leva o selo verde HOJE e o
     // agendado pra depois o selo laranja AGENDADO (mesmas cores da legenda do filtro).
     const noPool = !opts.emRota && !opts.enviada;
@@ -3481,6 +3499,7 @@
     li.dataset.tipoArea = p.tipo_area || "";
     li.dataset.foraRegiaoSp = p.fora_regiao_sp ? "1" : "";  // fora de SP + Grande SP (Hugo, 14/12)
     li.dataset.situacaoStokki = p.situacao_stokki || "";  // "Em separação" etc. (Hugo, 19/10)
+    li.dataset.aguardandoChegada = p.aguardando_chegada ? "1" : "";  // Cross via Pedido de Entrada
     li.dataset.dedicado = p.dedicado ? "1" : "";
     li.dataset.foraDiaFixo = p.fora_dia_fixo || "";  // "Americana: só Quartas" (Hugo, 23/09)
     // Retornando (10/11): pedido no carro do motorista -- no pool fica sem
@@ -4772,6 +4791,8 @@
   }
 
   function secaoDoItem(li) {
+    // Cross cuja entrada ainda nao foi contada: vence qualquer outra secao
+    if (li.dataset.aguardandoChegada === "1") return document.getElementById("lista-pool-cross-chegada");
     // fora de área tem prioridade sobre a urgência do agendamento --
     // um pedido pode estar agendado E fora de área, mas o que importa
     // pra essa tela é sinalizar que precisa de decisão manual antes de
@@ -5042,6 +5063,8 @@
     const elFuturo = document.getElementById("contagem-secao-futuro");
     const elAtrasados = document.getElementById("contagem-secao-atrasados");
     if (elAtrasados) elAtrasados.textContent = document.getElementById("lista-pool-atrasados").children.length;
+    const elCrossChegada = document.getElementById("contagem-secao-cross-chegada");
+    if (elCrossChegada) elCrossChegada.textContent = document.getElementById("lista-pool-cross-chegada").children.length;
     ordenarSeparacaoPorPs();
     let totalSeparacao = 0;
     CAIXAS_SITUACAO_STOKKI.forEach(c => {

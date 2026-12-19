@@ -965,6 +965,14 @@ from nucleo.prontidao_stokki import (  # noqa: E402
     anotar_situacao_stokki,
     carregar_retrato_stokki,
 )
+from nucleo.cross_entrada import carregar_aguardando_chegada, esta_aguardando  # noqa: E402
+
+
+def anotar_aguardando_chegada(pool: list[dict], aguardando: set[str]) -> None:
+    """Cross via Pedido de Entrada: marca o pedido cuja entrada ainda nao foi contada
+    (a tela poe numa secao propria). Conjunto vazio (inclusive falha de banco) = ninguem marcado."""
+    for p in pool:
+        p["aguardando_chegada"] = esta_aguardando(p.get("codigo"), aguardando)
 
 
 def marcar_pausados_cliente(pool: list[dict], servicos_brutos: list[dict]) -> None:
@@ -1176,6 +1184,8 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
     # Situação na Stokki (Hugo, 19/10): bloco "Em separação na Stokki" do pool
     retrato_stokki, retrato_stokki_em = carregar_retrato_stokki()
     anotar_situacao_stokki(pool, retrato_stokki)
+    aguardando_chegada = carregar_aguardando_chegada()
+    anotar_aguardando_chegada(pool, aguardando_chegada)
 
     agendamentos_por_service_id = {}
     for s in servicos_brutos:
@@ -1221,6 +1231,7 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
         "pool_retiradas": pool_retiradas,
         "retrato_stokki_em": retrato_stokki_em,
         "retrato_stokki": retrato_stokki,
+        "aguardando_chegada": aguardando_chegada,
         "resumo_agendados": _resumo_pedidos_agendados(servicos_resumo),
         "agendamentos_por_service_id": agendamentos_por_service_id,
         "tipos_area_por_service_id": tipos_area,
@@ -1389,6 +1400,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
             p["fora_janela"] = bool(sim and i in sim["fora_janela"])
         # selo "Em separação" etc. também na parada da rota (Hugo, 09/11), não só no pool
         anotar_situacao_stokki(r["paradas"], pool_e_agendados["retrato_stokki"])
+        anotar_aguardando_chegada(r["paradas"], pool_e_agendados.get("aguardando_chegada") or set())
         if r["status"] == rascunhos_rota.STATUS_ENVIADO and r["vuupt_route_id"]:
             try:
                 _anotar_rota_enviada(r)
