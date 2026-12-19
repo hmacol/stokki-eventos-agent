@@ -43,6 +43,9 @@ for _p in (_RAIZ, _AQUI):
 
 import envio_pedidos as ep  # noqa: E402
 from nucleo import cadastro_produto as cadprod  # noqa: E402
+from nucleo import cross_entrada  # noqa: E402
+from nucleo import fluxo_embarcador as fe  # noqa: E402
+import chaves_sistema  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +137,7 @@ def garantir_tabelas(conn: sqlite3.Connection) -> None:
     """Idempotente. Chamada por conectar() e também pelo timer do WMS
     (que abre a conexão dele em wms_pedidos.conectar) antes de amarrar."""
     conn.executescript(_DDL)
+    cross_entrada.garantir_colunas(conn)
     if conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'portal_clientes_envio'").fetchone():
         ep._garantir_colunas(conn, "portal_clientes_envio", {"entradas_ativo": "INTEGER NOT NULL DEFAULT 0"})
     conn.commit()
@@ -157,6 +161,36 @@ def cnpj_freshlog(config: dict | None) -> str:
 
 
 # ── Leitura ────────────────────────────────────────────────────────────────────
+
+def cross_disponivel(conn: sqlite3.Connection, cnpj: str, config: dict | None) -> bool:
+    """Cross pelo Pedido de Entrada vale pra esse embarcador? Chave ligada e (CNPJ no piloto ou chave
+    'todos'), e o embarcador nao e Full Cross (fica de fora; interno.fluxos nao e alterado)."""
+    if not chaves_sistema.ligado(config, "portal_cliente.cross_entrada.ativo"):
+        return False
+    doc = _so_digitos(cnpj)
+    piloto = (((config or {}).get("portal_cliente") or {}).get("cross_entrada") or {}).get("piloto_cnpjs") or []
+    if doc not in {_so_digitos(c) for c in piloto} and not chaves_sistema.ligado(config, "portal_cliente.cross_entrada.todos"):
+        return False
+    try:
+        return "full_cross" not in fe.fluxos_do_embarcador(conn, cnpj=doc)["fluxos"]
+    except ValueError:
+        return False
+
+
+def fluxo_pela_nota(nfe: dict, config: dict | None) -> str:
+    """O cliente nao escolhe: nota XML com destinatario diferente da Fresh Log e Cross."""
+    fl = cnpj_freshlog(config)
+    if fl and nfe.get("origem") == ORIGEM_XML and _so_digitos(nfe.get("destinatario_doc")) != fl:
+        return "cross"
+    return "armazenagem"
+
+
+def linhas_cross(nfe: dict, codigo_xd: str) -> dict:
+    """A entrada Cross anuncia so volumes, numa linha do produto XD do embarcador."""
+    volumes = nfe.get("volumes") or 1
+    return {**nfe, "volumes": volumes, "itens_lista": [
+        {"linha": 1, "sku": codigo_xd, "ean": "", "descricao": "Volumes Cross", "quantidade": volumes, "unidade": "VOL"}]}
+
 
 def ler_nfe_entrada(conteudo: bytes, nome_arquivo: str = "") -> dict:
     """NF-e de remessa pra armazenagem (D1): aceita tpNF 0 ou 1; a
@@ -305,12 +339,13 @@ def _produtos_pendentes(conn: sqlite3.Connection, conferencia: list[dict]) -> li
 
 
 def validar_entrada(conn: sqlite3.Connection, item: dict, cnpj_cliente: str, config: dict | None,
-                    outras_empresas: dict[str, str] | None = None) -> dict:
+                    outras_empresas: dict[str, str] | None = None, fluxo: str = "armazenagem") -> dict:
     """{ok, erros[], avisos[], existente, conferencia, produtos_pendentes} -- as 5
     regras da spec (7.1), menos a data prevista, que só existe na confirmação.
     Produto sem cadastro pronto (PENDENTE/PREENCHIDO/APROVADO) trava; SKU novo
     gera o pendente a partir do XML (spec v2, V4 + cadastro proprio)."""
     erros, avisos = [], []
+    cross = fluxo == "cross"
     emb = _so_digitos(cnpj_cliente)
     if item.get("emitente_cnpj") != emb:
         do_grupo = (outras_empresas or {}).get(item.get("emitente_cnpj"))
@@ -333,14 +368,29 @@ def validar_entrada(conn: sqlite3.Connection, item: dict, cnpj_cliente: str, con
     elif existente:
         avisos.append("Já esteve anunciada e foi cancelada -- será reaberta.")
     fl = cnpj_freshlog(config)
-    if fl and item.get("origem") == ORIGEM_XML and _so_digitos(item.get("destinatario_doc")) != fl:
+    if not cross and fl and item.get("origem") == ORIGEM_XML and _so_digitos(item.get("destinatario_doc")) != fl:
         avisos.append(f"O destinatário da nota não é a Fresh Log ({item.get('destinatario_nome') or formatar_documento(item.get('destinatario_doc') or '')}). "
                       f"Confira se é mesmo uma remessa pro galpão.")
-    try:
-        cfg = ep.config_stokki_cliente(conn, emb, config)
-    except ErroEnvio as e:
-        erros.append(str(e))
-        cfg = None
+    codigo_xd = avisar_xd = None
+    if cross:
+        if item.get("origem") != ORIGEM_XML:
+            erros.append("Entrada Cross só aceita a nota em XML.")
+        try:
+            f = fe.fluxos_do_embarcador(conn, cnpj=emb)
+        except ValueError as e:
+            f = {"codigo_xd": None, "erro_xd": str(e)}
+        codigo_xd = f["codigo_xd"]
+        if not codigo_xd:
+            erro_xd = f["erro_xd"] or "sem produto XD no catálogo"
+            erros.append(f"{ep.MSG_XD_AUSENTE} ({erro_xd})")
+            if ep.primeiro_aviso_xd_do_dia(conn, emb):
+                avisar_xd = {"cnpj": emb, "erro": erro_xd}   # quem tem o e-mail (app) manda
+    cfg = None
+    if not cross:
+        try:
+            cfg = ep.config_stokki_cliente(conn, emb, config)
+        except ErroEnvio as e:
+            erros.append(str(e))
     conferencia = None
     produtos_pendentes = []
     if cfg is not None:
@@ -364,10 +414,11 @@ def validar_entrada(conn: sqlite3.Connection, item: dict, cnpj_cliente: str, con
             else:
                 for it, c in zip(item["itens_lista"], conferencia):
                     it["descricao"] = c["descricao"]   # a descrição do cadastro vai pro portal_entrada_itens
-    if not item.get("itens_lista"):
+    if not item.get("itens_lista") and not cross:
         erros.append("A nota não tem itens (<det>) -- não dá pra anunciar o que vai chegar.")
     return {"ok": not erros, "erros": erros, "avisos": avisos, "existente": dict(existente) if existente else None,
-            "conferencia": conferencia, "produtos_pendentes": produtos_pendentes}
+            "conferencia": conferencia, "produtos_pendentes": produtos_pendentes,
+            "fluxo": fluxo, "codigo_xd": codigo_xd, "avisar_xd": avisar_xd}
 
 
 # ── Planilha de entrada ────────────────────────────────────────────────────────
@@ -612,9 +663,13 @@ def confirmar_entradas(conn: sqlite3.Connection, cnpj_embarcador: str, itens: li
                 raise ErroEnvio("Remessa temporária inválida -- envie a planilha de novo.")
         else:
             nfe = ler_nfe_entrada(conteudo)
-        v = validar_entrada(conn, nfe, emb, config)
+        # o fluxo vem da nota, nunca do navegador (item["fluxo"] e ignorado)
+        fluxo = fluxo_pela_nota(nfe, config) if cross_disponivel(conn, emb, config) else "armazenagem"
+        v = validar_entrada(conn, nfe, emb, config, fluxo=fluxo)
         if not v["ok"]:
             raise ErroEnvio(f"{rotulo_entrada(nfe)}: " + " ".join(v["erros"]))
+        if fluxo == "cross":
+            nfe = linhas_cross(nfe, v["codigo_xd"])
         data_prevista = _data_prevista_valida(item.get("data_prevista") or nfe.get("data_prevista"))
 
         planilha = nfe.get("origem") == ORIGEM_PLANILHA
@@ -650,6 +705,7 @@ def confirmar_entradas(conn: sqlite3.Connection, cnpj_embarcador: str, itens: li
             "observacoes": (item.get("observacoes") or nfe.get("observacoes") or "")[:500],
             "enviado_por": enviado_por, "criado_em": agora, "atualizado_em": agora,
             "cancelado_em": None, "cancelado_por": None, "chamado_id": None,
+            "fluxo": "cross" if fluxo == "cross" else None,
         }
         existente = v["existente"]
         if existente:

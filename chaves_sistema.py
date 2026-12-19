@@ -102,6 +102,10 @@ _LINHAS = (
      "muda o status que o cliente vê no acompanhamento"),
     (_G_POR, "Acompanhamento lido do núcleo", "portal_cliente.fonte_nucleo.ativo", False,
      "o acompanhamento deixa de consultar a Vuupt e lê rotas, pedidos sem rota e histórico do nosso banco"),
+    (_G_POR, "Cross pelo Pedido de Entrada", "portal_cliente.cross_entrada.ativo", False,
+     "cria pedido de saída e entrada na Stokki"),
+    (_G_POR, "Cross pelo Pedido de Entrada: todos os clientes", "portal_cliente.cross_entrada.todos", False,
+     "cria pedido de saída e entrada na Stokki"),
     (_G_POR, "Endereço de entrega do XML", "portal_cliente.envios.endereco_entrega_ativo", False,
      "muda o endereço que vai à Stokki"),
     (_G_POR, "Bloqueio de área no envio", "portal_cliente.envios.bloqueio_area_ativo", True,
@@ -179,6 +183,10 @@ _LINHAS = (
 
 # O que o ponto de leitura realmente faz (a tela mostra no lugar do rotulo)
 _DESCRICOES = {
+    "portal_cliente.cross_entrada.ativo":
+        "Na aba Pedidos de Entrada, nota com destinatário diferente da Fresh Log vira Cross (clientes do piloto): nasce a entrada (volumes) e o pedido de saída travado até a conferência. Full Cross fica de fora.",
+    "portal_cliente.cross_entrada.todos":
+        "Desligada, só os CNPJs de piloto_cnpjs; ligada, todos os clientes, menos os de Full Cross.",
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":

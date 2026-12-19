@@ -381,6 +381,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                             client/ban/index/<id> com texto "Desbloquear" = bloqueado). Sem timer nem tabela.
                                             Stokki fora/sem resposta = envio segue (aviso no log). A listagem da aba NÃO consulta.
  Pedidos de Entrada (aba do portal, v2) .... portal_cliente/entradas.py + _entradas.html + enviar_entradas_stokki.py.
+                                             Cross (chaves portal_cliente.cross_entrada.ativo/todos + piloto_cnpjs): entradas.cross_disponivel,
+                                             fluxo_pela_nota (destinatario != Fresh Log), linhas_cross (linha XD de volumes).
                                              Cliente (ou equipe pelo /equipe) anuncia a NF de remessa (XML/planilha) com data
                                              prevista; conferencia produto a produto TRAVA SKU fora do cadastro (so de XML: o SKU novo
                                              vira cadastro PENDENTE pra o cliente completar; planilha segue bloqueando); o worker cria

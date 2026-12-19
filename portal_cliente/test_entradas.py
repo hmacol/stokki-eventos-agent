@@ -1214,3 +1214,97 @@ class TestPendentesUmaTransacao(BasePortal):
         with mock.patch.object(entradas.cadprod, "criar_pendente_do_xml", side_effect=falha_na_terceira):
             entradas.validar_entrada(self.conn, self._item(), CNPJ, self.config)
         self.assertEqual(self._n(), 0)
+
+
+# ── Cross pelo Pedido de Entrada (Task 5) ─────────────────────────────────────
+
+CHAVE_ON = {"portal_cliente": {"cross_entrada": {"ativo": True, "piloto_cnpjs": [CNPJ]}}}
+FL = {"portal_entradas": {"cnpj_freshlog": CNPJ_FRESHLOG}}
+OUTRO_DEST = "55443322000199"
+
+
+def _nfe(dest=CNPJ_FRESHLOG, **kw):
+    return entradas.ler_nfe_entrada(xml_remessa(dest=dest, **kw), "n.xml")
+
+
+class TestCrossEntrada(BasePortal):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict("os.environ", {"CHAVES_SISTEMA_IGNORAR_TELA": "1"})
+        p.start()
+        self.addCleanup(p.stop)
+        self.config = {**FL, **CHAVE_ON}
+
+    def _xd(self, codigo="XD-CLIENTE", erro=None):
+        return mock.patch.object(entradas.fe, "fluxos_do_embarcador", return_value={
+            "fluxos": ["cross"], "codigo_xd": codigo, "erro_xd": erro})
+
+    def test_fluxo_pela_nota_destinatario_freshlog_e_armazenagem(self):
+        self.assertEqual(entradas.fluxo_pela_nota(_nfe(), self.config), "armazenagem")
+
+    def test_fluxo_pela_nota_outro_destinatario_e_cross(self):
+        self.assertEqual(entradas.fluxo_pela_nota(_nfe(dest=OUTRO_DEST), self.config), "cross")
+
+    def test_fluxo_pela_nota_planilha_e_armazenagem(self):
+        self.assertEqual(entradas.fluxo_pela_nota({"origem": "planilha", "destinatario_doc": OUTRO_DEST}, self.config),
+                         "armazenagem")
+
+    def test_fluxo_pela_nota_sem_cnpj_freshlog_e_armazenagem(self):
+        self.assertEqual(entradas.fluxo_pela_nota(_nfe(dest=OUTRO_DEST), {}), "armazenagem")
+
+    def test_cross_disponivel_piloto_e_todos(self):
+        self.assertTrue(entradas.cross_disponivel(self.conn, CNPJ, self.config))
+        self.assertFalse(entradas.cross_disponivel(self.conn, OUTRO, self.config))   # fora do piloto
+        todos = {"portal_cliente": {"cross_entrada": {"ativo": True, "todos": True}}}
+        self.assertTrue(entradas.cross_disponivel(self.conn, OUTRO, todos))
+        self.assertFalse(entradas.cross_disponivel(self.conn, CNPJ, {}))               # chave desligada
+
+    def test_full_cross_fica_fora(self):
+        fe_ = entradas.fe
+        fe_.garantir_coluna(self.conn)
+        self.conn.execute("UPDATE interno SET fluxos = 'full_cross' WHERE cnpj_embarcador = ?", (CNPJ,))
+        self.conn.commit()
+        self.assertFalse(entradas.cross_disponivel(self.conn, CNPJ, self.config))
+        self.assertEqual(self.conn.execute("SELECT fluxos FROM interno WHERE cnpj_embarcador = ?", (CNPJ,)).fetchone()[0],
+                         "full_cross")
+
+    def test_fluxo_do_navegador_e_ignorado(self):
+        conteudo = xml_remessa()   # destinatario Fresh Log = armazenagem, mesmo o navegador pedindo cross
+        token = ep.guardar_temporario(conteudo)
+        entradas.confirmar_entradas(self.conn, CNPJ, [{"token": token, "data_prevista": AMANHA, "fluxo": "cross"}],
+                                    "cliente", self.config)
+        self.assertIsNone(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0])
+
+    def test_linhas_cross_usa_volumes(self):
+        r = entradas.linhas_cross({"volumes": 7, "itens_lista": [{"x": 1}]}, "XD-A")
+        self.assertEqual(r["itens_lista"], [{"linha": 1, "sku": "XD-A", "ean": "", "descricao": "Volumes Cross",
+                                             "quantidade": 7, "unidade": "VOL"}])
+
+    def test_linhas_cross_sem_volume_vira_um(self):
+        r = entradas.linhas_cross({"volumes": 0}, "XD-A")
+        self.assertEqual((r["volumes"], r["itens_lista"][0]["quantidade"]), (1, 1))
+
+    def test_validar_cross_nao_exige_catalogo_nem_destinatario(self):
+        nfe = _nfe(dest=OUTRO_DEST, itens=[("SKU-NAO-CADASTRADO", "", "X", 1, "CX", 1)])
+        with self._xd():
+            v = entradas.validar_entrada(self.conn, nfe, CNPJ, self.config, fluxo="cross")
+        self.assertTrue(v["ok"], v["erros"])
+        self.assertEqual((v["avisos"], v["codigo_xd"]), ([], "XD-CLIENTE"))
+
+    def test_validar_cross_sem_xd_recusa_com_motivo_e_avisa(self):
+        nfe = _nfe(dest=OUTRO_DEST)
+        with self._xd(codigo=None, erro="sem produto XD"):
+            v = entradas.validar_entrada(self.conn, nfe, CNPJ, self.config, fluxo="cross")
+            v2 = entradas.validar_entrada(self.conn, nfe, CNPJ, self.config, fluxo="cross")
+        self.assertFalse(v["ok"])
+        self.assertIn("sem produto XD", " ".join(v["erros"]))
+        self.assertEqual(v["avisar_xd"], {"cnpj": CNPJ, "erro": "sem produto XD"})
+        self.assertIsNone(v2["avisar_xd"])   # 1x por dia
+
+    def test_confirmar_grava_fluxo_cross_e_linha_xd(self):
+        token = ep.guardar_temporario(xml_remessa(dest=OUTRO_DEST))
+        with self._xd():
+            entradas.confirmar_entradas(self.conn, CNPJ, [{"token": token, "data_prevista": AMANHA}], "cliente", self.config)
+        self.assertEqual(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0], "cross")
+        itens = [tuple(r) for r in self.conn.execute("SELECT sku, quantidade, unidade FROM portal_entrada_itens")]
+        self.assertEqual(itens, [("XD-CLIENTE", 3.0, "VOL")])
