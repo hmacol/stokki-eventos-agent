@@ -435,6 +435,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  Retomar pedido em espera (cliente) ........ portal_cliente/retomada.py (RETOMANDO -> worker enviar_stokki:
                                              data na Vuupt + fecha a pausa -> CRIADO | EM_ESPERA_CLIENTE; sem Stokki)
  Chat/chamados ............................. portal_cliente/chamados.py
+ Cross via Pedido de Entrada (regra) ....... nucleo/cross_entrada.py (PS de entrada fluxo='cross' sem conferido_em fica fora de rota:
+                                             codigos_aguardando_chegada / ids_stokki_via_entrada / separar_aguardando; leitura sem ALTER,
+                                             garantir_colunas so pros gravadores; spec 2026-12-18-cross-via-pedido-entrada)
  API do app do motorista ................... nucleo/api_motorista.py (+ nucleo/operacao.py)
  Cadastro de motorista pelo link ........... app.freshhub.com.br/motorista/cadastro (nucleo/api_motorista.py +
                                              nucleo/templates/cadastro_motorista.html) -> nucleo/cadastro_motorista_link.py

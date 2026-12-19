@@ -1,0 +1,100 @@
+# -*- coding: utf-8 -*-
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from nucleo import cross_entrada as ce
+
+
+def _banco(com_fluxo=True):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE portal_entradas (id INTEGER PRIMARY KEY, status TEXT)")
+    conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY, codigo_pedido TEXT, id_stokki INTEGER)")
+    if com_fluxo:
+        ce.garantir_colunas(conn)
+    return conn
+
+
+def _povoar(conn):
+    conn.executemany("INSERT INTO portal_envios (id, codigo_pedido, id_stokki) VALUES (?,?,?)",
+                     [(1, "#PS-1", 51), (2, "#PS-2", 52), (3, "#PS-43354", None), (4, "#PS-4", 55), (5, "#PS-5", 56)])
+    conn.executemany(
+        "INSERT INTO portal_entradas (id, status, fluxo, envio_id, conferido_em) VALUES (?,?,?,?,?)",
+        [(1, "ABERTO", "cross", 1, "2026-12-18 10:00"),
+         (2, "CANCELADO", "cross", 2, None),
+         (3, "ABERTO", "cross", 3, None),
+         (4, "ABERTO", "cross", 4, "2026-12-18 11:00"),
+         (5, "ABERTO", None, 5, None)])
+    conn.commit()
+
+
+class CrossEntradaTest(unittest.TestCase):
+    def test_aguardando_so_cross_nao_conferido_nao_cancelado(self):
+        conn = _banco()
+        _povoar(conn)
+        self.assertEqual(ce.codigos_aguardando_chegada(conn), {"PS-43354"})
+
+    def test_codigo_combinado_e_reentrega_travam(self):
+        aguardando = {"PS-43354"}
+        self.assertTrue(ce.esta_aguardando("#PS-43354, #PS-1", aguardando))
+        self.assertTrue(ce.esta_aguardando("#PS-43354-R1", aguardando))
+        self.assertFalse(ce.esta_aguardando("#PS-1", aguardando))
+        self.assertFalse(ce.esta_aguardando(None, aguardando))
+
+    def test_separar_aguardando_poe_motivo(self):
+        itens = [{"code": "#PS-43354"}, {"code": "#PS-9"}]
+        livres, barrados = ce.separar_aguardando(itens, {"PS-43354"}, chave="code")
+        self.assertEqual(livres, [{"code": "#PS-9"}])
+        self.assertEqual(len(barrados), 1)
+        self.assertEqual(barrados[0]["motivo"], ce.MOTIVO_AGUARDANDO)
+
+    def test_ids_stokki_inclui_conferidos(self):
+        conn = _banco()
+        _povoar(conn)
+        ids = ce.ids_stokki_via_entrada(conn)
+        self.assertIn(51, ids)   # conferida
+        self.assertIn(55, ids)
+        self.assertNotIn(56, ids)  # sem fluxo
+
+    def test_sem_tabela_devolve_vazio(self):
+        conn = sqlite3.connect(":memory:")
+        self.assertEqual(ce.codigos_aguardando_chegada(conn), set())
+        self.assertEqual(ce.ids_stokki_via_entrada(conn), set())
+
+    def test_sem_coluna_devolve_vazio_sem_alterar(self):
+        conn = _banco(com_fluxo=False)
+        self.assertEqual(ce.codigos_aguardando_chegada(conn), set())
+        self.assertEqual(ce.ids_stokki_via_entrada(conn), set())
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(portal_entradas)")]
+        self.assertNotIn("fluxo", cols)
+
+    def test_garantir_colunas_idempotente(self):
+        conn = _banco()
+        ce.garantir_colunas(conn)
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(portal_entradas)")]
+        for c in ("fluxo", "envio_id", "conferido_em", "volumes_contados"):
+            self.assertEqual(cols.count(c), 1)
+
+
+class CarregadoresTest(unittest.TestCase):
+    def test_carregar_de_arquivo_e_inexistente(self):
+        with tempfile.TemporaryDirectory() as d:
+            caminho = Path(d) / "x.db"
+            conn = sqlite3.connect(caminho)
+            conn.execute("CREATE TABLE portal_entradas (id INTEGER PRIMARY KEY, status TEXT)")
+            conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY, codigo_pedido TEXT, id_stokki INTEGER)")
+            ce.garantir_colunas(conn)
+            _povoar(conn)
+            conn.close()
+            self.assertEqual(ce.carregar_aguardando_chegada(caminho), {"PS-43354"})
+            self.assertEqual(ce.carregar_ids_stokki_via_entrada(caminho), {51, 52, 55})
+            inexistente = Path(d) / "nao_existe.db"
+            self.assertEqual(ce.carregar_aguardando_chegada(inexistente), set())
+            self.assertEqual(ce.carregar_ids_stokki_via_entrada(inexistente), set())
+            self.assertFalse(inexistente.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
