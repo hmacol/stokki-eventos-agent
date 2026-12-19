@@ -139,5 +139,18 @@ class TestRetornandoNoCriadorDiario(_RodarCriador, unittest.TestCase):
         self.assertEqual([s["id"] for s in area.call_args[0][0]], [2])
 
 
+class TestCrossAguardandoNoCriadorDiario(_RodarCriador, unittest.TestCase):
+    """Cross via Pedido de Entrada: PS cuja mercadoria nao foi contada nao entra no rascunho automatico."""
+
+    def test_cross_aguardando_fica_fora_da_rodada_e_loga_motivo(self):
+        area = mock.Mock(return_value=[])
+        with self.assertLogs("criar_rotas_diarias", level="INFO") as logs:
+            self._rodar([_servico(1), _servico(2, "#PS-2-R1")], extras=[
+                mock.patch("nucleo.cross_entrada.carregar_aguardando_chegada", return_value={"PS-2"}),
+                mock.patch.object(crd, "identificar_area_nao_atendida", area)])
+        self.assertEqual([s["id"] for s in area.call_args[0][0]], [1])
+        self.assertTrue(any("Cross aguardando chegada" in m for m in logs.output))
+
+
 if __name__ == "__main__":
     unittest.main()

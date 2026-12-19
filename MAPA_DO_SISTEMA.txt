@@ -435,6 +435,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  Retomar pedido em espera (cliente) ........ portal_cliente/retomada.py (RETOMANDO -> worker enviar_stokki:
                                              data na Vuupt + fecha a pausa -> CRIADO | EM_ESPERA_CLIENTE; sem Stokki)
  Chat/chamados ............................. portal_cliente/chamados.py
+ Cross via Pedido de Entrada (regra) ....... nucleo/cross_entrada.py (PS de entrada fluxo='cross' sem conferido_em fica fora de rota:
+                                             codigos_aguardando_chegada / ids_stokki_via_entrada / separar_aguardando; leitura sem ALTER,
+                                             garantir_colunas so pros gravadores; spec 2026-12-18-cross-via-pedido-entrada)
  API do app do motorista ................... nucleo/api_motorista.py (+ nucleo/operacao.py)
  Cadastro de motorista pelo link ........... app.freshhub.com.br/motorista/cadastro (nucleo/api_motorista.py +
                                              nucleo/templates/cadastro_motorista.html) -> nucleo/cadastro_motorista_link.py
@@ -546,7 +549,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
    Prontidão na Stokki (plano 1.2) ......... nucleo/prontidao_stokki.py (retrato vigia_stokki_abertos; era de
                                              planejamento_rotas): rascunhos_rota.enviar_rascunho tira da rota a
                                              parada EM ESPERA (On hold / fila da Estação; volta ao pool) e
-                                             incrementar_rotas (botão) não encaixa pedido nessa situação. Desde
+                                             incrementar_rotas (botão) não encaixa pedido nessa situação. Mesmas 3
+                                             portas (envio, incremento, adicionar em rota enviada) e o rascunho
+                                             automático das 16h (criar_rotas_diarias) barram Cross aguardando
+                                             chegada (nucleo/cross_entrada). Desde
                                              09/11 (Hugo) em aberto/separação/conferência vão pra rota; o bloco
                                              "Em separação na Stokki" do pool só informa.
    Eventos pro freshhub (plano 1.2) ........ nucleo/eventos_freshhub.py: roteirizado (lote de rascunho gravado,
@@ -898,7 +904,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              com fluxo cross (menos Jersey Vale, 79) de Aberto
                                                              a Aguardando Transportador; fila da provider.
                                                              Pedido de armazenagem (itens reais, sem SKU XD)
-                                                             fica como está e não conta como falha (01/12)
+                                                             fica como está e não conta como falha (01/12).
+                                                             Cross via Pedido de Entrada é pulado (avança na contagem)
  19:40                      cross-incremento                roteirizacao/rodada_cross_incremento.py (30/11): roda
                                                              o Cross de novo (pega o que a importação das 18:50
                                                              criou), lista os Cross em Aguardando Transportador e

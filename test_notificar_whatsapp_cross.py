@@ -31,6 +31,13 @@ class TextoCrossIncremento(unittest.TestCase):
             "PS-45570, PS-45581, PS-45588",
         ])
 
+    def test_via_entrada_aparece_so_quando_maior_que_zero(self):
+        inc = _inc(em_rota=1)
+        t = nw.texto_cross_incremento({"abertos": 3, "avancados": 1, "falhas": 0, "via_entrada": 2}, inc, AGORA)
+        self.assertIn("Stokki: 1 avançado, 0 falhas, 2 via Pedido de Entrada (não avançados)", t)
+        t0 = nw.texto_cross_incremento({"abertos": 3, "avancados": 1, "falhas": 0, "via_entrada": 0}, inc, AGORA)
+        self.assertIn("Stokki: 1 avançado, 0 falhas\n", t0)
+
     def test_singular_e_ja_em_rota(self):
         t = nw.texto_cross_incremento({"abertos": 2, "avancados": 1, "falhas": 1},
                                       _inc(em_rascunho=1, ja=3, pendentes=[("#PS-9", "dedicado")]), AGORA)

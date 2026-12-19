@@ -1239,8 +1239,10 @@ def texto_cross_incremento(cross: dict, incremento: dict | None, agora: datetime
     if cross.get("erro"):
         linhas.append(f"⚠️ Stokki: {_uma_linha(cross['erro'])}")
     else:
+        via = cross.get("via_entrada") or 0
         linhas.append("Stokki: " + _plural(cross.get("avancados") or 0, "avançado", "avançados") + ", "
-                      + _plural(cross.get("falhas") or 0, "falha", "falhas"))
+                      + _plural(cross.get("falhas") or 0, "falha", "falhas")
+                      + (f", {via} via Pedido de Entrada (não avançados)" if via else ""))
     if incremento is None:
         linhas.append("Incremento não rodou.")
         return "\n".join(linhas)

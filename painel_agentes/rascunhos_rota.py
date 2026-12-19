@@ -38,7 +38,7 @@ _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "roteirizacao"))
 
-from nucleo import eventos_freshhub, prontidao_stokki  # noqa: E402  (plano 1.2 do sistema novo)
+from nucleo import cross_entrada, eventos_freshhub, prontidao_stokki  # noqa: E402  (plano 1.2 do sistema novo)
 from nucleo import pool as nucleo_pool  # noqa: E402  (id sintetico do pedido sem servico na Vuupt)
 
 logger = logging.getLogger(__name__)
@@ -1663,10 +1663,20 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
     # pool; o servico continua not_assigned na Vuupt) e vira evento `nao_aprontou` no freshhub. Todo retorno
     # daqui em diante leva `codigos_nao_prontos` e a hora do retrato: a tela avisa quem saiu (revisao 25/10).
     config = _carregar_config()
+    # Cross cuja mercadoria ainda nao chegou (Pedido de Entrada nao conferido) nunca vai em rota: sai do
+    # rascunho (volta ao pool) antes mesmo da prontidao da Stokki, com o motivo na resposta e no log.
+    paradas, cross_barradas = cross_entrada.separar_aguardando(
+        rascunho["paradas"], cross_entrada.carregar_aguardando_chegada())
+    for p in cross_barradas:
+        remover_parada(rascunho_id, p["service_id"])
+    if cross_barradas:
+        logger.info(f"Rascunho {rascunho_id}: {len(cross_barradas)} parada(s) de Cross sairam do envio: "
+                    + ", ".join(f"{p['codigo']} ({p['motivo']})" for p in cross_barradas))
     retrato, retrato_em = prontidao_stokki.carregar_retrato_stokki()
-    paradas, nao_prontas = prontidao_stokki.separar_prontos(rascunho["paradas"], retrato)
+    paradas, nao_prontas = prontidao_stokki.separar_prontos(paradas, retrato)
     codigos_nao_prontos = [p["codigo"] for p in nao_prontas]
-    saiu = {"codigos_nao_prontos": codigos_nao_prontos, "retrato_stokki_em": retrato_em}
+    saiu = {"codigos_nao_prontos": codigos_nao_prontos, "retrato_stokki_em": retrato_em,
+            "codigos_cross_aguardando": {p["codigo"]: p["motivo"] for p in cross_barradas}}
     if nao_prontas:
         for p in nao_prontas:
             remover_parada(rascunho_id, p["service_id"])
@@ -1689,12 +1699,18 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
     if not paradas and fechadas:
         mensagem = ("Nada enviado: " + "; ".join(
             f"{p['codigo']} {_FECHADO_NO_NUCLEO[fechados[p['service_id']]]}" for p in fechadas)
-            + (f"; {len(nao_prontas)} em espera na Stokki voltaram ao pool" if nao_prontas else "") + ".")
+            + (f"; {len(nao_prontas)} em espera na Stokki voltaram ao pool" if nao_prontas else "")
+            + (f"; {len(cross_barradas)} de Cross aguardando chegada voltaram ao pool" if cross_barradas else "") + ".")
         marcar_erro_envio(rascunho_id, mensagem)
         return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
     if not paradas:
-        mensagem = (f"Todas as paradas estao em espera na Stokki ({len(nao_prontas)}) -- nada enviado; "
-                    f"os pedidos voltaram ao pool.")
+        if cross_barradas and not nao_prontas:
+            mensagem = (f"Nada enviado: {len(cross_barradas)} parada(s) de Cross aguardando chegada da "
+                        f"mercadoria voltaram ao pool.")
+        else:
+            mensagem = (f"Todas as paradas estao em espera na Stokki ({len(nao_prontas)})"
+                        + (f"; {len(cross_barradas)} de Cross aguardando chegada" if cross_barradas else "")
+                        + " -- nada enviado; os pedidos voltaram ao pool.")
         marcar_erro_envio(rascunho_id, mensagem)
         return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
 
@@ -2270,6 +2286,9 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     rascunho = _rascunho_enviado(rascunho_id)
     service_id = parada["service_id"]
     _recusar_se_retornando([service_id])
+    if cross_entrada.esta_aguardando(parada.get("codigo"), cross_entrada.carregar_aguardando_chegada()):
+        raise ValueError(f"Pedido {parada.get('codigo')}: {cross_entrada.MOTIVO_AGUARDANDO}; "
+                         f"só entra em rota depois de contado no galpão.")
     retrato, _ = prontidao_stokki.carregar_retrato_stokki()
     situacao = prontidao_stokki.situacao_nao_pronta(parada.get("codigo"), retrato,
                                                     prontidao_stokki.STATUS_STOKKI_BARRA_ROTA)

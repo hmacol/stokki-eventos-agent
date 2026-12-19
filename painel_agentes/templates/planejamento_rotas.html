@@ -182,7 +182,8 @@
   .secao-pool-atrasados .cabecalho-secao-pool { color: var(--erro-texto); }
   html.visao-nova.pool-so-elegiveis .secao-pool-separacao,
   html.visao-nova.pool-so-elegiveis #secao-pool-futuro,
-  html.visao-nova.pool-so-elegiveis #secao-pool-fora-area { display: none; }
+  html.visao-nova.pool-so-elegiveis #secao-pool-fora-area,
+  html.visao-nova.pool-so-elegiveis #secao-pool-cross-chegada { display: none; }
   .seletor-visao { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--texto-suave); }
   .seletor-visao button[aria-pressed="true"] { font-weight: 700; background: var(--acento-fundo, var(--borda)); }
   /* 4º bloco, "A retirar no galpão" (Hugo, 28/08): só leitura -- cards
@@ -542,6 +543,14 @@
     color: var(--rodando-texto);
   }
   .secao-pool-separacao .cabecalho-secao-pool { color: var(--rodando-texto); }
+  /* Cross aguardando chegada: mesmo âmbar da Stokki (sem vermelho/verde); vazia some */
+  .item-parada .badge-cross-chegada {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700;
+    padding: 1px 7px; border-radius: 100px; margin-top: 3px;
+    background: var(--rodando-bg); color: var(--rodando-texto);
+  }
+  .secao-pool-cross-chegada .cabecalho-secao-pool { color: var(--rodando-texto); }
+  .secao-pool-cross-chegada:not(:has(.item-parada)) { display: none; }
   /* caixas por situação da Stokki (Hugo, 13/12): vazia some, pra não sobrar 4 cabeçalhos zerados */
   .secao-pool-separacao:not(:has(.item-parada)),
   .secao-pool-separacao .sub-situacao:not(:has(.item-parada)) { display: none; }
@@ -3007,6 +3016,15 @@
       <span><b style="background:#234C6A"></b>congelado</span>
     </div>
     <div id="lista-pool">
+      {# Cross via Pedido de Entrada: o PS existe, mas a mercadoria da entrada ainda nao foi contada.
+         Vence todas as outras secoes (ver secaoDoItem). Vazia some. Sem botao Selecionar: nao da pra rotear. #}
+      <div class="secao-pool secao-pool-cross-chegada" data-secao="cross-chegada" id="secao-pool-cross-chegada">
+        <div class="cabecalho-secao-pool" title="Pedidos de Cross cuja entrada ainda não foi contada no recebimento. Saem daqui sozinhos quando a mercadoria é contada.">
+          <span class="seta-secao">▾</span>
+          <span class="titulo-secao-pool">Cross: aguardando chegada (<span id="contagem-secao-cross-chegada">0</span>)</span>
+        </div>
+        <ul class="lista-paradas pool" id="lista-pool-cross-chegada" data-list-id="pool"></ul>
+      </div>
       <div class="secao-pool secao-pool-atrasados" data-secao="atrasados" id="secao-pool-atrasados">
         <div class="cabecalho-secao-pool">
           <span class="seta-secao">▾</span>
@@ -3370,13 +3388,14 @@
       partes.push(`<span class="badge-fora-area">⚠ ${ROTULO_TIPO_AREA[p.tipo_area] || "Fora de área"}</span>`);
     }
     if (p.situacao_stokki) partes.push(badgeSeparacaoHtml(p));
+    if (p.aguardando_chegada) partes.push(`<span class="badge-cross-chegada" title="A entrada do Cross ainda não foi contada no recebimento">⏳ Aguardando chegada</span>`);
     // Corte da roteirização (28/11): no pool, o pedido que sai hoje leva o selo verde HOJE e o
     // agendado pra depois o selo laranja AGENDADO (mesmas cores da legenda do filtro).
     const noPool = !opts.emRota && !opts.enviada;
     const corteHhmm = (document.getElementById("corte-roteirizacao") || { dataset: {} }).dataset.corte || "";
     const aposCorte = corteHhmm ? ` Pedido lançado depois das ${corteHhmm} (ou com data do cliente) vai pra agendamento.` : "";
     const agendadoDepois = !!p.agendado_para && p.agendado_para > DATA_ALVO_ISO;
-    const foraDaRotaAutomatica = p.tipo_area || p.dedicado || p.cliente_fechado || p.segurado || p.pausado_cliente || p.retornando || p.fora_dia_fixo;
+    const foraDaRotaAutomatica = p.tipo_area || p.dedicado || p.cliente_fechado || p.segurado || p.pausado_cliente || p.retornando || p.fora_dia_fixo || p.aguardando_chegada;
     if (noPool && !agendadoDepois && !foraDaRotaAutomatica) {
       partes.push(`<span class="selo-corte selo-corte-hoje" title="Finaliza hoje: pode ser roteirizado normalmente.${escaparHtml(aposCorte)}">HOJE · roteirizável</span>`);
     }
@@ -3481,6 +3500,9 @@
     li.dataset.tipoArea = p.tipo_area || "";
     li.dataset.foraRegiaoSp = p.fora_regiao_sp ? "1" : "";  // fora de SP + Grande SP (Hugo, 14/12)
     li.dataset.situacaoStokki = p.situacao_stokki || "";  // "Em separação" etc. (Hugo, 19/10)
+    li.dataset.aguardandoChegada = p.aguardando_chegada ? "1" : "";  // Cross via Pedido de Entrada
+    // so no pool: dentro de rascunho/rota o card precisa poder ser arrastado pra fora
+    if (p.aguardando_chegada && !opts.emRota && !opts.enviada) { li.classList.add("aguardando-chegada"); li.title = "Cross aguardando chegada da mercadoria"; }  // nao seleciona nem arrasta
     li.dataset.dedicado = p.dedicado ? "1" : "";
     li.dataset.foraDiaFixo = p.fora_dia_fixo || "";  // "Americana: só Quartas" (Hugo, 23/09)
     // Retornando (10/11): pedido no carro do motorista -- no pool fica sem
@@ -4671,7 +4693,7 @@
 
   function alternarSelecao(serviceId) {
     const li = document.querySelector(`#lista-pool .item-parada[data-service-id="${serviceId}"]`);
-    if (!li || li.dataset.retornando) return;  // Retornando (10/11): no carro do motorista, sem seleção
+    if (!li || li.dataset.retornando || li.dataset.aguardandoChegada === "1") return;  // Retornando (10/11): no carro do motorista, sem seleção
     if (SELECIONADOS.has(serviceId)) SELECIONADOS.delete(serviceId);
     else SELECIONADOS.add(serviceId);
     li.classList.toggle("selecionada", SELECIONADOS.has(serviceId));
@@ -4681,7 +4703,7 @@
 
   function selecionarVisiveis() {
     document.querySelectorAll("#lista-pool .item-parada").forEach(li => {
-      if (!liVisivelNoPool(li) || li.dataset.retornando) return;  // Retornando não entra em rota
+      if (!liVisivelNoPool(li) || li.dataset.retornando || li.dataset.aguardandoChegada === "1") return;  // Retornando não entra em rota
       SELECIONADOS.add(Number(li.dataset.serviceId));
       li.classList.add("selecionada");
     });
@@ -4708,7 +4730,7 @@
     // escopado à seção: no bloco "Pra rotear hoje" nunca pega agendamento
     // futuro, porque esses pedidos nem estão nesse bloco.
     secaoEl.querySelectorAll(".item-parada").forEach(li => {
-      if (!liVisivelNoPool(li) || li.dataset.retornando) return;
+      if (!liVisivelNoPool(li) || li.dataset.retornando || li.dataset.aguardandoChegada === "1") return;
       SELECIONADOS.add(Number(li.dataset.serviceId));
       li.classList.add("selecionada");
     });
@@ -4772,6 +4794,8 @@
   }
 
   function secaoDoItem(li) {
+    // Cross cuja entrada ainda nao foi contada: vence qualquer outra secao
+    if (li.dataset.aguardandoChegada === "1") return document.getElementById("lista-pool-cross-chegada");
     // fora de área tem prioridade sobre a urgência do agendamento --
     // um pedido pode estar agendado E fora de área, mas o que importa
     // pra essa tela é sinalizar que precisa de decisão manual antes de
@@ -5042,6 +5066,8 @@
     const elFuturo = document.getElementById("contagem-secao-futuro");
     const elAtrasados = document.getElementById("contagem-secao-atrasados");
     if (elAtrasados) elAtrasados.textContent = document.getElementById("lista-pool-atrasados").children.length;
+    const elCrossChegada = document.getElementById("contagem-secao-cross-chegada");
+    if (elCrossChegada) elCrossChegada.textContent = document.getElementById("lista-pool-cross-chegada").children.length;
     ordenarSeparacaoPorPs();
     let totalSeparacao = 0;
     CAIXAS_SITUACAO_STOKKI.forEach(c => {
@@ -5253,7 +5279,7 @@
     document.querySelectorAll("#lista-pool .item-parada").forEach(li => {
       const lat = parseFloat(li.dataset.lat), lng = parseFloat(li.dataset.lng);
       if (isNaN(lat) || isNaN(lng) || !marcadoresPreview[Number(li.dataset.serviceId)]) return;
-      if (!dentroDoPoligono(lat, lng, vertices) || li.dataset.retornando) return;
+      if (!dentroDoPoligono(lat, lng, vertices) || li.dataset.retornando || li.dataset.aguardandoChegada === "1") return;
       SELECIONADOS.add(Number(li.dataset.serviceId));
       li.classList.add("selecionada");
     });
@@ -6084,7 +6110,7 @@
       // "x" de cancelar não pode iniciar um drag -- preventOnFilter:false
       // deixa o clique neles funcionar normalmente. Pedido Retornando
       // (10/11) não arrasta; na rota enviada a parada travada também não.
-      filter: "input, .botao-cancelar-pedido, .botao-menu-parada, .retornando, .travada", preventOnFilter: false,
+      filter: "input, .botao-cancelar-pedido, .botao-menu-parada, .retornando, .aguardando-chegada, .travada", preventOnFilter: false,
       // touch: segurar 250ms pra começar a arrastar (senão não dá pra
       // rolar a lista); no mouse continua imediato
       delay: 250, delayOnTouchOnly: true, touchStartThreshold: 5,
@@ -6734,6 +6760,11 @@
     const avisoNaoProntos = naoProntos.length
       ? ` -- ${naoProntos.length} pedido(s) em espera na Stokki (retrato de ${resultado.retrato_stokki_em || "?"}) voltaram pro pool, NÃO foram enviados: ${naoProntos.join(", ")}`
       : "";
+    // Cross cuja mercadoria ainda não chegou (Pedido de Entrada não conferido) sai do rascunho antes do envio
+    const crossAguardando = Object.entries(resultado.codigos_cross_aguardando || {});
+    const avisoCross = crossAguardando.length
+      ? ` -- ${crossAguardando.length} pedido(s) de Cross voltaram pro pool, NÃO foram enviados: ${crossAguardando.map(([c, m]) => `${c} (${m})`).join("; ")}`
+      : "";
     // o núcleo manda (04/12): pedido que o núcleo fechou (virou retirada, cancelado) sai do rascunho antes do envio
     const MOTIVO_FECHADO = {RETIRADA: "virou retirada no galpão", CANCELADO: "cancelado"};
     const fechados = Object.entries(resultado.codigos_fechados || {});
@@ -6756,10 +6787,10 @@
       if (resultado.codigos_removidos && resultado.codigos_removidos.length) {
         msg += ` -- ${resultado.codigos_removidos.length} pedido(s) já estavam em outra rota e voltaram pro pool: ${resultado.codigos_removidos.join(", ")}`;
       }
-      msg += avisoNaoProntos + avisoFechados + avisoSemServico;
+      msg += avisoNaoProntos + avisoCross + avisoFechados + avisoSemServico;
       if (statusEl) statusEl.innerHTML = `<div class="status-envio ok">${escaparHtml(msg)}</div>`;
     } else if (statusEl) {
-      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
+      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + avisoCross + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
     }
   }
 
@@ -6856,6 +6887,10 @@
       const fechadosTodas = linhasSemServico("codigos_fechados").map(l => l.replace(/ -- (\w+)$/, (_, s) => ` -- ${MOTIVO_FECHADO_TODAS[s] || s}`));
       if (fechadosTodas.length) {
         alert(`Atenção: ${fechadosTodas.length} pedido(s) saíram da rota e NÃO foram enviados:\n${fechadosTodas.join("\n")}`);
+      }
+      const crossBarrados = linhasSemServico("codigos_cross_aguardando");
+      if (crossBarrados.length) {
+        alert(`Atenção: ${crossBarrados.length} pedido(s) de Cross voltaram pro pool e NÃO foram enviados:\n${crossBarrados.join("\n")}`);
       }
       const recusados = linhasSemServico("codigos_sem_servico");
       if (recusados.length) {
@@ -8288,9 +8323,11 @@
       let novos = 0;
       dados.pool.forEach(p => {
         const existente = POOL_BY_ID[p.service_id];
-        if (existente && !!existente.retornando !== !!p.retornando) {
+        if (existente && (!!existente.retornando !== !!p.retornando
+                          || !!existente.aguardando_chegada !== !!p.aguardando_chegada)) {
           // virou ou deixou de ser Retornando (10/11: /retornos recebeu o
-          // pedido): recria o card, que muda selo, seleção e arraste
+          // pedido) ou Cross aguardando chegada (entrada contada): recria o card,
+          // que muda selo, seleção e arraste
           const liAntigo = listaPool.querySelector(`.item-parada[data-service-id="${p.service_id}"]`);
           if (liAntigo) liAntigo.remove();
           SELECIONADOS.delete(p.service_id);

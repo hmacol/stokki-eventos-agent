@@ -621,6 +621,57 @@ class AdicionarEmRotaEnviadaTest(_Base):
         self.adicionar.assert_not_called()
 
 
+class CrossAguardandoNasPortasTest(_Base):
+    """Cross cuja mercadoria nao chegou (Pedido de Entrada nao conferido) nunca entra em rota."""
+
+    def setUp(self):
+        super().setUp()
+        self.vuupt.buscar_servico_por_id = lambda sid: {"id": sid, "status": "not_assigned", "route_id": None}
+        self.adicionar = mock.Mock(return_value={"ok": True, "falharam": []})
+        for p in (mock.patch("edicao_rota.ler_rota", return_value={"status": "not_started"}),
+                  mock.patch("edicao_rota.adicionar_pedidos", self.adicionar),
+                  mock.patch.object(rascunhos_rota, "_recusar_se_retornando"),
+                  mock.patch("nucleo.cross_entrada.carregar_aguardando_chegada", return_value={"PS-43354"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_enviar_rascunho_tira_cross_aguardando(self):
+        from nucleo import cross_entrada
+        rid = _inserir_rascunho([(101, "#PS-9"), (102, "#PS-43354")])
+        with self.assertLogs(rascunhos_rota.logger, "INFO") as logs:
+            resultado = rascunhos_rota.enviar_rascunho(rid, "token")
+        self.assertTrue(resultado["ok"], resultado)
+        self.assertEqual(self._ids_enviados(), [101])
+        self.assertEqual(resultado["codigos_cross_aguardando"], {"#PS-43354": cross_entrada.MOTIVO_AGUARDANDO})
+        self.assertEqual(_paradas(rid), [(101, "#PS-9")])
+        self.assertTrue(any("PS-43354" in m and cross_entrada.MOTIVO_AGUARDANDO in m for m in logs.output))
+
+    def test_enviar_rascunho_so_com_cross_aguardando_nao_envia(self):
+        rid = _inserir_rascunho([(102, "#PS-43354")])
+        resultado = rascunhos_rota.enviar_rascunho(rid, "token")
+        self.assertFalse(resultado["ok"], resultado)
+        self.criar_rota.assert_not_called()
+        self.assertIn("aguardando chegada", resultado["erro"])
+
+    def test_tudo_barrado_por_cross_e_por_espera_cita_os_dois(self):
+        rid = _inserir_rascunho([(101, "#PS-9"), (102, "#PS-43354")])
+        with mock.patch.object(rascunhos_rota.prontidao_stokki, "carregar_retrato_stokki",
+                               return_value=({"PS-9": "On hold"}, None)):
+            resultado = rascunhos_rota.enviar_rascunho(rid, "token")
+        self.assertFalse(resultado["ok"], resultado)
+        self.assertIn("espera na Stokki (1)", resultado["erro"])
+        self.assertIn("1 de Cross aguardando chegada", resultado["erro"])
+
+    def test_adicionar_em_rota_enviada_recusa_cross_aguardando(self):
+        from nucleo import cross_entrada
+        rid = _inserir_rascunho([(101, "#PS-9")], status="ENVIADO", vuupt_route_id=555)
+        with self.assertRaises(ValueError) as erro:
+            rascunhos_rota.adicionar_em_rota_enviada(rid, self._parada(103, "#PS-43354"), "token", "hugo")
+        self.assertIn(cross_entrada.MOTIVO_AGUARDANDO, str(erro.exception))
+        self.adicionar.assert_not_called()
+        self.assertEqual(_paradas(rid), [(101, "#PS-9")])
+
+
 class VolumePelasEtiquetas(_Base):
     """Padrao 15/12: volume da parada = total das etiquetas emitidas; sem etiqueta vale o gravado."""
 

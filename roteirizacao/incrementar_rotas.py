@@ -117,7 +117,7 @@ from otimizacao_rotas import ordenar_2opt, pedido_cabe_no_trajeto
 from rotas_client import listar_rotas, adicionar_atividades, atualizar_rota
 from documentacao_rota import agendar_varias as agendar_documentacao_varias, aguardar as aguardar_documentacao
 from nucleo.pool import listar_pool_not_assigned
-from nucleo import eventos_freshhub, prontidao_stokki  # plano 1.2 do sistema novo
+from nucleo import cross_entrada, eventos_freshhub, prontidao_stokki  # plano 1.2 do sistema novo
 from nucleo.normalizacao import normalizar_codigo
 from nucleo import materializar, pool as nucleo_pool  # pool direto da Stokki: servico nasce no envio
 from criar_rotas_diarias import (
@@ -744,6 +744,12 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
         # e volta ao pool da proxima rodada sozinho (continua not_assigned na Vuupt). So entre os NOVOS:
         # pedido que ja esta em rascunho continua not_assigned, mas o veredito dele e do envio do rascunho
         # (revisao 25/10: emitir aqui derrubaria o 'roteirizado' do novo todo dia).
+        # Cross aguardando chegada (Pedido de Entrada nao conferido) nunca entra: fica no pool ate a contagem.
+        novos, cross_barrados = cross_entrada.separar_aguardando(
+            novos, cross_entrada.carregar_aguardando_chegada(), chave="code")
+        if cross_barrados:
+            logger.info(f"{len(cross_barrados)} pedido(s) de Cross ficam fora do incremento: "
+                        + ", ".join(f"{p.get('code')} ({p['motivo']})" for p in cross_barrados))
         retrato_stokki, _ = prontidao_stokki.carregar_retrato_stokki()
         novos, nao_prontos = prontidao_stokki.separar_prontos(novos, retrato_stokki, chave="code")
         if nao_prontos:
@@ -766,6 +772,7 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
         _marcar(destinos, selecionados, ids_area_nao_atendida, "área não atendida")
         _marcar(destinos, selecionados, ids_apos_corte, f"chegou depois do corte das {HORA_CORTE_PEDIDO}h")
         _marcar(destinos, selecionados, [p["id"] for p in nao_prontos], "em espera na Stokki")
+        _marcar(destinos, selecionados, [p["id"] for p in cross_barrados], cross_entrada.MOTIVO_AGUARDANDO)
 
         # Detalhamento completo do que aconteceu com CADA pedido not_assigned
         # (pedido do Hugo, 06/08: "só 36 de 76 foram roteirizados, quero
