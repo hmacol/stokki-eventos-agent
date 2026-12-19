@@ -35,7 +35,7 @@
 
 ## Fase 1 — Ligação e trava (vai para produção sozinha; sem entrada Cross nada muda)
 
-### Tarefa 1: Regra central `nucleo/cross_entrada.py`
+### Task 1: Regra central `nucleo/cross_entrada.py`
 
 **Files:**
 - Create: `nucleo/cross_entrada.py`
@@ -61,7 +61,7 @@
 - [ ] **Step 4:** Mesmo comando → PASS.
 - [ ] **Step 5:** Commit `Cross: regra central do Cross via Pedido de Entrada (ligacao entrada-PS e aguardando chegada)` (+ MAPA).
 
-### Tarefa 2: Seção "Cross: aguardando chegada" no pool
+### Task 2: Seção "Cross: aguardando chegada" no pool
 
 **Files:**
 - Modify: `painel_agentes/planejamento_rotas.py` (onde chama `anotar_situacao_stokki`, ~l. 1169 e ~l. 1380)
@@ -78,7 +78,7 @@
 - [ ] **Step 4:** Teste → PASS. Rodar a tela na porta 8099 (Playwright local, bloquear `/api/torre/**`) com pool falso e ver a seção.
 - [ ] **Step 5:** Commit `Planejamento: secao Cross aguardando chegada no pool`.
 
-### Tarefa 3: Trava nas três portas para a rota
+### Task 3: Trava nas três portas para a rota
 
 **Files:**
 - Modify: `painel_agentes/rascunhos_rota.py` (`enviar_rascunho` ~l. 1667, `adicionar_em_rota_enviada` ~l. 2263)
@@ -97,7 +97,7 @@
 - [ ] **Step 4:** Suítes → PASS.
 - [ ] **Step 5:** Commit `Rotas: Cross aguardando chegada nao entra em rota (envio, incremento e rota enviada)`.
 
-### Tarefa 4: Rotinas das 18:06 e 19h40 pulam o Cross via entrada
+### Task 4: Rotinas das 18:06 e 19h40 pulam o Cross via entrada
 
 **Files:**
 - Modify: `stokki/conferir_cross_diario.py` (`rodar`)
@@ -119,7 +119,7 @@
 
 ## Fase 2 — Lançamento no portal
 
-### Tarefa 5: Entrada Cross (linha `XD`, chave e piloto)
+### Task 5: Entrada Cross (linha `XD`, chave e piloto)
 
 **Files:**
 - Modify: `portal_cliente/entradas.py` (`validar_entrada`, `confirmar_entradas`, `garantir_tabelas`)
@@ -141,7 +141,7 @@
 - [ ] **Step 4:** → PASS; rodar também `CHAVES_SISTEMA_IGNORAR_TELA=1 py -3.11 -m unittest test_chaves_sistema` (onde estiver) para o catálogo.
 - [ ] **Step 5:** Commit `Portal: entrada Cross com linha XD de volumes, atras de chave e piloto`.
 
-### Tarefa 6: Lançar a entrada Cross cria o PS ligado
+### Task 6: Lançar a entrada Cross cria o PS ligado
 
 **Files:**
 - Create: `portal_cliente/cross_lancamento.py`
@@ -164,7 +164,7 @@
 - [ ] **Step 5:** Ligar a rota do portal: item com `fluxo=cross` vai para `cross_lancamento.confirmar`; demais seguem `confirmar_entradas`. Testes → PASS.
 - [ ] **Step 6:** Commit `Portal: entrada Cross cria o pedido de saida ligado (mesma NF)`.
 
-### Tarefa 7: `#PE` Cross pelo wizard de planilha + amarração
+### Task 7: `#PE` Cross pelo wizard de planilha + amarração
 
 **Files:**
 - Modify: `portal_cliente/enviar_entradas_stokki.py` (`processar_lote` ~l. 616)
@@ -183,7 +183,7 @@
 
 ## Fase 3 — Receber por grupo
 
-### Tarefa 8: Chegada aceita empresas do mesmo grupo do portal
+### Task 8: Chegada aceita empresas do mesmo grupo do portal
 
 **Files:**
 - Modify: `painel_agentes/wms_chegada.py` (`abrir` ~l. 218)
@@ -204,7 +204,7 @@
 
 ## Fase 4 — Conferência Cross
 
-### Tarefa 9: Recebimento Cross usa conferência cega e trava do Receber
+### Task 9: Recebimento Cross usa conferência cega e trava do Receber
 
 **Files:**
 - Modify: `nucleo/cross_entrada.py`
@@ -217,7 +217,7 @@
 - [ ] **Step 1:** `test_recebimento_e_cross` (nucleo) e `test_cross_usa_etapas_fora_dos_pilotos` (painel). **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
 - [ ] **Step 5:** Commit `WMS: recebimento Cross sempre passa pelo Receber e pela conferencia cega`.
 
-### Tarefa 10: Finalizar conferência Cross: sem DOCA, etiqueta, marca conferido
+### Task 10: Finalizar conferência Cross: sem DOCA, etiqueta, marca conferido
 
 **Files:**
 - Modify: `painel_agentes/wms_conferencia.py` (`aplicar` ~l. 233)
@@ -236,7 +236,7 @@
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS (suíte `test_wms_conferencia` inteira, e `test_expedicao_volumes`).
 - [ ] **Step 5:** Commit `WMS: conferencia Cross fecha sem DOCA, etiqueta os volumes contados e libera o pedido`.
 
-### Tarefa 11: O que o cliente vê
+### Task 11: O que o cliente vê
 
 **Files:**
 - Modify: `portal_cliente/entradas.py` (`_situacao_rotulo` ~l. 716), tela de envios do portal (rótulo de status)
@@ -250,7 +250,7 @@
 
 ## Fase 5 — Pós-conferência (baixa do `#PE` e avanço)
 
-### Tarefa 12: Sonda da baixa do `#PE` (só leitura, com OK do Hugo)
+### Task 12: Sonda da baixa do `#PE` (só leitura, com OK do Hugo)
 
 Sem código de produto. Antes de construir a baixa, descobrir por que a conta provider não mostrava o botão de receber em 23/11 (ver memória `reference_stokki_recebimento_operacao`).
 
@@ -258,7 +258,7 @@ Sem código de produto. Antes de construir a baixa, descobrir por que a conta pr
 - [ ] **Step 2:** Abrir um `#PE` Cross do piloto em "Aguardando recebimento", ler o modal (`GET .../incoming/action/incoming/{id}`) e as ações disponíveis. Registrar o resultado na memória de referência.
 - [ ] **Step 3:** Se a conta não tem a ação, parar e levar ao Hugo (permissão na Stokki). Se tem, seguir para a Tarefa 13 com a sequência de POST lida.
 
-### Tarefa 13: Fila de pós-conferência, baixa e avanço
+### Task 13: Fila de pós-conferência, baixa e avanço
 
 **Files:**
 - Create: `stokki/receber_pe.py` (baixa)
@@ -281,7 +281,7 @@ Sem código de produto. Antes de construir a baixa, descobrir por que a conta pr
 - [ ] **Step 6:** Commit `Cross: fila pos-conferencia (baixa do #PE e avanco na Stokki) atras de chave desligada`.
 - [ ] **Step 7 (piloto, com OK do Hugo):** primeiro Cross conferido: "Avançar agora" pela lista, conferir `#PE` Recebido e PS em "Aguardando Transportador" na Stokki; só então o Hugo decide ligar a chave.
 
-### Tarefa 14: Virada do piloto (operação, sem código)
+### Task 14: Virada do piloto (operação, sem código)
 
 - [ ] Fase 1 em produção (marco acima).
 - [ ] Marchef com fluxo `armazenagem + cross` nos 10 CNPJs (`gerenciar_clientes.py fluxos --definir`, na VPS, com OK do Hugo).
