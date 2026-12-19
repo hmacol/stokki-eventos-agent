@@ -66,7 +66,7 @@ class TestRodar(unittest.TestCase):
         for via, esperado in (({55}, "1 via Pedido de Entrada"), ((), None)):
             saida = io.StringIO()
             with contextlib.redirect_stdout(saida):
-                self._rodar(True, [0], linhas=[_linha(10), _linha(55)], via_entrada=via)
+                self._rodar(True, [0, 0], linhas=[_linha(10), _linha(55)], via_entrada=via)
             fim = [l for l in saida.getvalue().splitlines() if l.startswith("fim:")][0]
             if esperado:
                 self.assertIn(esperado, fim)
