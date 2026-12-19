@@ -113,7 +113,7 @@
 - [ ] **Step 4:** → PASS.
 - [ ] **Step 5:** Commit `Cross: rotina diaria e rodada 19h40 nao avancam pedido que veio por Pedido de Entrada`.
 
-**Marco da Fase 1:** deploy (restart `painel-agentes`). Só depois disso o `cross` pode entrar no fluxo da Marchef (Tarefa 13).
+**Marco da Fase 1:** deploy (restart `painel-agentes`). Só depois disso a chave `portal_cliente.cross_entrada.ativo` pode ser ligada (Task 14).
 
 ---
 
@@ -129,13 +129,15 @@
 **Interfaces:**
 - Consumes: `nucleo.fluxo_embarcador.fluxos_do_embarcador` (`codigo_xd`, `erro_xd`, `fluxos`), `cross_entrada.garantir_colunas`.
 - Produces:
-  - `entradas.cross_disponivel(conn, cnpj: str, config) -> bool` — chave `portal_cliente.cross_entrada.ativo` ligada **e** CNPJ em `portal_cliente.cross_entrada.piloto_cnpjs` **e** `cross` nos fluxos do embarcador.
+  - `entradas.cross_disponivel(conn, cnpj: str, config) -> bool` — chave `portal_cliente.cross_entrada.ativo` ligada **e** (CNPJ em `portal_cliente.cross_entrada.piloto_cnpjs` **ou** chave `portal_cliente.cross_entrada.todos` ligada) **e** embarcador **não** `full_cross` em `interno.fluxos`. `interno.fluxos` não é alterado.
+  - `entradas.fluxo_pela_nota(nfe: dict, config) -> str` — `"cross"` quando origem XML **e** `cnpj_freshlog(config)` não vazio **e** `destinatario_doc` (só dígitos) ≠ `cnpj_freshlog`; senão `"armazenagem"`. O cliente não escolhe (Hugo, 18/12): `confirmar_entradas` e a prévia usam `fluxo_pela_nota` quando `cross_disponivel`, e ignoram qualquer `fluxo` vindo do navegador.
+  - Sem `XD`: além do erro, chamar o aviso do envio Cross (`envio_pedidos`, tabela `avisos_xd_ausente`, 1x por dia por embarcador) para o atendimento.
   - `entradas.linhas_cross(nfe: dict, codigo_xd: str) -> dict` — devolve o `nfe` com `itens_lista = [{"linha": 1, "sku": codigo_xd, "ean": "", "descricao": "Volumes Cross", "quantidade": volumes, "unidade": "VOL"}]`, `volumes = nfe["volumes"] or 1`.
   - `validar_entrada(..., fluxo: str = "armazenagem")`: com `cross` não confere catálogo dos produtos da NF, não dá o aviso de destinatário ≠ Fresh Log, exige origem XML e `codigo_xd` (sem XD → erro com `erro_xd`).
-  - `confirmar_entradas` grava `fluxo` vindo de `item["fluxo"]` (só aceita `cross` quando `cross_disponivel`).
-  - Linha nova em `_LINHAS`: `(_G_POR, "Cross pelo Pedido de Entrada", "portal_cliente.cross_entrada.ativo", False, "cria pedido de saída e entrada na Stokki")`, descrição: "Na aba Pedidos de Entrada, embarcador Cross em piloto marca a NF como Cross: nasce a entrada (volumes) e o pedido de saída travado até a conferência."
+  - `confirmar_entradas` grava `fluxo` = `fluxo_pela_nota(...)` quando `cross_disponivel`, senão `NULL` (armazenagem).
+  - Linhas novas em `_LINHAS`: `(_G_POR, "Cross pelo Pedido de Entrada", "portal_cliente.cross_entrada.ativo", False, "cria pedido de saída e entrada na Stokki")`, descrição: "Na aba Pedidos de Entrada, nota com destinatário diferente da Fresh Log vira Cross (clientes do piloto): nasce a entrada (volumes) e o pedido de saída travado até a conferência. Full Cross fica de fora."; e `(_G_POR, "Cross pelo Pedido de Entrada: todos os clientes", "portal_cliente.cross_entrada.todos", False, "cria pedido de saída e entrada na Stokki")`, descrição: "Desligada, só os CNPJs de piloto_cnpjs; ligada, todos os clientes, menos os de Full Cross."
 
-- [ ] **Step 1: Testes que falham:** `test_linhas_cross_usa_volumes`, `test_linhas_cross_sem_volume_vira_um`, `test_validar_cross_nao_exige_catalogo_nem_destinatario`, `test_validar_cross_sem_xd_recusa_com_motivo`, `test_cross_recusado_fora_do_piloto`, `test_confirmar_grava_fluxo_cross_e_linha_xd`.
+- [ ] **Step 1: Testes que falham:** `test_fluxo_pela_nota_destinatario_freshlog_e_armazenagem`, `test_fluxo_pela_nota_outro_destinatario_e_cross`, `test_fluxo_pela_nota_planilha_e_armazenagem`, `test_fluxo_pela_nota_sem_cnpj_freshlog_e_armazenagem`, `test_cross_disponivel_piloto_e_todos`, `test_full_cross_fica_fora`, `test_fluxo_do_navegador_e_ignorado`, `test_linhas_cross_usa_volumes`, `test_linhas_cross_sem_volume_vira_um`, `test_validar_cross_nao_exige_catalogo_nem_destinatario`, `test_validar_cross_sem_xd_recusa_com_motivo_e_avisa`, `test_confirmar_grava_fluxo_cross_e_linha_xd`.
 - [ ] **Step 2:** `py -3.11 -m unittest portal_cliente.test_entradas -v` → FAIL.
 - [ ] **Step 3:** Implementar.
 - [ ] **Step 4:** → PASS; rodar também `CHAVES_SISTEMA_IGNORAR_TELA=1 py -3.11 -m unittest test_chaves_sistema` (onde estiver) para o catálogo.
@@ -160,8 +162,8 @@
   - `test_cancelar_entrada_cross_cancela_envio` (Review Focus 2): envio vai para o cancelamento que já existe no portal; `codigos_aguardando_chegada` deixa de trazê-lo.
 - [ ] **Step 2:** `py -3.11 -m unittest portal_cliente.test_cross_lancamento -v` → FAIL.
 - [ ] **Step 3:** Ordem: validar entrada → **copiar o temporário** (os dois `confirmar_*` apagam o temporário) → `confirmar_envios` com `fluxo="cross"` → `confirmar_entradas` com `fluxo="cross"` → gravar `envio_id`. Se a entrada falhar depois do envio, apagar a linha do envio ainda `NA_FILA` e repassar o erro.
-- [ ] **Step 4: Prévia de tela para o Hugo** (feedback: tela nova → opções antes): mostrar como a aba Pedidos de Entrada fica com a escolha Cross/Armazenagem e os campos da prévia de envio Cross. Só seguir com o layout escolhido.
-- [ ] **Step 5:** Ligar a rota do portal: item com `fluxo=cross` vai para `cross_lancamento.confirmar`; demais seguem `confirmar_entradas`. Testes → PASS.
+- [ ] **Step 4: Prévia de tela para o Hugo** (feedback: tela nova → opções antes): mostrar como a aba Pedidos de Entrada fica com o tipo detectado ("Cross · destinatário: <nome>", sem seletor) e os campos da prévia de envio Cross nas notas Cross. Só seguir com o layout escolhido.
+- [ ] **Step 5:** Ligar a rota do portal: nota com `fluxo_pela_nota == "cross"` (e `cross_disponivel`) vai para `cross_lancamento.confirmar`; demais seguem `confirmar_entradas`. `cross_lancamento` chama `confirmar_envios` com `fluxos_disponiveis=["cross"]` (o embarcador pode não ter `cross` em `interno.fluxos`). Testes → PASS.
 - [ ] **Step 6:** Commit `Portal: entrada Cross cria o pedido de saida ligado (mesma NF)`.
 
 ### Task 7: `#PE` Cross pelo wizard de planilha + amarração
@@ -284,6 +286,7 @@ Sem código de produto. Antes de construir a baixa, descobrir por que a conta pr
 ### Task 14: Virada do piloto (operação, sem código)
 
 - [ ] Fase 1 em produção (marco acima).
-- [ ] Marchef com fluxo `armazenagem + cross` nos 10 CNPJs (`gerenciar_clientes.py fluxos --definir`, na VPS, com OK do Hugo).
-- [ ] Hugo põe `portal_cliente.cross_entrada.piloto_cnpjs` no config e liga `portal_cliente.cross_entrada.ativo` em `/liberacoes`.
+- [ ] Conferir (só nomes, `py -3.11 .claude/scripts/config_chaves.py` na VPS) que `portal_entradas.cnpj_freshlog` existe no config de produção; sem ele nada vira Cross.
+- [ ] Hugo põe `portal_cliente.cross_entrada.piloto_cnpjs` no config e liga `portal_cliente.cross_entrada.ativo` em `/liberacoes`. `interno.fluxos` da Marchef não muda.
+- [ ] Depois do primeiro ciclo completo da Marchef, o Hugo decide ligar `portal_cliente.cross_entrada.todos`.
 - [ ] Conferir pela skill `conferir-rodada` a primeira rodada das 18:06 depois da virada: `via_entrada` > 0 quando houver pedido, nenhum PS da Marchef avançado por ela.

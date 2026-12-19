@@ -19,7 +19,9 @@ tirar o PS da Stokki fica para o projeto "Rota nasce no núcleo".
 
 ## Objetivos
 
-- O cliente lança a NF de venda na aba **Pedidos de Entrada** do portal e marca o pedido como **Cross**.
+- O cliente lança a NF de venda na aba **Pedidos de Entrada** do portal. **O tipo sai do destinatário da nota**
+  (Hugo, 18/12): destinatário = CNPJ da Fresh Log → armazenagem; qualquer outro → Cross. O cliente não escolhe.
+- Fluxo padrão **para todos os clientes** (Hugo, 18/12), menos os de Full Cross (próximo projeto).
 - O PS existe desde o lançamento (o cliente acompanha no portal), mas **não pode ser roteirizado nem avançado**
   até a conferência e a etiquetagem.
 - O galpão recebe pela tela **Receber** de sempre, juntando no mesmo caminhão notas de **empresas do mesmo grupo**
@@ -34,6 +36,12 @@ tirar o PS da Stokki fica para o projeto "Rota nasce no núcleo".
 - Corrigir a quantidade do PS na Stokki quando o galpão conta diferente (Hugo: "deixar a Stokki como estiver").
 - Tirar o PS da Stokki.
 - Etiqueta impressa pelo cliente no portal (ramo `etiquetas-cliente-cross`): esta entrega não depende dele.
+- **Full Cross** (Muai, Maíz, Vidaveg, Khappy; `interno.fluxos = full_cross`): **projeto seguinte** (Hugo, 18/12).
+  A detecção pelo destinatário vale para ele, mas o resto não: o PS leva produtos reais, e a Stokki recusa PS sem
+  saldo, que só nasce quando o `#PE` chega a "Recebido" lá. Desenho combinado: entrada com produtos reais →
+  recebimento por produto montando o picking → baixa do `#PE` → PS criado a partir do XML guardado → conferência
+  final monta o pedido → etiqueta e rota. Nesta entrega, embarcador `full_cross` continua como hoje.
+- Criar o `XD` sozinho na Stokki para quem não tem.
 
 ## Anti-objetivos (falha mesmo funcionando)
 
@@ -50,8 +58,8 @@ Três M 63, JEE 65, AOS Areia 66, Itaueira 67, Copacam 68, Almaz 69, Itaueira fi
 `interno.fluxos = armazenagem`, todos com `XD` ativo e marcado **CONGELADO** (`XDMARCHEF`, `XDGOURMAR`, `XDFONSECA`,
 `XDTRESM`, `XDJEE`, `XDAREIASARGILA`, `XDITAUEIRA` ×2, `XDCOPACAM`, `XDALMAZ`).
 
-- A Marchef **mistura Cross e armazenagem**: o fluxo passa a ser `armazenagem + cross` e o tipo é escolhido
-  **por entrada** no portal.
+- A Marchef **mistura Cross e armazenagem**; o tipo de cada nota sai do destinatário (seção 1). As notas de
+  armazenagem dela vêm sempre para o CNPJ único da Fresh Log (Hugo, 18/12). `interno.fluxos` **não muda**.
 - O caminhão chega **misturado entre empresas do grupo, com notas diferentes**.
 - A Marchef usa login de grupo no portal (`portal_grupos`, `auth_cliente.empresas_do_login`).
 
@@ -101,9 +109,15 @@ Três M 63, JEE 65, AOS Areia 66, Itaueira 67, Copacam 68, Almaz 69, Itaueira fi
 
 ### 1. Lançamento (portal, aba Pedidos de Entrada)
 
-- Na prévia, cada NF tem a escolha **Cross / Armazenagem**, oferecida só a embarcador com `cross` no fluxo e na lista
-  piloto. Embarcador só Cross já vem marcado.
-- Cross só por XML (a NF de venda é o documento do PS).
+- **Tipo pelo destinatário (Hugo, 18/12), sem seletor:** NF por XML com destinatário ≠ `portal_entradas.cnpj_freshlog`
+  é Cross; igual é armazenagem; planilha é sempre armazenagem (não tem destinatário). Vale quando a chave está ligada
+  e o embarcador está no piloto (ou a chave "todos" está ligada), e o embarcador **não** é `full_cross`. Fora disso
+  continua como hoje (o aviso de destinatário e armazenagem). Sem `cnpj_freshlog` no config nada vira Cross.
+- A prévia mostra o tipo detectado ("Cross · destinatário: <nome>") antes de o cliente confirmar.
+- Cross sem `XD` do embarcador no catálogo: a nota é recusada com o motivo ("cadastre o produto XD do embarcador")
+  e o atendimento é avisado, pelo aviso que o envio Cross já tem (`avisos_xd_ausente`, 1x por dia por embarcador).
+- `interno.fluxos` não é usado nem alterado por esta regra (marcar `cross` em todos faria a rotina das 18:06 listar
+  na Stokki os abertos de cada cliente todo dia).
 - A prévia Cross pede o que a prévia de envio Cross já pede (agendamento, endereço de entrega, transportadora),
   reaproveitando as mesmas validações. Se o PS seria recusado (fora de área, cliente bloqueado, NF já enviada),
   a entrada também é recusada, com o motivo. *(decisão do Claude)*
@@ -167,9 +181,10 @@ o PS conferido fica numa lista "Cross recebidos" e o avanço é disparado à mã
 
 ### 6. Chaves
 
-- `portal_cliente.cross_entrada.ativo` + `piloto_cnpjs` (os 10 CNPJs da Marchef).
+- `portal_cliente.cross_entrada.ativo` + `piloto_cnpjs` (os 10 CNPJs da Marchef) e
+  `portal_cliente.cross_entrada.todos` (estende a todos os clientes, menos Full Cross), as duas desligadas.
 - Chave do pós-conferência automático (seção 4), desligada.
-- `cross` entra no fluxo da Marchef só depois da trava das rotinas (seção 2) estar em produção.
+- A chave só é ligada depois da trava (seção 2) estar em produção.
 
 ## Deixado para o construtor
 
