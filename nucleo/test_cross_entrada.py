@@ -19,7 +19,7 @@ def _banco(com_fluxo=True):
 
 def _povoar(conn):
     conn.executemany("INSERT INTO portal_envios (id, codigo_pedido, id_stokki) VALUES (?,?,?)",
-                     [(1, "#PS-1", 51), (2, "#PS-2", 52), (3, "#PS-43354", None), (4, "#PS-4", 55), (5, "#PS-5", 56)])
+                     [(1, "#PS-1", 1), (2, "#PS-2", 2), (3, "#PS-43354", None), (4, "#PS-4", 4), (5, "#PS-5", 5)])
     conn.executemany(
         "INSERT INTO portal_entradas (id, status, fluxo, envio_id, conferido_em) VALUES (?,?,?,?,?)",
         [(1, "ABERTO", "cross", 1, "2026-12-18 10:00"),
@@ -54,9 +54,9 @@ class CrossEntradaTest(unittest.TestCase):
         conn = _banco()
         _povoar(conn)
         ids = ce.ids_stokki_via_entrada(conn)
-        self.assertIn(51, ids)   # conferida
-        self.assertIn(55, ids)
-        self.assertNotIn(56, ids)  # sem fluxo
+        self.assertIn(1, ids)   # conferida
+        self.assertIn(4, ids)
+        self.assertNotIn(5, ids)  # sem fluxo
 
     def test_sem_tabela_devolve_vazio(self):
         conn = sqlite3.connect(":memory:")
@@ -78,6 +78,46 @@ class CrossEntradaTest(unittest.TestCase):
             self.assertEqual(cols.count(c), 1)
 
 
+class DuasColunasTest(unittest.TestCase):
+    def _cross(self, codigo, id_stokki, conferido=None):
+        conn = _banco()
+        conn.execute("INSERT INTO portal_envios (id, codigo_pedido, id_stokki) VALUES (1,?,?)", (codigo, id_stokki))
+        conn.execute("INSERT INTO portal_entradas (id, status, fluxo, envio_id, conferido_em) "
+                     "VALUES (1,'ABERTO','cross',1,?)", (conferido,))
+        return conn
+
+    def test_so_id_stokki_preenchido_aguarda_pelo_codigo_ps(self):
+        conn = self._cross(None, 777)
+        self.assertEqual(ce.codigos_aguardando_chegada(conn), {"PS-777"})
+
+    def test_so_codigo_preenchido_entra_no_conjunto_de_ids(self):
+        conn = self._cross("#PS-888", None, conferido="2026-12-18 10:00")
+        self.assertEqual(ce.ids_stokki_via_entrada(conn), {888})
+        self.assertEqual(ce.codigos_aguardando_chegada(conn), set())
+
+    def test_linha_ruim_so_pula_a_propria_linha(self):
+        conn = self._cross("lixo", None)
+        conn.execute("INSERT INTO portal_envios (id, codigo_pedido, id_stokki) VALUES (2,'#PS-5','abc')")
+        conn.execute("INSERT INTO portal_envios (id, codigo_pedido, id_stokki) VALUES (3,'#PS-6',6)")
+        conn.executemany("INSERT INTO portal_entradas (id, status, fluxo, envio_id) VALUES (?,?,?,?)",
+                         [(2, "ABERTO", "cross", 2), (3, "ABERTO", "cross", 3)])
+        self.assertEqual(ce.ids_stokki_via_entrada(conn), {5, 6})
+        self.assertIn("PS-6", ce.codigos_aguardando_chegada(conn))
+
+
+class AvisoEsquemaTest(unittest.TestCase):
+    def test_consulta_falha_com_coluna_presente_avisa(self):
+        conn = _banco()
+        conn.execute("DROP TABLE portal_envios")  # fluxo existe, mas o JOIN quebra
+        with self.assertLogs("nucleo.cross_entrada", level="WARNING"):
+            self.assertEqual(ce.codigos_aguardando_chegada(conn), set())
+
+    def test_coluna_ausente_fica_em_silencio(self):
+        conn = _banco(com_fluxo=False)
+        with self.assertNoLogs("nucleo.cross_entrada", level="WARNING"):
+            self.assertEqual(ce.codigos_aguardando_chegada(conn), set())
+
+
 class CarregadoresTest(unittest.TestCase):
     def test_carregar_de_arquivo_e_inexistente(self):
         with tempfile.TemporaryDirectory() as d:
@@ -89,10 +129,11 @@ class CarregadoresTest(unittest.TestCase):
             _povoar(conn)
             conn.close()
             self.assertEqual(ce.carregar_aguardando_chegada(caminho), {"PS-43354"})
-            self.assertEqual(ce.carregar_ids_stokki_via_entrada(caminho), {51, 52, 55})
+            self.assertEqual(ce.carregar_ids_stokki_via_entrada(caminho), {1, 2, 4, 43354})
             inexistente = Path(d) / "nao_existe.db"
-            self.assertEqual(ce.carregar_aguardando_chegada(inexistente), set())
-            self.assertEqual(ce.carregar_ids_stokki_via_entrada(inexistente), set())
+            with self.assertLogs("nucleo.cross_entrada", level="WARNING"):
+                self.assertEqual(ce.carregar_aguardando_chegada(inexistente), set())
+                self.assertEqual(ce.carregar_ids_stokki_via_entrada(inexistente), set())
             self.assertFalse(inexistente.exists())
 
 

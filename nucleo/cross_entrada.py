@@ -9,6 +9,7 @@ anuncia a NF do Cross como entrada (portal_entradas.fluxo='cross') ligada ao ped
 (uso dos gravadores).
 """
 import logging
+import re
 import sqlite3
 from pathlib import Path
 
@@ -38,30 +39,66 @@ def garantir_colunas(conn) -> None:
 
 
 def _consultar(conn, sql: str) -> list:
-    """Linhas da consulta; tabela ou coluna ausente = []."""
+    """Linhas da consulta; tabela ou coluna ausente = []. Coluna `fluxo` presente e consulta falhando
+    e erro de esquema/banco de verdade: avisa no log (segue [])."""
     try:
         return conn.execute(sql).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as e:
+        try:
+            tem_fluxo = any(r[1] == "fluxo" for r in conn.execute("PRAGMA table_info(portal_entradas)"))
+        except sqlite3.Error:
+            tem_fluxo = False
+        if tem_fluxo:
+            logger.warning(f"Consulta do Cross via entrada falhou com a coluna fluxo presente (segue sem a regra): {e}")
         return []
 
 
+def _numero_ps(codigo) -> int | None:
+    """'#PS-123' / 'PS-123-R1' -> 123 (numero do pedido na Stokki = id_stokki); outro formato -> None."""
+    for c in codigos_base(codigo):
+        m = re.fullmatch(r"PS-(\d+)", c)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _id_valido(valor) -> int | None:
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
 def codigos_aguardando_chegada(conn) -> set[str]:
-    """Codigos base dos PS de entradas Cross ainda nao conferidas e nao canceladas."""
+    """Codigos base dos PS de entradas Cross ainda nao conferidas e nao canceladas. O PS e achado pelas
+    duas colunas (codigo_pedido e id_stokki -> 'PS-{id}'): uma delas pode estar NULL."""
     linhas = _consultar(conn, """
-        SELECT v.codigo_pedido
+        SELECT v.codigo_pedido, v.id_stokki
           FROM portal_entradas e JOIN portal_envios v ON v.id = e.envio_id
          WHERE e.fluxo = 'cross' AND e.conferido_em IS NULL
            AND COALESCE(e.status, '') != 'CANCELADO'""")
-    return {c for (codigo,) in linhas for c in codigos_base(codigo)}
+    saida: set[str] = set()
+    for codigo, id_stokki in linhas:
+        saida.update(codigos_base(codigo))
+        ident = _id_valido(id_stokki)
+        if ident is not None:
+            saida.add(f"PS-{ident}")
+    return saida
 
 
 def ids_stokki_via_entrada(conn) -> set[int]:
-    """id_stokki do PS de toda entrada Cross (conferida ou nao)."""
+    """Numero Stokki do PS de toda entrada Cross (conferida ou nao), por id_stokki ou pelo numero do
+    codigo_pedido. Valor ruim pula so a propria linha."""
     linhas = _consultar(conn, """
-        SELECT v.id_stokki
+        SELECT v.id_stokki, v.codigo_pedido
           FROM portal_entradas e JOIN portal_envios v ON v.id = e.envio_id
-         WHERE e.fluxo = 'cross' AND v.id_stokki IS NOT NULL""")
-    return {int(i) for (i,) in linhas}
+         WHERE e.fluxo = 'cross'""")
+    saida: set[int] = set()
+    for id_stokki, codigo in linhas:
+        for ident in (_id_valido(id_stokki), _numero_ps(codigo)):
+            if ident is not None:
+                saida.add(ident)
+    return saida
 
 
 def esta_aguardando(codigo: str | None, aguardando: set[str]) -> bool:

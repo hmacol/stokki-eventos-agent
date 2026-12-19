@@ -84,7 +84,8 @@ def rodar(confirmar: bool, sessao=None) -> dict:
                 falhas += 1
             elif confirmar:
                 avancados += 1
-    print(f"fim: {falhas} pedido(s) com falha, {armazenagem} de armazenagem deixado(s) como esta(o)")
+    extra = f", {via_entrada} via Pedido de Entrada (nao avancado(s))" if via_entrada else ""
+    print(f"fim: {falhas} pedido(s) com falha, {armazenagem} de armazenagem deixado(s) como esta(o){extra}")
     return {"abertos": abertos, "avancados": avancados, "falhas": falhas, "armazenagem": armazenagem,
             "via_entrada": via_entrada}
 

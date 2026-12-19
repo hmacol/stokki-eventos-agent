@@ -60,6 +60,19 @@ class TestRodar(unittest.TestCase):
             self.assertEqual(res["via_entrada"], 1)
             self.assertEqual(res["abertos"], 2)
 
+    def test_linha_fim_mostra_via_entrada_so_quando_maior_que_zero(self):
+        import contextlib
+        import io
+        for via, esperado in (({55}, "1 via Pedido de Entrada"), ((), None)):
+            saida = io.StringIO()
+            with contextlib.redirect_stdout(saida):
+                self._rodar(True, [0], linhas=[_linha(10), _linha(55)], via_entrada=via)
+            fim = [l for l in saida.getvalue().splitlines() if l.startswith("fim:")][0]
+            if esperado:
+                self.assertIn(esperado, fim)
+            else:
+                self.assertNotIn("Pedido de Entrada", fim)
+
     def test_embarcador_sem_xd_e_pulado(self):
         self._rodar(True, [0, 0, 0])
         self.assertEqual(self.iterar.call_count, 1)
