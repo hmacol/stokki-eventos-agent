@@ -549,7 +549,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
    Prontidão na Stokki (plano 1.2) ......... nucleo/prontidao_stokki.py (retrato vigia_stokki_abertos; era de
                                              planejamento_rotas): rascunhos_rota.enviar_rascunho tira da rota a
                                              parada EM ESPERA (On hold / fila da Estação; volta ao pool) e
-                                             incrementar_rotas (botão) não encaixa pedido nessa situação. Desde
+                                             incrementar_rotas (botão) não encaixa pedido nessa situação. Mesmas 3 portas (envio, incremento, adicionar em rota enviada) barram Cross aguardando chegada (nucleo/cross_entrada). Desde
                                              09/11 (Hugo) em aberto/separação/conferência vão pra rota; o bloco
                                              "Em separação na Stokki" do pool só informa.
    Eventos pro freshhub (plano 1.2) ........ nucleo/eventos_freshhub.py: roteirizado (lote de rascunho gravado,
