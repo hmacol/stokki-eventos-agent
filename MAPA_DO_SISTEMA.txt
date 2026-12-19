@@ -948,6 +948,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              08h-20h; --modo-teste)
  07..19:10 (1h)              stokki-embarcadores-novos       embarcadores_stokki.py (pré-cadastro + convite;
                                                              --modo-teste)
+ a cada minuto               espera-cliente                  nucleo/espera_cliente_rotina.py (motorista esperando
+                                                             no cliente: cobra o embarcador aos 7/14 min, escala
+                                                             aos 21, reabre no prazo, encerra; --modo-teste;
+                                                             NOVO, UNIT NÃO INSTALADA na VPS, instalar no deploy)
 
  infra/sequencia_tarde.sh (16h desde 05/10, para no 1º erro):
    executar_tudo.py -> verificar_pedidos_duplicados_vuupt.py ->
@@ -1094,7 +1098,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                               carregar_embarcadores filtra, mas se tirar todo mundo a
                               lista inteira vale. Edita no portal (Notificações) e no
                               painel (/notificacoes, editor do embarcador).
- chaves_sistema.py             Catálogo das 59 chaves liga/desliga (rótulo, grupo, padrão,
+ chaves_sistema.py             Catálogo das 60 chaves liga/desliga (rótulo, grupo, padrão,
                                efeito externo) e a decisão única de cada uma:
                                TELA > CONFIG > PADRÃO (ligado(config, caminho)).
                                A leitura não cria o banco nem tabela (em banco WAL pode
@@ -1220,6 +1224,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                teto próprio pagamentos_pontuais.teto_diario (padrão 30), não
                                gasta o teto interno; trava e grupo em
                                painel_agentes/pagamentos_pontuais.py.
+                               Espera no cliente (18/12, avisar_espera): teto próprio espera_cliente.teto_diario (padrão 150);
+                               a unit stokki-espera-cliente tem nome em NOMES_DAS_TAREFAS.
  resumo_email_whatsapp.py      Timer 07:15-08:45: acha por IMAP o e-mail "Resumo do
                                e-mail · DD/MM" (escrito pela rotina na nuvem
                                "Resumo diario do Gmail (7h)", claude.ai/code/routines)
@@ -2023,6 +2029,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  recalcular_km_rotas.py    Backfill de km.
  chamados_motorista.py     Chat "Ajuda" -> fila /atendimento do painel.
  assistente_motorista.py   Triagem com Claude.
+                           Espera no cliente (18/12): "Que tipo de ajuda você precisa?", lista de motivos, acionar_espera
+                           (chamados_motorista.py) e chips espera:*; só com espera_cliente.ativo.
+ espera_cliente.py         Espera do motorista no cliente (18/12; chave espera_cliente.ativo, DESLIGADA): tabelas esperas_cliente*,
+                           motivos, abrir/decidir/encerrar e pendencias (cobrança aos 7 e 14 min, escalada aos 21). Não envia nada.
+ espera_cliente_avisos.py  Textos e envios: grupo do WhatsApp do embarcador, e-mail de reserva, chat e grupo do motorista,
+                           escalada à logística (grupo_logistica_id).
+ espera_cliente_rotina.py  Rotina de 1 min (timer stokki-espera-cliente): primeiro aviso atrasado, cobranças 7/14, escalada 21,
+                           reabertura no prazo, encerramento e pergunta dos 30 min; --modo-teste só lista.
+ grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).
+                           Testes: test_espera_cliente*.py, test_grupos_embarcadores.py.
  validacao_fotos.py        Nitidez + Claude conferindo NF/recibo (DESLIGADA; liga em
                            api_motorista.validacao_fotos.ativo). 20/11: Haiku 5.5,
                            Canhoteira FreshLog pela linha do PS, foto que nao e
@@ -2229,6 +2245,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            Testes:
                            test_pedidos_parados_registro.py.
  atendimento_chamados.py   Tela /atendimento (chamados do portal e do app).
+                           Espera no cliente (18/12): cards de espera no chamado e POST
+                           /api/atendimento/chamados/<id>/espera/decidir (logística registra a decisão do embarcador).
  grupos_equipe.py          Aba "Grupos" do /atendimento (19/10): grupos internos
                            da equipe, abertos a todos do Atendimento, só texto,
                            não lidas + aviso sonoro (só com o painel aberto),
@@ -2382,6 +2400,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               com o link de definir PIN pros e-mails do cadastro
                               (gerenciar_clientes.enviar_convite), inativa/reativa e
                               exclui; só clientes_portal, via portal_cliente/auth_cliente.py)
+                              Grupo do WhatsApp de cada embarcador (18/12): GET /api/embarcadores/grupos (sugestões) e
+                              POST /api/embarcadores/grupos/confirmar (nucleo/grupos_embarcadores.py; só grava o confirmado).
    /notificacoes              notificacoes.html + notificacoes_tela.py (só total: liga,
                               pilota ou desliga os envios a embarcador/transportadora;
                               geral, tipo, exceção, piloto, histórico, e-mails do
@@ -2678,6 +2698,9 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            Templates ciencia.html e ciencia_erro.html. Só age de verdade com
                            ENVIAR na tela Notificações ou no cliente teste; senão simula
                            (faixa "modo piloto"). Funciona com alteracao_entrega desligada.
+ link_espera.py           /espera/<token> (48 h), /espera/<token>/decidir e /espera/<token>/foto/<arquivo>: página pública
+                           (sem login) onde o embarcador diz o que o motorista faz na espera no cliente. Templates
+                           espera.html e espera_erro.html. Aviso por nucleo/espera_cliente_avisos.py. Testes: test_link_espera.py.
  consulta_transportadora_web.py  /transportadora/<token>: embarcador responde (retirada, redespacho,
                            entrega) sobre transportadora nova, sem login; template consulta_transportadora.html.
  bloqueio_area.py          Bloqueio de área não atendida. Classificar a transportadora do XML
@@ -3090,6 +3113,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    notificacoes_whatsapp     notificar_whatsapp.py (teto diário, repetição, falhas;
                              origem cliente_sem_resposta = aviso direto ao embarcador;
                              motorista_atualizacao e motorista_atualizacao_piloto = link de atualização)
+   esperas_cliente, esperas_cliente_paradas, esperas_cliente_decisoes, esperas_cliente_envios, esperas_cliente_perguntas
+                             nucleo/espera_cliente.py (garantir_tabelas, 18/12): a espera (estado, ciclo, cobranças),
+                             pedidos/paradas dela, decisões do embarcador, envios por etapa e a pergunta dos 30 min
+   embarcadores_grupos_whatsapp  nucleo/grupos_embarcadores.py: grupo confirmado de cada embarcador (sender_id único)
    agendamentos_pedido, redespacho_pendente   raiz (agendamento/redespacho)
    tratativas_pedido         tratativas.py
    torre_excecoes_tratadas, torre_rotas_encerradas, torre_entregas_manuais
@@ -3265,7 +3292,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.
- - Chaves do catálogo de chaves_sistema.py (59 liga/desliga): regra TELA > CONFIG > PADRÃO.
+ - Chaves do catálogo de chaves_sistema.py (60 liga/desliga): regra TELA > CONFIG > PADRÃO.
    Depois de mexida na tela /liberacoes, o config NÃO vale mais para aquela chave até
    "Voltar a seguir o config" (apaga a linha da tabela chaves_sistema). Sem linha ou sem
    tabela = vale o config como sempre valeu.
@@ -3429,3 +3456,19 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
        StokkiSession, não faz login próprio. Unit/timer infra/cadastrar-produtos-stokki.* NÃO habilitar antes da
        chave e da homologação do roteiro Playwright (stokki/criar_produto.py).
 
+ - Ajuda por espera no cliente (18/12, ramo espera-cliente; chave espera_cliente.ativo DESLIGADA, liga em /liberacoes):
+     * Config, seção espera_cliente (ausente = nada é enviado): forcar_destino_whatsapp (ausente = não envia; número =
+       piloto, tudo vai pra ele; "" = envio REAL) e forcar_destino_email (ausente = não envia; endereço = piloto; "" = real);
+       agentes_piloto (agent_id dos motoristas que entram no fluxo enquanto não for envio real); teto_diario (padrão 150,
+       próprio; a cópia de piloto conta no mesmo balde de 150/dia). Grupo da logística: whatsapp_notificacoes.grupo_logistica_id
+       (sem ele, o grupo interno grupo_id); a mensagem à logística segue a mesma trava e o mesmo teto das outras.
+     * Mexeu na seção espera_cliente do config? motorista-api e portal-cliente só leem o config na subida: reiniciar os
+       dois logo depois de editar, principalmente ao VOLTAR pro piloto (o painel e a rotina leem o config a cada uso).
+     * O robô NÃO lê resposta escrita no grupo: a decisão do embarcador só vale pelo link (/espera/<token>) ou registrada
+       pela logística no /atendimento (espera/decidir).
+     * A rede de segurança da rotina (espera_cliente_rotina.py) só reenvia o primeiro aviso depois de 5 min sem canal,
+       porque a 2ª tentativa com a 1ª ainda enviando cairia em e-mail e escalada falsos (depois de o aviso sair,
+      avisar_inicio não reenvia: confere a linha AVISO/enviado do ciclo atual).
+     * Foto no link público só aparece se foi enviada pelo motorista depois de a espera abrir e se o chamado só tem
+       esperas de um embarcador.
+     * Timer stokki-espera-cliente (a cada minuto): unit NOVA, NÃO INSTALADA na VPS; instalar só no deploy.

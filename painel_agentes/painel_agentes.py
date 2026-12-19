@@ -2561,9 +2561,12 @@ def api_acessos_senha():
 @requer_auth
 def embarcadores_portal():
     from portal_cliente import auth_cliente as contas
+    from nucleo import grupos_embarcadores
     conn = contas.conectar()
     try:
         linhas = contas.listar_embarcadores(conn)
+        for e in linhas:   # vinculo ja gravado: aparece mesmo com o gateway do WhatsApp fora
+            e["grupo"] = grupos_embarcadores.grupo_do_embarcador(conn, e["sender_id"])
     finally:
         conn.close()
     for e in linhas:
@@ -2625,6 +2628,52 @@ def api_embarcadores_conta():
     logging.getLogger(__name__).info("embarcadores.conta acao=%s cnpj=%s por=%s",
                                      acao, emb["cnpj"], session.get("usuario", ""))
     return jsonify(resposta)
+
+
+# Grupo de WhatsApp de cada embarcador (18/12, espera do motorista no cliente): o aviso
+# de espera sai nesse grupo. A lista vem dos grupos que o robo enxerga; so grava com
+# a escolha da equipe.
+
+@app.route("/api/embarcadores/grupos")
+@requer_auth(niveis=("total",))
+def api_embarcadores_grupos():
+    """Grupos do gateway, embarcadores com o grupo confirmado e a sugestao de cada um."""
+    from portal_cliente import auth_cliente as contas
+    from nucleo import grupos_embarcadores
+    conn = contas.conectar()
+    try:
+        return jsonify(grupos_embarcadores.listar(conn, _carregar_config().get("whatsapp_notificacoes") or {}))
+    finally:
+        conn.close()
+
+
+@app.route("/api/embarcadores/grupos/confirmar", methods=["POST"])
+@requer_auth(niveis=("total",))
+@exige_mesma_origem
+def api_embarcadores_grupos_confirmar():
+    """{"sender_id": int, "grupo_id": str, "grupo_nome": str}; grupo_id vazio desfaz o vínculo."""
+    from portal_cliente import auth_cliente as contas
+    from nucleo import grupos_embarcadores
+    body = request.get_json(force=True, silent=True)
+    usuario = session.get("usuario") or g.nivel_acesso
+    if not (isinstance(body, dict) and isinstance(body.get("sender_id"), int) and not isinstance(body["sender_id"], bool)
+            and isinstance(body.get("grupo_id"), str) and isinstance(body.get("grupo_nome", ""), str)):
+        motivo = "Corpo inválido: esperado {\"sender_id\": número, \"grupo_id\": texto, \"grupo_nome\": texto}."
+        logging.getLogger(__name__).warning("embarcadores.grupo recusado sender_id=%s por=%s: %s",
+                                            body.get("sender_id") if isinstance(body, dict) else None, usuario, motivo)
+        return jsonify({"erro": motivo}), 400
+    conn = contas.conectar()
+    try:
+        if not conn.execute("SELECT 1 FROM interno WHERE sender_id = ?", (body["sender_id"],)).fetchone():
+            motivo = f"Embarcador {body['sender_id']} não encontrado no cadastro."
+            logging.getLogger(__name__).warning("embarcadores.grupo recusado sender_id=%s por=%s: %s",
+                                                body["sender_id"], usuario, motivo)
+            return jsonify({"erro": motivo}), 400
+        grupos_embarcadores.confirmar(conn, body["sender_id"], body["grupo_id"], body.get("grupo_nome", ""),
+                                      usuario)
+    finally:
+        conn.close()
+    return jsonify({"ok": True})
 
 
 # --- Notificacoes (24/10): geral, tipo, excecao, piloto e e-mails do embarcador.

@@ -91,6 +91,8 @@ _LINHAS = (
     (_G_MOT, "Atualização de cadastro", "atualizacao_motoristas.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Renomear grupos de WhatsApp dos motoristas", "atualizacao_motoristas.renomear_grupos", False,
      "renomeia de verdade os grupos de WhatsApp dos motoristas"),
+    (_G_MOT, "Ajuda por espera no cliente", "espera_cliente.ativo", False,
+     "manda WhatsApp e e-mail a embarcadores e motoristas quando o motorista pede ajuda por espera no cliente"),
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
      "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
     (_G_MOT, "Rota de amanhã só com presença confirmada", "disponibilidade_confirmacao.exigir", False,
@@ -179,6 +181,8 @@ _LINHAS = (
 
 # O que o ponto de leitura realmente faz (a tela mostra no lugar do rotulo)
 _DESCRICOES = {
+    "espera_cliente.ativo":
+        "Motorista que pede ajuda por espera no cliente (nota, pedido não reconhecido, sem agendamento, local fechado, 30 minutos) aciona o embarcador por WhatsApp e link, com cobrança aos 7 e 14 minutos e escalada aos 21. Desligada, vale o chat de ajuda de hoje. Enquanto a trava de destino não for envio real, só os motoristas de agentes_piloto entram.",
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":

@@ -134,6 +134,12 @@ ORIGEM_MOTORISTA_ATUALIZACAO = "motorista_atualizacao"
 ORIGEM_MOTORISTA_ATUALIZACAO_PILOTO = "motorista_atualizacao_piloto"
 ORIGENS_ATUALIZACAO = (ORIGEM_MOTORISTA_ATUALIZACAO, ORIGEM_MOTORISTA_ATUALIZACAO_PILOTO)
 TETO_ATUALIZACAO_PADRAO = 15
+# aviso/cobranca de espera do motorista no cliente (grupo do embarcador, do motorista e da logistica):
+# teto proprio (espera_cliente.teto_diario, padrao 150); a copia de piloto conta no mesmo balde de 150/dia
+ORIGEM_ESPERA = "espera_cliente"
+ORIGEM_ESPERA_PILOTO = "espera_cliente_piloto"
+ORIGENS_ESPERA = (ORIGEM_ESPERA, ORIGEM_ESPERA_PILOTO)
+TETO_ESPERA_PADRAO = 150
 # Avisos de rota/chat ao motorista que usa o app pelo navegador (PWA, iPhone): origem e teto PROPRIOS
 # (rota nova nao pode ficar sem aviso porque a campanha de atualizacao gastou a cota). Trava:
 # avisos_app_motoristas.forcar_destino_whatsapp (ausente = desligado, numero = piloto, "" = real).
@@ -227,6 +233,7 @@ NOMES_DAS_TAREFAS = {
     "documentos-incremental": "Busca das notas fiscais dos pedidos",
     "embarcadores-novos": "Pré-cadastro de embarcador novo da Stokki",
     "ensaio-restauracao": "Teste semanal da cópia de segurança",
+    "espera-cliente": "Aviso e cobrança do embarcador quando o motorista espera no cliente",
     "expedicao-frequente": "Baixa das entregas na Stokki",
     "finalizar-rotas-entregues": "Fechamento das rotas com tudo entregue",
     "informativo-mensal": "Informativo mensal de dias de entrega",
@@ -761,11 +768,13 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
         filtro, args = "origem = ?", (ORIGEM_MOTORISTA,)
     elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ESCALA_MOTORISTA) or origem in ORIGENS_AVISO_APP:
         filtro, args = "origem = ?", (origem,)
+    elif origem in ORIGENS_ESPERA:
+        filtro, args = f"origem IN ({','.join('?' * len(ORIGENS_ESPERA))})", ORIGENS_ESPERA
     elif origem in ORIGENS_PILOTO:
         filtro, args = f"origem IN ({marcas})", ORIGENS_PILOTO
     else:
         proprias = (ORIGEM_CLIENTE, ORIGEM_MOTORISTA, *ORIGENS_ATUALIZACAO, ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA,
-                    ORIGEM_ESCALA_MOTORISTA, *ORIGENS_AVISO_APP)
+                    ORIGEM_ESCALA_MOTORISTA, *ORIGENS_AVISO_APP, *ORIGENS_ESPERA)
         filtro, args = (f"origem NOT IN ({','.join('?' * len(proprias))}) AND origem NOT IN ({marcas})",
                         (*proprias, *ORIGENS_PILOTO))
     return conn.execute(
@@ -782,6 +791,8 @@ def _teto(cfg: dict, origem: str, config: dict | None = None) -> int:
         return _inteiro(cfg.get("motoristas") or {}, "teto_diario", TETO_MOTORISTAS_PADRAO)
     if origem in ORIGENS_ATUALIZACAO:
         return _inteiro((config or {}).get("atualizacao_motoristas") or {}, "teto_diario", TETO_ATUALIZACAO_PADRAO)
+    if origem in ORIGENS_ESPERA:
+        return _inteiro((config or {}).get("espera_cliente") or {}, "teto_diario", TETO_ESPERA_PADRAO)
     if origem == ORIGEM_PAGAMENTO:
         return _inteiro((config or {}).get("pagamentos_pontuais") or {}, "teto_diario", TETO_PAGAMENTO_PADRAO)
     if origem == ORIGEM_ESCALA_MOTORISTA:
@@ -1722,6 +1733,35 @@ def avisar_motorista_link_atualizacao(link_id: int, grupo_id: str, grupo_nome: s
     except Exception as exc:
         logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
         return "falhou", False
+
+
+def grupo_logistica(config: dict) -> str | None:
+    """Grupo ALERTA LOGISTICA (whatsapp_notificacoes.grupo_logistica_id); sem ele, o grupo interno
+    (grupo_id) que o despachar usa quando nao recebe destino."""
+    cfg = (config or {}).get("whatsapp_notificacoes") or {}
+    return cfg.get("grupo_logistica_id") or cfg.get("grupo_id") or None
+
+
+def avisar_espera(espera_id: int, etapa: str, grupo_id: str, grupo_nome: str, texto: str, config: dict,
+                  modo_teste: bool = False, **kw) -> str:
+    """Manda o aviso/cobranca de espera no grupo (do embarcador ou do motorista). Situacoes:
+    desligado | modo_teste | enviado | falhou | nao_enviado. Uma mensagem por espera e etapa
+    (assinatura espera:<id>:<etapa>). Trava: espera_cliente.forcar_destino_whatsapp (ausente =
+    desligado, numero = piloto com '[teste -> grupo X]' na frente, "" = grupo real). Nunca levanta."""
+    try:
+        from nucleo import espera_cliente  # import tardio: evita ciclo
+        destino = espera_cliente.destino_whatsapp(config)
+        if destino is None or not grupo_id or not gateway_clientes_ok(config):
+            return "desligado"
+        piloto = bool(destino)
+        if piloto:
+            texto = f"[teste → grupo {grupo_nome}]\n{texto}"
+        origem = ORIGEM_ESPERA_PILOTO if piloto else ORIGEM_ESPERA
+        return despachar(config, origem, "espera_cliente", texto, f"espera:{espera_id}:{etapa}",
+                         modo_teste=modo_teste, grupo_id=f"{destino}@c.us" if piloto else grupo_id, **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
 
 
 _ROTULO_DOCUMENTO_PENDENTE = {"cnh": "CNH", "crlv": "documento do veículo (CRLV)", "selfie": "selfie",

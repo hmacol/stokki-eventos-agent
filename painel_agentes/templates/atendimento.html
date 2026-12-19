@@ -93,6 +93,8 @@
   .lateral .card { padding: 14px 16px; gap: 8px; overflow: visible; flex: none; }
   .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
   .kv span:first-child { color: var(--texto-suave); } .kv span:last-child { font-weight: 600; text-align: right; }
+  .lateral [data-espera-form] { display: flex; flex-direction: column; gap: 8px; }
+  .lateral [data-espera-form] select, .lateral [data-espera-form] textarea { font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--borda); border-radius: 6px; background: var(--superficie); color: inherit; }
   .vazio { padding: 28px 18px; color: var(--texto-suave); text-align: center; font-size: 13px; }
   .oculto { display: none !important; }
   .mono { font-family: 'Cascadia Code', Consolas, monospace; }
@@ -427,6 +429,50 @@
   // ── lateral ───────────────────────────────────────────────────────────────
   // Contexto de um chamado do app do motorista: quem é ele, a rota de hoje,
   // a parada em foco e o quanto já rendeu -- o mesmo que o assistente viu.
+  // Espera no cliente (18/12): um card por espera do chamado. A decisão do embarcador (que respondeu por
+  // telefone ou no grupo, sem usar o link) é registrada aqui, só enquanto a espera está aguardando.
+  const AVISO_RETORNO = 'O retorno da mercadoria gera cobrança de reentrega conforme a tabela vigente.';
+  function cardEspera(e) {
+    const kv = (a, b) => `<div class="kv"><span>${a}</span><span>${b}</span></div>`;
+    const decisao = e.decisao ? `${esc(e.decisao_rotulo)}${e.decisao_por ? ' · ' + esc(e.decisao_por) : ''}${e.decisao_hora ? ' às ' + esc(e.decisao_hora) : ''}${e.decisao_via === 'PAINEL' ? ' (registrado pela logística)' : ''}` : '';
+    return `<div class="card" data-espera="${e.id}"><span class="rot">Espera no cliente · ${esc(e.estado_rotulo)}</span>` +
+      kv('Embarcador', esc(e.embarcador_curto || '—')) + kv('Pedidos', esc(e.codigos || '—')) + kv('Destinatário', esc(e.destinatario_nome || '—')) +
+      kv('Motivo', esc(e.motivo_rotulo)) +
+      kv('No local', e.minutos_no_local != null ? `há ${e.minutos_no_local} min (desde ${esc(e.inicio_hora)})` : 'chegada não registrada') +
+      kv('Aviso ao embarcador', esc(e.canal_rotulo)) + kv('Cobranças feitas', e.cobrancas || 0) +
+      (decisao ? kv('Decisão', decisao) : '') + (e.decisao_texto ? `<div class="nota">“${esc(e.decisao_texto)}”</div>` : '') +
+      (e.estado === 'ABERTA' ? `<button type="button" class="botao-linha" data-espera-abrir="${e.id}">Registrar decisão do embarcador</button>
+        <div class="oculto" data-espera-form="${e.id}">
+          <select data-espera-decisao aria-label="Decisão do embarcador">${Object.entries(BOOT.decisoes_espera).map(([k, r]) => `<option value="${k}">${esc(r)}</option>`).join('')}</select>
+          <textarea class="oculto" data-espera-texto rows="3" maxlength="500" placeholder="Orientação do embarcador" aria-label="Orientação do embarcador"></textarea>
+          <div class="nota oculto" data-espera-aviso>${esc(AVISO_RETORNO)}</div>
+          <button type="button" class="botao-p" data-espera-enviar="${e.id}">Registrar</button>
+        </div>` : '') + `</div>`;
+  }
+  $('lateral').addEventListener('click', async e => {
+    const abrirForm = e.target.closest('[data-espera-abrir]');
+    if (abrirForm) { abrirForm.nextElementSibling.classList.toggle('oculto'); return; }
+    const enviar = e.target.closest('[data-espera-enviar]'); if (!enviar || !st.chamado) return;
+    const form = enviar.closest('[data-espera-form]');
+    const decisao = form.querySelector('[data-espera-decisao]').value, texto = form.querySelector('[data-espera-texto]').value.trim();
+    if (decisao === 'OUTRA' && texto.length < 3) { alert('Escreva a orientação do embarcador.'); return; }
+    if (decisao === 'RETORNAR' && !confirm(AVISO_RETORNO + '\n\nConfirmar o retorno da mercadoria?')) return;
+    enviar.disabled = true;
+    try {
+      await api(`/api/atendimento/chamados/${st.chamado.id}/espera/decidir`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ espera_id: Number(enviar.dataset.esperaEnviar), decisao, texto }) });
+      await abrir(st.chamado.id);
+    } catch (err) {
+      alert(err.message); enviar.disabled = false;
+      if (err.message.startsWith('Esta espera já foi')) abrir(st.chamado.id);   // 409: o card passa a mostrar a decisão já registrada
+    }
+  });
+  $('lateral').addEventListener('change', e => {
+    const sel = e.target.closest('[data-espera-decisao]'); if (!sel) return;
+    const form = sel.closest('[data-espera-form]');
+    form.querySelector('[data-espera-texto]').classList.toggle('oculto', sel.value !== 'OUTRA');
+    form.querySelector('[data-espera-aviso]').classList.toggle('oculto', sel.value !== 'RETORNAR');
+  });
+
   function renderLateralMotorista(cx, kv) {
     const m = cx.motorista, r = cx.rota, p = cx.parada, e = cx.extrato;
     const real = v => v == null ? '—' : 'R$ ' + Number(v).toFixed(2).replace('.', ',');
@@ -463,6 +509,7 @@
         (cx.tarifa ? kv('Tarifa', `${real(cx.tarifa.valor_base)} + ${cx.tarifa.km_franquia} km`) : '') +
         `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><a class="botao-linha" href="${BASE}/financeiro/pedagios" target="_blank" rel="noopener">Pedágios</a></div></div>`;
     }
+    html += (cx.esperas || []).map(cardEspera).join('');
     html += `<div class="card"><span class="rot">Outros chamados deste motorista</span>${cx.outros.length ? cx.outros.map(o => `<div class="kv" style="cursor:pointer" data-id="${o.id}"><span><span class="mono" style="color:var(--texto-suave)">#${o.id}</span> ${esc(o.assunto || '')}</span><span class="pill ${o.status}"><i></i>${esc(o.status_rotulo)}</span></div>`).join('') : '<div class="nota">Nenhum outro chamado.</div>'}</div>`;
     $('lateral').innerHTML = html;
   }

@@ -121,6 +121,45 @@ def liberar_envios(conn_envios, conn_dedicados, chamado: dict, ids: list[int], m
     return {"liberados": [e["id"] for e in alvo], "valores": valores}
 
 
+# ── Espera do motorista no cliente (18/12) ───────────────────────────────────
+# A logistica registra a decisao do embarcador quando ele respondeu por telefone
+# ou no grupo em vez de usar o link.
+
+ROTULOS_DECISAO = {
+    "RESOLVIDO": "Já resolvi com o destinatário",
+    "AGUARDAR_15": "Aguardar mais 15 min",
+    "AGUARDAR_30": "Aguardar mais 30 min",
+    "RETORNAR": "Pode retornar com a mercadoria",
+    "OUTRA": "Outra orientação",
+}
+ROTULOS_CANAL = {"GRUPO": "Grupo de WhatsApp", "EMAIL": "E-mail", "NENHUM": "Aviso não saiu"}
+ROTULOS_ESTADO_ESPERA = {"ABERTA": "Aguardando o embarcador", "AGUARDANDO_PRAZO": "Prazo dado pelo embarcador",
+                         "DECIDIDA": "Decisão registrada", "ENCERRADA": "Encerrada"}
+
+
+def _hora(txt) -> str:
+    from nucleo import espera_cliente
+    d = espera_cliente._ler(txt)
+    return d.strftime("%H:%M") if d else ""
+
+
+def espera_para_tela(conn, e: dict) -> dict:
+    """Espera do chamado com os textos prontos pra tela (motivo, canal, estado, decisao em palavras, horas HH:MM)."""
+    from datetime import datetime
+    from nucleo import espera_cliente, grupos_embarcadores
+    inicio = espera_cliente._ler(e.get("inicio_em"))
+    fim = espera_cliente._ler(e.get("encerrada_em")) or datetime.now()
+    nome = grupos_embarcadores.contato_do_embarcador(conn, e.get("sender_id"))["nome"] if e.get("sender_id") else ""
+    return dict(
+        e, embarcador_curto=nome or e.get("embarcador_nome") or "",
+        motivo_rotulo=(espera_cliente.MOTIVOS.get(e["motivo"]) or {}).get("rotulo", e["motivo"]),
+        canal_rotulo=ROTULOS_CANAL.get(e.get("canal"), "Ainda não enviado"),
+        estado_rotulo=ROTULOS_ESTADO_ESPERA.get(e["estado"], e["estado"]),
+        decisao_rotulo=ROTULOS_DECISAO.get(e.get("decisao"), ""),
+        inicio_hora=_hora(e.get("inicio_em")), decisao_hora=_hora(e.get("decisao_em")),
+        minutos_no_local=max(0, int((fim - inicio).total_seconds() // 60)) if inicio and e.get("tem_chegada") else None)
+
+
 def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
     # garante a tabela pedidos_dedicados antes da 1a leitura em envios-bloqueados
     try:
@@ -165,6 +204,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
             WHERE tipo = ? AND motorista_cpf = ? AND criado_em >= datetime('now', 'localtime', '-30 days')
         """, (ch.TIPO_MOTORISTA, cpf)).fetchone()
         pendentes = assistente_motorista.paradas_pendentes(ctx)
+        from nucleo import espera_cliente
         return {
             "tipo": ch.TIPO_MOTORISTA,
             "motorista": {"nome": motorista.get("nome"), "cpf": cpf, "telefone": motorista.get("telefone"),
@@ -176,6 +216,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
             "parada": _parada_com_nf(chamado.get("pedido_dados")),
             "extrato": ctx.get("extrato"),
             "tarifa": ctx.get("tarifa"),
+            "esperas": [espera_para_tela(conn, e) for e in espera_cliente.do_chamado(conn, chamado["id"])],
             "outros": [{"id": r["id"], "assunto": r["assunto"], "status": r["status"],
                         "status_rotulo": ch.ROTULOS_STATUS.get(r["status"], r["status"]),
                         "quando": ch.rotulo_quando(r["atualizado_em"])} for r in outros],
@@ -243,6 +284,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
                 "contagens": ch.contagens_fila(conn, _usuario()),
                 "horario_logistica": ch.texto_horario(config, ch.PERFIL_LOGISTICA),
                 "areas": ch.AREAS, "areas_motorista": ch.AREAS_MOTORISTA, "status_rotulos": ch.ROTULOS_STATUS,
+                "decisoes_espera": ROTULOS_DECISAO,
                 "chamado_inicial": request.args.get("chamado", type=int),
                 "url_portal": ch.url_base(config),
                 "respostas_rapidas": ch.cfg_chamados(config).get("respostas_rapidas") or [
@@ -408,6 +450,66 @@ def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
     def api_atd_reabrir(chamado_id):
         config = _config()
         return _acao(chamado_id, lambda conn, c: (ch.reabrir(conn, c, config, f"por {_nome()}"), None))
+
+    @app.route("/api/atendimento/chamados/<int:chamado_id>/espera/decidir", methods=["POST"])
+    @requer_auth(niveis=NIVEIS)
+    @exige_mesma_origem
+    def api_atd_espera_decidir(chamado_id):
+        """{"espera_id", "decisao", "texto"}: grava a decisao do embarcador (via PAINEL) e avisa o motorista
+        em segundo plano. 404: espera de outro chamado; 409: a espera nao aceita mais decisao."""
+        from nucleo import espera_cliente as ec, espera_cliente_avisos
+        corpo = request.get_json(silent=True)
+        corpo = corpo if isinstance(corpo, dict) else {}
+        espera_id, decisao, texto = corpo.get("espera_id"), corpo.get("decisao"), corpo.get("texto") or ""
+
+        def recusar(status, motivo):
+            logger.warning("chamado %s: decisao de espera recusada (%s) espera=%s decisao=%s por=%s: %s",
+                           chamado_id, status, espera_id, decisao, _nome(), motivo)
+            return jsonify({"erro": motivo}), status
+
+        if not isinstance(espera_id, int) or isinstance(espera_id, bool):
+            return recusar(400, "Informe a espera.")
+        if decisao not in ec.DECISOES:
+            return recusar(400, "Decisão inválida.")
+        if not isinstance(texto, str):
+            return recusar(400, "Texto inválido.")
+        texto = texto.strip()
+        if decisao == "OUTRA" and not 3 <= len(texto) <= 500:
+            return recusar(400, "A outra orientação precisa ter de 3 a 500 caracteres.")
+        config = _config()
+        conn = ch.conectar()
+        try:
+            chamado = ch.buscar_chamado(conn, chamado_id)
+            if not chamado:
+                abort(404)
+            espera = ec.detalhe(conn, espera_id)
+            if not espera or espera["chamado_id"] != chamado_id:
+                return recusar(404, "Essa espera não pertence a este chamado.")
+            ultima = conn.execute("SELECT MAX(id) FROM portal_chamados_mensagens WHERE chamado_id = ?", (chamado_id,)).fetchone()[0] or 0
+            fim = ec.motivo_encerramento(conn, espera) if espera["estado"] == "ABERTA" else None
+            if fim:   # a parada ja foi baixada (ou cancelada...) e a rotina ainda nao encerrou: nada ao motorista
+                ch.em_segundo_plano(espera_cliente_avisos.comunicar_encerramento, ec.encerrar(conn, espera_id, fim),
+                                    config)
+                return recusar(409, "Esta espera já foi encerrada.")
+            try:
+                espera = ec.decidir(conn, espera_id, decisao, _nome(), "PAINEL", texto)
+            except ec.ErroEspera as e:
+                atual = ec.detalhe(conn, espera_id) or {}
+                if atual.get("estado") == "ENCERRADA":
+                    motivo = "Esta espera já foi encerrada."
+                elif atual.get("estado") not in (None, "ABERTA"):
+                    tela = espera_para_tela(conn, atual)
+                    motivo = (f"Esta espera já foi decidida: {tela['decisao_rotulo'] or 'sem decisão'}, por "
+                              f"{atual.get('decisao_por') or 'quem não foi identificado'}"
+                              f"{' às ' + tela['decisao_hora'] if tela['decisao_hora'] else ''}.")
+                else:
+                    motivo = f"Não foi possível registrar a decisão: {e}."
+                return recusar(409, motivo)
+            ch.em_segundo_plano(espera_cliente_avisos.comunicar_decisao, espera, config)
+            logger.info("chamado %s: espera %s decidida (%s) por %s pelo painel", chamado_id, espera_id, decisao, _nome())
+            return jsonify(_payload(conn, ch.buscar_chamado(conn, chamado_id), ultima))
+        finally:
+            conn.close()
 
     # ── NFs bloqueadas por area nao atendida (Hugo, 23/09) ───────────────────
 

@@ -81,6 +81,15 @@ def _vinculos(conn: sqlite3.Connection) -> dict[int, dict]:
     return resultado
 
 
+def grupo_do_motorista(conn: sqlite3.Connection, agent_id: int | None) -> dict | None:
+    """Grupo confirmado do motorista (pessoa que tem esse agent_id), ou None."""
+    if agent_id is None:
+        return None
+    pessoa = next((p for p in atu.pessoas(conn) if agent_id in p["agent_ids"]), None)
+    v = _vinculos(conn).get(pessoa["principal_id"]) if pessoa else None
+    return {"grupo_id": v["grupo_id"], "grupo_nome": v["grupo_nome"]} if v else None
+
+
 def sugerir(conn: sqlite3.Connection, cfg_openwa: dict, *, grupo=integracao_openwa.grupo,
             listar=integracao_openwa.listar_grupos) -> dict:
     """Le os grupos do padrao e sugere um por motorista. Nao grava nada."""

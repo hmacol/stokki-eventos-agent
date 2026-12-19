@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-espera-cliente.service a cada minuto (motorista esperando no cliente)
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=false
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

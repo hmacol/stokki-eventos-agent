@@ -13,7 +13,11 @@ Fluxo em etapas (chamado.etapa_assistente):
     parada   -> quando o assunto é entrega: qual pedido (TODAS as paradas da
                 rota, pendentes primeiro, com cliente/código/bairro/caixas)
                 ou "não é sobre um pedido". Sem rota: pede o código PS-.
-    problema -> o que aconteceu naquele pedido (chips de ocorrência)
+    problema -> o que aconteceu naquele pedido (chips de ocorrência; com a
+                ajuda por espera ligada e a parada em aberto, os motivos de
+                nucleo/espera_cliente.py -- Hugo, 18/12/2026)
+    espera   -> motivo que aciona o embarcador: sem modelo, respostas fixas
+                enquanto o embarcador decide
     livre    -> conversa com o modelo (Claude), que faz UMA pergunta por vez
                 com respostas prontas pra tocar e decide se resolveu ou se
                 precisa da logística
@@ -39,13 +43,14 @@ sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 
 import chamados as ch  # noqa: E402  (portal_cliente/chamados.py)
-from nucleo import banco, financeiro, nf_pedido  # noqa: E402
+from nucleo import banco, espera_cliente, espera_cliente_avisos, financeiro, nf_pedido  # noqa: E402
 from regras import tarifa_motorista  # noqa: E402
 
 logger = logging.getLogger("nucleo.assistente_motorista")
 
 MODELO_PADRAO = "claude-opus-5"
 ETAPA_AREA, ETAPA_PARADA, ETAPA_PROBLEMA, ETAPA_LIVRE = "area", "parada", "problema", "livre"
+ETAPA_ESPERA = "espera"
 SEM_PARADA = "__sem_parada__"
 OPCAO_ATENDENTE = {"rotulo": "Falar com a logística", "acao": "atendente", "estilo": "principal"}
 OPCAO_RESOLVEU = {"rotulo": "Resolveu, obrigado", "acao": "resolvido"}
@@ -65,6 +70,15 @@ PROBLEMAS_ENTREGA = {
     "documento": "Nota, boleto ou canhoto",
     "outro": "Outro",
 }
+# Ajuda por espera no cliente (Hugo, 18/12/2026): lista de espera_cliente.MOTIVOS
+# e botões da pergunta dos 30 minutos (espera_cliente_avisos.OPCOES_PERGUNTA_30).
+TEXTO_PERGUNTA_PROBLEMA = "O que aconteceu?"
+TEXTO_PERGUNTA_ESPERA = "Que tipo de ajuda você precisa?"
+TEXTO_ESPERA_ANDAMENTO = "O embarcador já foi avisado às {hora}. Aguarde mais um instante."
+TEXTO_ESPERA_LIVRE = "Recebido. Seguimos em contato com o cliente; se precisar, toque em Falar com a logística."
+TEXTO_ESPERA_NAO = "Certo. Se precisar, é só chamar."
+TEXTO_RESOLUCAO_ESPERA_NAO = "Motorista respondeu à pergunta dos 30 minutos que já estava sendo atendido."
+PREFIXO_ESPERA = "espera:"
 SITUACAO_ROTULO = {"PENDENTE": "Pendente", "EM_DESLOCAMENTO": "A caminho", "EM_ROTA": "No local",
                    "ENTREGUE": "Entregue", "PARCIAL": "Parcial", "INSUCESSO": "Não entregue",
                    "CANCELADA": "Cancelada"}
@@ -235,8 +249,23 @@ def _opcoes_paradas(paradas: list[dict]) -> list[dict]:
     return ops
 
 
-def _opcoes_problemas() -> list[dict]:
-    return [{"rotulo": r, "valor": PREFIXO_PROBLEMA + k, "acao": "chip"} for k, r in PROBLEMAS_ENTREGA.items()]
+def _parada_em_espera(conn, chamado: dict, motorista: dict, config: dict) -> dict | None:
+    """A parada do chamado quando a ajuda por espera vale pra ela: chave ligada, motorista
+    no piloto (ou envio real) e parada em aberto. None = vale a lista de hoje."""
+    agent_id = motorista.get("agent_id")
+    if not chamado.get("parada_id") or not espera_cliente.fluxo_ligado(config, agent_id):
+        return None
+    p = parada_do_motorista(conn, chamado["parada_id"], agent_id)
+    return p if p and espera_cliente.parada_em_aberto(p) else None
+
+
+def _opcoes_problemas(conn, chamado: dict, motorista: dict, config: dict) -> tuple[str, list[dict]]:
+    """Pergunta e chips do "o que aconteceu?" daquele pedido."""
+    if _parada_em_espera(conn, chamado, motorista, config):
+        return TEXTO_PERGUNTA_ESPERA, [{"rotulo": m["rotulo"], "valor": PREFIXO_PROBLEMA + k, "acao": "chip"}
+                                       for k, m in espera_cliente.MOTIVOS.items()]
+    return TEXTO_PERGUNTA_PROBLEMA, [{"rotulo": r, "valor": PREFIXO_PROBLEMA + k, "acao": "chip"}
+                                     for k, r in PROBLEMAS_ENTREGA.items()]
 
 
 def _perguntar_pedido(conn, chamado: dict, ctx: dict, texto: str | None = None) -> list[dict]:
@@ -272,7 +301,7 @@ def parada_do_motorista(conn, parada_id: int, agent_id) -> dict | None:
     return dict(r) if r else None
 
 
-def iniciar_com_parada(conn, chamado: dict, motorista: dict, parada: dict) -> dict:
+def iniciar_com_parada(conn, chamado: dict, motorista: dict, parada: dict, config: dict) -> dict:
     """Conversa aberta pelo botão do cartão da parada: assunto e pedido já
     sabidos, começa direto no "o que aconteceu?"."""
     nome = (motorista.get("nome") or "").strip().split(" ")[0]
@@ -280,8 +309,9 @@ def iniciar_com_parada(conn, chamado: dict, motorista: dict, parada: dict) -> di
                          pedido_ref=codigo_base(parada.get("codigo"))[:40], parada_id=parada.get("id"),
                          pedido_dados=_resumo_parada(parada), etapa_assistente=ETAPA_PROBLEMA)
     chamado = ch.buscar_chamado(conn, chamado["id"])
-    texto = f"{nome.title() + ', ' if nome else ''}{_cartao_parada(parada)} O que aconteceu?"
-    return ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente", texto, opcoes=_opcoes_problemas())
+    pergunta, opcoes = _opcoes_problemas(conn, chamado, motorista, config)
+    texto = f"{nome.title() + ', ' if nome else ''}{_cartao_parada(parada)} {pergunta}"
+    return ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente", texto, opcoes=opcoes)
 
 
 def responder(conn, chamado: dict, motorista: dict, texto: str, chip: str | None, config: dict) -> list[dict]:
@@ -299,6 +329,18 @@ def responder(conn, chamado: dict, motorista: dict, texto: str, chip: str | None
 
 def _responder(conn, chamado, motorista, texto, chip, config) -> list[dict]:
     etapa = chamado.get("etapa_assistente") or ETAPA_AREA
+
+    # ── etapa espera (embarcador acionado): texto ou foto não vai ao modelo ──
+    if etapa == ETAPA_ESPERA:
+        espera = espera_cliente.espera_da_parada(conn, chamado["parada_id"]) if chamado.get("parada_id") else None
+        if espera and espera["estado"] in ("ABERTA", "AGUARDANDO_PRAZO"):
+            return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente", TEXTO_ESPERA_LIVRE,
+                                          opcoes=[OPCAO_ATENDENTE])]
+        # decidida ou encerrada: a conversa volta ao fluxo de sempre
+        ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_LIVRE)
+        chamado = ch.buscar_chamado(conn, chamado["id"])
+        etapa = ETAPA_LIVRE
+
     ctx = contexto_motorista(motorista, config)
 
     # ── etapa assunto ──
@@ -342,7 +384,7 @@ def _responder(conn, chamado, motorista, texto, chip, config) -> list[dict]:
             # não pergunta "o que aconteceu?" de novo.
             relatou = _tem_relato(texto, p) if not chip else _ja_relatou(conn, chamado)
             if not relatou:
-                return _perguntar_problema(conn, chamado, _cartao_parada(p))
+                return _perguntar_problema(conn, chamado, _cartao_parada(p), motorista, config)
             ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_LIVRE)
             return _conversar(conn, ch.buscar_chamado(conn, chamado["id"]), motorista, ctx, config)
         # Sem rota carregada: vale o número do pedido digitado.
@@ -352,7 +394,7 @@ def _responder(conn, chamado, motorista, texto, chip, config) -> list[dict]:
             ch.atualizar_chamado(conn, chamado["id"], pedido_ref=ref[:40])
             chamado = ch.buscar_chamado(conn, chamado["id"])
             if not _tem_relato(texto, None):
-                return _perguntar_problema(conn, chamado, f"Pedido {ref}.")
+                return _perguntar_problema(conn, chamado, f"Pedido {ref}.", motorista, config)
         # Não casou com nenhuma parada: o motorista respondeu contando o
         # problema em vez de escolher. NÃO grava esse texto como referência
         # (achado no teste em produção de 12/09: "O cliente está fechado..."
@@ -364,15 +406,21 @@ def _responder(conn, chamado, motorista, texto, chip, config) -> list[dict]:
     # ── etapa problema (o que aconteceu?) ──
     if etapa == ETAPA_PROBLEMA:
         chave = chip[len(PREFIXO_PROBLEMA):] if chip and chip.startswith(PREFIXO_PROBLEMA) else None
+        if (espera_cliente.MOTIVOS.get(chave) or {}).get("aciona"):
+            parada = _parada_em_espera(conn, chamado, motorista, config)
+            if parada:
+                return acionar_espera(conn, chamado, motorista, parada, chave, config)
+            # chave desligada, fora do piloto ou parada baixada: segue o fluxo de hoje
         ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_LIVRE)
         chamado = ch.buscar_chamado(conn, chamado["id"])
         if chave == "outro":
             return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
                                           "Me conta em uma frase o que houve.")]
-        if chave in PROBLEMAS_ENTREGA:
+        rotulo = PROBLEMAS_ENTREGA.get(chave) or (espera_cliente.MOTIVOS.get(chave) or {}).get("rotulo")
+        if rotulo:
             # Título provisório (fica se o modelo falhar); o modelo refina.
             ref = codigo_base(chamado.get("pedido_ref"))
-            ch.atualizar_chamado(conn, chamado["id"], assunto=f"{PROBLEMAS_ENTREGA[chave]} · {ref}"[:120] if ref else PROBLEMAS_ENTREGA[chave])
+            ch.atualizar_chamado(conn, chamado["id"], assunto=f"{rotulo} · {ref}"[:120] if ref else rotulo)
             chamado = ch.buscar_chamado(conn, chamado["id"])
         return _conversar(conn, chamado, motorista, ctx, config)
 
@@ -399,11 +447,117 @@ def _ja_relatou(conn, chamado: dict) -> bool:
     return any(_tem_relato(t, None) for t in falas[:-1] if t not in ch.AREAS_MOTORISTA.values())
 
 
-def _perguntar_problema(conn, chamado: dict, cartao: str) -> list[dict]:
+def _perguntar_problema(conn, chamado: dict, cartao: str, motorista: dict, config: dict) -> list[dict]:
     ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_PROBLEMA)
     chamado = ch.buscar_chamado(conn, chamado["id"])
+    pergunta, opcoes = _opcoes_problemas(conn, chamado, motorista, config)
     return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
-                                  f"{cartao} O que aconteceu?", opcoes=_opcoes_problemas())]
+                                  f"{cartao} {pergunta}", opcoes=opcoes)]
+
+
+# ── Ajuda por espera no cliente (Hugo, 18/12/2026) ────────────────────────────
+
+def _hora_do_aviso(conn, espera_id: int) -> str:
+    """HH:MM do primeiro aviso que saiu de verdade ao embarcador ("" se nenhum saiu)."""
+    r = conn.execute("SELECT MIN(quando) FROM esperas_cliente_envios WHERE espera_id = ? AND etapa = 'AVISO' "
+                     "AND situacao = 'enviado' AND destino IN ('GRUPO_EMBARCADOR', 'EMAIL_EMBARCADOR')",
+                     (espera_id,)).fetchone()
+    return str(r[0])[11:16] if r and r[0] else ""
+
+
+def _texto_andamento(conn, espera: dict) -> str:
+    """O que o motorista lê quando a parada já tem espera aberta (segundo chamado, segundo toque)."""
+    if espera.get("decisao"):
+        return espera_cliente_avisos.texto_decisao_motorista(espera)
+    if not espera.get("canal"):
+        return espera_cliente_avisos.TEXTO_RECEBIDO          # o aviso ainda não saiu
+    hora = _hora_do_aviso(conn, espera["id"]) if espera["canal"] in ("GRUPO", "EMAIL") else ""
+    if hora:
+        return TEXTO_ESPERA_ANDAMENTO.format(hora=hora)
+    return espera_cliente_avisos.TEXTO_LOGISTICA_AVISADA   # nada saiu ao embarcador: a logística assumiu
+
+
+def acionar_espera(conn, chamado: dict, motorista: dict, parada: dict, motivo: str, config: dict,
+                   origem: str = "MOTORISTA") -> list[dict]:
+    """Motivo que aciona o embarcador: abre a espera (uma por parada) e responde na hora,
+    sem modelo. Os envios (o despachar pode esperar até 20 s) vão por em_segundo_plano;
+    o "Já avisamos" só é escrito pelo iniciar_envios, depois que algo saiu de verdade.
+    Devolve as mensagens novas do chat."""
+    existente = espera_cliente.espera_da_parada(conn, parada["id"])
+    if not existente:
+        try:
+            esperas = espera_cliente.abrir(conn, chamado, parada, motivo, origem, datetime.now())
+        except espera_cliente.ErroEspera as e:
+            logger.warning("chamado %s: espera nao aberta na parada %s (motivo %s): %s",
+                           chamado["id"], parada["id"], motivo, e)
+            ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_LIVRE)
+            chamado = ch.buscar_chamado(conn, chamado["id"])
+            return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
+                                          f"Não consegui acionar o embarcador ({e}). Toque em Falar com a logística.",
+                                          opcoes=[OPCAO_ATENDENTE])]
+        ids = [e["id"] for e in esperas if e["nova"]]
+        if ids:
+            rotulo = espera_cliente.MOTIVOS[motivo]["rotulo"]
+            ref = codigo_base(parada.get("codigo"))
+            ch.atualizar_chamado(conn, chamado["id"], assunto=f"{rotulo} · {ref}"[:120] if ref else rotulo,
+                                 etapa_assistente=ETAPA_ESPERA)
+            chamado = ch.buscar_chamado(conn, chamado["id"])
+            msg = ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
+                                        espera_cliente_avisos.TEXTO_RECEBIDO, opcoes=[OPCAO_ATENDENTE])
+            ch.em_segundo_plano(espera_cliente_avisos.iniciar_envios, ids, config)
+            logger.info("chamado %s: embarcador acionado (motivo %s, origem %s, esperas %s)",
+                        chamado["id"], motivo, origem, ids)
+            return [msg]
+        existente = esperas[0]   # outro toque abriu a espera entre a checagem e o abrir
+    logger.info("chamado %s: parada %s ja tem a espera %s aberta, so mostra o andamento",
+                chamado["id"], parada["id"], existente["id"])
+    ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_ESPERA)
+    chamado = ch.buscar_chamado(conn, chamado["id"])
+    return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
+                                  _texto_andamento(conn, existente), opcoes=[OPCAO_ATENDENTE])]
+
+
+def responder_chip_espera(conn, chamado: dict, motorista: dict, chip: str, config: dict) -> list[dict]:
+    """Botões da pergunta dos 30 minutos (espera:sim / espera:nao), com o chamado em
+    qualquer status. A fala do motorista já foi gravada. Nunca levanta -- em erro,
+    oferece a logística (como `responder`)."""
+    try:
+        return _responder_chip_espera(conn, chamado, motorista, chip, config)
+    except Exception as e:
+        logger.exception("botao %s do motorista falhou no chamado %s: %s", chip, chamado["id"], e)
+        ch.atualizar_chamado(conn, chamado["id"], etapa_assistente=ETAPA_LIVRE)
+        return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
+                                      "Não consegui processar sua mensagem agora. Quer falar com a logística?",
+                                      opcoes=[OPCAO_ATENDENTE])]
+
+
+def _responder_chip_espera(conn, chamado, motorista, chip, config) -> list[dict]:
+    agent_id = motorista.get("agent_id")
+    parada = parada_do_motorista(conn, chamado["parada_id"], agent_id) if chamado.get("parada_id") else None
+    if chip == PREFIXO_ESPERA + "sim":
+        motivo = ("esta conversa já foi encerrada" if chamado["status"] == ch.STATUS_RESOLVIDO
+                  else "esta conversa não é de um pedido seu" if not parada
+                  else "este pedido já foi baixado ou cancelado" if not espera_cliente.parada_em_aberto(parada)
+                  else "o acionamento está desligado agora" if not espera_cliente.fluxo_ligado(config, agent_id)
+                  else None)
+        if motivo:
+            logger.warning("chamado %s: espera:sim recusado: %s", chamado["id"], motivo)
+            return [ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
+                                          f"Não consegui acionar o embarcador ({motivo}). "
+                                          "Toque em Falar com a logística.", opcoes=[OPCAO_ATENDENTE])]
+        espera_cliente.responder_pergunta(conn, parada["id"], "SIM")
+        return acionar_espera(conn, chamado, motorista, parada, "espera30", config, origem="AUTO_30")
+    if parada:
+        espera_cliente.responder_pergunta(conn, parada["id"], "NAO")
+    msg = ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente", TEXTO_ESPERA_NAO)
+    # Chamado que a própria pergunta abriu e onde ele só tocou o botão: resolve, senão o
+    # botão do pedido volta pra esta conversa (sem a lista de motivos) e o chamado fica órfão.
+    chamado = ch.buscar_chamado(conn, chamado["id"])
+    falas = [m for m in ch.mensagens(conn, chamado["id"]) if m["origem"] == ch.ORIGEM_CLIENTE]
+    if (chamado["status"] == ch.STATUS_COM_ASSISTENTE and len(falas) == 1
+            and espera_cliente_avisos.chamado_da_pergunta(conn, chamado)):
+        ch.resolver(conn, chamado, "assistente", TEXTO_RESOLUCAO_ESPERA_NAO)
+    return [msg]
 
 
 def _cartao_parada(p: dict) -> str:
