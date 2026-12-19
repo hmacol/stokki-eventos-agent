@@ -182,7 +182,8 @@
   .secao-pool-atrasados .cabecalho-secao-pool { color: var(--erro-texto); }
   html.visao-nova.pool-so-elegiveis .secao-pool-separacao,
   html.visao-nova.pool-so-elegiveis #secao-pool-futuro,
-  html.visao-nova.pool-so-elegiveis #secao-pool-fora-area { display: none; }
+  html.visao-nova.pool-so-elegiveis #secao-pool-fora-area,
+  html.visao-nova.pool-so-elegiveis #secao-pool-cross-chegada { display: none; }
   .seletor-visao { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--texto-suave); }
   .seletor-visao button[aria-pressed="true"] { font-weight: 700; background: var(--acento-fundo, var(--borda)); }
   /* 4º bloco, "A retirar no galpão" (Hugo, 28/08): só leitura -- cards
@@ -3500,7 +3501,8 @@
     li.dataset.foraRegiaoSp = p.fora_regiao_sp ? "1" : "";  // fora de SP + Grande SP (Hugo, 14/12)
     li.dataset.situacaoStokki = p.situacao_stokki || "";  // "Em separação" etc. (Hugo, 19/10)
     li.dataset.aguardandoChegada = p.aguardando_chegada ? "1" : "";  // Cross via Pedido de Entrada
-    if (p.aguardando_chegada) { li.classList.add("aguardando-chegada"); li.title = "Cross aguardando chegada da mercadoria"; }  // nao seleciona nem arrasta
+    // so no pool: dentro de rascunho/rota o card precisa poder ser arrastado pra fora
+    if (p.aguardando_chegada && !opts.emRota && !opts.enviada) { li.classList.add("aguardando-chegada"); li.title = "Cross aguardando chegada da mercadoria"; }  // nao seleciona nem arrasta
     li.dataset.dedicado = p.dedicado ? "1" : "";
     li.dataset.foraDiaFixo = p.fora_dia_fixo || "";  // "Americana: só Quartas" (Hugo, 23/09)
     // Retornando (10/11): pedido no carro do motorista -- no pool fica sem
@@ -8321,9 +8323,11 @@
       let novos = 0;
       dados.pool.forEach(p => {
         const existente = POOL_BY_ID[p.service_id];
-        if (existente && !!existente.retornando !== !!p.retornando) {
+        if (existente && (!!existente.retornando !== !!p.retornando
+                          || !!existente.aguardando_chegada !== !!p.aguardando_chegada)) {
           // virou ou deixou de ser Retornando (10/11: /retornos recebeu o
-          // pedido): recria o card, que muda selo, seleção e arraste
+          // pedido) ou Cross aguardando chegada (entrada contada): recria o card,
+          // que muda selo, seleção e arraste
           const liAntigo = listaPool.querySelector(`.item-parada[data-service-id="${p.service_id}"]`);
           if (liAntigo) liAntigo.remove();
           SELECIONADOS.delete(p.service_id);

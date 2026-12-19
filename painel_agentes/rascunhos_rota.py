@@ -1708,8 +1708,9 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
             mensagem = (f"Nada enviado: {len(cross_barradas)} parada(s) de Cross aguardando chegada da "
                         f"mercadoria voltaram ao pool.")
         else:
-            mensagem = (f"Todas as paradas estao em espera na Stokki ({len(nao_prontas)}) -- nada enviado; "
-                        f"os pedidos voltaram ao pool.")
+            mensagem = (f"Todas as paradas estao em espera na Stokki ({len(nao_prontas)})"
+                        + (f"; {len(cross_barradas)} de Cross aguardando chegada" if cross_barradas else "")
+                        + " -- nada enviado; os pedidos voltaram ao pool.")
         marcar_erro_envio(rascunho_id, mensagem)
         return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
 

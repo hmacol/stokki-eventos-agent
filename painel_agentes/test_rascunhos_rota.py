@@ -653,6 +653,15 @@ class CrossAguardandoNasPortasTest(_Base):
         self.criar_rota.assert_not_called()
         self.assertIn("aguardando chegada", resultado["erro"])
 
+    def test_tudo_barrado_por_cross_e_por_espera_cita_os_dois(self):
+        rid = _inserir_rascunho([(101, "#PS-9"), (102, "#PS-43354")])
+        with mock.patch.object(rascunhos_rota.prontidao_stokki, "carregar_retrato_stokki",
+                               return_value=({"PS-9": "On hold"}, None)):
+            resultado = rascunhos_rota.enviar_rascunho(rid, "token")
+        self.assertFalse(resultado["ok"], resultado)
+        self.assertIn("espera na Stokki (1)", resultado["erro"])
+        self.assertIn("1 de Cross aguardando chegada", resultado["erro"])
+
     def test_adicionar_em_rota_enviada_recusa_cross_aguardando(self):
         from nucleo import cross_entrada
         rid = _inserir_rascunho([(101, "#PS-9")], status="ENVIADO", vuupt_route_id=555)
