@@ -149,6 +149,19 @@ def _carregar_config() -> dict:
         return yaml.safe_load(f) or {}
 
 
+def _adicionar_e_avisar(token, route_id, ids):
+    """Inclui pedidos na rota enviada (Vuupt) e avisa o motorista por push (agrupado, atras da chave)."""
+    import edicao_rota
+    resultado = edicao_rota.adicionar_pedidos(token, route_id, ids, position="end")
+    if resultado.get("ok"):
+        try:
+            from nucleo import push_motorista
+            push_motorista.avisar(route_id, "pedido_entrou", quantidade=len(ids) - len(resultado.get("falharam") or []))
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning("push pedido_entrou da rota %s nao agendado", route_id)
+    return resultado
+
+
 app = Flask(__name__)
 # Permite o painel morar sob um prefixo (ex: app.freshhub.com.br/painel,
 # atrás do Caddy com `handle_path` + `header_up X-Forwarded-Prefix`) --
@@ -5150,7 +5163,7 @@ def _cancelar_finalizacao_da_parada(parada_id, motivo, origem="ACOMPANHAMENTO"):
                 conn, parada_id, usuario, str(body.get("motivo") or ""),
                 vuupt=torre_controle.VuuptClient(token),
                 duplicar=_duplicar,
-                adicionar=lambda route_id, ids: edicao_rota.adicionar_pedidos(token, route_id, ids, position="end"),
+                adicionar=lambda route_id, ids: _adicionar_e_avisar(token, route_id, ids),
                 ja_duplicado=lambda sid: (fp.buscar_novo_code(sid) or "outro serviço") if fp.ja_duplicado(sid) else None,
                 marcar_duplicado=fp.marcar_duplicado)
             codigo = conn.execute("SELECT codigo FROM nucleo_paradas WHERE id = ?", (parada_id,)).fetchone()["codigo"]

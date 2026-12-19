@@ -98,11 +98,13 @@ class _Base(unittest.TestCase):
         self.marcar_alocado = mock.Mock()
         self.marcar_em_rota = mock.Mock()
         self.marcar_aberto = mock.Mock(return_value=1)
+        self.push = mock.Mock()
         patches = [
             mock.patch.object(rascunhos_rota, "DB_PATH", self.db),
             mock.patch.object(expedicao, "_DB_PATH", self.db),
             mock.patch.object(rascunhos_rota, "_carregar_config", return_value={}),
             mock.patch.object(rascunhos_rota, "_recalcular_km_silencioso"),
+            mock.patch("nucleo.push_motorista.avisar", self.push),
             mock.patch("rotas_client.buscar_rota", self.vuupt.buscar_rota),
             mock.patch("rotas_client.remover_servico_da_rota", self.vuupt.remover_servico_da_rota),
             mock.patch("rotas_client.cancelar_rota", self.vuupt.cancelar_rota),
@@ -174,6 +176,8 @@ class TrocarMotoristaTestCase(_Base):
         r = self._rascunho(rid)
         self.assertEqual((r["agent_id"], r["vehicle_id"], r["motorista_nome"]), (AGENTE_NOVO, 77, "Caio"))
         self.agendar.assert_called_once_with(ROTA_ID, DATA_ROTA, motivo="motorista/carro trocado")
+        self.assertEqual(self.push.call_args_list, [mock.call(ROTA_ID, "motorista_saiu", agent_id=AGENTE),
+                                                    mock.call(ROTA_ID, "motorista_entrou", agent_id=AGENTE_NOVO)])
 
     def test_troca_motorista_enviada_erro_nao_grava(self):
         # rota iniciada: motorista nao muda (so o carro)
@@ -186,6 +190,7 @@ class TrocarMotoristaTestCase(_Base):
         self.agendar.assert_not_called()
         r = self._rascunho(rid)
         self.assertEqual((r["agent_id"], r["vehicle_id"], r["motorista_nome"]), (AGENTE, 1, "Vinicius"))
+        self.push.assert_not_called()
 
     def test_troca_so_carro_em_rota_iniciada_passa(self):
         rid = self._inserir_rascunho([_parada(101, "#PS-1")])
@@ -193,6 +198,7 @@ class TrocarMotoristaTestCase(_Base):
         rascunhos_rota.trocar_motorista(rid, AGENTE, 77, "Vinicius", token="tk")
         self.assertEqual(self.vuupt.escritas(), [("PUT", AGENTE, 77)])
         self.assertEqual(self._rascunho(rid)["vehicle_id"], 77)
+        self.push.assert_not_called()           # so o carro mudou: motorista nao e avisado
 
     def test_troca_para_motorista_sem_carro_trava_ligada_recusa(self):
         rid = self._inserir_rascunho([_parada(101, "#PS-1")])
@@ -253,6 +259,7 @@ class AdicionarTestCase(_Base):
         self.marcar_alocado.assert_called_once_with(105, ROTA_ID)
         self.marcar_em_rota.assert_called_once_with([105], ROTA_ID)
         self.agendar.assert_called_once_with(ROTA_ID, DATA_ROTA, motivo="pedido incluido na rota")
+        self.push.assert_called_once_with(ROTA_ID, "pedido_entrou", agent_id=None)
         self.rota_enviada.assert_called_once()
         paradas_evento = self.rota_enviada.call_args.args[1]
         self.assertEqual([p["service_id"] for p in paradas_evento], [105])
@@ -348,6 +355,7 @@ class RemoverTestCase(_Base):
         self.assertTrue(resultado["retornando"])
         self.assertFalse(resultado["rota_cancelada"])
         self.assertEqual(self.vuupt.escritas(), [("DELETE", 102)])
+        self.push.assert_called_once_with(ROTA_ID, "pedido_saiu", agent_id=None)
         self.assertEqual([p["service_id"] for p in self._rascunho(rid)["paradas"]], [101])
         ativos = self._retornando()
         self.assertEqual(list(ativos), [102])
@@ -378,6 +386,7 @@ class RemoverTestCase(_Base):
         resultado = rascunhos_rota.remover_de_rota_enviada(rid, 101, "Outros", "", "tk", "hugo")
         self.assertTrue(resultado["rota_cancelada"])
         self.assertEqual(self.vuupt.escritas(), [("CANCELAR", "unassign")])
+        self.push.assert_called_once_with(ROTA_ID, "rota_cancelada", agent_id=None)
         r = self._rascunho(rid)
         self.assertEqual((r["status"], r["vuupt_route_id"], r["paradas"]), ("RASCUNHO", None, []))
         self.descartar_doc.assert_called_once()
@@ -684,6 +693,7 @@ class ReordenarEnviadaTestCase(_Base):
         self.assertEqual(self._ordem_card(rid), [103, 101, 102])
         self.assertEqual(self.ordens, [[103, 101, 102]])
         self.agendar.assert_called_once_with(ROTA_ID, DATA_ROTA, motivo="ordem da rota alterada")
+        self.push.assert_called_once_with(ROTA_ID, "ordem", agent_id=None)
 
     def test_rota_iniciada_reordena_os_pendentes_sem_tocar_na_vuupt(self):
         rid = self._tres("started", ("done", "assigned", "assigned"), ("ENTREGUE", "PENDENTE", "PENDENTE"))
@@ -693,6 +703,7 @@ class ReordenarEnviadaTestCase(_Base):
         self.assertEqual(self._ordem_card(rid), [101, 103, 102])
         self.assertEqual(self.ordens, [])
         self.agendar.assert_not_called()
+        self.push.assert_called_once_with(ROTA_ID, "ordem", agent_id=None)
 
     def test_recusa_mexer_em_finalizado_e_nao_grava_nada(self):
         rid = self._tres("started", ("done", "assigned", "assigned"), ("ENTREGUE", "PENDENTE", "PENDENTE"))

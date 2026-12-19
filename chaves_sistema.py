@@ -84,6 +84,8 @@ _LINHAS = (
      "motorista não sai sem conferir"),
     (_G_MOT, "Chegada para carregamento obrigatória", "api_motorista.chegada_carregamento.trava", False,
      "motorista não inicia a rota sem informar a chegada"),
+    (_G_MOT, "Push: sua rota mudou", "api_motorista.push_rota_mudou.ativo", False,
+     "notificação no celular dos motoristas"),
     (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False,
      "cria agente e veículo na Vuupt e manda boas-vindas com PIN ao motorista"),
     (_G_MOT, "Escala do dia: envio real aos motoristas", "escala_motoristas.envio_real", False,
@@ -193,6 +195,8 @@ _DESCRICOES = {
         "Confere nitidez e NF das fotos de canhoto e pedágio no ato; foto reprovada faz o motorista refazer no app.",
     "api_motorista.checklist_carregamento.ativo":
         "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia. Só ligue com todos os pilotos na versão do app de 15/12 (a anterior perde a foto se o Android fechar o app com a câmera aberta, e o motorista não consegue finalizar) e depois de testar a foto do baú num aparelho com rota real.",
+    "api_motorista.push_rota_mudou.ativo":
+        "Quando a equipe mexe numa rota já enviada pelo painel (tirar ou incluir pedido, trocar motorista, mudar a ordem das paradas), o motorista recebe uma notificação no celular com som, mesmo com o app fechado. Agrupa as mudanças de 30 s num aviso só. Só chega a quem já instalou o app 1.3.1. Desligada, nada é enviado (só fica registrado).",
     "api_motorista.chegada_carregamento.trava":
         "No app dos motoristas, a rota operada pelo app só pode ser iniciada depois do botão \"Cheguei para carregar\". Desligada, o botão aparece e registra, mas não trava. Só ligue com todos os motoristas na versão do app que tem o botão.",
     "cadastro_motorista_link.ativo":

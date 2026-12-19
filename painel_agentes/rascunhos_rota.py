@@ -995,6 +995,11 @@ def trocar_motorista(rascunho_id: int, agent_id: int | None, vehicle_id: int | N
         resultado = edicao_rota.trocar_motorista_veiculo(token, rascunho["vuupt_route_id"], agent_id, vehicle_id)
         if not resultado["ok"]:
             raise ValueError(resultado["erro"])
+        if str(agent_id or "") != str(rascunho["agent_id"] or ""):   # so o carro mudou: nao avisa
+            if rascunho["agent_id"]:
+                _avisar_push(rascunho["vuupt_route_id"], "motorista_saiu", agent_id=rascunho["agent_id"])
+            if agent_id:
+                _avisar_push(rascunho["vuupt_route_id"], "motorista_entrou", agent_id=agent_id)
         logger.info(f"Rota {rascunho['vuupt_route_id']} (rascunho {rascunho_id}): motorista/carro "
                     f"{rascunho['agent_id']}/{rascunho['vehicle_id']} -> {agent_id}/{vehicle_id}")
     try:
@@ -2211,6 +2216,7 @@ def preparar_cancelamento_de_parada(rascunho_id: int, service_id: int, token: st
         return {"ok": True}
     if not resultado["ok"]:
         return {"ok": False, "erro": resultado["erro"]}
+    _avisar_push(route_id, "rota_cancelada" if resultado["rota_cancelada"] else "pedido_saiu")
     if resultado["rota_cancelada"]:
         descartar_rascunho(rascunho_id, permitir_enviado=True)
         return {"ok": True}
@@ -2319,6 +2325,7 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     if resultado["falharam"]:  # qualquer recusa (mesmo item sem id) conta
         raise ValueError(f"A Vuupt recusou incluir o pedido {parada.get('codigo')} na rota #{route_id} "
                          f"(já está em outra rota ou o status não permite).")
+    _avisar_push(route_id, "pedido_entrou")
 
     conn = _conectar()
     try:
@@ -2386,6 +2393,8 @@ def reordenar_rota_enviada(rascunho_id: int, ordem_service_ids: list[int], token
         raise ValueError("A rota ainda não chegou ao sistema dos motoristas. Tente de novo em 1 minuto.")
     reordenar_paradas(rascunho_id, nova)
     logger.info(f"Rota {route_id} (rascunho {rascunho_id}): ordem das paradas alterada por {usuario}")
+    if nova != anterior:
+        _avisar_push(route_id, "ordem")
 
     retorno = {"ok": True, "rascunho_id": rascunho_id, "vuupt_route_id": route_id}
     if not conferencia["mandar_vuupt"]:
@@ -2452,6 +2461,15 @@ def retornando_se_cancelamento_falhou(preparo: dict, service_id: int, erro: str,
     return _aviso_retornando_nao_gravado(codigo, preparo.get("motorista_nome"))
 
 
+def _avisar_push(route_id, tipo: str, agent_id=None) -> None:
+    """Push "sua rota mudou" ao motorista (agrupado em 30 s; nunca levanta, atras da chave)."""
+    try:
+        from nucleo import push_motorista
+        push_motorista.avisar(route_id, tipo, agent_id=agent_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Rota {route_id}: push {tipo} nao agendado: {e}")
+
+
 def aplicar_efeitos_pos_remocao(*, rascunho: dict | None, resultado: dict, vuupt_route_id: int,
                                 service_id: int, codigo: str, agent_id, motorista_nome,
                                 motivo: str, observacao: str, usuario: str,
@@ -2463,6 +2481,7 @@ def aplicar_efeitos_pos_remocao(*, rascunho: dict | None, resultado: dict, vuupt
     Devolve {"retornando": bool, "parada_removida": dict | None}."""
     import expedicao
 
+    _avisar_push(vuupt_route_id, "rota_cancelada" if resultado["rota_cancelada"] else "pedido_saiu")
     retornando = False
     aviso = None
     if resultado["rota_iniciada"]:

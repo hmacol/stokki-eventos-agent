@@ -593,6 +593,7 @@ class AdicionarEmRotaEnviadaTest(_Base):
         self.adicionar = mock.Mock(return_value={"ok": True, "falharam": []})
         for p in (mock.patch("edicao_rota.ler_rota", return_value={"status": "not_started"}),
                   mock.patch("edicao_rota.adicionar_pedidos", self.adicionar),
+                  mock.patch("nucleo.push_motorista.avisar"),
                   mock.patch.object(rascunhos_rota, "_recusar_se_retornando")):
             p.start()
             self.addCleanup(p.stop)

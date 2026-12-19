@@ -436,6 +436,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              data na Vuupt + fecha a pausa -> CRIADO | EM_ESPERA_CLIENTE; sem Stokki)
  Chat/chamados ............................. portal_cliente/chamados.py
  API do app do motorista ................... nucleo/api_motorista.py (+ nucleo/operacao.py)
+ Push "sua rota mudou" (motorista) ...... nucleo/push_motorista.py (chave api_motorista.push_rota_mudou.ativo)
  Cadastro de motorista pelo link ........... app.freshhub.com.br/motorista/cadastro (nucleo/api_motorista.py +
                                              nucleo/templates/cadastro_motorista.html) -> nucleo/cadastro_motorista_link.py
                                              (agente e veículo na Vuupt via nucleo/vuupt_agentes.py, linha em
@@ -1931,6 +1932,13 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  relatorios_financeiro.py  Cópia dos relatórios Rotas/Serviços da Vuupt.
 
  App do motorista
+ push_motorista.py         Push (Expo) "sua rota mudou" (19/12): painel mexeu em rota ENVIADA (tirar/incluir pedido,
+                           trocar motorista, ordem) -> rascunhos_rota._avisar_push / painel_agentes._adicionar_e_avisar
+                           chamam avisar(route_id, tipo); agrupa 30 s por rota (memoria do painel) e manda UM aviso a
+                           motoristas.push_token (so quem tem o APK 1.3.1). Atras da chave
+                           api_motorista.push_rota_mudou.ativo (desligada: grava DESLIGADO). Registro em
+                           nucleo_push_enviados (ENVIADO|SEM_TOKEN|ERRO|DESLIGADO); DeviceNotRegistered apaga o token.
+                           NAO avisa: retirada das 03h30, checklist de carregamento do app, mudanca direta na Vuupt.
  api_motorista.py          API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/
