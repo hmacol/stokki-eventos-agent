@@ -103,7 +103,7 @@ sys.path.insert(0, str(_RAIZ_PROJETO / "painel_agentes"))
 import rascunhos_rota
 from rascunhos_rota import criar_lote_rascunhos
 from nucleo.pool import listar_pool_not_assigned
-from nucleo import materializar  # pool direto da Stokki: servico na Vuupt nasce ao criar a rota
+from nucleo import cross_entrada, materializar  # pool direto da Stokki: servico na Vuupt nasce ao criar a rota
 from notificar_agendamento_pendente import identificar_pendentes, notificar_remetentes
 from regras.clientes_agendamento import carregar_clientes_agendamento, tem_agendamento
 from regras import corte_roteirizacao
@@ -993,6 +993,14 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         # esta no carro do motorista; so volta a rota depois do recebimento em /retornos.
         import pedidos_retornando
         servicos_brutos, _retornando = pedidos_retornando.separar_retornando(servicos_brutos)
+
+        # Cross aguardando chegada (Pedido de Entrada ainda nao conferido no galpao): fica no pool,
+        # fora do rascunho automatico, ate a contagem.
+        servicos_brutos, _cross_aguardando = cross_entrada.separar_aguardando(
+            servicos_brutos, cross_entrada.carregar_aguardando_chegada(), chave="code")
+        if _cross_aguardando:
+            logger.info(f"{len(_cross_aguardando)} pedido(s) de Cross ficam fora do rascunho: "
+                        + ", ".join(f"{p.get('code')} ({p['motivo']})" for p in _cross_aguardando))
 
         # Dia da semana em que o cliente não recebe (Hugo, 27/11): realoca pra
         # data mais próxima em que ele recebe (data do cliente vence e sai normal).
