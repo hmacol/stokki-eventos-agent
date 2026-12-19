@@ -6758,6 +6758,11 @@
     const avisoNaoProntos = naoProntos.length
       ? ` -- ${naoProntos.length} pedido(s) em espera na Stokki (retrato de ${resultado.retrato_stokki_em || "?"}) voltaram pro pool, NÃO foram enviados: ${naoProntos.join(", ")}`
       : "";
+    // Cross cuja mercadoria ainda não chegou (Pedido de Entrada não conferido) sai do rascunho antes do envio
+    const crossAguardando = Object.entries(resultado.codigos_cross_aguardando || {});
+    const avisoCross = crossAguardando.length
+      ? ` -- ${crossAguardando.length} pedido(s) de Cross voltaram pro pool, NÃO foram enviados: ${crossAguardando.map(([c, m]) => `${c} (${m})`).join("; ")}`
+      : "";
     // o núcleo manda (04/12): pedido que o núcleo fechou (virou retirada, cancelado) sai do rascunho antes do envio
     const MOTIVO_FECHADO = {RETIRADA: "virou retirada no galpão", CANCELADO: "cancelado"};
     const fechados = Object.entries(resultado.codigos_fechados || {});
@@ -6780,10 +6785,10 @@
       if (resultado.codigos_removidos && resultado.codigos_removidos.length) {
         msg += ` -- ${resultado.codigos_removidos.length} pedido(s) já estavam em outra rota e voltaram pro pool: ${resultado.codigos_removidos.join(", ")}`;
       }
-      msg += avisoNaoProntos + avisoFechados + avisoSemServico;
+      msg += avisoNaoProntos + avisoCross + avisoFechados + avisoSemServico;
       if (statusEl) statusEl.innerHTML = `<div class="status-envio ok">${escaparHtml(msg)}</div>`;
     } else if (statusEl) {
-      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
+      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + avisoCross + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
     }
   }
 
@@ -6880,6 +6885,10 @@
       const fechadosTodas = linhasSemServico("codigos_fechados").map(l => l.replace(/ -- (\w+)$/, (_, s) => ` -- ${MOTIVO_FECHADO_TODAS[s] || s}`));
       if (fechadosTodas.length) {
         alert(`Atenção: ${fechadosTodas.length} pedido(s) saíram da rota e NÃO foram enviados:\n${fechadosTodas.join("\n")}`);
+      }
+      const crossBarrados = linhasSemServico("codigos_cross_aguardando");
+      if (crossBarrados.length) {
+        alert(`Atenção: ${crossBarrados.length} pedido(s) de Cross voltaram pro pool e NÃO foram enviados:\n${crossBarrados.join("\n")}`);
       }
       const recusados = linhasSemServico("codigos_sem_servico");
       if (recusados.length) {

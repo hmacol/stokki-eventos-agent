@@ -108,14 +108,10 @@ class TestProntidaoSoDoQueOIncrementoAlocaria(TestMainComRascunho):
         self.assertNotIn("em espera na Stokki", resumo["detalhe"])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
-class TestCrossAguardandoNoIncremento(TestMainComRascunho):
+class TestCrossAguardandoNoIncremento(unittest.TestCase):
     """Cross cuja mercadoria nao chegou (Pedido de Entrada nao conferido) nao entra no incremento."""
-    test_pausado_fica_fora_do_pool_antes_do_dia_fixo = None
-    test_reentrega_do_pausado_fica_fora = None
+    _rodar = TestMainComRascunho._rodar   # so o harness do main(), sem herdar os testes da base
 
     def setUp(self):
         for p in (mock.patch.object(inc.prontidao_stokki, "carregar_retrato_stokki", return_value=({}, None)),
@@ -128,3 +124,7 @@ class TestCrossAguardandoNoIncremento(TestMainComRascunho):
             self._rodar([], [{"id": 7, "status": "RASCUNHO", "paradas": []}])
         self.assertEqual([p["service_id"] for p in self.inc_rascunho.call_args[0][1]], [1])
         self.assertTrue(any("PS-2" in m and inc.cross_entrada.MOTIVO_AGUARDANDO in m for m in logs.output))
+
+
+if __name__ == "__main__":
+    unittest.main()

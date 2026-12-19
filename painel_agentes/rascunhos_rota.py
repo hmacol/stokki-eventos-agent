@@ -1699,7 +1699,8 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
     if not paradas and fechadas:
         mensagem = ("Nada enviado: " + "; ".join(
             f"{p['codigo']} {_FECHADO_NO_NUCLEO[fechados[p['service_id']]]}" for p in fechadas)
-            + (f"; {len(nao_prontas)} em espera na Stokki voltaram ao pool" if nao_prontas else "") + ".")
+            + (f"; {len(nao_prontas)} em espera na Stokki voltaram ao pool" if nao_prontas else "")
+            + (f"; {len(cross_barradas)} de Cross aguardando chegada voltaram ao pool" if cross_barradas else "") + ".")
         marcar_erro_envio(rascunho_id, mensagem)
         return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
     if not paradas:
