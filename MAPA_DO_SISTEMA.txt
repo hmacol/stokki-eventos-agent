@@ -154,6 +154,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              leitura (só vê). A Torre mostra UMA linha por equipe (vencido sem decisão válida).
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
+ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
+                                             /cadastros/<slug>: motivos-ocorrencia, corte-roteirizacao, checklists-modelo,
+                                             tarifas-motorista (so nivel total, area Cadastros do menu). Historico de quem mudou em
+                                             cadastros_historico. Cadastro novo = definicao + TELAS + AREAS_MENU.
+                                             Tabelas SEM leitor no codigo (nao tem tela, tela nao controlaria nada): clientes_bloqueados,
+                                             ufs_nao_atendidos, padroes_nf_provisoria, remetentes_ignorados, embarcadores_excecao_aberto,
+                                             classificacoes_pedidos, roteirizacao_config (conferido 20/12).
  Quem usa o portal / importa por lá ........ painel_agentes/adesao_portal.py (tela /adesao-portal)
  Conta do embarcador no portal (criar, PIN) tela /embarcadores do painel (só total) ou portal_cliente/gerenciar_clientes.py
  Telas liberadas por usuário (personalizado) painel_agentes/acesso_telas.py (tela /acessos)
@@ -2247,6 +2254,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e assinatura em dados/retornos/<id>/ (+GCS best-effort),
                            divergência, alerta no grupo "Alertas" (cria se faltar).
                            Tabelas retornos_descargas, retornos_recebidos,
+ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Campo/Cadastro (dataclasses), salvar/excluir/
+                           listar/historico validados (obrigatorio, opcoes do CHECK, numero com virgula, JSON, chave repetida),
+                           registrar(app, ...) cria pagina + 4 APIs por cadastro. Pagina compartilhada templates/cadastro_tabela.html.
+                           corte-roteirizacao: so o valor HH:MM muda (sem criar/excluir). Motivos, checklists e tarifas: sem excluir
+                           (checklist some com Ativo desmarcado). Testes: test_cadastros_tabelas.py.
  pedidos_parados_classificacoes.py  Cadastro das classificações (17/12): tabela
                            pedidos_parados_classificacoes (semeada com as 11 de antes) diz
                            quais existem, se criam demanda, título e equipe sugerida;

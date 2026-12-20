@@ -9319,6 +9319,13 @@ import cadastro_produtos
 cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                             niveis=_NIVEIS_WMS_ADMIN)
 
+# ── Cadastros por tela (20/12): tabelas que antes eram preenchidas direto no banco ─
+import cadastros_tabelas
+import cadastros_definicoes
+cadastros_tabelas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            usuario_atual=lambda: session.get("usuario") or session.get("nivel_acesso") or "",
+                            cadastros=cadastros_definicoes.CADASTROS)
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8070, debug=False)
