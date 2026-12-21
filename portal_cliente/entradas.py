@@ -672,6 +672,7 @@ def confirmar_entradas(conn: sqlite3.Connection, cnpj_embarcador: str, itens: li
             raise ErroEnvio(f"{rotulo_entrada(nfe)}: " + " ".join(v["erros"]))
         if fluxo == "cross":
             nfe = linhas_cross(nfe, v["codigo_xd"])
+            nfe["referencia"] = nfe.get("numero_nf") or nfe.get("referencia") or ""   # amarra o #PE pela NF (po da Stokki)
         data_prevista = _data_prevista_valida(item.get("data_prevista") or nfe.get("data_prevista"))
 
         planilha = nfe.get("origem") == ORIGEM_PLANILHA
@@ -1012,7 +1013,7 @@ def amarrar_recebimento(conn: sqlite3.Connection, recebimento_id: int, id_stokki
     if e is None and ref_pedido:
         cnpj = _cnpj_do_stkkc(conn, stkkc_id)
         if cnpj:
-            rows = conn.execute("SELECT id, data_prevista FROM portal_entradas WHERE cnpj_embarcador = ? AND origem = 'planilha' "
+            rows = conn.execute("SELECT id, data_prevista FROM portal_entradas WHERE cnpj_embarcador = ? AND (origem = 'planilha' OR fluxo = 'cross') "
                                 "AND referencia = ? AND status IN ('ANUNCIADO','CHEGOU') AND wms_recebimento_id IS NULL",
                                 (cnpj, str(ref_pedido).strip())).fetchall()
             if len(rows) == 1:

@@ -175,6 +175,41 @@ class TestSimulado(Base):
         self.assertEqual((e["stokki_status"], e["stokki_id"], e["status"]), ("CRIADO", None, "ANUNCIADO"))
 
 
+class TestCrossPelaPlanilha(Base):
+    def _anunciar_cross(self):
+        e = self._anunciar()
+        self.conn.execute("UPDATE portal_entradas SET fluxo = 'cross' WHERE id = ?", (e["id"],))
+        self.conn.execute("DELETE FROM portal_entrada_itens WHERE entrada_id = ?", (e["id"],))
+        self.conn.execute("INSERT INTO portal_entrada_itens (entrada_id, linha, sku, ean, descricao, quantidade, unidade) "
+                          "VALUES (?, 1, 'XDMARCHEF', '', 'Volumes Cross', 3, 'VOL')", (e["id"],))
+        self.conn.commit()
+        return e
+
+    def test_cross_vai_pelo_wizard_de_planilha(self):
+        self._anunciar_cross()
+        with mock.patch.object(ep, "xlsx_pedido_stokki", wraps=ep.xlsx_pedido_stokki) as xl:
+            r = worker.processar_lote(self.conn, CNPJ, self._fila(), self.config, simular=True)
+        self.assertEqual(r["criados"], 1)
+        linhas = xl.call_args[0][0]
+        self.assertEqual([(l["sku"], l["quantidade"]) for l in linhas], [("XDMARCHEF", 3.0)])
+        pastas = list(worker._pasta_lotes().glob("*"))
+        arqs = [p.name for pasta in pastas for p in pasta.iterdir()]
+        self.assertEqual([a for a in arqs if a.endswith(".xml")], [])
+        self.assertEqual(len([a for a in arqs if a.endswith(".xlsx")]), 1)
+
+    def test_cross_nunca_passa_pelo_wizard_de_xml(self):
+        self._anunciar_cross()
+        with mock.patch.object(worker, "carregar_importador", return_value=(mock.Mock(), mock.Mock())), \
+             mock.patch.object(worker, "_credenciais", return_value=("u", "s")), \
+             mock.patch.object(worker.sessao_uso, "adquirir", return_value=True), \
+             mock.patch.object(worker.sessao_uso, "liberar"), \
+             mock.patch.object(worker, "executar_wizard_xml") as wxml, \
+             mock.patch.object(worker, "executar_wizard_excel", return_value={}) as wex:
+            worker.processar_lote(self.conn, CNPJ, self._fila(), self.config)
+        wxml.assert_not_called()
+        self.assertEqual(len(wex.call_args[0][3]), 1)
+
+
 class TestWizardDublado(Base):
     def _rodar(self, resultado_xml):
         with mock.patch.object(worker, "carregar_importador", return_value=(mock.Mock(), mock.Mock())), \

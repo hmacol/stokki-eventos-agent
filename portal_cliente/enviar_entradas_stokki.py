@@ -613,7 +613,8 @@ def processar_lote(conn, cnpj: str, lote: list[dict], config: dict, simular: boo
             wiz, _px = carregar_importador(config)
         for e in lote:
             try:
-                if e["origem"] == ep.ORIGEM_PLANILHA:
+                # Cross (fluxo='cross') vai sempre pela planilha: o wizard de XML leria os SKUs da NF e nao criaria a linha XD
+                if e["origem"] == ep.ORIGEM_PLANILHA or e.get("fluxo") == "cross":
                     itens = [dict(r) for r in conn.execute("SELECT sku, quantidade FROM portal_entrada_itens WHERE entrada_id = ? ORDER BY linha", (e["id"],))]
                     if not itens:
                         raise ValueError("remessa de planilha sem itens")

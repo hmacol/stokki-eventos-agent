@@ -740,6 +740,24 @@ class TestAmarracaoEStatus(BasePortal):
         eid = entradas.amarrar_recebimento(self.conn, 7, 2497, "#PE-2497", "48", chave_nfe="", ref_pedido="REM-9")
         self.assertEqual(eid, 1)   # a do cliente 48, não a do OUTRO (stkkc 77)
 
+    def test_amarrar_por_referencia_vale_para_cross(self):
+        # #PE Cross: origem xml (NF), fluxo cross, referencia = numero da NF
+        self.conn.execute("INSERT INTO portal_entradas (cnpj_embarcador, origem, chave_nfe, referencia, data_prevista, arquivo_path, status, "
+                          "fluxo, criado_em, atualizado_em) VALUES (?, 'xml', ?, '41221', ?, 'x', 'ANUNCIADO', 'cross', ?, ?)",
+                          (CNPJ, "9" * 44, AMANHA, _agora_txt(), _agora_txt()))
+        self.conn.commit()
+        self._rec()
+        eid = entradas.amarrar_recebimento(self.conn, 7, 2497, "#PE-2497", "48", chave_nfe="", ref_pedido="41221")
+        self.assertEqual(eid, 1)
+
+    def test_referencia_nao_amarra_entrada_xml_armazenagem(self):
+        self.conn.execute("INSERT INTO portal_entradas (cnpj_embarcador, origem, chave_nfe, referencia, data_prevista, arquivo_path, status, "
+                          "criado_em, atualizado_em) VALUES (?, 'xml', ?, '41221', ?, 'x', 'ANUNCIADO', ?, ?)",
+                          (CNPJ, "8" * 44, AMANHA, _agora_txt(), _agora_txt()))
+        self.conn.commit()
+        self._rec()
+        self.assertIsNone(entradas.amarrar_recebimento(self.conn, 7, 2497, "#PE-2497", "48", chave_nfe="", ref_pedido="41221"))
+
     def test_sem_par_nao_amarra_e_nao_inventa(self):
         _confirmar(self)
         self._rec()
@@ -1324,6 +1342,12 @@ class TestCrossEntrada(BasePortal):
         self.assertEqual(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0], "cross")
         itens = [tuple(r) for r in self.conn.execute("SELECT sku, quantidade, unidade FROM portal_entrada_itens")]
         self.assertEqual(itens, [("XD-CLIENTE", 3.0, "VOL")])
+
+    def test_confirmar_cross_preenche_referencia_com_numero_nf(self):
+        token = ep.guardar_temporario(xml_remessa(nf="41221", dest=OUTRO_DEST))
+        with self._xd():
+            entradas.confirmar_entradas(self.conn, CNPJ, [{"token": token, "data_prevista": AMANHA}], "cliente", self.config)
+        self.assertEqual(self.conn.execute("SELECT referencia, numero_nf FROM portal_entradas").fetchone()[:], ("41221", "41221"))
 
 
 class TestRotaCross(BasePortal):
