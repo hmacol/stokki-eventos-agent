@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Fluxo Fresh Log</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#F5F7F3;--ink:#14291E;--mut:#5D6F64;--g:#1F8A4C;--gl:#DDF1E4;--o:#F2994A;--b:#2D7FF9;--card:#fff;--ln:#D9E1DA}
+html,body{width:1280px;height:720px;overflow:hidden;background:var(--bg);font-family:"Segoe UI",Arial,sans-serif;color:var(--ink)}
+#top{position:absolute;left:0;top:0;width:1280px;height:96px;display:flex;align-items:center;justify-content:center;gap:0}
+.st{display:flex;align-items:center;gap:8px;opacity:.38;transition:none}
+.st b{width:30px;height:30px;border-radius:50%;background:#fff;border:2px solid var(--ln);display:flex;align-items:center;justify-content:center;font-size:14px}
+.st span{font-size:15px;font-weight:600}
+.sep{width:26px;height:2px;background:var(--ln);margin:0 8px}
+#brand{position:absolute;left:36px;bottom:20px;font-weight:800;font-size:18px;color:var(--g);letter-spacing:.3px}
+#cap{position:absolute;left:90px;right:90px;bottom:34px;text-align:center;font-size:23px;line-height:1.35;font-weight:500;min-height:64px;color:var(--ink)}
+#stage{position:absolute;left:0;top:96px;width:1280px;height:500px}
+.sc{position:absolute;inset:0;opacity:0}
+.card{position:absolute;background:var(--card);border:2px solid var(--ln);border-radius:20px;box-shadow:0 8px 24px rgba(20,41,30,.07)}
+.t{position:absolute;font-weight:700}
+.big{font-size:64px}.mid{font-size:44px}
+.lab{position:absolute;font-size:20px;font-weight:600;color:var(--mut);text-align:center;width:300px}
+.pill{position:absolute;padding:9px 18px;border-radius:30px;font-weight:700;font-size:20px}
+.abs{position:absolute}
+.chk{position:absolute;font-size:22px;font-weight:600}
+.row{position:absolute;height:44px;border-radius:10px;background:#F0F4F1;font-size:19px;font-weight:600;padding:9px 14px}
+#bar{position:absolute;left:0;bottom:0;height:6px;background:var(--g);width:0}
+</style></head><body>
+<div id="top"></div>
+<div id="stage">
+
+<!-- 0 intro -->
+<div class="sc" id="s0">
+ <div class="t" style="left:0;width:1280px;text-align:center;top:70px;font-size:26px;color:var(--g)">FRESH LOG · PORTAL DO CLIENTE</div>
+ <div class="t" id="s0t" style="left:0;width:1280px;text-align:center;top:120px;font-size:62px;line-height:1.1">Da entrada no galpão<br>até a entrega</div>
+ <div class="abs" id="s0c" style="left:0;width:1280px;top:340px;text-align:center"></div>
+</div>
+
+<!-- 1 PE -->
+<div class="sc" id="s1">
+ <div class="card" id="a1" style="left:110px;top:90px;width:340px;height:290px"></div>
+ <div class="abs" id="a1i" style="left:110px;top:110px;width:340px;text-align:center;font-size:90px">📄</div>
+ <div class="t" id="a1t" style="left:110px;top:230px;width:340px;text-align:center;font-size:25px">Nota fiscal de entrada</div>
+ <div class="lab" id="a1l" style="left:130px;top:280px;width:300px">XML ou planilha</div>
+ <div class="abs" id="a1f" style="left:470px;top:190px;font-size:70px;color:var(--g);font-weight:800">➜</div>
+ <div class="card" id="a2" style="left:600px;top:60px;width:560px;height:350px"></div>
+ <div class="t" id="a2t" style="left:630px;top:80px;font-size:26px;color:var(--g)">Portal Fresh Hub</div>
+ <div class="pill" id="a2p" style="left:630px;top:132px;background:var(--gl);color:var(--g)">PE #1024 criado</div>
+ <div class="row" id="r1" style="left:630px;top:200px;width:500px">📦 Produto A <span style="float:right;color:var(--mut)">120 cx</span></div>
+ <div class="row" id="r2" style="left:630px;top:254px;width:500px">📦 Produto B <span style="float:right;color:var(--mut)">80 cx</span></div>
+ <div class="row" id="r3" style="left:630px;top:308px;width:500px">📦 Produto C <span style="float:right;color:var(--mut)">45 cx</span></div>
+ <div class="t" id="a2o" style="left:630px;top:365px;font-size:19px;color:var(--mut)">Previsão de chegada ao galpão informada</div>
+</div>
+
+<!-- 2 Recebimento -->
+<div class="sc" id="s2">
+ <div class="abs" style="left:0;top:340px;width:1280px;height:6px;background:var(--ln)"></div>
+ <div class="card" id="dock" style="left:700px;top:90px;width:470px;height:270px"></div>
+ <div class="t" style="left:720px;top:104px;font-size:20px;color:var(--mut)">GALPÃO · DOCA DE RECEBIMENTO</div>
+ <div class="abs" id="truck" style="left:0;top:236px;font-size:130px;transform:scaleX(-1)">🚚</div>
+ <div id="boxes"></div>
+ <div class="card" id="cnt" style="left:400px;top:30px;width:240px;height:150px"></div>
+ <div class="t" style="left:400px;top:42px;width:240px;text-align:center;font-size:17px;color:var(--mut)">CONTAGEM CEGA</div>
+ <div class="t" id="cntn" style="left:400px;top:72px;width:240px;text-align:center;font-size:66px;color:var(--g)">0</div>
+ <div class="t" style="left:400px;top:148px;width:240px;text-align:center;font-size:16px;color:var(--mut)">volumes contados</div>
+ <div class="pill" id="ok2" style="left:440px;top:390px;background:var(--g);color:#fff;font-size:26px">✅ Recebimento completo</div>
+ <div class="pill" id="ad2" style="left:720px;top:390px;background:#FFF1E1;color:#B7650F;font-size:19px">Divergência? Você é avisado</div>
+</div>
+
+<!-- 3 Disponível + PS -->
+<div class="sc" id="s3">
+ <div class="card" id="sh" style="left:90px;top:70px;width:460px;height:310px"></div>
+ <div class="t" style="left:115px;top:84px;font-size:19px;color:var(--mut)">ESTOQUE NO GALPÃO</div>
+ <div id="grid"></div>
+ <div class="pill" id="disp" style="left:130px;top:400px;background:var(--gl);color:var(--g);font-size:24px">🟢 Saldo disponível para pedido</div>
+ <div class="abs" id="a3f" style="left:570px;top:170px;font-size:70px;color:var(--g);font-weight:800">➜</div>
+ <div class="card" id="ps" style="left:700px;top:60px;width:470px;height:350px"></div>
+ <div class="t" style="left:728px;top:78px;font-size:26px;color:var(--g)">Novo Pedido de Saída</div>
+ <div class="row" id="p1" style="left:728px;top:134px;width:414px">👤 Cliente de destino</div>
+ <div class="row" id="p2" style="left:728px;top:188px;width:414px">📦 Produtos e quantidades</div>
+ <div class="row" id="p3" style="left:728px;top:242px;width:414px">📅 Data de entrega</div>
+ <div class="pill" id="pb" style="left:728px;top:312px;background:var(--g);color:#fff;font-size:22px">Lançar PS</div>
+ <div class="pill" id="pk" style="left:900px;top:312px;background:var(--gl);color:var(--g);font-size:20px">PS #2087 ✔</div>
+</div>
+
+<!-- 4 Separação -->
+<div class="sc" id="s4">
+ <div class="card" style="left:90px;top:60px;width:470px;height:350px"></div>
+ <div class="t" style="left:118px;top:76px;font-size:26px;color:var(--g)">PS #2087 · lista de separação</div>
+ <div class="row" id="l1" style="left:118px;top:134px;width:414px">Produto A <span style="float:right" id="c1">☐</span></div>
+ <div class="row" id="l2" style="left:118px;top:194px;width:414px">Produto B <span style="float:right" id="c2">☐</span></div>
+ <div class="row" id="l3" style="left:118px;top:254px;width:414px">Produto C <span style="float:right" id="c3">☐</span></div>
+ <div class="t" id="l4" style="left:118px;top:336px;font-size:19px;color:var(--mut)">Itens e quantidades exatamente como no pedido</div>
+ <div class="abs" style="left:600px;top:340px;width:600px;height:6px;background:var(--ln)"></div>
+ <div class="abs" id="op" style="left:620px;top:210px;font-size:100px">🧑‍🏭</div>
+ <div class="abs" id="cart" style="left:900px;top:215px;font-size:110px">🛒</div>
+ <div id="mv"></div>
+ <div class="lab" id="cl" style="left:850px;top:352px">Volumes montados</div>
+</div>
+
+<!-- 5 Conferência -->
+<div class="sc" id="s5">
+ <div class="abs" id="bx" style="left:130px;top:150px;font-size:130px">📦</div>
+ <div class="abs" id="sc5" style="left:290px;top:160px;font-size:110px">📱</div>
+ <div class="abs" id="beam" style="left:260px;top:175px;width:6px;height:150px;background:var(--o);border-radius:3px;opacity:0"></div>
+ <div class="card" id="cf" style="left:560px;top:60px;width:610px;height:350px"></div>
+ <div class="t" style="left:590px;top:78px;font-size:26px;color:var(--g)">Conferência do volume</div>
+ <div class="chk" id="k1" style="left:600px;top:140px">☐ Itens corretos</div>
+ <div class="chk" id="k2" style="left:600px;top:190px">☐ Quantidades corretas</div>
+ <div class="chk" id="k3" style="left:600px;top:240px">☐ Etiquetas de volume</div>
+ <div class="chk" id="k4" style="left:600px;top:290px">☐ Nota fiscal</div>
+ <div class="pill" id="lib" style="left:600px;top:350px;background:var(--g);color:#fff;font-size:24px">✅ Liberado para sair</div>
+</div>
+
+<!-- 6 Roteirização -->
+<div class="sc" id="s6">
+ <div class="card" style="left:90px;top:30px;width:1100px;height:420px;background:#EEF3EE"></div>
+ <div class="t" style="left:116px;top:44px;font-size:19px;color:var(--mut)">MAPA DE ENTREGAS</div>
+ <div id="pts"></div>
+ <svg id="rt" class="abs" style="left:0;top:0" width="1280" height="500"></svg>
+ <div class="abs" id="tk1" style="left:150px;top:350px;font-size:60px;opacity:0">🚚</div>
+ <div class="abs" id="tk2" style="left:790px;top:350px;font-size:60px;opacity:0">🚚</div>
+ <div class="pill" id="ro1" style="left:270px;top:395px;background:#E3EEFF;color:var(--b)">Rota 1 · Motorista</div>
+ <div class="pill" id="ro2" style="left:900px;top:395px;background:#FFF1E1;color:#B7650F">Rota 2 · Motorista</div>
+</div>
+
+<!-- 7 Entrega -->
+<div class="sc" id="s7">
+ <div class="abs" style="left:0;top:340px;width:1280px;height:8px;background:#CBD3CC"></div>
+ <div class="abs" id="tr7" style="left:40px;top:238px;font-size:110px;transform:scaleX(-1)">🚚</div>
+ <div class="abs" id="ho" style="left:560px;top:218px;font-size:120px">🏪</div>
+ <div class="card" id="ph" style="left:780px;top:20px;width:220px;height:380px;border-radius:30px"></div>
+ <div class="t" id="pht" style="left:780px;top:40px;width:220px;text-align:center;font-size:17px;color:var(--mut)">APP DO MOTORISTA</div>
+ <div class="abs" id="cam" style="left:780px;top:110px;width:220px;text-align:center;font-size:80px">📷</div>
+ <div class="pill" id="en" style="left:800px;top:260px;background:var(--g);color:#fff;font-size:20px">Entregue ✔</div>
+ <div class="lab" id="phl" style="left:740px;top:318px;width:300px;font-size:17px">Foto do canhoto assinado</div>
+ <div class="card" id="pt" style="left:1030px;top:20px;width:230px;height:380px"></div>
+ <div class="t" style="left:1048px;top:36px;font-size:17px;color:var(--g)">PORTAL DO CLIENTE</div>
+ <div class="chk" id="t1" style="left:1048px;top:90px;font-size:19px">● Separado</div>
+ <div class="chk" id="t2" style="left:1048px;top:140px;font-size:19px">● Em rota</div>
+ <div class="chk" id="t3" style="left:1048px;top:190px;font-size:19px">● Entregue</div>
+ <div class="pill" id="t4" style="left:1048px;top:250px;background:var(--gl);color:var(--g);font-size:17px">📄 Comprovante</div>
+</div>
+
+<!-- 8 final -->
+<div class="sc" id="s8">
+ <div class="t" style="left:0;width:1280px;text-align:center;top:60px;font-size:50px">Tudo em um só lugar</div>
+ <div class="abs" id="s8c" style="left:0;width:1280px;top:170px;text-align:center"></div>
+ <div class="t" id="s8u" style="left:0;width:1280px;text-align:center;top:360px;font-size:26px;color:var(--g)">Acompanhe pelo portal do cliente Fresh Hub</div>
+</div>
+</div>
+<div id="cap"></div>
+<div id="brand">FRESH LOG</div>
+<div id="bar"></div>
+
+<script>
+const ETAPAS=["PE","Recebimento","PS disponível","Separação","Conferência","Roteirização","Entrega"];
+const topo=document.getElementById('top');
+ETAPAS.forEach((n,i)=>{ if(i) topo.insertAdjacentHTML('beforeend','<div class="sep"></div>');
+ topo.insertAdjacentHTML('beforeend',`<div class="st" id="st${i+1}"><b>${i+1}</b><span>${n}</span></div>`);});
+const $=id=>document.getElementById(id);
+const cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const P=(u,a,b)=>cl((u-a)/(b-a));
+const ez=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2;
+function show(id,u,a,b,dy=14){const e=$(id);if(!e)return;const p=ez(P(u,a,b));e.style.opacity=p;e.style.transform=`translateY(${(1-p)*dy}px)`;}
+function showS(el,u,a,b,dy=14){const p=ez(P(u,a,b));el.style.opacity=p;el.style.transform=`translateY(${(1-p)*dy}px)`;}
+// elementos gerados
+const bx=$('boxes'),grid=$('grid'),mv=$('mv'),pts=$('pts');
+const NB=12;for(let i=0;i<NB;i++)bx.insertAdjacentHTML('beforeend',`<div class="abs bxi" style="font-size:44px;left:${0}px;top:${0}px">📦</div>`);
+for(let r=0;r<3;r++)for(let c=0;c<6;c++)grid.insertAdjacentHTML('beforeend',`<div class="abs gi" style="left:${125+c*70}px;top:${120+r*85}px;font-size:46px">📦</div>`);
+for(let i=0;i<4;i++)mv.insertAdjacentHTML('beforeend',`<div class="abs mvi" style="font-size:44px">📦</div>`);
+const PTS=[[200,140,1],[290,230,1],[210,300,1],[360,170,1],[420,290,1],[760,120,2],[860,230,2],[780,300,2],[960,170,2],[1020,290,2],[610,200,0],[560,110,0]];
+PTS.forEach(()=>pts.insertAdjacentHTML('beforeend','<div class="abs pt" style="font-size:36px">📍</div>'));
+const bxs=[...document.querySelectorAll('.bxi')],gis=[...document.querySelectorAll('.gi')],mvs=[...document.querySelectorAll('.mvi')],ptEl=[...document.querySelectorAll('.pt')];
+function chips(el,cores){}
+$('s0c').innerHTML=ETAPAS.map((n,i)=>`<span class="pill s0p" style="position:static;display:inline-block;margin:6px;background:#fff;border:2px solid var(--ln);font-size:19px">${i+1} · ${n}</span>`).join('');
+$('s8c').innerHTML=ETAPAS.map((n,i)=>`<span class="pill s8p" style="position:static;display:inline-block;margin:6px;background:var(--gl);color:var(--g);font-size:19px">✔ ${n}</span>`).join('');
+const s0p=[...document.querySelectorAll('.s0p')],s8p=[...document.querySelectorAll('.s8p')];
+
+const R={
+0(u){showS($('s0t'),u,.05,.25,20);s0p.forEach((e,i)=>showS(e,u,.3+i*.07,.42+i*.07,10));},
+1(u){show('a1',u,.04,.14);show('a1i',u,.08,.2);show('a1t',u,.12,.22);show('a1l',u,.16,.26);
+ show('a1f',u,.3,.4,0);$('a1f').style.transform=`translateX(${(1-ez(P(u,.3,.4)))*-20}px)`;
+ show('a2',u,.38,.48);show('a2t',u,.42,.52);show('a2p',u,.5,.6);
+ show('r1',u,.58,.66);show('r2',u,.66,.74);show('r3',u,.74,.82);show('a2o',u,.84,.94);},
+2(u){const tp=ez(P(u,.02,.2));$('truck').style.left=(-260+tp*700)+'px';
+ const unl=P(u,.25,.8);const n=Math.round(unl*NB);
+ bxs.forEach((e,i)=>{const s=i/NB,q=cl((unl-s)*NB*0.9);e.style.opacity=unl>s?1:0;
+  const x=560+(1-ez(q))*0+q*(160+(i%4)*52),y=270-q*(i%3)*60-(i%3)*0;
+  e.style.left=(640+q*(70+(i%4)*52))+'px';e.style.top=(280-q*(40+(i%3)*50))+'px';});
+ $('cntn').textContent=Math.round(unl*245);show('cnt',u,.22,.3);
+ show('ok2',u,.84,.92);show('ad2',u,.9,.98);},
+3(u){show('sh',u,.03,.12);gis.forEach((e,i)=>showS(e,u,.1+i*.012,.18+i*.012,6));
+ show('disp',u,.34,.42);show('a3f',u,.45,.52,0);
+ show('ps',u,.5,.58);show('p1',u,.58,.64);show('p2',u,.64,.7);show('p3',u,.7,.76);
+ show('pb',u,.78,.84);const k=P(u,.88,.94);$('pk').style.opacity=k;$('pb').style.opacity=1-k*0.35;},
+4(u){['l1','l2','l3','l4'].forEach((id,i)=>show(id,u,.05+i*.04,.13+i*.04));
+ [1,2,3].forEach((n,i)=>{const t=.28+i*.18;$('c'+n).textContent=u>t?'✅':'☐';});
+ mvs.forEach((e,i)=>{const t0=.28+Math.min(i,2)*.18,q=ez(P(u,t0,t0+.14));
+  e.style.opacity=(u>t0&&i<3)?1:0;e.style.left=(700+q*(220))+'px';e.style.top=(250-q*20-Math.sin(q*Math.PI)*60)+'px';});
+ show('cart',u,.1,.2);show('op',u,.1,.2);show('cl',u,.82,.92);},
+5(u){show('bx',u,.02,.1);show('sc5',u,.06,.14);
+ const sw=u>.18&&u<.3?1:0;$('beam').style.opacity=sw;$('beam').style.top=(175+Math.sin(u*80)*60)+'px';
+ $('sc5').style.transform=`rotate(${Math.sin(P(u,.18,.3)*12)*6}deg)`;
+ show('cf',u,.16,.24);const ks=['k1','k2','k3','k4'];
+ ks.forEach((id,i)=>{const t=.3+i*.14;show(id,u,.2+i*.02,.26+i*.02);
+  $(id).textContent=(u>t?'✅ ':'☐ ')+$(id).textContent.slice(2);$(id).style.color=u>t?'var(--g)':'var(--ink)';});
+ show('lib',u,.88,.96);},
+6(u){const grp=ez(P(u,.3,.5));
+ ptEl.forEach((e,i)=>{showS(e,u,.04+i*.02,.12+i*.02,0);
+  const c=PTS[i][2];e.style.left=PTS[i][0]+'px';e.style.top=PTS[i][1]+'px';
+  e.style.opacity=c==0?1-ez(P(u,.28,.4)):e.style.opacity;e.style.filter=c==1?`hue-rotate(${grp*210}deg) saturate(${1+grp})`:c==2?`hue-rotate(${grp*20}deg) saturate(${1+grp})`:'none';});
+ const svg=$('rt');const mk=(arr,cor)=>{let d='M '+arr.map(p=>p.join(' ')).join(' L ');return `<path d="${d}" stroke="${cor}" stroke-width="5" fill="none" stroke-dasharray="1200" stroke-dashoffset="${1200*(1-P(u,.5,.72))}" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>`;};
+ svg.innerHTML=mk([[170,380],[220,320],[215,170],[300,250],[375,200],[440,310]],'#2D7FF9')+mk([[820,380],[800,320],[780,150],[880,250],[980,200],[1040,310]],'#F2994A');
+ showS($('tk1'),u,.5,.6,0);showS($('tk2'),u,.5,.6,0);show('ro1',u,.74,.84);show('ro2',u,.84,.94);},
+7(u){const m=ez(P(u,.05,.4));$('tr7').style.left=(40+m*360)+'px';show('ho',u,.03,.1);
+ show('ph',u,.4,.5);show('pht',u,.44,.52);show('cam',u,.48,.58);
+ $('cam').style.transform=`scale(${1+Math.sin(P(u,.52,.62)*Math.PI)*.2})`;
+ show('en',u,.64,.72);show('phl',u,.66,.74);show('pt',u,.2,.3);
+ ['t1','t2','t3'].forEach((id,i)=>{const t=[.26,.34,.7][i];show(id,u,.3+i*.02,.36+i*.02);$(id).style.color=u>t?'var(--g)':'var(--mut)';});
+ show('t4',u,.82,.9);},
+8(u){showS($('s8c').previousElementSibling,u,.03,.15,12);s8p.forEach((e,i)=>showS(e,u,.15+i*.07,.27+i*.07,10));show('s8u',u,.7,.85);}
+};
+// plano: cenas = [{ini,dur,texto}]
+let PLANO=null;
+function setup(p){PLANO=p;}
+function render(t){
+ let cur=-1;
+ PLANO.forEach((c,i)=>{const e=$('s'+i);const u=(t-c.ini)/c.dur;
+  const vis=u>=0&&u<1;let op=1;
+  if(vis){op=Math.min(1,u*c.dur/.4,(1-u)*c.dur/.4);cur=i;R[i](cl(u));}
+  e.style.opacity=vis?cl(op):0;e.style.display=vis?'block':'none';});
+ for(let k=1;k<=7;k++){const e=$('st'+k),ativo=k===cur,feito=k<cur||cur===8;
+  e.style.opacity=ativo?1:feito?.75:.38;e.firstChild.style.background=ativo?'var(--g)':feito?'var(--gl)':'#fff';
+  e.firstChild.style.color=ativo?'#fff':'var(--ink)';e.firstChild.style.borderColor=ativo||feito?'var(--g)':'var(--ln)';
+  e.firstChild.textContent=feito?'✔':k;}
+ const c=PLANO[Math.max(0,cur)];$('cap').textContent=cur>=0?c.texto:'';
+ $('bar').style.width=(t/PLANO.total*1280)+'px';
+}
+</script></body></html>
