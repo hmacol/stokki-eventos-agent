@@ -170,6 +170,21 @@ def medida_dentro(conn, recebimento_ids, classe, medida, config) -> bool:
     return all(minimo <= medida <= maximo for minimo, maximo in efetivas)
 
 
+def grupo_do_stkkc(conn, stkkc_id) -> str | None:
+    """cnpj_login do grupo do portal (portal_grupos) em que o embarcador do stkkc_id e login ou membro.
+    Sem grupo (ou sem as tabelas) devolve None."""
+    try:
+        cnpj = conn.execute("SELECT cnpj_embarcador FROM interno WHERE stkkc_id = ?",
+                            (str(stkkc_id or "").strip(),)).fetchone()
+        if not cnpj:
+            return None
+        linha = conn.execute("SELECT cnpj_login FROM portal_grupos WHERE cnpj_login = ?1 OR cnpj_membro = ?1 "
+                             "ORDER BY cnpj_login LIMIT 1", (cnpj[0],)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return linha[0] if linha else None
+
+
 def detalhe(conn, chegada_id: int) -> dict:
     linha = conn.execute("SELECT * FROM wms_chegadas WHERE id = ?", (chegada_id,)).fetchone()
     if not linha:
@@ -179,6 +194,14 @@ def detalhe(conn, chegada_id: int) -> dict:
         "SELECT r.id, r.codigo, r.embarcador FROM wms_chegada_recebimentos c "
         "JOIN wms_recebimentos r ON r.id = c.recebimento_id WHERE c.chegada_id = ? ORDER BY r.id",
         (chegada_id,))]
+    try:
+        volumes = conn.execute(
+            "SELECT SUM(COALESCE(i.qtd_un, i.qtd_embalagem)) FROM wms_chegada_recebimentos c "
+            "JOIN wms_recebimento_itens i ON i.recebimento_id = c.recebimento_id "
+            "WHERE c.chegada_id = ? AND UPPER(i.sku) LIKE 'XD%'", (chegada_id,)).fetchone()[0] or 0
+    except sqlite3.OperationalError:   # banco sem a tabela de itens (so o portal o abre)
+        volumes = 0
+    d["volumes_esperados"] = int(volumes) if float(volumes).is_integer() else volumes
     d["fotos"] = [dict(r) for r in conn.execute(
         "SELECT id, tipo, arquivo, criado_em FROM wms_chegada_fotos WHERE chegada_id = ? ORDER BY id",
         (chegada_id,))]
@@ -186,6 +209,14 @@ def detalhe(conn, chegada_id: int) -> dict:
         "SELECT classe, medida_c, faixa_min, faixa_max, fora FROM wms_chegada_temperaturas "
         "WHERE chegada_id = ? ORDER BY classe", (chegada_id,))]
     return d
+
+
+def _mesmo_grupo(conn, stkkc_ids) -> bool:
+    """True se todos os donos (stkkc_id) pertencem ao mesmo grupo do portal."""
+    if "" in stkkc_ids:
+        return False
+    grupos = {grupo_do_stkkc(conn, i) for i in stkkc_ids}
+    return len(grupos) == 1 and None not in grupos
 
 
 def abrir(conn, *, uuid: str, recebimento_ids: list, operador: dict) -> dict:
@@ -218,7 +249,7 @@ def abrir(conn, *, uuid: str, recebimento_ids: list, operador: dict) -> dict:
         # relatorio, e-mail e pagina de liberacao mostram a chegada inteira: so de um embarcador
         por_id = {str(d["stkkc_id"] or "").strip() for d in donos}
         por_nome = {str(d["embarcador"] or "").strip().upper() for d in donos}
-        if len(por_nome if "" in por_id else por_id) > 1:
+        if len(por_nome if "" in por_id else por_id) > 1 and not _mesmo_grupo(conn, por_id):
             raise ErroChegada("Recebimentos de embarcadores diferentes: faça um Receber para cada embarcador.")
         agora = _agora()
         cur = conn.execute(

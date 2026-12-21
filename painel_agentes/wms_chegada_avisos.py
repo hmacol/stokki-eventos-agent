@@ -97,6 +97,27 @@ def _embarcador(conn, rec: dict, config: dict) -> dict:
     return {}
 
 
+def _login_do_grupo(conn, recs: list) -> list:
+    """Chegada com donos diferentes (so existe quando todos sao do mesmo grupo do portal): devolve UM
+    recebimento representante, no nome do embarcador do cnpj_login, com `cobre` = todos os recebimentos.
+    Chegada de um dono so: cada recebimento segue o seu caminho (`cobre` = ele mesmo)."""
+    donos = {str(r.get("stkkc_id") or "").strip() for r in recs}
+    if len(donos) < 2:
+        return [{**r, "cobre": [r]} for r in recs]
+    login = wms_chegada.grupo_do_stkkc(conn, sorted(donos)[0])
+    linha = conn.execute("SELECT stkkc_id FROM interno WHERE cnpj_embarcador = ?", (login,)).fetchone() if login else None
+    if not linha or linha[0] is None:
+        return [{**r, "cobre": [r]} for r in recs]
+    return [{**recs[0], "stkkc_id": str(linha[0]), "cobre": recs}]
+
+
+def _notas_por_empresa(recs: list) -> str:
+    por_empresa = {}
+    for r in recs:
+        por_empresa.setdefault(str(r.get("embarcador") or "?").strip() or "?", []).append(_codigo(r))
+    return "; ".join(f"{empresa}: {', '.join(codigos)}" for empresa, codigos in por_empresa.items())
+
+
 def _destinos_do_cliente(conn, rec: dict, config: dict, modo_teste: bool, respeitar_preferencia: bool) -> tuple:
     """(motivo, emb, destinos, redirecionado). motivo != "" explica por que nao deve enviar."""
     forcar = forcar_destino_do_config(config)
@@ -246,8 +267,9 @@ def avisar_cliente_chegada(conn, chegada_id: int, config: dict, enviar=None, mod
     chegada = wms_chegada.detalhe(conn, chegada_id)
     resultados = []
     pdf = None  # gerado uma vez por chegada, so se alguem for receber
-    for rec in _recebimentos(conn, chegada):
-        if so_recebimentos is not None and rec["id"] not in so_recebimentos:
+    todos = _recebimentos(conn, chegada)
+    for rec in _login_do_grupo(conn, todos):
+        if so_recebimentos is not None and not any(c["id"] in so_recebimentos for c in rec["cobre"]):
             continue
         r = {"enviado": False, "motivo": "", "destinos": [], "redirecionado": False}
         resultados.append(r)
@@ -260,6 +282,7 @@ def avisar_cliente_chegada(conn, chegada_id: int, config: dict, enviar=None, mod
             continue
         r["destinos"], r["redirecionado"] = destinos, redirecionado
         chave = f"chegou-{rec['id']}" + ("-teste" if redirecionado else "")
+        outras = [f"chegou-{c['id']}" + ("-teste" if redirecionado else "") for c in rec["cobre"][1:]]
         if not modo_teste and wms_chegada.ja_enviado(conn, chave):
             r["motivo"] = "ja_enviado"
             continue
@@ -275,7 +298,8 @@ def avisar_cliente_chegada(conn, chegada_id: int, config: dict, enviar=None, mod
                  + _paragrafo(f"Olá, <strong>{html.escape(str(emb['nome']))}</strong>! O caminhão com a carga do "
                               f"recebimento <strong>{html.escape(codigo)}</strong> chegou ao galpão da Freshlog "
                               f"e foi conferido. O relatório completo, com as fotos, está em anexo.")
-                 + (_paragrafo(f"Recebimentos desta chegada: <strong>{html.escape(_codigos(chegada))}</strong>.")
+                 + (_paragrafo(f"Recebimentos desta chegada: "
+                               f"<strong>{html.escape(_notas_por_empresa(todos))}</strong>.")
                     if len(chegada["recebimentos"]) > 1 else "")
                  + _ficha(chegada) + _linhas_temperatura(chegada)
                  + _paragrafo("Carga chegou inteira." if chegada["integra"] == 1 else
@@ -293,6 +317,9 @@ def avisar_cliente_chegada(conn, chegada_id: int, config: dict, enviar=None, mod
             Path(caminho).unlink(missing_ok=True)
         if ok:
             r["enviado"] = True
+            if not modo_teste:
+                for outra in outras:   # o e-mail do grupo cobre todos os recebimentos da chegada
+                    wms_chegada.registrar_envio(conn, outra)
         else:
             r["motivo"] = "falha_no_envio"
     return resultados
@@ -311,7 +338,7 @@ def pedir_liberacao(conn, chegada_id: int, config: dict, link: str, enviar=None)
         r["motivo"] = "fora_do_estado"
         return r
     enviados = 0
-    for rec in _recebimentos(conn, chegada):
+    for rec in _login_do_grupo(conn, _recebimentos(conn, chegada)):
         motivo, emb, destinos, redirecionado = _destinos_do_cliente(conn, rec, config, False, False)
         if motivo:
             r["motivo"] = r["motivo"] or motivo

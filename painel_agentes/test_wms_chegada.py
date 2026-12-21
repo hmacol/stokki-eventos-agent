@@ -179,6 +179,51 @@ class TestChegada(_Base):
                                             "faça um Receber para cada embarcador.")
         self.assertEqual((self.n("wms_chegadas"), self.n("wms_chegada_recebimentos")), (0, 0))
 
+    def _grupo(self, *pares):
+        """interno (stkkc 48/22/30 -> CNPJs) + portal_grupos com os pares (login, membro)."""
+        self.conn.execute("CREATE TABLE IF NOT EXISTS interno (cnpj_embarcador TEXT PRIMARY KEY, stkkc_id INTEGER)")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS portal_grupos (cnpj_login TEXT, cnpj_membro TEXT)")
+        for cnpj, stkkc in (("11111111000111", 48), ("22222222000122", 22), ("33333333000133", 30)):
+            self.conn.execute("INSERT OR REPLACE INTO interno (cnpj_embarcador, stkkc_id) VALUES (?, ?)", (cnpj, stkkc))
+        self.conn.executemany("INSERT INTO portal_grupos VALUES (?, ?)", pares)
+        self.conn.execute("UPDATE wms_recebimentos SET stkkc_id = '48' WHERE id = ?", (self.rec,))
+        self.conn.execute("UPDATE wms_recebimentos SET stkkc_id = '22' WHERE id = ?", (self.rec_seco,))
+        self.conn.commit()
+
+    def test_abrir_aceita_empresas_do_mesmo_grupo(self):
+        self._grupo(("11111111000111", "11111111000111"), ("11111111000111", "22222222000122"))
+        self.assertEqual(wms_chegada.grupo_do_stkkc(self.conn, "22"), "11111111000111")
+        self.assertEqual(wms_chegada.grupo_do_stkkc(self.conn, "48"), "11111111000111")
+        self.assertIsNone(wms_chegada.grupo_do_stkkc(self.conn, "30"))
+        self.assertEqual(len(self._abrir(ids=[self.rec, self.rec_seco])["recebimentos"]), 2)
+
+    def test_abrir_recusa_grupo_mais_empresa_de_fora(self):
+        self._grupo(("11111111000111", "22222222000122"))
+        rec_fora = self._receb(3, [3])
+        self.conn.execute("UPDATE wms_recebimentos SET stkkc_id = '30' WHERE id = ?", (rec_fora,))
+        self.conn.commit()
+        with self.assertRaises(wms_chegada.ErroChegada) as cm:
+            self._abrir(ids=[self.rec, self.rec_seco, rec_fora])
+        self.assertEqual(str(cm.exception), "Recebimentos de embarcadores diferentes: "
+                                            "faça um Receber para cada embarcador.")
+        self.assertEqual(self.n("wms_chegadas"), 0)
+
+    def test_abrir_recusa_grupos_diferentes(self):
+        self._grupo(("11111111000111", "11111111000111"), ("33333333000133", "22222222000122"))
+        with self.assertRaises(wms_chegada.ErroChegada):
+            self._abrir(ids=[self.rec, self.rec_seco])
+        self.assertEqual(self.n("wms_chegadas"), 0)
+
+    def test_detalhe_soma_volumes_esperados_cross(self):
+        self.assertEqual(self._abrir()["volumes_esperados"], 0)
+        cross = self._receb(4, [])
+        for linha, sku, qtd in ((1, "XDMARIA", 5), (2, "XDMARIA", 3), (3, "ABC", 99)):
+            self.conn.execute("INSERT INTO wms_recebimento_itens (recebimento_id, linha, sku, qtd_embalagem) "
+                              "VALUES (?, ?, ?, ?)", (cross, linha, sku, qtd))
+        self.conn.commit()
+        c = self._abrir("u2", ids=[cross])
+        self.assertEqual(c["volumes_esperados"], 8)
+
     def test_abrir_sem_stkkc_id_compara_o_nome_do_embarcador(self):
         self.conn.execute("UPDATE wms_recebimentos SET embarcador = ' maria ' WHERE id = ?", (self.rec,))
         self.conn.execute("UPDATE wms_recebimentos SET embarcador = 'MARIA' WHERE id = ?", (self.rec_seco,))

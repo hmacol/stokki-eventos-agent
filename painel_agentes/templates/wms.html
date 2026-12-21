@@ -998,7 +998,7 @@
   // Receber -- checklist da chegada do caminhão (só com etapas)
   const paraReceber = (x) => (x.usa_etapas || S.receberTodos) && ['SEM_CHEGADA', 'RASCUNHO', 'AGUARDANDO_ESCRITORIO'].includes(x.chegada_estado);
   const paraConferir = (x) => !S.etapasAtivo || !x.usa_etapas || ['LIBERADA', 'JA_EM_CONFERENCIA'].includes(x.chegada_estado);
-  const donoDe = (x) => String(x.stkkc_id || '').trim() || String(x.embarcador || '').trim().toUpperCase();
+  const donoDe = (x) => x.grupo || String(x.stkkc_id || '').trim() || String(x.embarcador || '').trim().toUpperCase();
   const ROTULO_FOTO = { CAMINHAO_ABERTO: 'Caminhão aberto', PLACA: 'Placa', NOTA_FISCAL: 'Nota fiscal', TERMOMETRO: 'Termômetro', CARGA: 'Carga', AVARIA: 'Avaria' };
   const ROTULO_CLASSE = { REFRIGERADO: 'Refrigerado', CONGELADO: 'Congelado', AMBIENTE: 'Ambiente' };
   const chaveRascunho = (id) => 'wms_chegada_' + id;
@@ -1175,7 +1175,7 @@
     const c = ctx.chegada; const rasc = Object.assign({ motorista: '', placa: '', transportadora: '' }, lerRascunho(c.id), ctx.dados || {});
     return `
     <button class="voltar" id="btn-voltar">‹ Voltar</button>
-    <h1>Quem chegou<small>passo 1 de 2 · ${c.recebimentos.map((r) => esc(r.codigo)).join(', ')}</small></h1>
+    <h1>Quem chegou<small>passo 1 de 2 · ${c.recebimentos.map((r) => esc(r.codigo)).join(', ')}${c.volumes_esperados ? ' · ' + c.volumes_esperados + ' volumes esperados' : ''}</small></h1>
     <div class="campo"><label>Motorista</label><input type="text" id="ch-motorista" value="${esc(rasc.motorista)}" autocomplete="off"></div>
     <div class="duas">
       <div class="campo"><label>Placa</label><input type="text" id="ch-placa" value="${esc(rasc.placa)}" autocomplete="off" style="text-transform:uppercase"></div>

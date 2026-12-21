@@ -7761,6 +7761,7 @@ def api_wms_recebimentos():
         for r in rows:
             d = dict(r)
             _wms_marcar_chegada(conn, d, etapas, todos)
+            d["grupo"] = wms_chegada.grupo_do_stkkc(conn, d.get("stkkc_id")) or ""   # empresas do mesmo grupo viajam juntas
             recebimentos.append(d)
         return jsonify({"recebimentos": recebimentos})
     finally:

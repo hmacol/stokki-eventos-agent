@@ -97,6 +97,26 @@ class _Avisos(base._Base):
             c.close()
 
 
+class TestGrupo(_Avisos):
+    def test_aviso_de_chegada_do_grupo_vai_para_o_login(self):
+        c2 = "22222222000122"
+        self.conn.execute("INSERT INTO interno VALUES (?,?,?,?,?,?,?)", (c2, "FILIAL LTDA", "Filial", "filial@x.com", 1, 102, 22))
+        self.conn.execute("CREATE TABLE portal_grupos (cnpj_login TEXT, cnpj_membro TEXT)")
+        self.conn.executemany("INSERT INTO portal_grupos VALUES (?, ?)", [(CNPJ, CNPJ), (CNPJ, c2)])
+        self.conn.execute("UPDATE wms_recebimentos SET stkkc_id = '22', embarcador = 'FILIAL' WHERE id = ?", (self.rec_seco,))
+        self.conn.commit()
+        cid = self._chegada([self.rec, self.rec_seco], "ug", temperaturas={"CONGELADO": "-15"})
+        r = self.cliente(cid, {"notificacao_chegada_recebimento": {"forcar_destino": ""}}, modo_teste=True)
+        self.assertEqual(len([x for x in r if x["enviado"]]), 1)
+        self.assertEqual(len(self.envio.chamadas), 1)
+        c = self.envio.chamadas[0]
+        # modo teste redireciona; "Destino real" mostra pra quem iria: o login, nao a filial
+        self.assertIn("Destino real: " + ", ".join(EMAILS_CLIENTE), c["corpo"])
+        self.assertNotIn("filial@x.com", c["corpo"])
+        for trecho in ("#PE-1", "#PE-2", "CLIENTE", "FILIAL"):
+            self.assertIn(trecho, c["corpo"])
+
+
 class TestEscritorio(_Avisos):
     def test_escritorio_recebe_temperatura_fora(self):
         cid = self.aguardando()
