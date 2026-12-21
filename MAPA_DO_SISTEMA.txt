@@ -1957,6 +1957,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            GET /api/app-versao (sem login; APK_VERSAO_ATUAL None = sem aviso).
  operacao.py               Regras: aceitar/iniciar, eventos, checklist,
                            comprovantes, GPS, ofertas, disponibilidade, pedágios.
+                           Pedido agendado no app (20/12): montar_parada devolve em cada parada
+                           agendado (bool) e agendado_para ("YYYY-MM-DD HH:MM"), por
+                           _agendamento_da_parada: nucleo_pedidos.agendamento_inicio conta como
+                           agendado se a data é do cliente ou da equipe (agendamentos_origem
+                           EQUIPE/DIA_FIXO, ou sem linha); data só AUTOMATICA (passou do corte)
+                           NÃO marca. No app (app_motorista/): selo "AGENDADO" no cartão
+                           (src/mapa/CartaoParada.tsx), aviso com data/hora na parada
+                           (app/rota/[id].tsx, textoAgendado) e pino laranja no mapa
+                           (src/mapa/PinoParada.tsx). Campos opcionais em src/tipos.ts (API
+                           antiga não manda). Só chega ao motorista com OTA publicada.
  auth_motorista.py         Login CPF+PIN, tokens, troca de PIN (POST /api/trocar-pin).
  motoristas_cli.py         CLI de usuários do app (importar-planilha --pin-inicial
                            e resetar-pin marcam trocar_pin=1).
