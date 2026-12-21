@@ -75,6 +75,7 @@ export function CartaoParada({ parada: p, rota, total, indice, onAnterior, onPro
           <Text style={[s.situacao, { color: situacaoCor[p.situacao] }]}>
             {situacaoRotulo[p.situacao]}
             {p.reagendado_para && pendente ? ' · volta depois' : ''}
+            {p.agendado && pendente ? ' · 📅 AGENDADO' : ''}
           </Text>
         </View>
         <Pressable style={[s.seta, !temProxima && s.setaInativa]} onPress={onProxima} disabled={!temProxima}

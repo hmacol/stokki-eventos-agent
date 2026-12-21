@@ -58,6 +58,14 @@ function rotuloRetorno(p: Parada): string | null {
   return `Reagendada para ${p.reagendado_para.slice(11, 16) || p.reagendado_para}`;
 }
 
+/** " · 21/12 às 14:00" (ou só a data) do agendamento combinado com o cliente. */
+function textoAgendado(p: Parada): string {
+  const a = p.agendado_para ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}/.test(a)) return '';
+  const hora = a.slice(11, 16);
+  return ` · ${a.slice(8, 10)}/${a.slice(5, 7)}${hora && hora !== '00:00' ? ` às ${hora}` : ''}`;
+}
+
 export default function DetalheRota() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const rotaId = Number(id);
@@ -288,6 +296,7 @@ export default function DetalheRota() {
     const retorno = rotuloRetorno(p);
     return (
       <>
+        {p.agendado ? <Text style={[s.avisoParada, { color: cores.alerta, fontWeight: '700' }]}>📅 PEDIDO AGENDADO{textoAgendado(p)} — entregue só dentro do combinado.</Text> : null}
         {p.nivel_dificuldade && p.nivel_dificuldade >= 3 ? <Text style={[s.avisoParada, { color: cores.alerta }]}>⚠ Entrega demorada — reserve mais tempo aqui.</Text> : null}
         {retorno && ehPendente(p) ? <Text style={[s.avisoParada, { color: cores.alerta, fontWeight: '700' }]}>{retorno}{p.tentativas > 0 ? ` · ${p.tentativas}ª tentativa feita` : ''}</Text> : null}
         {p.motivo_texto ? <Text style={[s.avisoParada, { color: cores.perigo }]}>Motivo: {p.motivo_texto}</Text> : null}

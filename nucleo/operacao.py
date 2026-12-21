@@ -240,6 +240,7 @@ def montar_parada(conn: sqlite3.Connection, p: sqlite3.Row, mapa_nf: dict | None
             d["janela_inicio"] = d["janela_inicio"] or ped["horario_inicio"]
             d["janela_fim"] = d["janela_fim"] or ped["horario_fim"]
             d["destinatario_nome"] = d["destinatario_nome"] or ped["destinatario_nome"]
+    d["agendado"], d["agendado_para"] = _agendamento_da_parada(conn, p)
     d["comprovantes"] = [
         {"id": c["id"], "tipo": c["tipo"], "uuid": c["uuid"], "capturado_em": c["capturado_em"],
          "validacao": c["resultado_validacao"]}
@@ -256,6 +257,28 @@ def montar_parada(conn: sqlite3.Connection, p: sqlite3.Row, mapa_nf: dict | None
     d["nf"] = nf_pedido.nf_do_codigo(p["codigo"], mapa_nf) if p["codigo"] else ""
     d["grupo_baixa"] = chave_grupo_baixa(conn, d)
     return d
+
+
+def _agendamento_da_parada(conn: sqlite3.Connection, p) -> tuple[bool, str | None]:
+    """Pedido agendado de verdade (Hugo, 20/12): data do cliente ou da equipe (EQUIPE/DIA_FIXO).
+    Data so AUTOMATICA (pedido que passou do corte) nao conta, senao quase toda parada viraria
+    "agendada". Sem tabela de origem no banco, a data conta como do cliente (regra de
+    roteirizacao/registro_dia_fixo.py). Retorna (agendado, "YYYY-MM-DD HH:MM" | None)."""
+    if not p["codigo"]:
+        return False, None
+    ped = conn.execute("SELECT agendamento_inicio FROM nucleo_pedidos WHERE codigo = ?", (p["codigo"],)).fetchone()
+    inicio = str(ped["agendamento_inicio"] or "").strip() if ped else ""
+    if len(inicio) < 10:
+        return False, None
+    if _tem_tabela(conn, "agendamentos_origem"):
+        import pedidos_dedicados   # tardio: fica na raiz do repo, fora do pacote nucleo
+        codigo = pedidos_dedicados.normalizar_codigo(p["codigo"])
+        origens = {r[0] for r in conn.execute(
+            "SELECT origem FROM agendamentos_origem WHERE data = ? AND (codigo = ? OR (service_id != 0 AND service_id = ?))",
+            (inicio[:10], codigo, p["service_id"] or 0))}
+        if "AUTOMATICO" in origens and not origens & {"EQUIPE", "DIA_FIXO"}:
+            return False, None
+    return True, inicio[:16].replace("T", " ")
 
 
 def _so_alnum(txt) -> str:

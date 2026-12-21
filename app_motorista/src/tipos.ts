@@ -77,6 +77,9 @@ export type Parada = {
   arrived_at: string | null;
   completed_at: string | null;
   reagendado_para: string | null;   // "YYYY-MM-DD HH:MM" ou "FIM" (depois das outras)
+  // Pedido agendado pelo cliente/equipe (20/12). Data automatica nao conta. API antiga nao manda.
+  agendado?: boolean;
+  agendado_para?: string | null;    // "YYYY-MM-DD HH:MM"
   tentativas: number;
   comprovantes: Comprovante[];
   // NFs do pedido (documentos_processados): um canhoto por NF (Hugo, 12/09).
