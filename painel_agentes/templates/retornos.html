@@ -28,6 +28,7 @@
   .voltar { background: none; border: none; color: var(--acento); font-weight: 700; font-size: 15px; padding: 8px 0 12px; font-family: inherit; cursor: pointer; }
   .pedido { border-left: 4px solid var(--acento); }
   .pedido.fora { opacity: .55; border-left-color: var(--borda); }
+  .pedido.achado { box-shadow: 0 0 0 2px var(--acento); }  /* achado pela busca da lista */
   .pedido .cod { font-family: 'Cascadia Code', Consolas, monospace; font-weight: 700; font-size: 15px; }
   /* A caixa de alguns embarcadores so traz a NF (sem o PS): NF com o mesmo peso do PS. */
   .nf { font-family: 'Cascadia Code', Consolas, monospace; font-weight: 700; font-size: 15px; margin: 2px 0 4px; }
@@ -96,6 +97,7 @@
   const btnConfirmar = document.getElementById("btn-confirmar");
   let dados = { motoristas: [], motivos: [] };
   let conf = null;  // conferência aberta: {grupo, itens: {chave (parada_id ou "r"+retornando_id): {...}}, fotosCarga: [Blob]}
+  let busca = "";  // NF ou PS digitado na lista de motoristas (continua ao voltar da conferência)
   let timerVolta = null;  // volta pra lista depois de confirmar; trocar de aba cancela
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -147,20 +149,48 @@
   function desenharLista() {
     conf = null; rodape.classList.add("oculto");
     if (!dados.motoristas.length) { tela.innerHTML = '<div class="vazio">Nenhum retorno esperando recebimento.</div>'; return; }
-    tela.innerHTML = '<p class="nota">Toque no motorista que está descarregando.</p>' + dados.motoristas.map((g, i) => {
+    tela.innerHTML = `<p class="nota">Toque no motorista que está descarregando.</p>
+      <input type="text" inputmode="numeric" autocomplete="off" id="busca" placeholder="Buscar pela NF ou pelo número do PS" value="${esc(busca)}" style="margin-bottom:10px">
+      <div id="lista"></div>`;
+    document.getElementById("busca").oninput = e => { busca = e.target.value.trim(); desenharCartoes(); };
+    desenharCartoes();
+  }
+
+  // Fica fora do desenharLista pra não redesenhar o campo a cada tecla (perderia o foco).
+  function desenharCartoes() {
+    const lista = document.getElementById("lista");
+    const termo = busca.toLowerCase();
+    const grupos = dados.motoristas
+      .map((g, i) => ({ g, i, achados: termo ? g.pedidos.filter(p => `${p.codigo} ${p.nf || ""}`.toLowerCase().includes(termo)) : [] }))
+      .filter(x => !termo || x.achados.length);
+    if (!grupos.length) {
+      lista.innerHTML = `<div class="vazio">Nenhum retorno a receber com a NF ou o PS "${esc(busca)}". Pode já ter sido recebido (aba Recebidos) ou o pedido estar sem NF no sistema.</div>`;
+      return;
+    }
+    lista.innerHTML = grupos.map(({ g, i, achados }) => {
       const parciais = g.pedidos.filter(p => p.parcial).length;
-      return `<button type="button" class="cartao" data-i="${i}">
+      return `<button type="button" class="cartao" data-i="${i}" data-destaque="${achados.length ? achados[0].chave : ""}">
         <div class="linha-topo"><span class="nome">${esc(g.motorista_nome)}</span>
           <span class="num">${g.pedidos.length} pedido${g.pedidos.length > 1 ? "s" : ""}${g.total_caixas ? " · " + g.total_caixas + " cx" : ""}</span></div>
         <div class="nota">${esc([...new Set(g.pedidos.map(p => p.rota_nome))].join(", "))}</div>
+        ${achados.slice(0, 3).map(p => `<div class="nf">${esc(p.codigo)} · NF ${esc(p.nf || "—")}</div>`).join("")}
+        ${achados.length > 3 ? `<div class="nota">e mais ${achados.length - 3}</div>` : ""}
         ${g.desde_ontem ? `<span class="selo atraso">desde ${dataBr(g.mais_antigo)}</span> ` : ""}
         ${parciais ? `<span class="selo parcial">${parciais} parcial</span>` : ""}
       </button>`;
     }).join("");
-    tela.querySelectorAll("button.cartao").forEach(b => b.onclick = () => abrirConferencia(dados.motoristas[+b.dataset.i]));
+    lista.querySelectorAll("button.cartao").forEach(b => b.onclick = () => abrirConferencia(dados.motoristas[+b.dataset.i], b.dataset.destaque));
   }
 
-  function abrirConferencia(grupo) {
+  // destaque = chave do pedido achado pela busca: a conferência abre nele.
+  function irParaPedido(destaque) {
+    const alvo = destaque && document.getElementById("ped-" + destaque);
+    if (!alvo) return window.scrollTo(0, 0);
+    alvo.classList.add("achado");
+    alvo.scrollIntoView({ block: "center" });
+  }
+
+  function abrirConferencia(grupo, destaque) {
     conf = { grupo, fotosCarga: [], itens: {} };
     grupo.pedidos.forEach(p => conf.itens[p.chave] = {
       veio: true, caixas: p.parcial ? "" : p.caixas_esperadas ?? "", avaria: false, fotos: [], motivo: p.motivo, obs: "" });
@@ -208,12 +238,13 @@
     if (!PODE_CONFIRMAR) {
       tela.querySelectorAll("input,select,textarea,.contador button,.sim-nao button").forEach(el => el.disabled = true);
       tela.querySelectorAll(".bloco").forEach(el => el.classList.add("oculto"));
+      irParaPedido(destaque);
       return;
     }
     ligarCampos();
     ligarAssinatura();
     rodape.classList.remove("oculto");
-    window.scrollTo(0, 0);
+    irParaPedido(destaque);
   }
 
   function miniatura(container, blob, antesDe) {

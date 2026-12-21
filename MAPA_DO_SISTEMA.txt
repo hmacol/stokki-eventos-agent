@@ -2292,6 +2292,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            retornos fora da janela cujo pedido foi entregue depois (--aplicar grava).
                            NF ao lado do PS (21/12): /api/retornos e /retornos/descarga/<id> anotam `nf`
                            (nucleo/nf_pedido); a caixa de alguns embarcadores (Dourado) so traz a NF.
+                           Busca por NF ou PS na lista de motoristas (21/12): filtro no navegador sobre o
+                           que /api/retornos ja devolveu; a conferencia abre no pedido achado.
  pagamentos_pontuais.py    Pagamentos pontuais (18/11): a logística pede ao financeiro um
                            Adiantamento, uma Descarga ou um Frete avulso (tela /financeiro/pagamentos, menu
                            Motoristas; níveis total, atendimento, logistica). Motoristas = ativos
