@@ -8490,12 +8490,14 @@ def api_wms_recebimento_encerrar_divergencia(recebimento_id):
             r = {"recebimento": dict(rec),
                  "faltas": wms_pedidos.faltas_congeladas(conn, recebimento_id)}
         envio = {"enviado": False, "motivo": "sem_falta"}
+        cross_pendente = False
         if e_cross:
             # Cross: marca conferido + etiqueta; contagem != NF avisa so o escritorio (sem relatorio de faltas ao cliente)
             try:
                 wms_conferencia.finalizar_cross(conn, recebimento_id, volumes_cross, op, _carregar_config())
             except Exception:  # noqa: BLE001 -- o encerramento ja esta commitado; falha aqui nao o desfaz
                 logging.getLogger(__name__).exception("Finalizar Cross falhou no recebimento %s", recebimento_id)
+                cross_pendente = True   # conferido_em segue NULL: apertar Encerrar de novo recupera
             if r["recebimento"]["estado"] == "DIVERGENCIA":
                 envio = {"enviado": False, "motivo": "cross_aviso_interno"}
         elif r["recebimento"]["estado"] == "DIVERGENCIA":
@@ -8513,7 +8515,7 @@ def api_wms_recebimento_encerrar_divergencia(recebimento_id):
     finally:
         conn.close()
     return jsonify({"ok": True, "ja_encerrado": ja_encerrado, "recebimento": r["recebimento"],
-                    "faltas": r["faltas"], "envio": envio})
+                    "faltas": r["faltas"], "envio": envio, "cross_pendente": cross_pendente})
 
 
 @app.route("/wms/etiqueta-produto.pdf")

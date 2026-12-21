@@ -222,3 +222,31 @@ class TestFinalizarCross(unittest.TestCase):
         self.assertIn("4", corpo)
         self.assertIn("5", corpo)
         self.assertEqual(self._estado(), "DIVERGENCIA")   # o relatorio de faltas ao cliente fica a cargo da rota (pulado p/ Cross)
+
+    def test_falha_do_etiquetar_e_recuperada_no_segundo_encerrar(self):
+        from unittest import mock
+        self._contar(4)
+        with mock.patch("expedicao_volumes.etiquetar", side_effect=RuntimeError("impressao fora")):
+            with self.assertRaises(RuntimeError):
+                self._encerrar()
+        linha = self.conn.execute("SELECT conferido_em, volumes_contados FROM portal_entradas").fetchone()
+        self.assertEqual(tuple(linha), (None, 4))   # nao ficou conferido sem etiqueta; contagem guardada
+        self.assertEqual(self.enviados, [])
+        r = self._encerrar()   # segundo encerrar: rascunho vazio, usa a contagem guardada
+        self.assertEqual(r["volumes_contados"], 4)
+        self.assertIsNotNone(self.conn.execute("SELECT conferido_em FROM portal_entradas").fetchone()[0])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_volumes WHERE codigo = 'PS-77' "
+                                           "AND anulado_em IS NULL").fetchone()[0], 4)
+        self.assertEqual(len(self.enviados), 1)   # aviso interno (4 != 5) uma vez so
+        self._encerrar()
+        self.assertEqual(len(self.enviados), 1)
+
+    def test_marcar_conferido_concorrente_so_uma_primeira_vez(self):
+        from unittest import mock
+        real = self.ce.situacao_conferencia
+        antiga = real(self.conn, 1)   # os dois encerrares leram "ainda nao conferido"
+        a = self.ce.marcar_conferido(self.conn, 1, 5)
+        with mock.patch.object(self.ce, "situacao_conferencia", side_effect=[antiga, real(self.conn, 1)]):
+            b = self.ce.marcar_conferido(self.conn, 1, 5)
+        self.assertTrue(a["primeira_vez"])
+        self.assertFalse(b["primeira_vez"])   # UPDATE ... WHERE conferido_em IS NULL afetou 0 linhas

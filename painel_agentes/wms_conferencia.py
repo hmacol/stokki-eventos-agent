@@ -279,15 +279,26 @@ def finalizar_cross(conn, recebimento_id: int, volumes: int, operador: dict | No
                     enviar=None) -> dict | None:
     """Depois de encerrar o recebimento Cross: marca a entrada conferida e etiqueta os volumes contados,
     so na primeira vez. Contagem diferente da NF: aviso interno ao escritorio (nao o relatorio de faltas
-    ao cliente; o pedido na Stokki fica como esta). Sem volumes novos (repeticao do encerrar): None."""
+    ao cliente; o pedido na Stokki fica como esta).
+    Ordem pensada para recuperar de falha: guarda a contagem, ETIQUETA, e so entao marca conferido. Se a
+    etiqueta falhar (a excecao sobe), conferido_em segue NULL e um novo encerrar refaz usando a contagem
+    guardada (etiquetar e idempotente pelo mesmo total). Ja conferido, ou sem contagem alguma: None."""
     import expedicao_volumes
     import wms_chegada_avisos
-    if int(volumes or 0) <= 0 or not cross_entrada.recebimento_e_cross(conn, recebimento_id):
+    s = cross_entrada.situacao_conferencia(conn, recebimento_id)
+    if not s or s["conferido_em"] is not None:
         return None
+    volumes = int(volumes or 0)
+    if volumes > 0:
+        cross_entrada.gravar_volumes_contados(conn, recebimento_id, volumes)
+    else:
+        volumes = int(s["volumes_contados"] or 0)   # repeticao do encerrar: rascunho ja vazio
+    if volumes <= 0:
+        return None
+    expedicao_volumes.etiquetar(conn, s["codigo_pedido"], volumes, operador, confirmado=True)
     r = cross_entrada.marcar_conferido(conn, recebimento_id, volumes)
     if not r or not r["primeira_vez"]:
         return r
-    expedicao_volumes.etiquetar(conn, r["codigo_pedido"], r["volumes_contados"], operador, confirmado=True)
     # Task 13 liga aqui: enfileirar a pos-conferencia (liberar o pedido para a rota).
     if r["volumes_nf"] is not None and int(r["volumes_nf"]) != r["volumes_contados"]:
         wms_chegada_avisos.avisar_contagem_cross(config, r["codigo_pedido"], r["volumes_nf"],

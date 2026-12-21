@@ -1620,13 +1620,15 @@
         // resp.ja_encerrado: resposta perdida e nova tentativa -- o trabalho
         // dele já estava gravado, então isso é sucesso, não erro.
         const feito = (resp.ja_encerrado ? 'Já estava encerrado: ' : 'Recebimento encerrado: ') + r.codigo;
-        if (resp.recebimento.estado !== 'DIVERGENCIA') toast(ctx.cega ? 'Conferido sem divergências: ' + r.codigo : feito);
+        if (resp.cross_pendente) toast(feito + ', mas as etiquetas do Cross NÃO saíram. Toque em Finalizar de novo.', true);
+        else if (resp.recebimento.estado !== 'DIVERGENCIA') toast(ctx.cega ? 'Conferido sem divergências: ' + r.codigo : feito);
         else {
-          const ok = envio.enviado || envio.motivo === 'ja_enviado';
+          const ok = envio.enviado || envio.motivo === 'ja_enviado' || envio.motivo === 'cross_aviso_interno';
           toast(ok
-            ? feito + '. Relatório de faltas ' + (envio.enviado ? 'enviado para ' + (envio.destinos || []).join(', ') : 'já havia sido enviado')
+            ? feito + (envio.motivo === 'cross_aviso_interno' ? '. Contagem diferente da NF: o escritório foi avisado' : '. Relatório de faltas ' + (envio.enviado ? 'enviado para ' + (envio.destinos || []).join(', ') : 'já havia sido enviado'))
             : feito + ', mas o relatório NÃO foi enviado (' + (envio.motivo || 'motivo desconhecido') + '). Avise a equipe.', !ok);
         }
+        if (resp.cross_pendente) { btn.disabled = false; return; }   // fica na tela: tocar de novo refaz as etiquetas
         S.pilha = []; ir(ctx.semConferencia ? 'receberChegada' : 'receber', {}, false);
       } catch (e) {
         if (e.status === 409 && e.dados && e.dados.sem_operador) { S.operador = null; toast(e.message, true); ir('operador'); }

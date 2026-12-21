@@ -114,6 +114,31 @@ def recebimento_e_cross(conn, recebimento_id) -> bool:
          LIMIT 1"""))
 
 
+def situacao_conferencia(conn, recebimento_id) -> dict | None:
+    """Entrada Cross do recebimento: {entrada_id, codigo_pedido, volumes_nf, volumes_contados, conferido_em}.
+    Nao e Cross / sem tabela: None."""
+    rid = _id_valido(recebimento_id)
+    if rid is None:
+        return None
+    linhas = _consultar(conn, f"""
+        SELECT e.id, v.codigo_pedido, e.volumes, e.volumes_contados, e.conferido_em
+          FROM portal_entradas e LEFT JOIN portal_envios v ON v.id = e.envio_id
+         WHERE e.wms_recebimento_id = {rid} AND e.fluxo = 'cross' AND COALESCE(e.status, '') != 'CANCELADO'
+         ORDER BY e.id LIMIT 1""")
+    if not linhas:
+        return None
+    return dict(zip(("entrada_id", "codigo_pedido", "volumes_nf", "volumes_contados", "conferido_em"), tuple(linhas[0])))
+
+
+def gravar_volumes_contados(conn, recebimento_id, volumes) -> None:
+    """Guarda a contagem ANTES de etiquetar (sem conferido_em): se a etiqueta falhar, o proximo encerrar recupera."""
+    s = situacao_conferencia(conn, recebimento_id)
+    if s and s["conferido_em"] is None:
+        conn.execute("UPDATE portal_entradas SET volumes_contados = ? WHERE id = ? AND conferido_em IS NULL",
+                     (int(volumes), s["entrada_id"]))
+        conn.commit()
+
+
 def marcar_conferido(conn, recebimento_id, volumes) -> dict | None:
     """Grava conferido_em e volumes_contados na entrada Cross do recebimento (libera o PS para a rota).
     Idempotente: se ja estava conferida devolve o gravado sem regravar, com `primeira_vez` False.
@@ -122,22 +147,20 @@ def marcar_conferido(conn, recebimento_id, volumes) -> dict | None:
     vol = _id_valido(volumes)
     if rid is None or vol is None:
         return None
-    linhas = _consultar(conn, f"""
-        SELECT e.id, v.codigo_pedido, e.volumes, e.conferido_em, e.volumes_contados
-          FROM portal_entradas e LEFT JOIN portal_envios v ON v.id = e.envio_id
-         WHERE e.wms_recebimento_id = {rid} AND e.fluxo = 'cross' AND COALESCE(e.status, '') != 'CANCELADO'
-         ORDER BY e.id LIMIT 1""")
-    if not linhas:
+    s = situacao_conferencia(conn, rid)
+    if not s:
         return None
-    entrada_id, codigo, volumes_nf, conferido_em, ja_contados = linhas[0]
-    primeira = conferido_em is None
-    if primeira:
+    primeira = False
+    if s["conferido_em"] is None:
         agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        conn.execute("UPDATE portal_entradas SET conferido_em = ?, volumes_contados = ? "
-                     "WHERE id = ? AND conferido_em IS NULL", (agora, vol, entrada_id))
+        cur = conn.execute("UPDATE portal_entradas SET conferido_em = ?, volumes_contados = ? "
+                           "WHERE id = ? AND conferido_em IS NULL", (agora, vol, s["entrada_id"]))
         conn.commit()
-    return {"entrada_id": entrada_id, "codigo_pedido": codigo, "volumes_nf": volumes_nf,
-            "volumes_contados": vol if primeira else ja_contados, "primeira_vez": primeira}
+        primeira = cur.rowcount == 1   # encerrar concorrente: so quem gravou e a "primeira vez"
+    if not primeira:   # ja conferida (ou perdeu a corrida): devolve o que ficou gravado
+        s = situacao_conferencia(conn, rid)
+    return {"entrada_id": s["entrada_id"], "codigo_pedido": s["codigo_pedido"], "volumes_nf": s["volumes_nf"],
+            "volumes_contados": vol if primeira else s["volumes_contados"], "primeira_vez": primeira}
 
 
 def esta_aguardando(codigo: str | None, aguardando: set[str]) -> bool:
