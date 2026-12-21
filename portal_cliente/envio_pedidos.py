@@ -1945,6 +1945,16 @@ def listar_envios(conn: sqlite3.Connection, cnpj_embarcador: str, dias: int = DI
     for s in conn.execute("SELECT * FROM portal_solicitacoes WHERE cnpj_embarcador = ? AND status = 'PENDENTE'", (emb,)):
         sol.setdefault(s["envio_id"], []).append(dict(s))
     linhas = [_linha(r, sol) for r in rows]
+    # PS de entrada Cross: enquanto a mercadoria não foi conferida, o cliente vê "Aguardando chegada"
+    try:
+        aguardando = {r[0] for r in conn.execute(
+            "SELECT envio_id FROM portal_entradas WHERE cnpj_embarcador = ? AND fluxo = 'cross' "
+            "AND envio_id IS NOT NULL AND conferido_em IS NULL", (emb,))}
+    except sqlite3.OperationalError:   # banco sem as colunas do Cross
+        aguardando = set()
+    for l in linhas:
+        if l["id"] in aguardando and l["status"] == STATUS_CRIADO:
+            l["status_rotulo"] = "Aguardando chegada"
     # Marca de envio dedicado (Hugo, 23/09): pedidos_dedicados mora no mesmo
     # dados.db; a checagem em sqlite_master cobre banco sem a tabela ainda.
     # 03/10: casa também pelo código do pedido (a marcação automática de data

@@ -1442,3 +1442,47 @@ class TestRotaCross(BasePortal):
         self.assertIn("XD", r.get_json()["erro"])
         self.assertEqual(email.call_count, 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM portal_entradas").fetchone()[0], 0)
+
+
+class TestRotuloCross(BasePortal):
+    """O que o cliente vê numa entrada Cross e no pedido (PS) ligado a ela."""
+
+    def _cross(self, **campos):
+        _confirmar(self)
+        campos = {"fluxo": "cross", "volumes": 5, **campos}
+        sets = ", ".join(f"{k} = ?" for k in campos)
+        self.conn.execute(f"UPDATE portal_entradas SET {sets}", tuple(campos.values()))
+        self.conn.commit()
+
+    def _rotulo(self):
+        return entradas.listar_entradas(self.conn, CNPJ)[0]["situacao_rotulo"]
+
+    def test_rotulo_cross(self):
+        self._cross()
+        self.assertEqual(self._rotulo(), "Aguardando chegada")
+        self.conn.execute("UPDATE portal_entradas SET conferido_em = '2026-12-20 10:00:00', volumes_contados = 5")
+        self.conn.commit()
+        self.assertEqual(self._rotulo(), "Recebido (5 volumes)")
+        self.conn.execute("UPDATE portal_entradas SET volumes_contados = 4")
+        self.conn.commit()
+        self.assertEqual(self._rotulo(), "Recebido com divergência (4 de 5 volumes)")
+        self.conn.execute("UPDATE portal_entradas SET volumes = 1, volumes_contados = 1")
+        self.conn.commit()
+        self.assertEqual(self._rotulo(), "Recebido (1 volume)")
+
+    def test_armazenagem_nao_muda(self):
+        _confirmar(self)
+        self.assertEqual(self._rotulo(), "Enviando pra Stokki")
+
+    def test_ps_ligado_aguardando_chegada_na_lista_de_envios(self):
+        self._cross()
+        self.conn.execute("INSERT INTO portal_envios (cnpj_embarcador, chave_nfe, xml_path, status, criado_em, atualizado_em, fluxo) "
+                          "VALUES (?, 'K1', 'x.xml', 'CRIADO', '2026-12-20 09:00:00', '2026-12-20 09:00:00', 'cross')", (CNPJ,))
+        self.conn.execute("UPDATE portal_entradas SET envio_id = last_insert_rowid()")
+        self.conn.commit()
+        antes = ep.listar_envios(self.conn, CNPJ)
+        self.assertEqual(antes[0]["status_rotulo"], "Aguardando chegada")
+        self.conn.execute("UPDATE portal_entradas SET conferido_em = '2026-12-20 10:00:00', volumes_contados = 5")
+        self.conn.commit()
+        depois = ep.listar_envios(self.conn, CNPJ)
+        self.assertEqual(depois[0]["status_rotulo"], ep.ROTULOS_STATUS["CRIADO"])

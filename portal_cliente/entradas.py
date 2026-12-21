@@ -778,6 +778,12 @@ def _situacao_rotulo(d: dict, conferencia: list[dict]) -> str:
         return "Cancelado"
     if d["stokki_status"] == STOKKI_ERRO:
         return "Stokki recusou"
+    if d.get("fluxo") == "cross":
+        if not d.get("conferido_em"):
+            return "Aguardando chegada"
+        n, m = int(d.get("volumes_contados") or 0), int(d.get("volumes") or 0)
+        un = lambda x: f"{x} volume" if x == 1 else f"{x} volumes"
+        return f"Recebido com divergência ({n} de {un(m)})" if n != m else f"Recebido ({un(n)})"
     if d["status"] == STATUS_DIVERGENCIA:
         falta = round(sum(c["falta"] for c in conferencia), 3)
         return f"Com divergência · falta {f'{falta:g}'.replace('.', ',')} un"
