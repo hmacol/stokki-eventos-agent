@@ -239,6 +239,36 @@ class Trava(Base):
         self.assertFalse(rec["usa_etapas"])
 
 
+class CrossUsaEtapas(Base):
+    """Recebimento de entrada Cross passa pelo Receber e pela conferencia cega, mesmo fora de wms.pilotos."""
+    def _amarrar(self, rid, fluxo):
+        conn = wms_caixas.conectar()
+        conn.execute("CREATE TABLE IF NOT EXISTS portal_entradas (id INTEGER PRIMARY KEY, status TEXT, "
+                     "fluxo TEXT, wms_recebimento_id INTEGER)")
+        conn.execute("INSERT INTO portal_entradas (status, fluxo, wms_recebimento_id) VALUES ('CHEGOU', ?, ?)",
+                     (fluxo, rid))
+        conn.commit()
+        conn.close()
+
+    def test_cross_usa_etapas_fora_dos_pilotos(self):
+        self.cfg["wms"]["pilotos"] = []
+        rid = self.receb()
+        self._amarrar(rid, "cross")
+        rec = self.cliente.get(f"/api/wms/recebimentos/{rid}").get_json()["recebimento"]
+        self.assertTrue(rec["usa_etapas"])
+        self.entrar("galpao")
+        for r in Trava.tres_rotas(self, rid):
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.get_json()["erro"], Trava.MSG)
+
+    def test_armazenagem_fora_dos_pilotos_segue_sem_etapas(self):
+        self.cfg["wms"]["pilotos"] = []
+        rid = self.receb()
+        self._amarrar(rid, None)
+        rec = self.cliente.get(f"/api/wms/recebimentos/{rid}").get_json()["recebimento"]
+        self.assertFalse(rec["usa_etapas"])
+
+
 class ReceberTodos(Base):
     """wms.receber_todos: o Receber vale pra qualquer embarcador, sem trava de conferir."""
     def setUp(self):

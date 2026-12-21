@@ -102,6 +102,7 @@ from portal_cliente import aula as aula_videos
 from portal_cliente import entrada_equipe
 import rascunhos_rota
 import nf_tela
+from nucleo import cross_entrada
 from nucleo import nf_pedido
 import torre_controle
 from nucleo import justificativas_sem_canhoto
@@ -7129,6 +7130,8 @@ _MSG_TRAVA_CHEGADA = "Faça o Receber (checklist da chegada) antes de conferir."
 def _wms_recebimento_usa_etapas(conn, recebimento_id, etapas=None) -> bool:
     """Algum item do recebimento e de produto de embarcador com etapas. Sem etapas nunca ha trava.
     `etapas` ja lido evita reler o config (a lista chama uma vez por linha)."""
+    if cross_entrada.recebimento_e_cross(conn, recebimento_id):
+        return True   # Cross via entrada: Receber + conferencia cega pra qualquer embarcador
     etapas = _wms_ids_etapas() if etapas is None else etapas
     if not etapas:
         return False
@@ -7164,7 +7167,7 @@ def _wms_marcar_chegada(conn, rec: dict, etapas=None, receber_todos=None) -> Non
     Sem embarcador com etapas e sem receber_todos nao consulta nada."""
     etapas = _wms_ids_etapas() if etapas is None else etapas
     receber_todos = _wms_receber_todos() if receber_todos is None else receber_todos
-    if not etapas and not receber_todos:
+    if not etapas and not receber_todos and not cross_entrada.recebimento_e_cross(conn, rec["id"]):
         rec.update(usa_etapas=False, chegada_estado="SEM_CHEGADA", chegada_id=None)
         return
     rec["usa_etapas"] = _wms_recebimento_usa_etapas(conn, rec["id"], etapas)

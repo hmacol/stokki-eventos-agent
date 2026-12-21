@@ -78,6 +78,25 @@ class CrossEntradaTest(unittest.TestCase):
             self.assertEqual(cols.count(c), 1)
 
 
+class RecebimentoCrossTest(unittest.TestCase):
+    def test_recebimento_e_cross(self):
+        conn = _banco(com_fluxo=False)
+        conn.execute("ALTER TABLE portal_entradas ADD COLUMN wms_recebimento_id INTEGER")
+        ce.garantir_colunas(conn)
+        conn.executemany("INSERT INTO portal_entradas (id, status, fluxo, wms_recebimento_id) VALUES (?,?,?,?)",
+                         [(1, "CHEGOU", "cross", 10), (2, "CHEGOU", None, 11), (3, "CANCELADO", "cross", 12)])
+        conn.commit()
+        self.assertTrue(ce.recebimento_e_cross(conn, 10))
+        self.assertFalse(ce.recebimento_e_cross(conn, 11))   # armazenagem
+        self.assertFalse(ce.recebimento_e_cross(conn, 12))   # entrada cancelada
+        self.assertFalse(ce.recebimento_e_cross(conn, 99))   # sem entrada amarrada
+        self.assertFalse(ce.recebimento_e_cross(conn, "x"))
+
+    def test_recebimento_e_cross_sem_tabela_ou_coluna(self):
+        self.assertFalse(ce.recebimento_e_cross(sqlite3.connect(":memory:"), 1))
+        self.assertFalse(ce.recebimento_e_cross(_banco(com_fluxo=False), 1))
+
+
 class DuasColunasTest(unittest.TestCase):
     def _cross(self, codigo, id_stokki, conferido=None):
         conn = _banco()

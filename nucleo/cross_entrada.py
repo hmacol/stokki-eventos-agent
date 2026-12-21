@@ -101,6 +101,18 @@ def ids_stokki_via_entrada(conn) -> set[int]:
     return saida
 
 
+def recebimento_e_cross(conn, recebimento_id) -> bool:
+    """O recebimento (wms_recebimentos.id) esta amarrado a uma entrada Cross nao cancelada
+    (portal_entradas.wms_recebimento_id, gravado por entradas.amarrar_recebimento). Sem tabela/coluna: False."""
+    rid = _id_valido(recebimento_id)
+    if rid is None:
+        return False
+    return bool(_consultar(conn, f"""
+        SELECT 1 FROM portal_entradas
+         WHERE wms_recebimento_id = {rid} AND fluxo = 'cross' AND COALESCE(status, '') != 'CANCELADO'
+         LIMIT 1"""))
+
+
 def esta_aguardando(codigo: str | None, aguardando: set[str]) -> bool:
     """Codigo combinado ('#PS-1, #PS-2') ou reentrega: basta um base na lista."""
     return bool(aguardando) and any(c in aguardando for c in codigos_base(codigo))
