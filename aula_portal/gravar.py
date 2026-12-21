@@ -34,7 +34,7 @@ if hasattr(sys.stdout, "reconfigure"):
 SAIDA = Path(__file__).resolve().parent / "saida"
 OVERLAY = Path(__file__).resolve().parent / "overlay.js"
 HOSTS_PERMITIDOS = ("fonts.googleapis.com", "fonts.gstatic.com", "cdnjs.cloudflare.com", "cdn.jsdelivr.net")
-ACOES = ("ir", "clicar", "digitar", "preencher", "escolher", "arquivo", "enviar_nfe", "esperar", "rolar", "destacar", "cartao", "fechar_cartao",
+ACOES = ("ir", "clicar", "digitar", "preencher", "escolher", "arquivo", "enviar_nfe", "enviar_entrada", "esperar", "rolar", "destacar", "cartao", "fechar_cartao",
          "pausa", "js", "py")
 FOLGA_FALA = 0.4      # respiro depois de cada fala
 TECLA_MS = 70         # digitacao "humana"
@@ -146,7 +146,9 @@ def _dias_da_url(url: str) -> int | None:
 def interceptadores(video: Video) -> dict:
     """O dia ficticio vale em todo video (sem ele a tela tentaria a Vuupt e
     mostraria erro); o que o video declara vem antes e sobrepoe."""
-    padrao = {"**/api/dia*": roteiro.json_fixo(lambda r: dt.dia(date.today(), _dias_da_url(r.url)))}
+    # /api/pesos (pesagem na entrada) tambem le a Vuupt: sem pesos, a tela so esconde o botao de exportar
+    padrao = {"**/api/dia*": roteiro.json_fixo(lambda r: dt.dia(date.today(), _dias_da_url(r.url))),
+              "**/api/pesos*": roteiro.json_fixo({"pesos": {}})}
     return {**video.intercepta, **{k: v for k, v in padrao.items() if k not in video.intercepta}}
 
 
@@ -235,6 +237,12 @@ class _Executor:
             pasta = Path(tempfile.mkdtemp(prefix="aula_nfe_"))
             self._destacar(visivel)
             p.locator(sel_input).first.set_input_files([str(c) for c in dt.xmls_nfe(pasta) + [dt.boleto_pdf(pasta)]])
+        elif tipo == "enviar_entrada":
+            # as 2 NF-e de remessa do video de Pedidos de Entrada (a 2a traz um produto novo), geradas agora
+            sel_input, visivel = args
+            pasta = Path(tempfile.mkdtemp(prefix="aula_entrada_"))
+            self._destacar(visivel)
+            p.locator(sel_input).first.set_input_files([str(c) for c in dt.xmls_entrada(pasta)])
         elif tipo == "escolher":
             sel, valor = args
             self._destacar(sel)
@@ -284,7 +292,7 @@ def gravar_video(video: Video, raiz: Path = RAIZ, porta: int = ambiente.PORTA_PA
     falas = [narracao.gerar(p.fala, cache_voz) for p in video.passos]
     duracoes = [narracao.duracao(f) for f in falas]
 
-    ambiente.escrever_config(raiz, porta=porta, cotacao=video.requer == "cotacao")
+    ambiente.escrever_config(raiz, porta=porta, cotacao=video.requer == "cotacao", entradas=video.estado == "entradas")
     ambiente.semear_banco(raiz, video.estado)
     servidor.ARQ_BLOQUEIOS.unlink(missing_ok=True)
     servidor.ARQ_EMAIL.unlink(missing_ok=True)

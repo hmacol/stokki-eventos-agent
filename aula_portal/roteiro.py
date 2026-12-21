@@ -45,6 +45,7 @@ class Video:
     inicio: str = "/login"       # sem login invisivel, o video comeca nesta pagina
     mostrar_chat: bool = False   # balao "Precisa de ajuda?" (texto muda com a hora)
     requer: str | None = None    # tela oculta do cliente (ex.: "cotacao"): a pagina so lista com ela liberada
+    anunciar: bool = True        # False: nenhum fecho anuncia este video (os anteriores nao precisam ser regravados)
 
 
 def json_fixo(dados) -> Callable:
@@ -228,7 +229,7 @@ _V4 = Video(
 )
 
 
-# ── 6. Enviar pedidos ──────────────────────────────────────────────────────────
+# ── 6. Pedidos de saída (envio de pedidos) ──────────────────────────────────────────────────────────
 # Roda de verdade contra o banco ficticio: sem worker, nada vai pra Stokki.
 
 _ABA_ENVIOS = "button[data-vista='envios']"
@@ -240,11 +241,11 @@ def _dest(n: int, campo: str) -> str:
 
 
 _V5 = Video(
-    numero=6, slug="enviar-pedidos", titulo="Enviar pedidos",
+    numero=6, slug="enviar-pedidos", titulo="Pedidos de saída",
     resumo="Subir os XMLs das notas (ou a planilha), conferir a prévia e confirmar o envio.",
     estado="padrao",
     passos=[
-        _abertura("Enviar pedidos"),
+        _abertura("Pedidos de saída"),
         Passo("Para mandar pedidos novos, clique na aba Enviar pedidos.",
               [("fechar_cartao",), ("clicar", _ABA_ENVIOS)]),
         Passo("Arraste os XMLs das notas fiscais para esta área, ou clique nela e escolha os arquivos. "
@@ -673,16 +674,68 @@ _V12 = Video(
     ],
 )
 
-VIDEOS: list[Video] = [_V1, _V2, _V_STATUS, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12]
+# ── 14. Pedidos de entrada ─────────────────────────────────────────────────────
+# Roda de verdade contra o banco ficticio (estado "entradas": aba ligada, produtos na Stokki e uma entrada em cada
+# situacao). Sem worker, nada vai pra Stokki: a entrada nova fica "Enviando pra Stokki".
+# anunciar=False: nenhum fecho o anuncia, entao os videos 1 a 13 ficam como estao.
+
+_ABA_ENTRADAS = "button[data-vista='entradas']"
+_PREVISTA = (date.today() + timedelta(days=3)).isoformat()
+_ENT_LINHA_NOVA = "#ent-tabela tbody tr:nth-child(3)"     # abas Abertas: atrasada, prevista em 2 dias e a que acabou de entrar
+
+_V14 = Video(
+    numero=14, slug="pedidos-de-entrada", titulo="Pedidos de entrada",
+    resumo="Avisar a Fresh Log que uma carga vai chegar: subir o XML da nota de remessa, conferir os produtos, "
+           "informar a data prevista e confirmar.",
+    estado="entradas", anunciar=False,
+    passos=[
+        _abertura("Pedidos de entrada"),
+        Passo("Para avisar uma carga que vai chegar no nosso galpão, clique na aba Pedidos de entrada.",
+              [("fechar_cartao",), ("clicar", _ABA_ENTRADAS), ("esperar", "#ent-tabela tbody tr")]),
+        Passo("Arraste para esta área o XML da nota fiscal de remessa, aquela que a sua empresa emitiu para o galpão da Fresh Log. "
+              "Pode mandar várias notas de uma vez, ou um arquivo ZIP.",
+              [("destacar", "#ent-zona")]),
+        Passo("Vamos mandar duas notas.",
+              [("enviar_entrada", "#ent-arquivos", "#ent-zona"), ("esperar", "#ent-previa-tabela tbody tr")]),
+        Passo("O portal confere cada produto da nota com o seu cadastro. Esta primeira nota está pronta: "
+              "todos os produtos já estão na Stokki, com a quantidade em unidades e em caixas.",
+              [("destacar", "#ent-previa-tabela")]),
+        Passo("A segunda nota ainda não pode ser anunciada, porque traz um produto novo, que não estava no seu cadastro. "
+              "O portal já criou esse produto como pendente. Clique em Preencher, informe peso, medidas e embalagem, "
+              "e envie para a nossa equipe revisar. Depois é só anunciar a nota de novo.",
+              [("destacar", "#ent-previa-rej")]),
+        Passo("Informe a data prevista de chegada de cada nota. Se todas chegam no mesmo dia, "
+              "você pode preencher o campo de cima, e a data vale para todas.",
+              [("destacar", "#ent-data-todas"), ("preencher", "#ent-previa-tabela tr[data-i='0'] .ent-data", _PREVISTA)]),
+        Passo("Se quiser, deixe uma observação para o galpão, como o horário da carga.",
+              [("digitar", "#ent-previa-tabela tr[data-i='0'] .ent-obs", "Carga paletizada, chega de manhã")]),
+        Passo("Clique em Confirmar anúncio.",
+              [("clicar", "#ent-btn-confirmar"), ("esperar", "#ent-msg.ok"), ("pausa", 0.8)]),
+        Passo("Pronto: a entrada aparece na lista como Enviando para a Stokki. Em instantes o recebimento é criado, "
+              "e o galpão passa a esperar a sua carga. Acompanhe cada entrada na lista abaixo.",
+              [("rolar", "#ent-tabela"), ("destacar", _ENT_LINHA_NOVA)]),
+        Passo("Quando a carga chega, o galpão confere. Se vier menos do que foi anunciado, a divergência aparece aqui, "
+              "e você também recebe o relatório por e-mail. Os números do topo mostram o resumo de tudo.",
+              [("js", _TOPO), ("pausa", 0.8), ("destacar", "#ent-tiles")]),
+        Passo("Enquanto a carga ainda não chegou, dá para cancelar a entrada pelo botão Cancelar, na lista.",
+              [("rolar", "#ent-tabela"), ("destacar", "#ent-tabela button[data-acao='cancelar']")]),
+        Passo("Não tem o XML da nota? Baixe o modelo de planilha de entrada, preencha uma linha por item e suba do mesmo jeito.",
+              [("js", _TOPO), ("pausa", 0.8), ("destacar", "#ent-btn-modelo")]),
+    ],
+)
+
+
+VIDEOS: list[Video] = [_V1, _V2, _V_STATUS, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12, _V14]
 
 
 def _amarrar_fechos(videos: list[Video]) -> None:
     """Cada video termina anunciando o proximo PUBLICADO (a pagina so lista
     esses). Liberou o 3 ou o 10: regravar o anterior a ele. Video com requer
-    nunca e anunciado (some da pagina enquanto a tela dele estiver oculta)."""
+    nunca e anunciado (some da pagina enquanto a tela dele estiver oculta); o
+    mesmo vale pra anunciar=False (video acrescentado depois, sem regravar os outros)."""
     for v in videos:
         seguinte = next((o for o in sorted(videos, key=lambda o: o.numero)
-                         if o.numero > v.numero and o.publicar and not o.requer), None)   # o com requer pode estar escondido
+                         if o.numero > v.numero and o.publicar and o.anunciar and not o.requer), None)   # o com requer pode estar escondido
         v.passos.append(_fecho(seguinte.titulo if seguinte else None))
 
 

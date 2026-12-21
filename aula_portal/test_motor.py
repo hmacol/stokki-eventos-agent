@@ -227,8 +227,26 @@ class RoteirosTest(unittest.TestCase):
 
     def test_roteiros_numeracao(self):
         numeros = [v.numero for v in roteiro.VIDEOS]
-        self.assertEqual(sorted(numeros), list(range(1, 14)))
+        self.assertEqual(sorted(numeros), list(range(1, 15)))
         self.assertEqual(len({v.slug for v in roteiro.VIDEOS}), len(roteiro.VIDEOS))
+
+    def test_video14_pedidos_de_entrada_ninguem_anuncia_e_os_outros_nao_mudam(self):
+        v14 = next(v for v in roteiro.VIDEOS if v.numero == 14)
+        self.assertFalse(v14.anunciar)
+        self.assertEqual(v14.estado, "entradas")
+        self.assertTrue(v14.passos[-1].fala.startswith("Pronto!"))
+        for v in roteiro.VIDEOS:
+            self.assertNotIn(v14.titulo, v.passos[-1].fala, f"video {v.numero}")
+        falas = " ".join(p.fala for p in v14.passos).lower()
+        for trecho in ("xml", "produto novo", "preencher", "data prevista", "confirmar anúncio", "divergência", "cancelar", "planilha"):
+            self.assertIn(trecho, falas, trecho)
+        # direto como o video 6 (passo a passo da acao), sem tour de botoes
+        self.assertLessEqual(len(v14.passos), 15)
+        v6 = next(v for v in roteiro.VIDEOS if v.numero == 6)
+        self.assertEqual(v6.titulo, "Pedidos de saída")
+        self.assertEqual(next(v for v in roteiro.VIDEOS if v.numero == 5).passos[-1].fala, "No próximo vídeo: Pedidos de saída.")
+        textos = " ".join(str(x) for p in v14.passos for a in p.acoes for x in a[1:])
+        self.assertNotIn("00000000000191", textos)
 
     def test_video3_endereco_na_previa_e_agendado_alterado_na_hora(self):
         # regra de 12/11 (6feeb7a, na master): o cliente altera sozinho; publicado junto com o deploy dela
@@ -248,7 +266,7 @@ class RoteirosTest(unittest.TestCase):
         # Video que depende de tela liberada (requer) pode estar escondido: ninguem anuncia ele.
         videos = sorted(roteiro.VIDEOS, key=lambda v: v.numero)
         for v in videos:
-            seguinte = next((o for o in videos if o.numero > v.numero and o.publicar and not o.requer), None)
+            seguinte = next((o for o in videos if o.numero > v.numero and o.publicar and o.anunciar and not o.requer), None)
             fala = v.passos[-1].fala
             if seguinte:
                 self.assertEqual(fala, f"No próximo vídeo: {seguinte.titulo}.", f"video {v.numero}")

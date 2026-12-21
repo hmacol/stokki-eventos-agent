@@ -94,6 +94,44 @@ class AmbienteTest(unittest.TestCase):
         self.assertEqual(status, set(envio_pedidos.ROTULOS_STATUS))
         self.assertEqual(bloqueio[0], "sp_nao_atendido")
 
+    @unittest.skipUnless(ambiente._esquema_padrao(), "precisa do dados.db do checkout principal (so o esquema das tabelas wms_*)")
+    def test_banco_entradas_tem_a_aba_ligada_e_uma_entrada_em_cada_situacao(self):
+        # video "Pedidos de entrada": aba ligada, produtos na Stokki e as 5 situacoes da lista (Abertas ficam com 2: 1 atrasada)
+        import entradas
+        db = ambiente.semear_banco(self.raiz, "entradas")
+        conn = sqlite3.connect(db)
+        conn.row_factory = sqlite3.Row
+        try:
+            self.assertTrue(entradas.config_entradas_cliente(conn, dados_teste.CNPJ)["entradas_ativo"])
+            lista = entradas.listar_entradas(conn, dados_teste.CNPJ)
+            resumo = entradas.resumo_entradas(lista)
+            produtos = conn.execute("SELECT COUNT(*) FROM wms_produtos WHERE cadastro_estado = 'NA_STOKKI' AND embarcador_id = ?",
+                                    (dados_teste.STKKC_ID,)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual({e["status"] for e in lista}, {"ANUNCIADO", "CHEGOU", "ENDERECADO", "DIVERGENCIA"})
+        self.assertEqual((resumo["anunciados"], resumo["atrasados"], resumo["chegaram_hoje"], resumo["divergencias"]), (2, 1, 3, 1))
+        self.assertEqual(produtos, len(ambiente.PRODUTOS_ENTRADA))
+
+    def test_config_entradas_traz_o_cnpj_ficticio_da_fresh_log(self):
+        cfg = yaml.safe_load(ambiente.escrever_config(self.raiz, entradas=True).read_text(encoding="utf-8"))
+        self.assertEqual(str(cfg["portal_entradas"]["cnpj_freshlog"]), dados_teste.CNPJ_FRESHLOG)
+        padrao = yaml.safe_load(ambiente.escrever_config(self.raiz).read_text(encoding="utf-8"))
+        self.assertNotIn("portal_entradas", padrao)
+
+    def test_xmls_de_entrada_a_primeira_passa_e_a_segunda_traz_produto_novo(self):
+        import entradas
+        pasta = Path(self._tmp.name)
+        a, b = dados_teste.xmls_entrada(pasta)
+        for p in (a, b):
+            nfe = entradas.ler_nfe_entrada(p.read_bytes(), p.name)   # a chave confere com o CNPJ emitente
+            self.assertEqual(nfe["emitente_cnpj"], dados_teste.CNPJ)
+            self.assertEqual(nfe["destinatario_doc"], dados_teste.CNPJ_FRESHLOG)
+        skus_cadastrados = {sku for sku, _, _ in ambiente.PRODUTOS_ENTRADA}
+        skus = lambda p: {i["sku"] for i in entradas.ler_nfe_entrada(p.read_bytes(), p.name)["itens_lista"]}   # noqa: E731
+        self.assertLessEqual(skus(a), skus_cadastrados)
+        self.assertTrue(skus(b) - skus_cadastrados)
+
     def test_banco_padrao_nao_ganha_os_envios_do_video_de_status(self):
         db = ambiente.semear_banco(self.raiz, "padrao", esquema=None)
         conn = sqlite3.connect(db)

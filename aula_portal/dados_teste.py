@@ -18,6 +18,7 @@ RAZAO = "MERCADO EXEMPLO LTDA"
 EMAIL = "compras@example.com"
 SENDER_ID = 900001
 STKKC_ID = 99999
+CNPJ_FRESHLOG = "12345678000195"   # ficticio: destinatario das remessas do video de Pedidos de Entrada
 # PIN so do banco ficticio, digitado em campo mascarado. Nunca o PIN padrao.
 PIN_GRAVACAO = "482915"
 MOTIVO_INSUCESSO = 5452   # "Fora do horário de recebimento"
@@ -264,6 +265,48 @@ def xmls_nfe(pasta: Path) -> list[Path]:
                           emitente_nome=RAZAO if emitente == CNPJ else "OUTRA EMPRESA LTDA",
                           dest_doc=doc, dest_nome=nome, lgr=lgr, nro=nro, bairro=bairro, cep=cep,
                           valor="890.00", volumes=vol, peso=f"{vol * 4.5:.1f}")
+        caminho = destino / f"NF-{numero}.xml"
+        caminho.write_text(xml, encoding="utf-8")
+        caminhos.append(caminho)
+    return caminhos
+
+
+_NFE_ENTRADA = """<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe{chave}" versao="4.00">
+<ide><cUF>35</cUF><natOp>REMESSA PARA ARMAZENAGEM</natOp><mod>55</mod><serie>1</serie><nNF>{numero}</nNF><dhEmi>{emitida}</dhEmi><tpNF>1</tpNF></ide>
+<emit><CNPJ>{emitente}</CNPJ><xNome>{emitente_nome}</xNome></emit>
+<dest><CNPJ>{dest_doc}</CNPJ><xNome>FRESH LOG LOGISTICA LTDA</xNome><enderDest><xLgr>Rua do Galpao</xLgr><nro>1000</nro><xBairro>Distrito</xBairro>
+<cMun>3550308</cMun><xMun>São Paulo</xMun><UF>SP</UF><CEP>01001000</CEP></enderDest></dest>
+{itens}<total><ICMSTot><vNF>{valor}</vNF></ICMSTot></total>
+<transp><modFrete>0</modFrete><vol><qVol>{volumes}</qVol><pesoB>{peso}</pesoB></vol></transp>
+</infNFe></NFe></nfeProc>
+"""
+_DET_ENTRADA = ("<det nItem=\"{n}\"><prod><cProd>{sku}</cProd><cEAN>SEM GTIN</cEAN><xProd>{descricao}</xProd><NCM>21039021</NCM>"
+                "<uCom>CX</uCom><qCom>{caixas}.0000</qCom><vUnCom>100.00</vUnCom><uTrib>CX</uTrib><qTrib>{caixas}.0000</qTrib></prod></det>\n")
+
+# (numero, [(sku, descricao, caixas)]): a 7101 so tem produto cadastrado; a 7102 traz um produto novo
+_REMESSAS = [
+    ("7101", [("MX-101", "Molho de tomate tradicional 340 g", 10), ("MX-102", "Azeite extravirgem 500 ml", 8)]),
+    ("7102", [("MX-103", "Macarrão penne 500 g", 6), ("MX-205", "Pasta de amendoim integral 300 g", 4)]),
+]
+
+
+def _chave_entrada(numero: str) -> str:
+    """UF + AAMM (6 digitos) + CNPJ do emitente: a aba de entrada confere o CNPJ dentro da chave."""
+    return (f"352612{CNPJ}55001{int(numero):09d}1" + "0" * 44)[:44]
+
+
+def xmls_entrada(pasta: Path) -> list[Path]:
+    """Grava as 2 NF-e de remessa do video de Pedidos de Entrada em `pasta/entrada/`."""
+    destino = Path(pasta) / "entrada"
+    destino.mkdir(parents=True, exist_ok=True)
+    emitida = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%S-03:00")
+    caminhos = []
+    for numero, itens in _REMESSAS:
+        dets = "".join(_DET_ENTRADA.format(n=i, sku=sku, descricao=desc, caixas=cx) for i, (sku, desc, cx) in enumerate(itens, start=1))
+        caixas = sum(cx for _, _, cx in itens)
+        xml = _NFE_ENTRADA.format(chave=_chave_entrada(numero), numero=numero, emitida=emitida, emitente=CNPJ, emitente_nome=RAZAO,
+                                  dest_doc=CNPJ_FRESHLOG, itens=dets, valor=f"{caixas * 100:.2f}", volumes=caixas, peso=f"{caixas * 6.5:.1f}")
         caminho = destino / f"NF-{numero}.xml"
         caminho.write_text(xml, encoding="utf-8")
         caminhos.append(caminho)

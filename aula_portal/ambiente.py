@@ -21,7 +21,7 @@ from pathlib import Path
 
 from aula_portal import RAIZ, dados_teste as dt
 
-ESTADOS = ("primeiro_acesso", "padrao", "status")
+ESTADOS = ("primeiro_acesso", "padrao", "status", "entradas")
 PORTA_PADRAO = 8097
 MARCA_CONFIG = "# aula_portal: config de gravacao (ficticio, sem segredos)"
 TABELA_MARCA = "aula_gravacao"
@@ -36,11 +36,12 @@ class AmbienteRecusado(RuntimeError):
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
-def escrever_config(raiz: Path, porta: int | None = None, cotacao: bool = False) -> Path:
+def escrever_config(raiz: Path, porta: int | None = None, cotacao: bool = False, entradas: bool = False) -> Path:
     """config.yaml minimo: so o segredo da sessao (aleatorio) e as chaves que
     mudam a tela. Sem email, vuupt_api, stokki, freshhub_api, Claude...
     porta: links dos e-mails (aceite da cotacao) voltam pro portal da gravacao.
-    cotacao: so o video da cotacao ve a tela (os outros ficam sem o link)."""
+    cotacao: so o video da cotacao ve a tela (os outros ficam sem o link).
+    entradas: CNPJ ficticio da Fresh Log (destinatario das remessas do video de Pedidos de Entrada)."""
     caminho = Path(raiz) / "config.yaml"
     if caminho.exists() and not caminho.read_text(encoding="utf-8").startswith(MARCA_CONFIG):
         raise AmbienteRecusado(f"{caminho} existe e nao e de gravacao: nao sobrescrevo.")
@@ -54,7 +55,8 @@ def escrever_config(raiz: Path, porta: int | None = None, cotacao: bool = False)
         "  envios:\n"
         "    bloqueio_area_ativo: false\n"
         "    endereco_entrega_ativo: true\n"
-        + ("  cotacao:\n    visivel_cliente: true\n" if cotacao else ""),
+        + ("  cotacao:\n    visivel_cliente: true\n" if cotacao else "")
+        + (f"portal_entradas:\n  cnpj_freshlog: {dt.CNPJ_FRESHLOG}\n" if entradas else ""),
         encoding="utf-8")
     return caminho
 
@@ -181,6 +183,8 @@ def semear_banco(raiz: Path, estado: str, esquema: Path | None | str = "padrao")
             cad_emb.registrar(conn, dt.CNPJ, dt.STKKC_ID, cad_emb.PENDENTE, celular="11999990000", email=dt.EMAIL)
         else:
             _semear_envios(conn, pasta, _ENVIOS + (_ENVIOS_STATUS if estado == "status" else []))
+            if estado == "entradas":
+                _semear_entradas(conn, pasta)
             if estado == "status":   # area nao atendida: retido ate a Fresh Log liberar
                 conn.execute("UPDATE portal_envios SET bloqueio_motivo = 'sp_nao_atendido', "
                              "destinatario_municipio = 'Bragança Paulista' WHERE status = 'AGUARDANDO_LIBERACAO'")
@@ -209,6 +213,76 @@ def _semear_envios(conn: sqlite3.Connection, pasta: Path, envios: list) -> None:
             "890.0, 2, ?, ?, ?, ?, ?, 'cliente', ?, ?, ?, ?, 'xml')",
             (dt.CNPJ, chave, nf, criado, doc, nome, str(xml), status, 1 if erro else 0, erro, codigo,
              criado, criado, criado if codigo else None, criado if codigo else None))
+    conn.commit()
+
+
+# Produtos do cliente ficticio ja cadastrados na Stokki: (sku, descricao, unidades por caixa)
+PRODUTOS_ENTRADA = [
+    ("MX-101", "Molho de tomate tradicional 340 g", 12),
+    ("MX-102", "Azeite extravirgem 500 ml", 6),
+    ("MX-103", "Macarrão penne 500 g", 20),
+    ("MX-104", "Geleia de morango 280 g", 12),
+]
+
+
+def _semear_entradas(conn: sqlite3.Connection, pasta: Path) -> None:
+    """Video de Pedidos de Entrada: aba ligada, produtos na Stokki e uma entrada
+    em cada situacao (anunciada, atrasada, recebendo, encerrada, com divergencia)."""
+    import entradas
+    from nucleo import cadastro_produto as cadprod
+    entradas.garantir_tabelas(conn)
+    cadprod.garantir_colunas(conn)
+    agora = datetime.now()
+    carimbo = agora.strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute("INSERT OR REPLACE INTO portal_clientes_envio (cnpj, atualizado_em, entradas_ativo) VALUES (?, ?, 1)", (dt.CNPJ, carimbo))
+    produtos = {}
+    for sku, descricao, por_caixa in PRODUTOS_ENTRADA:
+        conn.execute("INSERT INTO wms_produtos (sku, descricao, embarcador, embarcador_id, unidade, qtd_por_caixa, ativo, "
+                     "cadastro_estado) VALUES (?, ?, ?, ?, 'UN', ?, 1, 'NA_STOKKI')", (sku, descricao, dt.NOME, dt.STKKC_ID, por_caixa))
+        produtos[sku] = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+    def dia(n: int) -> str:
+        return (agora.date() + timedelta(days=n)).isoformat()
+
+    xml_dir = pasta / "aula_entradas"
+    xml_dir.mkdir(exist_ok=True)
+    # (nf, status, codigo_pe, prevista, criada_ha_dias, [(sku, caixas, recebido_un, falta_un)], recebimento, obs do galpao)
+    demo = [
+        ("7060", "DIVERGENCIA", "#PE-90204", dia(-4), 6, [("MX-101", 10, 96, 24), ("MX-104", 5, 60, 0)], "ENDERECADO",
+         "Duas caixas de molho chegaram amassadas e foram devolvidas ao motorista."),
+        ("7070", "ENDERECADO", "#PE-90203", dia(-3), 5, [("MX-102", 8, 48, 0), ("MX-103", 4, 80, 0)], "ENDERECADO", ""),
+        ("7080", "CHEGOU", "#PE-90202", dia(0), 2, [("MX-101", 6, 72, 0), ("MX-103", 10, 0, 0)], "ESPERADO", ""),
+        ("7085", "ANUNCIADO", "#PE-90201", dia(-2), 3, [("MX-102", 5, 0, 0)], None, ""),
+        ("7090", "ANUNCIADO", "#PE-90205", dia(2), 1, [("MX-104", 7, 0, 0), ("MX-101", 3, 0, 0)], None, ""),
+    ]
+    por_caixa = {sku: n for sku, _, n in PRODUTOS_ENTRADA}
+    for i, (nf, status, codigo, prevista, ha, itens, recebimento, obs) in enumerate(demo):
+        criado = (agora - timedelta(days=ha)).replace(hour=14, minute=10 + i, second=0, microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
+        chave = (f"3526110{dt.CNPJ}55001{int(nf):09d}1" + "0" * 44)[:44]
+        arquivo = xml_dir / f"{chave}.xml"
+        arquivo.write_text(f"<nfe-ficticia numero='{nf}'/>", encoding="utf-8")
+        volumes = sum(c for _, c, _, _ in itens)
+        rec_id = None
+        if recebimento:
+            conn.execute("INSERT INTO wms_recebimentos (id_stokki, codigo, embarcador, situacao, chegada, estado, lido_em, atualizado_em, "
+                         "observacao_divergencia, encerrado_em) VALUES (?, ?, ?, 'Recebido', ?, ?, ?, ?, ?, ?)",
+                         (90200 + i, codigo, dt.NOME, prevista, recebimento, criado, criado, obs,
+                          carimbo if recebimento == "ENDERECADO" else ""))
+            rec_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute("INSERT INTO portal_entradas (cnpj_embarcador, origem, chave_nfe, numero_nf, serie, emitida_em, data_prevista, volumes, "
+                     "peso_kg, valor_nf, arquivo_path, status, stokki_status, stokki_id, stokki_codigo, wms_recebimento_id, enviado_por, "
+                     "criado_em, atualizado_em) VALUES (?, 'xml', ?, ?, '1', ?, ?, ?, ?, 1200, ?, ?, 'CRIADO', ?, ?, ?, 'cliente', ?, ?)",
+                     (dt.CNPJ, chave, nf, criado, prevista, volumes, volumes * 6.5, str(arquivo), status, 90200 + i, codigo, rec_id,
+                      criado, criado))
+        entrada_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        for linha, (sku, caixas, recebido, falta) in enumerate(itens, start=1):
+            descricao = next(d for s_, d, _ in PRODUTOS_ENTRADA if s_ == sku)
+            conn.execute("INSERT INTO portal_entrada_itens (entrada_id, linha, sku, descricao, quantidade, unidade) VALUES (?, ?, ?, ?, ?, 'CX')",
+                         (entrada_id, linha, sku, descricao, caixas))
+            if rec_id:
+                conn.execute("INSERT INTO wms_recebimento_itens (recebimento_id, linha, sku, descricao, qtd_embalagem, qtd_un, produto_id, "
+                             "qtd_enderecada, falta_un) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             (rec_id, linha, sku, descricao, caixas, caixas * por_caixa[sku], produtos[sku], recebido, falta))
     conn.commit()
 
 
