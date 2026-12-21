@@ -12,6 +12,7 @@ Sem Flask. Rodar os testes (da raiz): py -3.11 -m unittest painel_agentes.test_w
 import math
 import sqlite3
 
+from nucleo import cross_entrada
 import wms
 import wms_caixas
 import wms_doca
@@ -240,6 +241,14 @@ def aplicar(conn, recebimento_id: int, *, operador: dict | None = None, disposit
         (int(recebimento_id),)).fetchall()
     if not linhas:
         return 0
+    if cross_entrada.recebimento_e_cross(conn, recebimento_id):
+        # Cross nao vira estoque: so anda a barra do recebimento (senao o recebimento fecha em DIVERGENCIA)
+        for r in linhas:
+            wms_pedidos.contabilizar_enderecamento(conn, recebimento_id, r["item_id"], r["quantidade"],
+                                                   f"conf-{r['uuid']}")
+        conn.execute("DELETE FROM wms_conferencia_rascunho WHERE recebimento_id = ?", (int(recebimento_id),))
+        conn.commit()
+        return len(linhas)
     doca = wms_doca.garantir_doca(conn)
     for r in linhas:
         if r["serial"]:
@@ -259,3 +268,28 @@ def aplicar(conn, recebimento_id: int, *, operador: dict | None = None, disposit
     conn.execute("DELETE FROM wms_conferencia_rascunho WHERE recebimento_id = ?", (int(recebimento_id),))
     conn.commit()
     return len(linhas)
+
+
+def volumes_do_rascunho(conn, recebimento_id: int) -> int:
+    """Volumes contados ate agora (soma do rascunho); ler ANTES de aplicar, que apaga o rascunho."""
+    return int(round(sum(t["quantidade"] for t in totais(conn, recebimento_id).values())))
+
+
+def finalizar_cross(conn, recebimento_id: int, volumes: int, operador: dict | None, config: dict,
+                    enviar=None) -> dict | None:
+    """Depois de encerrar o recebimento Cross: marca a entrada conferida e etiqueta os volumes contados,
+    so na primeira vez. Contagem diferente da NF: aviso interno ao escritorio (nao o relatorio de faltas
+    ao cliente; o pedido na Stokki fica como esta). Sem volumes novos (repeticao do encerrar): None."""
+    import expedicao_volumes
+    import wms_chegada_avisos
+    if int(volumes or 0) <= 0 or not cross_entrada.recebimento_e_cross(conn, recebimento_id):
+        return None
+    r = cross_entrada.marcar_conferido(conn, recebimento_id, volumes)
+    if not r or not r["primeira_vez"]:
+        return r
+    expedicao_volumes.etiquetar(conn, r["codigo_pedido"], r["volumes_contados"], operador, confirmado=True)
+    # Task 13 liga aqui: enfileirar a pos-conferencia (liberar o pedido para a rota).
+    if r["volumes_nf"] is not None and int(r["volumes_nf"]) != r["volumes_contados"]:
+        wms_chegada_avisos.avisar_contagem_cross(config, r["codigo_pedido"], r["volumes_nf"],
+                                                 r["volumes_contados"], enviar=enviar)
+    return r

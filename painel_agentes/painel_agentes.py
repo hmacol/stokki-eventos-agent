@@ -8475,6 +8475,8 @@ def api_wms_recebimento_encerrar_divergencia(recebimento_id):
                             and wms_chegada.estado_do_recebimento(conn, recebimento_id) == "SEM_CHEGADA"):
             return barrado
         ja_encerrado = False
+        e_cross = cross_entrada.recebimento_e_cross(conn, recebimento_id)
+        volumes_cross = wms_conferencia.volumes_do_rascunho(conn, recebimento_id) if e_cross else 0
         try:
             # conferencia cega: so agora o contado entra na DOCA (idempotente; sem rascunho nao faz nada)
             wms_conferencia.aplicar(conn, recebimento_id, operador=op, dispositivo=(request.user_agent.string or "")[:80])
@@ -8488,7 +8490,15 @@ def api_wms_recebimento_encerrar_divergencia(recebimento_id):
             r = {"recebimento": dict(rec),
                  "faltas": wms_pedidos.faltas_congeladas(conn, recebimento_id)}
         envio = {"enviado": False, "motivo": "sem_falta"}
-        if r["recebimento"]["estado"] == "DIVERGENCIA":
+        if e_cross:
+            # Cross: marca conferido + etiqueta; contagem != NF avisa so o escritorio (sem relatorio de faltas ao cliente)
+            try:
+                wms_conferencia.finalizar_cross(conn, recebimento_id, volumes_cross, op, _carregar_config())
+            except Exception:  # noqa: BLE001 -- o encerramento ja esta commitado; falha aqui nao o desfaz
+                logging.getLogger(__name__).exception("Finalizar Cross falhou no recebimento %s", recebimento_id)
+            if r["recebimento"]["estado"] == "DIVERGENCIA":
+                envio = {"enviado": False, "motivo": "cross_aviso_interno"}
+        elif r["recebimento"]["estado"] == "DIVERGENCIA":
             try:
                 envio = wms_faltas_recebimento.notificar_faltas(conn, recebimento_id, _carregar_config())
             except Exception as e:  # noqa: BLE001 -- e-mail nunca derruba o encerramento

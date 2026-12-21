@@ -11,6 +11,7 @@ anuncia a NF do Cross como entrada (portal_entradas.fluxo='cross') ligada ao ped
 import logging
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from nucleo.prontidao_stokki import codigos_base
@@ -111,6 +112,32 @@ def recebimento_e_cross(conn, recebimento_id) -> bool:
         SELECT 1 FROM portal_entradas
          WHERE wms_recebimento_id = {rid} AND fluxo = 'cross' AND COALESCE(status, '') != 'CANCELADO'
          LIMIT 1"""))
+
+
+def marcar_conferido(conn, recebimento_id, volumes) -> dict | None:
+    """Grava conferido_em e volumes_contados na entrada Cross do recebimento (libera o PS para a rota).
+    Idempotente: se ja estava conferida devolve o gravado sem regravar, com `primeira_vez` False.
+    Nao e Cross (ou sem tabela/coluna): None."""
+    rid = _id_valido(recebimento_id)
+    vol = _id_valido(volumes)
+    if rid is None or vol is None:
+        return None
+    linhas = _consultar(conn, f"""
+        SELECT e.id, v.codigo_pedido, e.volumes, e.conferido_em, e.volumes_contados
+          FROM portal_entradas e LEFT JOIN portal_envios v ON v.id = e.envio_id
+         WHERE e.wms_recebimento_id = {rid} AND e.fluxo = 'cross' AND COALESCE(e.status, '') != 'CANCELADO'
+         ORDER BY e.id LIMIT 1""")
+    if not linhas:
+        return None
+    entrada_id, codigo, volumes_nf, conferido_em, ja_contados = linhas[0]
+    primeira = conferido_em is None
+    if primeira:
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute("UPDATE portal_entradas SET conferido_em = ?, volumes_contados = ? "
+                     "WHERE id = ? AND conferido_em IS NULL", (agora, vol, entrada_id))
+        conn.commit()
+    return {"entrada_id": entrada_id, "codigo_pedido": codigo, "volumes_nf": volumes_nf,
+            "volumes_contados": vol if primeira else ja_contados, "primeira_vez": primeira}
 
 
 def esta_aguardando(codigo: str | None, aguardando: set[str]) -> bool:

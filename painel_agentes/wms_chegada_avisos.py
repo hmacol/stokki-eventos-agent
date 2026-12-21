@@ -256,6 +256,21 @@ def avisar_escritorio(conn, chegada_id: int, config: dict, motivo: str, enviar=N
     return r
 
 
+def avisar_contagem_cross(config: dict, codigo_pedido: str, volumes_nf, volumes_contados, enviar=None) -> bool:
+    """Aviso interno (so o escritorio): Cross contado no galpao com volumes diferentes da NF. Nao vai ao cliente."""
+    enviar = enviar or email_utils.enviar_email
+    codigo = html.escape(str(codigo_pedido or "").lstrip("#"))
+    assunto = f"Cross {codigo}: contagem diferente da NF"
+    miolo = (_paragrafo(f"O Cross <strong>{codigo}</strong> foi conferido no galpão com "
+                        f"<strong>{int(volumes_contados)}</strong> volume(s); a NF anunciava "
+                        f"<strong>{int(volumes_nf)}</strong>. As etiquetas saíram com a contagem do galpão e "
+                        f"o pedido na Stokki ficou como está.")
+             + _paragrafo("Confira com o cliente antes de liberar a rota."))
+    corpo = _envelope("Cross com contagem diferente da NF", miolo,
+                      "Freshlog Logística - aviso interno do recebimento.", destaque=True)
+    return bool(enviar([email_escritorio(config)], assunto, corpo, (config or {}).get("email", {}), cc=[], anexos=None))
+
+
 # --- Cliente: sua carga chegou ------------------------------------------------
 
 def avisar_cliente_chegada(conn, chegada_id: int, config: dict, enviar=None, modo_teste: bool = False,

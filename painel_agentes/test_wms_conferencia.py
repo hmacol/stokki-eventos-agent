@@ -17,6 +17,8 @@ import wms_caixas  # noqa: E402
 import wms_conferencia as conf  # noqa: E402
 import wms_doca  # noqa: E402
 import wms_pedidos  # noqa: E402
+import wms_separacao  # noqa: E402
+import expedicao_volumes  # noqa: E402
 from wms import ErroWMS  # noqa: E402
 
 
@@ -111,3 +113,112 @@ class TestConferenciaCega(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFinalizarCross(unittest.TestCase):
+    """Conferencia de recebimento Cross: sem DOCA, etiqueta os volumes contados, marca conferido."""
+
+    def setUp(self):
+        from unittest import mock
+        from nucleo import cross_entrada
+        self.ce = cross_entrada
+        self._tmp = tempfile.TemporaryDirectory()
+        self.conn = wms_separacao.conectar(Path(self._tmp.name) / "dados.db")
+        expedicao_volumes.garantir_tabela(self.conn)
+        self.conn.execute(
+            "INSERT INTO wms_produtos (id, stokki_id, sku, descricao, embarcador, embarcador_id, ean, dun, "
+            "qtd_por_caixa, unidade, controla_validade, atualizado_em) VALUES (1, 900, 'XD1', "
+            "'Volumes Cross', 'CLIENTE X', 48, '1', NULL, 1, 'VOL', 0, '2026-09-21 10:00:00')")
+        self.conn.execute("INSERT INTO wms_recebimentos (id, id_stokki, codigo, estado, lido_em, atualizado_em) "
+                          "VALUES (1, 5001, '#PE-5001', 'ESPERADO', '2026-11-01 10:00:00', '2026-11-01 10:00:00')")
+        self.conn.execute("INSERT INTO wms_recebimento_itens (id, recebimento_id, linha, descricao, qtd_embalagem, "
+                          "qtd_un, produto_id) VALUES (10, 1, 1, 'Volumes Cross', 1, 5, 1)")
+        self.conn.execute("CREATE TABLE portal_envios (id INTEGER PRIMARY KEY, codigo_pedido TEXT, id_stokki INTEGER)")
+        self.conn.execute("CREATE TABLE portal_entradas (id INTEGER PRIMARY KEY, status TEXT, volumes INTEGER, "
+                          "wms_recebimento_id INTEGER)")
+        cross_entrada.garantir_colunas(self.conn)
+        self.conn.execute("INSERT INTO portal_envios VALUES (1, '#PS-77', 77)")
+        self.conn.execute("INSERT INTO portal_entradas (id, status, volumes, wms_recebimento_id, fluxo, envio_id) "
+                          "VALUES (1, 'CHEGOU', 5, 1, 'cross', 1)")
+        self.conn.commit()
+        p = mock.patch("expedicao_volumes.completar_pelo_stokki", lambda *a, **k: None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.enviados = []
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _enviar(self, destinos, assunto, corpo, cfg, **k):
+        self.enviados.append((destinos, assunto, corpo))
+        return True
+
+    def _contar(self, qtd):
+        conf.registrar_quantidade(self.conn, 1, 10, qtd, "", None, "u1")
+
+    def _entradas_doca(self):
+        return self.conn.execute("SELECT COUNT(*) FROM wms_movimentos WHERE tipo = 'ENTRADA'").fetchone()[0]
+
+    def _estado(self):
+        return self.conn.execute("SELECT estado FROM wms_recebimentos WHERE id = 1").fetchone()[0]
+
+    def _encerrar(self, qtd=None):
+        """O que a rota faz: aplicar + encerrar + finalizar_cross (volumes lidos antes de aplicar)."""
+        volumes = conf.volumes_do_rascunho(self.conn, 1)
+        conf.aplicar(self.conn, 1)
+        try:
+            wms_pedidos.encerrar_recebimento(self.conn, 1, "")
+        except ErroWMS:
+            pass   # repeticao: ja encerrado (a rota trata como sucesso)
+        return conf.finalizar_cross(self.conn, 1, volumes, None, {}, enviar=self._enviar)
+
+    def test_aplicar_cross_nao_lanca_na_doca(self):
+        self._contar(5)
+        self.assertEqual(conf.aplicar(self.conn, 1), 1)
+        self.assertEqual(self._entradas_doca(), 0)
+        self.assertEqual(self.conn.execute("SELECT qtd_enderecada FROM wms_recebimento_itens WHERE id = 10").fetchone()[0], 5)
+        self.assertEqual(conf.totais(self.conn, 1), {})
+
+    def test_encerrar_cross_com_contagem_igual_fica_enderecado(self):
+        self._contar(5)
+        r = self._encerrar()
+        self.assertEqual(self._estado(), "ENDERECADO")
+        self.assertEqual(r["volumes_contados"], 5)
+        self.assertEqual(self.conn.execute("SELECT volumes_contados FROM portal_entradas").fetchone()[0], 5)
+        self.assertIsNotNone(self.conn.execute("SELECT conferido_em FROM portal_entradas").fetchone()[0])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_volumes WHERE codigo = 'PS-77' "
+                                           "AND anulado_em IS NULL").fetchone()[0], 5)
+        self.assertEqual(self.enviados, [])   # contagem igual a NF: ninguem avisado
+
+    def test_marcar_conferido_idempotente(self):
+        a = self.ce.marcar_conferido(self.conn, 1, 5)
+        self.assertEqual({k: a[k] for k in ("entrada_id", "codigo_pedido", "volumes_nf", "volumes_contados")},
+                         {"entrada_id": 1, "codigo_pedido": "#PS-77", "volumes_nf": 5, "volumes_contados": 5})
+        em = self.conn.execute("SELECT conferido_em FROM portal_entradas").fetchone()[0]
+        b = self.ce.marcar_conferido(self.conn, 1, 9)   # segunda chamada nao regrava
+        self.assertEqual(b["volumes_contados"], 5)
+        self.assertEqual(tuple(self.conn.execute("SELECT conferido_em, volumes_contados FROM portal_entradas").fetchone()),
+                         (em, 5))
+        self.assertIsNone(self.ce.marcar_conferido(self.conn, 99, 5))   # nao e Cross
+
+    def test_encerrar_duas_vezes_etiqueta_uma_vez(self):
+        self._contar(5)
+        self._encerrar()
+        antes = self.conn.execute("SELECT COUNT(*) FROM wms_fila_impressao").fetchone()[0]
+        self._encerrar()   # resposta perdida, operador aperta de novo (rascunho ja vazio)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM wms_fila_impressao").fetchone()[0], antes)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM expedicao_volumes WHERE codigo = 'PS-77' "
+                                           "AND anulado_em IS NULL").fetchone()[0], 5)
+
+    def test_contagem_diferente_avisa_escritorio_sem_relatorio_ao_cliente(self):
+        self._contar(4)
+        r = self._encerrar()
+        self.assertEqual(r["volumes_contados"], 4)
+        self.assertEqual(len(self.enviados), 1)
+        destinos, assunto, corpo = self.enviados[0]
+        self.assertEqual(destinos, ["entregas@freshlogbr.com"])
+        self.assertIn("PS-77", assunto)
+        self.assertIn("4", corpo)
+        self.assertIn("5", corpo)
+        self.assertEqual(self._estado(), "DIVERGENCIA")   # o relatorio de faltas ao cliente fica a cargo da rota (pulado p/ Cross)
