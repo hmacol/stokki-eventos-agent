@@ -98,14 +98,20 @@ class _Avisos(base._Base):
 
 
 class TestGrupo(_Avisos):
-    def test_aviso_de_chegada_do_grupo_vai_para_o_login(self):
-        c2 = "22222222000122"
-        self.conn.execute("INSERT INTO interno VALUES (?,?,?,?,?,?,?)", (c2, "FILIAL LTDA", "Filial", "filial@x.com", 1, 102, 22))
+    C2 = "22222222000122"
+
+    def _monta(self, temperaturas=None, uuid="ug"):
+        self.conn.execute("INSERT INTO interno VALUES (?,?,?,?,?,?,?)",
+                          (self.C2, "FILIAL LTDA", "Filial", "filial@x.com", 1, 102, 22))
         self.conn.execute("CREATE TABLE portal_grupos (cnpj_login TEXT, cnpj_membro TEXT)")
-        self.conn.executemany("INSERT INTO portal_grupos VALUES (?, ?)", [(CNPJ, CNPJ), (CNPJ, c2)])
-        self.conn.execute("UPDATE wms_recebimentos SET stkkc_id = '22', embarcador = 'FILIAL' WHERE id = ?", (self.rec_seco,))
+        self.conn.executemany("INSERT INTO portal_grupos VALUES (?, ?)", [(CNPJ, CNPJ), (CNPJ, self.C2)])
+        self.conn.execute("UPDATE wms_recebimentos SET stkkc_id = '22', embarcador = 'FILIAL' WHERE id = ?",
+                          (self.rec_seco,))
         self.conn.commit()
-        cid = self._chegada([self.rec, self.rec_seco], "ug", temperaturas={"CONGELADO": "-15"})
+        return self._chegada([self.rec, self.rec_seco], uuid, temperaturas=temperaturas or {"CONGELADO": "-15"})
+
+    def test_aviso_de_chegada_do_grupo_vai_para_o_login(self):
+        cid = self._monta()
         r = self.cliente(cid, {"notificacao_chegada_recebimento": {"forcar_destino": ""}}, modo_teste=True)
         self.assertEqual(len([x for x in r if x["enviado"]]), 1)
         self.assertEqual(len(self.envio.chamadas), 1)
@@ -115,6 +121,36 @@ class TestGrupo(_Avisos):
         self.assertNotIn("filial@x.com", c["corpo"])
         for trecho in ("#PE-1", "#PE-2", "CLIENTE", "FILIAL"):
             self.assertIn(trecho, c["corpo"])
+
+    def test_aviso_do_grupo_nao_repete_e_marca_todos_os_recebimentos(self):
+        cid = self._monta()
+        self.cliente(cid, {})
+        r = self.cliente(cid, {})
+        self.assertEqual(len(self.envio.chamadas), 1)
+        self.assertEqual([x["motivo"] for x in r], ["ja_enviado"])
+        self.assertEqual(self.envios(), sorted(f"chegou-{i}-teste" for i in (self.rec, self.rec_seco)))
+
+    def test_pedir_liberacao_do_grupo_vai_para_o_login(self):
+        cid = self._monta({"CONGELADO": "-9"})
+        self.assertEqual(self.estado(cid), "AGUARDANDO_ESCRITORIO")
+        r = avisos.pedir_liberacao(self.conn, cid, {}, "https://x/l", enviar=self.envio)
+        self.assertTrue(r["enviado"])
+        self.assertEqual(len(self.envio.chamadas), 1)
+        corpo = self.envio.chamadas[0]["corpo"]
+        self.assertIn("Destino real: " + ", ".join(EMAILS_CLIENTE), corpo)
+        self.assertNotIn("filial@x.com", corpo)
+
+    def test_login_sem_stkkc_id_volta_a_um_aviso_por_dono(self):
+        cid = self._monta()
+        self.conn.execute("UPDATE interno SET stkkc_id = NULL WHERE cnpj_embarcador = ?", (CNPJ,))
+        self.conn.commit()
+        r = self.cliente(cid, {})
+        # comportamento antigo: um aviso por dono; o login ficou sem cadastro resolvivel, so a filial recebe
+        self.assertEqual([x["motivo"] for x in r], ["sem_embarcador", ""])
+        self.assertEqual(len(self.envio.chamadas), 1)
+        corpo = self.envio.chamadas[0]["corpo"]
+        self.assertIn("#PE-2", corpo)
+        self.assertNotIn("#PE-1", corpo)   # so as notas do proprio dono
 
 
 class TestEscritorio(_Avisos):

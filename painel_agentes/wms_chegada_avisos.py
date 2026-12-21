@@ -108,7 +108,7 @@ def _login_do_grupo(conn, recs: list) -> list:
     linha = conn.execute("SELECT stkkc_id FROM interno WHERE cnpj_embarcador = ?", (login,)).fetchone() if login else None
     if not linha or linha[0] is None:
         return [{**r, "cobre": [r]} for r in recs]
-    return [{**recs[0], "stkkc_id": str(linha[0]), "cobre": recs}]
+    return [{**recs[0], "stkkc_id": str(linha[0]), "cobre": recs, "grupo": True}]
 
 
 def _notas_por_empresa(recs: list) -> str:
@@ -299,7 +299,7 @@ def avisar_cliente_chegada(conn, chegada_id: int, config: dict, enviar=None, mod
                               f"recebimento <strong>{html.escape(codigo)}</strong> chegou ao galpão da Freshlog "
                               f"e foi conferido. O relatório completo, com as fotos, está em anexo.")
                  + (_paragrafo(f"Recebimentos desta chegada: "
-                               f"<strong>{html.escape(_notas_por_empresa(todos))}</strong>.")
+                               f"<strong>{html.escape(_notas_por_empresa(rec['cobre'] if rec.get('grupo') else [c for c in todos if c.get('stkkc_id') == rec.get('stkkc_id')]))}</strong>.")
                     if len(chegada["recebimentos"]) > 1 else "")
                  + _ficha(chegada) + _linhas_temperatura(chegada)
                  + _paragrafo("Carga chegou inteira." if chegada["integra"] == 1 else
