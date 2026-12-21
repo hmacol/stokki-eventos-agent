@@ -35,6 +35,12 @@
   .ent-faixa a { color: inherit; margin-left: 6px; }
   @media (max-width: 480px) { .vistas button { padding: 6px 8px; font-size: 12.5px; } }   /* 3 botões cabem em 390 px */
   tr.ent-detalhe td { background: var(--fundo); }
+  tr.ent-cross td { background: var(--fundo); border-top: none; }
+  .ent-cross .cx-campos { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; margin-top: 8px; font-size: 12.5px; }
+  .ent-cross .cx-campos label { display: flex; flex-direction: column; gap: 3px; color: var(--texto-suave); }
+  .ent-cross .cx-campos label.cx-linha { flex-direction: row; align-items: center; gap: 5px; }
+  .ent-cross .cx-trava { margin-top: 8px; font-size: 12.5px; color: var(--texto-suave); }
+  .ent-cross .cx-acao { margin-top: 8px; display: flex; justify-content: flex-end; }
   .ent-expandir { border: none; background: none; color: var(--acento); cursor: pointer; font-size: 12px; padding: 0; }
 </style>
 
@@ -286,13 +292,76 @@
     $('ent-data-todas').min = p.hoje;
     $('ent-previa-tabela').querySelector('tbody').innerHTML = p.itens.map((it, i) => `<tr data-i="${i}">
       <td class="nw"><span class="mono num" style="font-weight:600">${esc(it.rotulo)}</span>${it.avisos.length ? `<div class="avisos">${esc(it.avisos.join(' '))}</div>` : ''}</td>
-      <td>${tabelaConferencia(it.conferencia, it.itens_lista)}</td>
+      <td>${it.fluxo === 'cross' ? `<span class="chip">Cross · destinatário: ${esc(it.destinatario_nome)}</span><div class="end">${esc(it.destinatario_doc_formatado || '')}</div>` : tabelaConferencia(it.conferencia, it.itens_lista)}</td>
       <td class="num nw" style="text-align:center">${it.volumes}</td>
       <td class="nw"><input type="date" class="ent-data" min="${p.hoje}" value="${esc(it.data_prevista || '')}" required></td>
       <td><input type="text" class="ent-obs" maxlength="500" placeholder="opcional" style="width:100%"></td>
-    </tr>`).join('');
-    $('ent-btn-confirmar').disabled = !p.itens.length;
-    $('ent-btn-confirmar').textContent = p.itens.length ? `Confirmar anúncio de ${p.itens.length} remessa${p.itens.length > 1 ? 's' : ''}` : 'Nada a anunciar';
+    </tr>` + (it.fluxo === 'cross' ? camposCross(it, i) : '')).join('');
+    const comuns = p.itens.filter(it => it.fluxo !== 'cross').length;
+    $('ent-btn-confirmar').disabled = !comuns;
+    $('ent-btn-confirmar').textContent = comuns ? `Confirmar anúncio de ${comuns} remessa${comuns > 1 ? 's' : ''}` : 'Nada a anunciar';
+  }
+
+  // Nota Cross (layout 1, Hugo 21/12): o tipo vem da nota (sem seletor); na linha da nota ficam os mesmos campos de
+  // entrega da prévia de Pedidos de Envio, e o botão lança a entrada JUNTO com o pedido de saída ligado.
+  function camposCross(it, i) {
+    const d = (previa.destinatarios || {})[it.destinatario_doc] || {};
+    const ent = it.entrega, tps = previa.transportadoras || [];
+    const entrega = previa.entrega_ativa && ent && ent.modo === 'sugestao'
+      ? `<label>Onde entregar <select class="cx-ent"><option value="">escolha</option><option value="fiscal">endereço fiscal da nota</option><option value="ultima_entrega">repetir a última entrega (${esc(ent.sugestao.texto)})</option></select></label>` : '';
+    const transp = `<label>Transportadora (nota: ${esc(it.transportadora_nome || 'não informada')})` +
+      (tps.length ? `<select class="cx-tp"><option value="">manter a da nota</option>${tps.map(t => `<option value="${t.id}">${esc(t.nome)}</option>`).join('')}</select>` : '') + '</label>';
+    return `<tr class="ent-cross" data-i="${i}"><td colspan="5">
+      <div class="cx-campos">
+        <label>Recebe das <input type="time" class="cx-ini" value="${esc(d.horario_inicio || '')}" ${d.conhecido ? '' : 'required'}></label>
+        <label>às <input type="time" class="cx-fim" value="${esc(d.horario_fim || '')}" ${d.conhecido ? '' : 'required'}></label>
+        <label class="cx-linha"><input type="checkbox" class="cx-ag" ${d.requer_agendamento ? 'checked' : ''}> só recebe com agendamento</label>
+        <span class="cx-ag-campos" ${d.requer_agendamento ? '' : 'hidden'}>
+          <label>Agendamento <input type="date" class="cx-ag-data" min="${previa.hoje}"></label>
+          <label class="cx-linha"><input type="checkbox" class="cx-ag-pend"> pendente</label>
+        </span>
+        ${transp}${entrega}
+      </div>
+      <div class="cx-trava">Ao lançar: o pedido de saída fica travado em «Cross: aguardando chegada» até conferirmos os volumes.</div>
+      <div class="cx-acao"><button type="button" class="botao" data-cx="${i}">Lançar entrada Cross</button></div>
+    </td></tr>`;
+  }
+
+  $('ent-previa-tabela').addEventListener('change', e => {
+    if (!e.target.classList.contains('cx-ag')) return;
+    e.target.closest('.cx-campos').querySelector('.cx-ag-campos').hidden = !e.target.checked;
+  });
+  $('ent-previa-tabela').addEventListener('click', e => { const b = e.target.closest('[data-cx]'); if (b) lancarCross(Number(b.dataset.cx), b); });
+
+  async function lancarCross(i, botao) {
+    const it = previa.itens[i], tr = $('ent-previa-tabela').querySelector(`tr[data-i="${i}"]`), cx = $('ent-previa-tabela').querySelector(`tr.ent-cross[data-i="${i}"]`);
+    const data = tr.querySelector('.ent-data').value, ini = cx.querySelector('.cx-ini').value, fim = cx.querySelector('.cx-fim').value;
+    if (!data) { mensagem(`${it.rotulo}: informe a data prevista de chegada.`, 'erro'); return; }
+    if (!ini || !fim) { mensagem(`${it.rotulo}: informe o horário de recebimento de ${it.destinatario_nome}.`, 'erro'); return; }
+    const item = { token: it.token, data_prevista: data, observacoes: tr.querySelector('.ent-obs').value, horario_inicio: ini, horario_fim: fim,
+                   requer_agendamento: cx.querySelector('.cx-ag').checked };
+    if (item.requer_agendamento) {
+      item.agendamento_pendente = cx.querySelector('.cx-ag-pend').checked;
+      item.agendamento_data = cx.querySelector('.cx-ag-data').value;
+      item.agendamento_hora_inicio = ini; item.agendamento_hora_fim = fim;
+      if (!item.agendamento_pendente && !item.agendamento_data) { mensagem(`${it.rotulo}: ${it.destinatario_nome} só recebe com agendamento — informe a data ou marque "pendente".`, 'erro'); return; }
+    }
+    const tp = cx.querySelector('.cx-tp'); if (tp && tp.value) item.transportadora_id = Number(tp.value);
+    const ent = cx.querySelector('.cx-ent');
+    if (ent) {
+      if (!ent.value) { mensagem(`${it.rotulo}: escolha onde entregar este pedido.`, 'erro'); return; }
+      item.entrega_escolha = ent.value;
+      if (ent.value === 'ultima_entrega') item.entrega_endereco = it.entrega.sugestao.campos;
+    }
+    botao.disabled = true; mensagem('Lançando a entrada Cross…', 'info');
+    try {
+      const r = await fetch(`${BASE}/api/entradas/confirmar`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itens: [item] }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erro || 'Falha ao lançar.');
+      previa.itens.splice(i, 1);
+      if (!previa.itens.length && !previa.rejeitados.length) $('ent-previa').classList.remove('aberta'); else renderPrevia();
+      mensagem(j.mensagem, 'ok'); aba = 'abertas'; carregar();
+    } catch (err) { mensagem(err.message, 'erro'); botao.disabled = false; }
   }
 
   $('ent-data-todas').addEventListener('change', e => { $('ent-previa-tabela').querySelectorAll('.ent-data').forEach(i => { i.value = e.target.value; }); });
@@ -300,6 +369,7 @@
   async function confirmar() {
     const itens = [];
     for (let i = 0; i < previa.itens.length; i++) {
+      if (previa.itens[i].fluxo === 'cross') continue;   // Cross tem o seu botão (lança a entrada com o pedido de saída)
       const tr = $('ent-previa-tabela').querySelector(`tr[data-i="${i}"]`);
       const data = tr.querySelector('.ent-data').value;
       if (!data) { mensagem(`${previa.itens[i].rotulo}: informe a data prevista de chegada.`, 'erro'); return; }
@@ -311,7 +381,8 @@
       const r = await fetch(`${BASE}/api/entradas/confirmar`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itens }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.erro || 'Falha ao confirmar.');
-      previa = null; $('ent-previa').classList.remove('aberta');
+      previa.itens = previa.itens.filter(it => it.fluxo === 'cross');   // sobram só as Cross, cada uma com o seu botão
+      if (!previa.itens.length) { previa = null; $('ent-previa').classList.remove('aberta'); } else renderPrevia();
       mensagem(j.mensagem, 'ok'); aba = 'abertas'; carregar();
     } catch (e) { mensagem(e.message, 'erro'); $('ent-btn-confirmar').disabled = false; }
   }

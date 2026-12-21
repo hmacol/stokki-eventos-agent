@@ -1269,11 +1269,17 @@ class TestCrossEntrada(BasePortal):
                          "full_cross")
 
     def test_fluxo_do_navegador_e_ignorado(self):
-        conteudo = xml_remessa()   # destinatario Fresh Log = armazenagem, mesmo o navegador pedindo cross
-        token = ep.guardar_temporario(conteudo)
+        # destinatario fora da Fresh Log = cross, mesmo o navegador pedindo armazenagem
+        token = ep.guardar_temporario(xml_remessa(dest=OUTRO_DEST))
+        with self._xd():
+            entradas.confirmar_entradas(self.conn, CNPJ, [{"token": token, "data_prevista": AMANHA, "fluxo": "armazenagem"}],
+                                        "cliente", self.config)
+        self.assertEqual(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0], "cross")
+        # e o inverso: destinatario Fresh Log = armazenagem, mesmo o navegador pedindo cross
+        token = ep.guardar_temporario(xml_remessa(nf="41222", dest=CNPJ_FRESHLOG))
         entradas.confirmar_entradas(self.conn, CNPJ, [{"token": token, "data_prevista": AMANHA, "fluxo": "cross"}],
                                     "cliente", self.config)
-        self.assertIsNone(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0])
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT fluxo FROM portal_entradas ORDER BY id")], ["cross", None])
 
     def test_linhas_cross_usa_volumes(self):
         r = entradas.linhas_cross({"volumes": 7, "itens_lista": [{"x": 1}]}, "XD-A")
@@ -1301,6 +1307,16 @@ class TestCrossEntrada(BasePortal):
         self.assertEqual(v["avisar_xd"], {"cnpj": CNPJ, "erro": "sem produto XD"})
         self.assertIsNone(v2["avisar_xd"])   # 1x por dia
 
+    def test_confirmar_sem_xd_manda_o_aviso_do_dia_pelo_callback(self):
+        avisos = []
+        for nf in ("41221", "41222"):
+            token = ep.guardar_temporario(xml_remessa(nf=nf, dest=OUTRO_DEST))
+            with self._xd(codigo=None, erro="sem produto XD"):
+                with self.assertRaises(ep.ErroEnvio):
+                    entradas.confirmar_entradas(self.conn, CNPJ, [{"token": token, "data_prevista": AMANHA}], "cliente",
+                                                self.config, ao_avisar_xd=avisos.append)
+        self.assertEqual(avisos, [{"cnpj": CNPJ, "erro": "sem produto XD"}])   # so a 1a do dia
+
     def test_confirmar_grava_fluxo_cross_e_linha_xd(self):
         token = ep.guardar_temporario(xml_remessa(dest=OUTRO_DEST))
         with self._xd():
@@ -1308,3 +1324,97 @@ class TestCrossEntrada(BasePortal):
         self.assertEqual(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0], "cross")
         itens = [tuple(r) for r in self.conn.execute("SELECT sku, quantidade, unidade FROM portal_entrada_itens")]
         self.assertEqual(itens, [("XD-CLIENTE", 3.0, "VOL")])
+
+
+class TestRotaCross(BasePortal):
+    """Rotas do portal com nota Cross: previa e confirmar usam o mesmo fluxo (pela nota)."""
+    @classmethod
+    def setUpClass(cls):
+        from test_endereco_entrega_api import _importar_app
+        cls.app_mod = _importar_app()
+
+    _cliente_http = TestRotaAnalisar._cliente_http
+
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.dict("os.environ", {"CHAVES_SISTEMA_IGNORAR_TELA": "1"}),
+                  mock.patch("stokki.clientes_situacao.bloqueados_ao_vivo", return_value=set()),
+                  mock.patch.object(ep, "classificar_area_envio", return_value=None),
+                  mock.patch.object(ep, "gravar_destinatario")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.config = {**FL, **CHAVE_ON}
+        self.tc = self._cliente_http()
+        p = mock.patch.object(ep, "config_stokki_cliente", return_value={"client_id": 48, "nome": "X", "regra_xml": "nenhuma"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _xd(self, codigo="XD-CLIENTE", erro=None):
+        p = mock.patch.object(entradas.fe, "fluxos_do_embarcador",
+                              return_value={"fluxos": ["cross"], "codigo_xd": codigo, "erro_xd": erro})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _analisar(self, nf="41221", dest=OUTRO_DEST):
+        import io
+        r = self.tc.post("/api/entradas/analisar", data={"arquivos": [(io.BytesIO(xml_remessa(nf=nf, dest=dest)), f"{nf}.xml")]},
+                         content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return r.get_json()
+
+    def test_previa_de_nota_cross_traz_fluxo_e_campos_de_entrega(self):
+        self._xd()
+        j = self._analisar()
+        self.assertEqual(len(j["itens"]), 1, j["rejeitados"])
+        it = j["itens"][0]
+        self.assertEqual(it["fluxo"], "cross")
+        self.assertIn(it["destinatario_doc"], j["destinatarios"])
+        self.assertIn("transportadoras", j)
+
+    def test_previa_de_nota_freshlog_segue_armazenagem(self):
+        self._xd()
+        j = self._analisar(dest=CNPJ_FRESHLOG)
+        self.assertEqual((len(j["itens"]), j["itens"][0]["fluxo"]), (1, "armazenagem"))
+        self.assertEqual(j["destinatarios"], {})
+
+    def test_previa_sem_xd_recusa_e_manda_o_email_uma_vez(self):
+        self._xd(codigo=None, erro="sem produto XD")
+        with mock.patch.object(self.app_mod, "_avisar_xd_ausente") as email:
+            j1 = self._analisar(nf="41221")
+            j2 = self._analisar(nf="41222")
+        self.assertEqual((j1["itens"], len(j1["rejeitados"])), ([], 1))
+        self.assertIn("XD", j1["rejeitados"][0]["erro"])
+        self.assertEqual(email.call_count, 1)
+        self.assertEqual(email.call_args[0][1], "sem produto XD")
+
+    def test_confirmar_nota_cross_cria_entrada_e_pedido_ligados(self):
+        self._xd()
+        tk = self._analisar()["itens"][0]["token"]
+        r = self.tc.post("/api/entradas/confirmar", json={"itens": [
+            {"token": tk, "data_prevista": AMANHA, "horario_inicio": "08:00", "horario_fim": "17:00"}]})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        j = r.get_json()
+        self.assertIn("aguardando chegada", j["mensagem"])
+        ent = self.conn.execute("SELECT fluxo, envio_id FROM portal_entradas").fetchone()
+        self.assertEqual(ent["fluxo"], "cross")
+        self.assertEqual(self.conn.execute("SELECT fluxo FROM portal_envios WHERE id = ?", (ent["envio_id"],)).fetchone()[0], "cross")
+
+    def test_confirmar_nota_freshlog_nao_cria_pedido(self):
+        self._xd()
+        tk = self._analisar(dest=CNPJ_FRESHLOG)["itens"][0]["token"]
+        r = self.tc.post("/api/entradas/confirmar", json={"itens": [{"token": tk, "data_prevista": AMANHA}]})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM portal_envios").fetchone()[0], 0)
+        self.assertIsNone(self.conn.execute("SELECT fluxo FROM portal_entradas").fetchone()[0])
+
+    def test_confirmar_cross_sem_xd_devolve_o_motivo_e_manda_o_email(self):
+        self._xd()
+        tk = self._analisar()["itens"][0]["token"]
+        self._xd(codigo=None, erro="sem produto XD")   # o XD sumiu entre a previa e o confirmar
+        with mock.patch.object(self.app_mod, "_avisar_xd_ausente") as email:
+            r = self.tc.post("/api/entradas/confirmar", json={"itens": [
+                {"token": tk, "data_prevista": AMANHA, "horario_inicio": "08:00", "horario_fim": "17:00"}]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("XD", r.get_json()["erro"])
+        self.assertEqual(email.call_count, 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM portal_entradas").fetchone()[0], 0)

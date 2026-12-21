@@ -646,7 +646,7 @@ def _caminho_definitivo_planilha(cnpj: str, nome_original: str) -> Path:
 
 
 def confirmar_entradas(conn: sqlite3.Connection, cnpj_embarcador: str, itens: list[dict], enviado_por: str,
-                       config: dict | None) -> list[dict]:
+                       config: dict | None, ao_avisar_xd=None) -> list[dict]:
     """Grava as entradas ANUNCIADO / NA_FILA a partir dos temporários da
     prévia. Revalida tudo (o catálogo pode ter mudado entre analisar e
     confirmar). Uma entrada que já existia CANCELADO é regravada na mesma
@@ -666,6 +666,8 @@ def confirmar_entradas(conn: sqlite3.Connection, cnpj_embarcador: str, itens: li
         # o fluxo vem da nota, nunca do navegador (item["fluxo"] e ignorado)
         fluxo = fluxo_pela_nota(nfe, config) if cross_disponivel(conn, emb, config) else "armazenagem"
         v = validar_entrada(conn, nfe, emb, config, fluxo=fluxo)
+        if v["avisar_xd"] and ao_avisar_xd:   # o marcador do dia ja foi gasto na validacao: manda o e-mail agora
+            ao_avisar_xd(v["avisar_xd"])
         if not v["ok"]:
             raise ErroEnvio(f"{rotulo_entrada(nfe)}: " + " ".join(v["erros"]))
         if fluxo == "cross":
@@ -894,6 +896,15 @@ def _abrir_chamado_cancelamento(entrada: dict, cliente: dict, por: str, motivo: 
         return None
 
 
+def _cancelar_envio_ligado(conn: sqlite3.Connection, entrada: dict, por: str, motivo: str) -> None:
+    """Entrada Cross: o PS ligado vai pelo cancelamento que o portal ja tem (ep.aplicar_acao: na fila
+    cancela na hora; ja criado vira CANCELANDO e o worker cancela na Vuupt e na Stokki)."""
+    envio = ep.buscar_envio(conn, entrada["envio_id"], entrada["cnpj_embarcador"])
+    if not envio or envio["status"] in (ep.STATUS_CANCELADO, ep.STATUS_CANCELANDO):
+        return
+    ep.aplicar_acao(conn, envio, "cancelar", {"motivo": motivo or "Entrada Cross cancelada"}, por)
+
+
 def cancelar_entrada(conn: sqlite3.Connection, entrada: dict, por: str, cliente: dict, config: dict | None,
                      motivo: str = "") -> dict:
     """{aplicado, mensagem, chamado_id}. Só a partir de ANUNCIADO e nunca
@@ -906,6 +917,8 @@ def cancelar_entrada(conn: sqlite3.Connection, entrada: dict, por: str, cliente:
         raise ErroEnvio("Só uma entrada ainda anunciada (que não chegou) pode ser cancelada.")
     if entrada["stokki_status"] == STOKKI_ENVIANDO:
         raise ErroEnvio("Essa entrada está sendo criada na Stokki agora -- tente de novo em alguns instantes.")
+    if entrada.get("fluxo") == "cross" and entrada.get("envio_id"):
+        _cancelar_envio_ligado(conn, entrada, por, motivo)   # antes da entrada: se o PS nao puder sair, nada muda
     agora = _agora()
     obs_nova = entrada.get("observacoes") or ""
     if motivo:

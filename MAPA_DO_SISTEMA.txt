@@ -2608,6 +2608,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  entradas.py               Aba Pedidos de Entrada: tabelas portal_entradas/portal_entrada_itens, leitura de XML/planilha,
                            conferir_itens (SKU/EAN/DUN, caixas x unidades, trava de cadastro), situacao_rotulo da lista,
                            conferencia do galpao por SKU (sobra/falta) e sincronizar_status (liga ao wms_recebimentos).
+ cross_lancamento.py       Entrada Cross (nota com destinatario fora da Fresh Log): confirmar() valida, cria o PS ligado
+                           (confirmar_envios fluxo cross) e a entrada (envio_id); entrada falhou = apaga o PS. fluxo_do_item()
+                           decide pelo temporario. Cancelar a entrada cancela o PS (entradas._cancelar_envio_ligado).
  enviar_entradas_stokki.py Worker da fila de entradas (cria o #PE na Stokki pelo wizard; marca indeterminado em vez de erro
                            quando nao ha resposta clara). Nunca rodar fora da VPS; parar o servico antes de --uma-vez.
  lotes_cliente.py          Lote indicado pelo cliente piloto do WMS (18/11): planilha de lotes

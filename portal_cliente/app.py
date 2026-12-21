@@ -63,6 +63,7 @@ import transportadora_envio
 import alterar_entrega
 import cancelamento
 import entradas as entradas_mod
+import cross_lancamento
 import produto_cadastro as prod_cad
 from email_utils import enviar_email, envelope_html
 import preferencias_notificacao as preferencias
@@ -1832,6 +1833,11 @@ def api_envios_xml(envio_id):
 
 # ── Pedidos de Entrada (25/09) ─────────────────────────────────────────────────
 
+def _avisar_xd_entrada(aviso: dict) -> None:
+    """validar_entrada devolveu avisar_xd ({cnpj, erro}, 1x por dia): manda o e-mail de XD ausente."""
+    _avisar_xd_ausente(_empresa_envio()["nome"] or aviso["cnpj"], aviso["erro"])
+
+
 def _exige_entradas_ativas(conn) -> None:
     if not entradas_mod.config_entradas_cliente(conn, _empresa_envio()["cnpj"])["entradas_ativo"]:
         abort(Response(jsonify({"erro": "A aba Pedidos de Entrada não está liberada pra esta empresa."}).get_data(),
@@ -1862,10 +1868,12 @@ def api_entradas_analisar():
     if not arquivos:
         return jsonify({"erro": "Selecione pelo menos um arquivo: XML da NF-e de remessa (ou ZIP) ou planilha .xlsx no modelo Fresh Log de entrada."}), 400
     itens, rejeitados, vistos = [], [], set()
+    avisos_xd = []   # e-mail de XD ausente: depois de fechar o banco
     conn = entradas_mod.conectar()
     try:
         _exige_entradas_ativas(conn)
         cnpj = _empresa_envio()["cnpj"]
+        cross_ok = entradas_mod.cross_disponivel(conn, cnpj, _CONFIG)
         # Abre tudo primeiro e confere o teto ANTES de guardar qualquer temporário (revisão 23/11, B4):
         # sem isso um ZIP cheio de XMLs enche _temporarios (limpeza só a cada ciclo do worker).
         expandidos, total_arquivos, total_bytes = [], 0, 0
@@ -1904,20 +1912,39 @@ def api_entradas_analisar():
                         rejeitados.append({"arquivo": nome, "rotulo": rotulo, "erro": "Repetida dentro do mesmo envio."})
                         continue
                     vistos.add(item["chave_nfe"])
-                    v = entradas_mod.validar_entrada(conn, item, cnpj, _CONFIG, _outras_empresas_envio())
+                    # o fluxo vem da nota (mesma regra do confirmar): nota Cross se valida como Cross
+                    fluxo = entradas_mod.fluxo_pela_nota(item, _CONFIG) if cross_ok else "armazenagem"
+                    v = entradas_mod.validar_entrada(conn, item, cnpj, _CONFIG, _outras_empresas_envio(), fluxo=fluxo)
+                    if v["avisar_xd"]:
+                        avisos_xd.append(v["avisar_xd"])
                     if not v["ok"]:
                         rejeitados.append({"arquivo": nome, "rotulo": rotulo, "erro": " ".join(v["erros"]),
                                            "conferencia": v["conferencia"], "produtos_pendentes": v["produtos_pendentes"]})
                         continue
                     previa = {k: x for k, x in item.items() if k not in ("emitente_cnpj",)}
-                    previa.update({"token": guardar(), "avisos": v["avisos"], "rotulo": rotulo, "conferencia": v["conferencia"]})
+                    previa.update({"token": guardar(), "avisos": v["avisos"], "rotulo": rotulo, "conferencia": v["conferencia"],
+                                   "fluxo": fluxo})
+                    if fluxo == "cross":   # layout 1: o destinatario e a transportadora da nota vem na linha
+                        previa["destinatario_doc_formatado"] = envios.formatar_documento(item.get("destinatario_doc") or "")
                     itens.append(previa)
+        cross_itens = [it for it in itens if it["fluxo"] == "cross"]
+        destinatarios, transportadoras, entrega_ativa = {}, [], endereco_entrega.entrega_ativa(_CONFIG)
+        if cross_itens:
+            for it in cross_itens:
+                it["empresa_cnpj"] = cnpj
+            destinatarios = envios.info_destinatarios(conn, cnpj, cross_itens, _CONFIG)
+            transportadoras = transportadora_envio.opcoes(conn)
+            if entrega_ativa:
+                _casos_de_entrega(conn, cross_itens)
     except envios.ErroEnvio as e:
         return _json_erro_envio(e)
     finally:
         conn.close()
+    for a in avisos_xd:
+        _avisar_xd_entrada(a)
     logger.info(f"entradas.analisar cnpj={_empresa_envio()['cnpj']} por={_quem_envia()} validos={len(itens)} rejeitados={len(rejeitados)}")
-    return jsonify({"itens": itens, "rejeitados": rejeitados, "hoje": date.today().isoformat()})
+    return jsonify({"itens": itens, "rejeitados": rejeitados, "hoje": date.today().isoformat(),
+                    "destinatarios": destinatarios, "transportadoras": transportadoras, "entrega_ativa": entrega_ativa})
 
 
 @app.route("/api/entradas/modelo-planilha")
@@ -1947,7 +1974,22 @@ def api_entradas_confirmar():
     conn = entradas_mod.conectar()
     try:
         _exige_entradas_ativas(conn)
-        criados = entradas_mod.confirmar_entradas(conn, _empresa_envio()["cnpj"], itens, _quem_envia(), _CONFIG)
+        emp = _empresa_envio()
+        itens = [it for it in itens if isinstance(it, dict)]
+        # nota Cross (pela nota, nunca pelo navegador) cria tambem o pedido de saida ligado; o resto segue igual
+        cross = [it for it in itens if cross_lancamento.fluxo_do_item(conn, emp["cnpj"], it, _CONFIG) == "cross"]
+        criados = entradas_mod.confirmar_entradas(conn, emp["cnpj"], [it for it in itens if it not in cross], _quem_envia(), _CONFIG,
+                                                  ao_avisar_xd=_avisar_xd_entrada) if len(cross) < len(itens) else []
+        if cross:
+            ctx = {"regra_xml": envios.config_stokki_cliente(conn, emp["cnpj"], _CONFIG)["regra_xml"], "sender_id": emp.get("sender_id")}
+            for it in cross:
+                r = cross_lancamento.confirmar(conn, emp["cnpj"], it, _quem_envia(), _CONFIG, ctx, ao_avisar_xd=_avisar_xd_entrada)
+                criados.append({"id": r["entrada_id"], "envio_id": r["envio_id"], "fluxo": "cross", "data_prevista": it.get("data_prevista"),
+                                "status": entradas_mod.STATUS_ANUNCIADO})
+                if r["envio"].get("status") == envios.STATUS_AGUARDANDO_LIBERACAO:   # area nao atendida: chamado + e-mails, como no envio
+                    import bloqueio_area
+                    bloqueio_area.abrir_bloqueio(conn, {"cnpj": g.cliente["cnpj"], "sender_id": emp.get("sender_id"), "nome": emp.get("nome")},
+                                                 [r["envio"]], _CONFIG)
     except envios.ErroEnvio as e:
         return _json_erro_envio(e)
     except HTTPException:
@@ -1961,7 +2003,9 @@ def api_entradas_confirmar():
     logger.info(f"entradas.confirmar cnpj={_empresa_envio()['cnpj']} por={_quem_envia()} n={n}")
     return jsonify({"ok": True, "criados": criados,
                     "mensagem": f"{n} entrada{'s' if n > 1 else ''} anunciada{'s' if n > 1 else ''}. "
-                                f"O recebimento é criado na Stokki em instantes -- acompanhe o status na lista."})
+                                f"O recebimento é criado na Stokki em instantes -- acompanhe o status na lista."
+                                + (" O pedido de saída da nota Cross fica travado em «Cross: aguardando chegada» até conferirmos os volumes."
+                                   if any(c.get("fluxo") == "cross" for c in criados) else "")})
 
 
 @app.route("/api/entradas/<int:entrada_id>/cancelar", methods=["POST"])
