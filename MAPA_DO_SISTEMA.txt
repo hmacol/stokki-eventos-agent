@@ -2588,6 +2588,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            moldura de celular com a tela num iframe: ("celular",) nos roteiros).
                            Vídeos: 1 Retornos (em pé), 2 Coletas (deitado). Saída em
                            aula_equipe/saida/ (gitignored) -> scp pra dados/aula_equipe/ na VPS.
+../aula_fluxo/             Vídeo ANIMADO (21/12) do fluxo PE -> recebimento -> PS -> separação ->
+                           conferência -> roteirização -> entrega, pro cliente: `py -3.11 -m aula_fluxo.gerar`.
+                           Não grava tela: cena.html é desenhada por render(t) e fotografada quadro a
+                           quadro (20 fps, sincronia exata com a fala); narração de aula_portal.narracao.
+                           Saída aula_fluxo/saida/fluxo.mp4 + fluxo.jpg (gitignored) -> scp pra dados/aula/
+                           como do-pedido-a-entrega.mp4/.jpg; item MESCLADO à mão no aula.json da VPS
+                           (não está no roteiro do aula_portal). 21/12: aula.json da VPS reordenado à mão
+                           pela jornada (1 este vídeo, 2 primeiro acesso, 3 regiões, 4 PE, 5 enviar...,
+                           16 cotação oculta); `aula_portal.gravar --manifesto` desfaz essa ordem, e os
+                           fechos "No próximo vídeo" gravados seguem a ordem antiga.
  auth_cliente.py           CNPJ + PIN, grupos econômicos. Conta criada com
                            PIN padrão (clientes_portal.trocar_pin=1) só
                            abre /trocar-pin até o cliente trocar.
