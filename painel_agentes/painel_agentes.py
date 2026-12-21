@@ -7784,10 +7784,11 @@ def api_wms_recebimento(recebimento_id):
         itens = wms_pedidos.itens_do_recebimento(conn, recebimento_id)
         com_caixas = _wms_ids_caixas()
         com_etapas = _wms_ids_etapas()
+        e_cross = cross_entrada.recebimento_e_cross(conn, recebimento_id)
         for it in itens:
             produto = wms.obter_produto(conn, int(it.get("produto_id") or 0))
             it["usa_caixas"] = bool(produto and wms_caixas.produto_usa_caixas(produto, com_caixas))
-            it["usa_etapas"] = bool(produto and produto.get("embarcador_id") in com_etapas)
+            it["usa_etapas"] = bool(produto and produto.get("embarcador_id") in com_etapas) or e_cross
             # pesagem na entrada: marca e faixa do produto (a tela troca a contagem por peso + etiqueta)
             it["pesar_entrada"] = bool(produto and produto.get("pesar_entrada"))
             it["peso_min_kg"] = produto.get("peso_min_kg") if produto else None

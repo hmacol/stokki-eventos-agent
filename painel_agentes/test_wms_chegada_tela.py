@@ -261,6 +261,17 @@ class CrossUsaEtapas(Base):
             self.assertEqual(r.status_code, 400)
             self.assertEqual(r.get_json()["erro"], Trava.MSG)
 
+    def test_flag_por_item_cross_fora_dos_pilotos(self):
+        self.cfg["wms"]["pilotos"] = []
+        cross, normal = self.receb(id_stokki=1), self.receb(id_stokki=2)
+        self._amarrar(cross, "cross")
+        self.assertTrue(self.cliente.get(f"/api/wms/recebimentos/{cross}").get_json()["itens"][0]["usa_etapas"])
+        self.assertFalse(self.cliente.get(f"/api/wms/recebimentos/{normal}").get_json()["itens"][0]["usa_etapas"])
+
+    def test_filtro_para_conferir_usa_o_flag_do_recebimento(self):
+        html = (Path(painel_agentes.app.root_path) / "templates" / "wms.html").read_text(encoding="utf-8")
+        self.assertIn("const paraConferir = (x) => !x.usa_etapas ||", html)
+
     def test_armazenagem_fora_dos_pilotos_segue_sem_etapas(self):
         self.cfg["wms"]["pilotos"] = []
         rid = self.receb()
