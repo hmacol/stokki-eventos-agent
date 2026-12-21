@@ -227,11 +227,11 @@ class RoteirosTest(unittest.TestCase):
 
     def test_roteiros_numeracao(self):
         numeros = [v.numero for v in roteiro.VIDEOS]
-        self.assertEqual(sorted(numeros), list(range(1, 15)))
+        self.assertEqual(sorted(numeros), [*range(1, 14), 15])   # o 14 (Botoes de acao) esta no ramo aula-botoes-acao
         self.assertEqual(len({v.slug for v in roteiro.VIDEOS}), len(roteiro.VIDEOS))
 
-    def test_video14_pedidos_de_entrada_ninguem_anuncia_e_os_outros_nao_mudam(self):
-        v14 = next(v for v in roteiro.VIDEOS if v.numero == 14)
+    def test_video15_pedidos_de_entrada_ninguem_anuncia_e_os_outros_nao_mudam(self):
+        v14 = next(v for v in roteiro.VIDEOS if v.numero == 15)
         self.assertFalse(v14.anunciar)
         self.assertEqual(v14.estado, "entradas")
         self.assertTrue(v14.passos[-1].fala.startswith("Pronto!"))

@@ -674,17 +674,18 @@ _V12 = Video(
     ],
 )
 
-# ── 14. Pedidos de entrada ─────────────────────────────────────────────────────
+# ── 15. Pedidos de entrada ─────────────────────────────────────────────────────
 # Roda de verdade contra o banco ficticio (estado "entradas": aba ligada, produtos na Stokki e uma entrada em cada
 # situacao). Sem worker, nada vai pra Stokki: a entrada nova fica "Enviando pra Stokki".
-# anunciar=False: nenhum fecho o anuncia, entao os videos 1 a 13 ficam como estao.
+# anunciar=False: nenhum fecho o anuncia, entao os outros videos ficam como estao. (O 14 e o "Botoes de acao",
+# do ramo aula-botoes-acao: ja no ar em producao, ainda fora do master.)
 
 _ABA_ENTRADAS = "button[data-vista='entradas']"
 _PREVISTA = (date.today() + timedelta(days=3)).isoformat()
 _ENT_LINHA_NOVA = "#ent-tabela tbody tr:nth-child(3)"     # abas Abertas: atrasada, prevista em 2 dias e a que acabou de entrar
 
 _V14 = Video(
-    numero=14, slug="pedidos-de-entrada", titulo="Pedidos de entrada",
+    numero=15, slug="pedidos-de-entrada", titulo="Pedidos de entrada",
     resumo="Avisar a Fresh Log que uma carga vai chegar: subir o XML da nota de remessa, conferir os produtos, "
            "informar a data prevista e confirmar.",
     estado="entradas", anunciar=False,
