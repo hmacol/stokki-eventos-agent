@@ -124,6 +124,35 @@ class Tela(Base):
         self.assertIn("/retornos", self.cliente.get("/wms").get_data(as_text=True))
 
 
+class NfNaTela(Base):
+    """A caixa de alguns embarcadores so traz a NF (sem o PS): a tela mostra a
+    NF ao lado do PS pro recebedor casar a caixa com o pedido (21/12)."""
+
+    def setUp(self):
+        super().setUp()
+        conn = retornos.conectar(self.db)
+        conn.execute("CREATE TABLE documentos_pedido (id_pedido, tipo_doc, status, numero_nf)")
+        conn.execute("CREATE TABLE documentos_processados (codigo_pedido, tipo, status, numero_nf)")
+        conn.execute("INSERT INTO documentos_processados VALUES ('PS-1', 'Nota Fiscal', 'ENVIADO', '155066')")
+        conn.commit()
+        conn.close()
+        self.logar("galpao")
+
+    def test_lista_a_receber_traz_a_nf(self):
+        pedidos = self.cliente.get("/api/retornos").get_json()["motoristas"][0]["pedidos"]
+        self.assertEqual({p["codigo"]: p["nf"] for p in pedidos}, {"PS-1": "155066", "PS-2": ""})
+
+    def test_detalhe_do_recebido_traz_a_nf(self):
+        descarga_id = self.enviar([self.item(self.p1, 5), self.item(self.p2, 2)]).get_json()["descarga_id"]
+        itens = self.cliente.get(f"/retornos/descarga/{descarga_id}").get_json()["itens"]
+        self.assertEqual({i["codigo"]: i["nf"] for i in itens}, {"PS-1": "155066", "PS-2": ""})
+
+    def test_tela_desenha_a_nf(self):
+        html = self.cliente.get("/retornos").get_data(as_text=True)
+        self.assertIn("NF ${esc(p.nf", html)
+        self.assertIn("NF ${esc(i.nf", html)
+
+
 class Descarga(Base):
     def test_descarga_ok_grava_e_alerta(self):
         self.logar("galpao")

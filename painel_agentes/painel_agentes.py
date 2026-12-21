@@ -2001,6 +2001,8 @@ def api_retornos():
     try:
         motoristas = retornos.listar_pendentes(
             conn, date.today(), agent_ids_excluir=retornos.agent_ids_lalamove(_carregar_config()))
+        # A caixa de alguns embarcadores so traz a NF: vai ao lado do PS (21/12).
+        nf_pedido.anotar_nf([p for m in motoristas for p in m["pedidos"]], conn=conn)
     finally:
         conn.close()
     return jsonify({"motoristas": motoristas, "motivos": retornos.motivos_validos()})
@@ -2074,6 +2076,8 @@ def retornos_descarga(descarga_id: int):
     conn = retornos.conectar()
     try:
         d = retornos.detalhar_descarga(conn, descarga_id)
+        if d:
+            nf_pedido.anotar_nf(d["itens"], conn=conn)
     finally:
         conn.close()
     return jsonify(d) if d else (jsonify({"erro": "descarga não encontrada"}), 404)

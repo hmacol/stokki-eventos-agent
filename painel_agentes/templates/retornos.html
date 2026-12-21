@@ -29,6 +29,8 @@
   .pedido { border-left: 4px solid var(--acento); }
   .pedido.fora { opacity: .55; border-left-color: var(--borda); }
   .pedido .cod { font-family: 'Cascadia Code', Consolas, monospace; font-weight: 700; font-size: 15px; }
+  /* A caixa de alguns embarcadores so traz a NF (sem o PS): NF com o mesmo peso do PS. */
+  .nf { font-family: 'Cascadia Code', Consolas, monospace; font-weight: 700; font-size: 15px; margin: 2px 0 4px; }
   .veio { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; min-height: 40px; }
   .veio input { width: 22px; height: 22px; }
   .campos { display: grid; gap: 10px; margin-top: 10px; }
@@ -170,6 +172,7 @@
         <div class="cartao pedido" id="ped-${p.chave}">
           <div class="linha-topo"><span class="cod">${esc(p.codigo)}</span>
             <span class="num">${p.parcial ? "Parcial" : (p.caixas_esperadas ?? "?") + " cx"}</span></div>
+          <div class="nf">NF ${esc(p.nf || "—")}</div>
           ${p.tipo === "RETIRADO" ? '<span class="selo parcial">Retirado da rota</span>' : ""}
           <div style="font-size:14px">${esc(p.destinatario)}</div>
           <div class="nota">${esc(p.embarcador)} · baixa ${dataBr(p.baixa_em)}</div>
@@ -351,7 +354,7 @@
     tela.innerHTML = `<button type="button" class="voltar" id="voltar">‹ Recebidos</button>
       <div class="cartao"><div class="nome">${esc(d.motorista_nome)}</div>
         <div class="nota">Descarga #${d.id} · ${dataBr(d.recebido_em)} · recebido por ${esc(d.recebedor)}</div>
-        ${d.itens.map(i => `<div class="det-item"><span class="cod" style="font-family:monospace;font-weight:700">${esc(i.codigo)}</span>
+        ${d.itens.map(i => `<div class="det-item"><span class="cod" style="font-family:monospace;font-weight:700">${esc(i.codigo)} · NF ${esc(i.nf || "—")}</span>
           ${i.divergente ? '<span class="selo div">divergência</span>' : ""} ${i.parcial ? '<span class="selo parcial">parcial</span>' : ""}
           <div class="nota">${esc(i.embarcador || "")} · ${i.caixas_recebidas}${i.caixas_esperadas != null ? " de " + i.caixas_esperadas : ""} cx
             ${i.avaria ? " · avaria" : ""} · ${i.motivo_corrigido ? esc(i.motivo_original) + " → " : ""}${esc(i.motivo_confirmado)}</div>
