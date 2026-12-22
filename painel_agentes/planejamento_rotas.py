@@ -2540,7 +2540,7 @@ def reagendar_pedidos(itens: list[dict], data: str, hora_inicio: str, hora_fim: 
     return {"ok": True, "falhas": falhas}
 
 
-def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
+def checar_reagendamento_dia_fixo(service_ids: list[int], data: str, com_agendados: bool = False) -> dict:
     """
     Reagendamento pela equipe fora do dia de visita (Hugo, 03/10 -- spec
     dias fixos v2, 5.4): antes de salvar, a tela pergunta se o pedido vira
@@ -2551,19 +2551,24 @@ def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
     reta) ou é None quando não dá pra calcular -- o modal de dedicado abre
     vazio pra digitar. Pedido que não carrega da Vuupt fica de fora (nunca
     trava o reagendamento). Só lê: nada é gravado aqui.
+
+    com_agendados=True (mudar data do rascunho, Hugo 22/12): o resultado ganha
+    "agendados": [{service_id, codigo, data}] com os pedidos cujo agendamento
+    (scheduled_start) é de outro dia que não `data`.
     """
     try:
         alvo = date.fromisoformat(str(data))
     except ValueError:
         return {"ok": False, "erro": f"Data inválida: {data}"}
     if not service_ids:
-        return {"ok": True, "fora_do_dia": []}
+        return {"ok": True, "fora_do_dia": [], **({"agendados": []} if com_agendados else {})}
     import fora_dia_fixo
     import pedidos_dedicados
     config = _carregar_config()
     vuupt = VuuptClient(config.get("vuupt_api", {}).get("token", ""))
     tipos = fora_dia_fixo.carregar_tipos_carga(rascunhos_rota.DB_PATH)
     fora = []
+    agendados = []
     for sid in service_ids:
         try:
             if eh_sem_servico(sid):
@@ -2578,6 +2583,12 @@ def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
             continue
         if not servico:
             continue
+        if com_agendados:
+            agendada = fora_dia_fixo.data_agendada(servico)
+            if agendada and agendada != alvo:
+                codigos = pedidos_dedicados.codigos_do_servico(servico)
+                agendados.append({"service_id": int(sid), "codigo": codigos[0] if codigos else "",
+                                  "data": agendada.isoformat()})
         regra = regra_dia_fixo_do_servico(servico)
         if not regra or data_valida_na_regiao(regra, alvo):
             continue
@@ -2590,7 +2601,10 @@ def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
         fora.append({"service_id": int(sid), "codigo": codigos[0] if codigos else "",
                      "regiao": regra.get("regiao") or regra["nome"], "dias": descricao_dias(regra),
                      "valor": valor})
-    return {"ok": True, "fora_do_dia": fora}
+    resultado = {"ok": True, "fora_do_dia": fora}
+    if com_agendados:
+        resultado["agendados"] = agendados
+    return resultado
 
 
 def _gravar_endereco_pedido(vuupt: VuuptClient, service_id: int, endereco: str,

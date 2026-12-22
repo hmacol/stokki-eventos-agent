@@ -267,6 +267,27 @@ def buscar_por_rascunho(rascunho_id: int) -> dict | None:
         conn.close()
 
 
+def mudar_data_oferta(rascunho_id: int, nova_data: str) -> dict | None:
+    """Mudar data do rascunho (Hugo, 22/12): se o motorista ja escolheu a
+    rota pelo app (ESCOLHIDA), a data da oferta acompanha e sincronizado_em
+    volta pra NULL, pro proximo push_ofertas_vps reenviar. Devolve a linha;
+    oferta aberta, cancelada ou inexistente fica intacta e devolve None."""
+    conn = _conectar()
+    try:
+        cur = conn.execute(
+            "UPDATE ofertas_rota SET data_alvo = ?, sincronizado_em = NULL "
+            "WHERE rascunho_id = ? AND status = 'ESCOLHIDA'",
+            (nova_data, rascunho_id),
+        )
+        conn.commit()
+        if not cur.rowcount:
+            return None
+        linha = conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (rascunho_id,)).fetchone()
+        return dict(linha)
+    finally:
+        conn.close()
+
+
 def listar_liberacoes_pendentes(agora_utc: str, apenas_agent_ids: set[int] | None = None) -> list[dict]:
     """Elegíveis de ofertas ABERTA cuja onda JÁ ABRIU (visivel_a_partir_de
     <= agora_utc, ou sem esse campo -- oferta gravada antes das ondas

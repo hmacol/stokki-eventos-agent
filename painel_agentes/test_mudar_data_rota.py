@@ -191,5 +191,36 @@ class TestMudarData(unittest.TestCase):
         self.assertEqual(r["nome"], "Planejamento - 22/12/2026 - #2")
 
 
+class TestChecagemAgendados(unittest.TestCase):
+    """checar_reagendamento_dia_fixo(com_agendados=True) lista pedidos agendados pra outra data."""
+
+    def setUp(self):
+        import fora_dia_fixo
+        import planejamento_rotas
+        self.pr = planejamento_rotas
+        servicos = {1: {"id": 1, "scheduled_start": None},
+                    2: {"id": 2, "scheduled_start": "2026-12-23 15:00:00"},
+                    3: {"id": 3, "scheduled_start": "2026-12-26 15:00:00"}}
+        vuupt = mock.Mock()
+        vuupt.buscar_servico_por_id.side_effect = lambda sid: servicos[sid]
+        for p in (mock.patch.object(self.pr, "VuuptClient", return_value=vuupt),
+                  mock.patch.object(self.pr, "_carregar_config", return_value={}),
+                  mock.patch.object(self.pr, "eh_sem_servico", return_value=False),
+                  mock.patch.object(self.pr, "regra_dia_fixo_do_servico", return_value=None),
+                  mock.patch.object(fora_dia_fixo, "carregar_tipos_carga", return_value={})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_checagem_lista_agendados_de_outra_data(self):
+        r = self.pr.checar_reagendamento_dia_fixo([1, 2, 3], "2026-12-23", com_agendados=True)
+        self.assertEqual([(a["service_id"], a["data"]) for a in r["agendados"]], [(3, "2026-12-26")])
+        self.assertEqual(r["fora_do_dia"], [])
+
+    def test_checagem_sem_o_parametro_fica_igual(self):
+        r = self.pr.checar_reagendamento_dia_fixo([1, 2, 3], "2026-12-23")
+        self.assertNotIn("agendados", r)
+        self.assertEqual(r, {"ok": True, "fora_do_dia": []})
+
+
 if __name__ == "__main__":
     unittest.main()
