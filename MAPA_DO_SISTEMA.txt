@@ -1111,7 +1111,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                linha na tela = vale o config. Erro de banco = vale o
                                config + warning. Tabelas notificacoes_controle,
                                _excecao, _param (piloto), _historico. TIPOS = os 17
-                               tipos da tela (inclui ciencia_dedicado). Evento barrado (NAO) é consumido: não
+                               tipos da tela (inclui ciencia_dedicado e rota_adiada, que nasce em PILOTO). Evento barrado (NAO) é consumido: não
                                sai depois ao ligar. Exceções: insucesso,
                                agendamento, redespacho, convite e faltas ficam
                                pendentes (pendência de estado), e "piloto sem
@@ -2020,12 +2020,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            auth.registrar_plataforma). O servidor não manda push nenhum. Avisa: nova_rota,
                            rota_alterada, rota_cancelada (rotas de hoje/amanhã; baixa do próprio motorista não conta;
                            só depois de ficar igual por 2 rodadas; quem acabou de virar 'web' não recebe o passado) e
-                           chamado (equipe respondeu no chat de Ajuda e ele não leu em 3 min). Canal próprio em
+                           chamado (equipe respondeu no chat de Ajuda e ele não leu em 3 min). Rota adiada (22/12,
+                           "Mudar data" com o motorista mantido): registrar_adiamento grava a rota cancelada em
+                           avisos_app_adiamentos e, no lugar de rota_cancelada, sai rota_adiada ("adiada para DD/MM",
+                           qualquer dia de destino). Canal próprio em
                            notificar_whatsapp (origem motorista_aviso_app, teto avisos_app_motoristas.teto_diario=40) com
                            trava avisos_app_motoristas.forcar_destino_whatsapp (ausente = DESLIGADO, número = piloto,
-                           "" = real). Sem flag mostra o que avisaria; --exemplos [NUMERO] manda os 4 textos de teste;
+                           "" = real). Sem flag mostra o que avisaria; --exemplos [NUMERO] manda os 5 textos de teste;
                            --real roda conforme a trava. Timer infra/stokki-avisos-app-whatsapp.* (5 min, NAO habilitado
-                           até o OK do Hugo). Tabelas avisos_app_motoristas / avisos_app_rotas / avisos_app_chamados.
+                           até o OK do Hugo). Tabelas avisos_app_motoristas / avisos_app_rotas / avisos_app_chamados /
+                           avisos_app_adiamentos.
  vuupt_agentes.py          Cliente da Vuupt p/ criar/ligar/apagar agente e veículo
                            (POST /users, /vehicles) e gerar e-mail nome@freshhub.com.br.
  templates/cadastro_motorista.html  Página pública do link: 3 passos pelo celular (dados,
@@ -2169,6 +2173,20 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (Aguardando Fresh Log). Tela Notificações, tipo
                            rota_cancelada: sem linha + forcar_destino = piloto
                            (não abre conversa; prévia do texto no próprio grupo).
+ mudar_data_rota.py        Botão "Mudar data" do card (22/12; POST /api/planejamento/mudar-data,
+                           janela consulta POST /api/planejamento/checar-mudanca-data: dia fixo,
+                           agendados, escolha pelo app, publicação; só lê). Rascunho/publicada:
+                           rascunhos_rota.mudar_data (dia, hora, lote, nome, colunas adiada_*);
+                           publicação retirada; oferta escolhida pelo app acompanha a data. Enviada:
+                           valida tudo ANTES da Vuupt (motivo, dia, motorista manter/outro/ofertar,
+                           Lalamove, trava de carro), cancelar_rota_enviada, muda o dia, aplica o
+                           motorista, confirmar_envio_rascunhos e, com ofertar, ofertar_pela_equipe.
+                           Reenvio falho: rota em Pendentes de envio do novo dia. Depois do
+                           cancelamento o aviso da equipe (aviso_rota_adiada) sai sempre.
+ aviso_rota_adiada.py      Aviso da rota enviada que mudou de dia: grupo "Rotas canceladas" do
+                           /atendimento ("Rota adiada", desfecho do reenvio, quem saiu) e, só com a
+                           caixa "Avisar embarcadores", conversa no chat do portal (RESPONDIDO).
+                           Tela Notificações, tipo rota_adiada: nasce em PILOTO (prévia no grupo).
  expedicao.py              Tela de expedição e PDF do romaneio.
  consulta_expedicao.py     Consulta de 1 pedido (Vuupt + Stokki ao vivo, só
                            leitura): deveria estar no galpão? Não grava nada.
@@ -3068,7 +3086,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              grupo_id, grupo_nome, como = telefone|nome|manual, confirmado_por/em,
                              nome_anterior, renomeado_em). Fora da bd_motoristas de propósito (não mexe no
                              espelho BD_MOTORISTAS.xlsx, que o freshhub lê).
-   rascunhos_rota, rascunhos_parada  painel_agentes/rascunhos_rota.py  (coluna turno: NULL = manha, TARDE)
+   rascunhos_rota, rascunhos_parada  painel_agentes/rascunhos_rota.py  (coluna turno: NULL = manha, TARDE;
+                             adiada_de/adiada_motivo/adiada_por/adiada_em = última mudança de data, 22/12)
    rascunho_envio_trava      painel_agentes/rascunhos_rota.py (27/11, pool-stokki): 1 linha por rascunho em
                              envio (rascunho_id PK, iniciado_em, processo); solta no fim; renovada pelo envio
                              vivo (heartbeat); velha após 15 min sem renovação.

@@ -6802,6 +6802,57 @@ def api_cancelar_e_notificar():
     return jsonify({"ok": True, "aviso": aviso})
 
 
+def _corpo_mudanca_data():
+    """(corpo, rascunho_id, nova_data) dos endpoints de Mudar data; ValueError se faltar ou nao converter."""
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        raise ValueError("corpo JSON ausente")
+    try:
+        return body, int(body["rascunho_id"]), datetime.strptime(str(body["nova_data"]), "%Y-%m-%d").date()
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"Informe rascunho_id e nova_data (AAAA-MM-DD): {e}")
+
+
+@app.route("/api/planejamento/checar-mudanca-data", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_checar_mudanca_data():
+    """Janela "Mudar data" (Hugo, 22/12): ao escolher o dia, avisos de dia fixo, agendamento,
+    escolha pelo app e publicacao (mudar_data_rota.checar). So le."""
+    import mudar_data_rota
+    try:
+        _, rascunho_id, nova_data = _corpo_mudanca_data()
+    except ValueError as e:
+        return jsonify({"erro": str(e)}), 400
+    return jsonify(mudar_data_rota.checar(rascunho_id, nova_data.isoformat()))
+
+
+@app.route("/api/planejamento/mudar-data", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+@bloqueia_planejamento_passado
+def api_mudar_data():
+    """Botao "Mudar data" do card (Hugo, 22/12): rascunho muda direto; rota enviada e cancelada
+    na Vuupt, muda de dia, recebe o motorista escolhido, e reenviada e avisa (mudar_data_rota.mudar).
+    Recusa de negocio volta 200 com {"ok": False, "erro"}, como cancelar-e-notificar."""
+    import mudar_data_rota
+    try:
+        body, rascunho_id, nova_data = _corpo_mudanca_data()
+    except ValueError as e:
+        return jsonify({"erro": str(e)}), 400
+    try:
+        agent_id, vehicle_id = (int(body[c]) if body.get(c) not in (None, "") else None
+                                for c in ("agent_id", "vehicle_id"))
+    except (TypeError, ValueError) as e:
+        return jsonify({"erro": f"agent_id/vehicle_id inválido: {e}"}), 400
+    resultado = mudar_data_rota.mudar(
+        rascunho_id, nova_data, usuario=session.get("usuario") or g.nivel_acesso, config=_carregar_config(),
+        motivo=str(body.get("motivo") or ""), motorista=str(body.get("motorista") or ""),
+        agent_id=agent_id, vehicle_id=vehicle_id, motorista_nome=body.get("motorista_nome") or None,
+        avisar_embarcadores=body.get("avisar_embarcadores") is True)
+    return jsonify(resultado)
+
+
 @app.route("/api/planejamento/cancelar-pedido", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem
