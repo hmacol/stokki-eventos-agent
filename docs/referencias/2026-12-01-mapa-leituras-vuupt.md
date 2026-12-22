@@ -147,7 +147,7 @@ Rota operada pelo nosso app não aparece como iniciada na Vuupt (ela só sabe o 
 
 | Ponto | Trava | Classe | Quando |
 |---|---|---|---|
-| `roteirizacao/edicao_rota.py:68-166` | regra única de "pode sair", "rota iniciada", "só troca o carro" | DECIDE | botões; batimento 03:30 |
+| `roteirizacao/edicao_rota.py:68-166` | regra única de "pode sair", "rota iniciada", "só troca o carro" | DECIDE | botões |
 | `painel_agentes/expedicao.py:399-494` | "Excluir da rota": não iniciada (Vuupt) devolve ao pool; iniciada vira Retornando | DECIDE | Expedição, Torre |
 | `painel_agentes/rascunhos_rota.py:1982-2120` | cancelar rota enviada; 404 ou `canceled` descarta o rascunho | DECIDE | botão, portal |
 | `roteirizacao/cancelar_servico.py:107-117` | não cancela em andamento; some se a leitura falhar | DECIDE | portal |

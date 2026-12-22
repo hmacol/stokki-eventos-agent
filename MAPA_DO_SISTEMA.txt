@@ -1936,7 +1936,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            motoristas.push_token (so quem tem o APK 1.3.1). Atras da chave
                            api_motorista.push_rota_mudou.ativo (desligada: grava DESLIGADO). Registro em
                            nucleo_push_enviados (ENVIADO|SEM_TOKEN|ERRO|DESLIGADO); DeviceNotRegistered apaga o token.
-                           NAO avisa: retirada das 03h30, checklist de carregamento do app, mudanca direta na Vuupt.
+                           NAO avisa: checklist de carregamento do app, mudanca direta na Vuupt.
  api_motorista.py          API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/
