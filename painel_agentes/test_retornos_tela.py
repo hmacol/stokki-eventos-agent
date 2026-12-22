@@ -152,6 +152,10 @@ class NfNaTela(Base):
         self.assertIn("NF ${esc(p.nf", html)
         self.assertIn("NF ${esc(i.nf", html)
 
+    def test_tela_tem_a_busca_por_nf(self):
+        html = self.cliente.get("/retornos").get_data(as_text=True)
+        self.assertIn('id="busca"', html)
+
 
 class Descarga(Base):
     def test_descarga_ok_grava_e_alerta(self):

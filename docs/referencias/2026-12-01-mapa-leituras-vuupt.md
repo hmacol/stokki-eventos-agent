@@ -100,7 +100,6 @@ então rota que sai entre 21h e 23h59 cai no dia seguinte. A função certa exis
 | `roteirizacao/gerar_pdf_romaneios.py:1308` | apaga todos os PDFs da data e gera 1 por rota listada; sem erro quando a lista vem incompleta | DECIDE | 04:00, botão |
 | `roteirizacao/atualizar_volumes_conferidos.py:131` | escolhe de quais pedidos ler o volume na Stokki | DECIDE | 03:50 |
 | `roteirizacao/documentacao_rota.py:296-396` | rota não listada "não é preparada" (só log) | DECIDE | envio e edição de rota |
-| `roteirizacao/batimento_rota.py:210` | escolhe os pedidos a tirar da rota (sem NF / não liberado) | DECIDE | 03:30, 03:35 |
 | `notificacao_transportadoras/notificar_transportadoras.py:311` | "vai por transportadora" pelo endereço e rotas da Vuupt; manda XML | DECIDE | 04:10 |
 | `notificar_nfs_em_rota.py:300` | e-mail ao embarcador "NFs saindo hoje" | DECIDE | 07:00 |
 | `resumo_diario_embarcador.py:448` | e-mail das 20h: entregue / falha / não concluída | DECIDE | 20:00 |
@@ -148,7 +147,7 @@ Rota operada pelo nosso app não aparece como iniciada na Vuupt (ela só sabe o 
 
 | Ponto | Trava | Classe | Quando |
 |---|---|---|---|
-| `roteirizacao/edicao_rota.py:68-166` | regra única de "pode sair", "rota iniciada", "só troca o carro" | DECIDE | botões; batimento 03:30 |
+| `roteirizacao/edicao_rota.py:68-166` | regra única de "pode sair", "rota iniciada", "só troca o carro" | DECIDE | botões |
 | `painel_agentes/expedicao.py:399-494` | "Excluir da rota": não iniciada (Vuupt) devolve ao pool; iniciada vira Retornando | DECIDE | Expedição, Torre |
 | `painel_agentes/rascunhos_rota.py:1982-2120` | cancelar rota enviada; 404 ou `canceled` descarta o rascunho | DECIDE | botão, portal |
 | `roteirizacao/cancelar_servico.py:107-117` | não cancela em andamento; some se a leitura falhar | DECIDE | portal |
