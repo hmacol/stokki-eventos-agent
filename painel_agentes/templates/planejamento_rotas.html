@@ -2329,6 +2329,51 @@
   </div>
 </div>
 
+<div class="modal-overlay-reagendar" id="modal-mudar-data">
+  <div class="modal-reagendar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-mudar-data">
+    <h2 id="titulo-modal-mudar-data">Mudar data da rota</h2>
+    <div class="campo-reagendar">
+      <label for="mudar-data-dia">Novo dia</label>
+      <input type="date" id="mudar-data-dia" style="width:100%;">
+    </div>
+    <div class="subtitulo" id="mudar-data-avisos" aria-live="polite"></div>
+    <div id="mudar-data-campos-enviada">
+      <div class="campo-reagendar">
+        <label>Motorista</label>
+        <div id="mudar-data-opcao-manter">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; margin-bottom:4px; cursor:pointer;">
+            <input type="radio" name="mudar-data-motorista" value="manter"> Manter <span id="mudar-data-nome-manter"></span>
+          </label>
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; cursor:pointer;">
+          <input type="radio" name="mudar-data-motorista" value="outro"> Direcionar para outro
+        </label>
+        <div id="mudar-data-outro" style="margin:4px 0 6px 22px;" hidden>
+          <select id="mudar-data-select-motorista" aria-label="Motorista" style="margin-bottom:6px;"></select>
+          <select id="mudar-data-select-veiculo" aria-label="Carro"></select>
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; cursor:pointer;">
+          <input type="radio" name="mudar-data-motorista" value="ofertar"> Ofertar para motoristas
+        </label>
+      </div>
+      <div class="campo-reagendar">
+        <label for="mudar-data-motivo">Motivo (obrigatório)</label>
+        <textarea id="mudar-data-motivo" maxlength="300" rows="2"></textarea>
+      </div>
+      <div class="campo-reagendar">
+        <label style="display:flex; align-items:center; gap:6px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="mudar-data-avisar-embarcadores"> Avisar embarcadores
+        </label>
+      </div>
+    </div>
+    <p class="subtitulo" id="mudar-data-erro" role="alert" style="color:var(--erro-texto); margin:0;"></p>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="botao-mudar-data-cancelar">Cancelar</button>
+      <button type="button" class="confirmar" id="botao-mudar-data-confirmar">Mudar data</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay-reagendar" id="modal-reagendar">
   <div class="modal-reagendar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-reagendar">
     <h2 id="titulo-modal-reagendar">Agendar / reagendar pedido</h2>
@@ -3869,6 +3914,7 @@
           ${rascunho.selo_tarde ? `<span class="selo-tarde" title="Rota da tarde: sai da base neste horário, perto da janela tardia">${escaparHtml(rascunho.selo_tarde)}</span>` : ""}
           ${rascunho.carregamento ? `<span class="selo-carregamento ${escaparHtml(rascunho.carregamento.cor)}" title="${escaparHtml((rascunho.carregamento.detalhes || []).join(" · "))}">${escaparHtml(rascunho.carregamento.texto)}</span>` : ""}
           <span id="sem-carro-${rascunho.id}">${seloSemCarroHtml(rascunho)}</span>
+          ${historicoAdiadaHtml(rascunho)}
         </span>
         <button type="button" class="botao-colapsar">${colapsada ? "▸" : "▾"}</button>
       </div>
@@ -3901,6 +3947,7 @@
         ${(enviada && PODE_EDITAR) ? `<button type="button" class="botao-cancelar-rota perigo" data-rascunho-id="${rascunho.id}" title="Cancela essa rota na VUUPT -- só funciona se o motorista ainda não iniciou o deslocamento; a rota volta a ser rascunho editável, pronta pra ajustar e reenviar">Cancelar rota</button>` : ""}
         ${(enviada && PODE_EDITAR) ? `<button type="button" class="botao-cancelar-notificar perigo" data-rascunho-id="${rascunho.id}" title="Cancela a rota na VUUPT (mesma regra do Cancelar rota) e avisa o grupo Rotas canceladas do Atendimento e os embarcadores dos pedidos, pelo chat do portal">Cancelar e notificar</button>` : ""}
         ${(enviada && PODE_EDITAR) ? botoesOfertaEnviadaHtml(rascunho) : ""}
+        ${PODE_EDITAR ? `<button type="button" class="botao-mudar-data" data-rascunho-id="${rascunho.id}" title="${enviada ? "Cancela a rota na VUUPT (só se o motorista ainda não saiu), leva para outro dia com as mesmas paradas e reenvia: mantém, troca ou oferta o motorista e avisa o grupo Rotas canceladas" : ofertada ? "Leva a rota para outro dia com as mesmas paradas; a publicação para motoristas é retirada e precisa ser feita de novo no novo dia" : "Leva a rota para outro dia com as mesmas paradas, ordem, carro e hora de saída; continua em edição"}">Mudar data</button>` : ""}
         ${PODE_EDITAR ? `<button type="button" class="botao-duplicar" data-rascunho-id="${rascunho.id}">Duplicar rota</button>` : ""}
         <button type="button" class="botao-imprimir" data-rascunho-id="${rascunho.id}">Imprimir rota</button>
       </div>
@@ -7042,6 +7089,165 @@
     }
   }
 
+  // "Mudar data" do card (Hugo, 22/12; spec docs/superpowers/specs/2026-12-22-mudar-data-rota-design.md):
+  // rascunho só pede o novo dia; rota enviada pede também o motorista (manter / outro / ofertar),
+  // o motivo e a caixa "Avisar embarcadores", que nasce desmarcada toda vez que a janela abre.
+  function diaMesBr(iso) {
+    return iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}` : "";
+  }
+
+  // "Adiada de 22/12: motivo" (enviada) ou "Veio de 22/12" (rascunho), só a última mudança
+  function historicoAdiadaHtml(rascunho) {
+    if (!rascunho.adiada_de) return "";
+    const texto = rascunho.adiada_motivo
+      ? `Adiada de ${diaMesBr(rascunho.adiada_de)}: ${rascunho.adiada_motivo}` : `Veio de ${diaMesBr(rascunho.adiada_de)}`;
+    const titulo = rascunho.adiada_por ? ` title="por ${escaparHtml(rascunho.adiada_por)}"` : "";
+    return `<span class="selo-tarde selo-adiada"${titulo}>${escaparHtml(texto)}</span>`;
+  }
+
+  // linhas (texto puro) do que a checagem do novo dia achou: nenhuma trava o botão
+  function avisosChecagemMudarData(r, diaDaRota) {
+    if (!r.ok) return [r.erro || "A checagem do novo dia falhou."];
+    const linhas = [];
+    const fora = r.fora_do_dia || [];
+    if (fora.length) linhas.push(`${fora.length} pedido(s) de região com dia fixo ficam fora do dia de visita: ${fora.map(p => p.codigo).join(", ")}`);
+    const agendados = r.agendados || [];
+    if (agendados.length) linhas.push(`${agendados.length} pedido(s) com agendamento para outra data: ${agendados.map(p => `${p.codigo} (${diaMesBr(p.data)})`).join(", ")}`);
+    if (r.escolhida_pelo_app) linhas.push(`${r.motorista_nome || "Um motorista"} escolheu esta rota pelo app para ${diaMesBr(diaDaRota)}`);
+    if (r.publicada) linhas.push("Esta rota está publicada para motoristas: a publicação será retirada");
+    return linhas;
+  }
+
+  // texto do alert depois que a data mudou (mesmo formato de aviso do cancelarENotificar)
+  function textoResultadoMudarData(resp) {
+    const linhas = [`Rota mudou de ${diaMesBr(resp.de)} para ${diaMesBr(resp.para)}.`, `Nome: ${resp.nome}`];
+    if (resp.tipo === "enviada") {
+      const reenvio = resp.reenvio || {};
+      linhas.push(reenvio.ok
+        ? `Reenviada à VUUPT.${reenvio.aviso ? `\n${reenvio.aviso}` : ""}`
+        : `O reenvio FALHOU: ${reenvio.erro || "sem detalhe"}\nA rota está em Pendentes de envio de ${diaMesBr(resp.para)}.`);
+      const sairam = Object.entries(resp.sairam || {});
+      if (sairam.length) linhas.push(`\nSaíram da rota (voltaram ao pool):\n${sairam.map(([codigo, motivo]) => `• ${codigo}: ${motivo}`).join("\n")}`);
+      if (resp.oferta) linhas.push(resp.oferta.ok ? "Oferta aberta para os motoristas." : `Oferta: ${resp.oferta.erro}`);
+      const aviso = resp.aviso || { grupo: false, embarcadores: [] };
+      const embarcadores = (aviso.embarcadores || []).map(e => `• ${e.nome} (${e.codigos.length}): ${e.aviso}`);
+      linhas.push(`\n${aviso.grupo ? "Aviso postado no grupo Rotas canceladas." : "FALHOU o aviso no grupo Rotas canceladas -- avise o Atendimento."}\n\nEmbarcadores:\n${embarcadores.join("\n") || "(rota sem pedidos)"}`);
+    }
+    if ((resp.avisos || []).length) linhas.push(`\nAvisos:\n${resp.avisos.map(a => `• ${a}`).join("\n")}`);
+    linhas.push(`\nAbrindo o planejamento de ${diaMesBr(resp.para)}.`);
+    return linhas.join("\n");
+  }
+
+  async function checarMudancaData(r) {
+    const campoDia = document.getElementById("mudar-data-dia");
+    const caixa = document.getElementById("mudar-data-avisos");
+    const dia = campoDia.value;
+    caixa.innerHTML = "";
+    if (!dia) return;
+    caixa.textContent = "Conferindo o novo dia...";
+    let linhas;
+    try {
+      const resp = await postJSON("/api/planejamento/checar-mudanca-data", { rascunho_id: r.id, nova_data: dia });
+      linhas = avisosChecagemMudarData(resp, r.data_alvo || DATA_ALVO_ISO);
+    } catch (e) {
+      linhas = [`A checagem do novo dia falhou: ${e.message}`];
+    }
+    if (campoDia.value !== dia) return;  // trocou o dia no meio: vale a checagem do dia novo
+    caixa.innerHTML = linhas.map(l => `<div>${escaparHtml(l)}</div>`).join("");
+  }
+
+  function abrirMudarData(rascunhoId) {
+    const r = RASCUNHOS.find(x => x.id === rascunhoId);
+    if (!r) return;
+    const modal = document.getElementById("modal-mudar-data");
+    const enviada = r.status === "ENVIADO";
+    const nome = (document.querySelector(`#card-rota-${rascunhoId} .titulo-rota .nome`)?.textContent || r.nome || "").trim();
+    document.getElementById("titulo-modal-mudar-data").textContent = `Mudar data da rota "${nome}" (${r.paradas.length} entregas)`;
+    const campoDia = document.getElementById("mudar-data-dia");
+    campoDia.min = new Date().toLocaleDateString("sv-SE");
+    campoDia.value = "";
+    document.getElementById("mudar-data-avisos").innerHTML = "";
+    document.getElementById("mudar-data-erro").textContent = "";
+    document.getElementById("mudar-data-campos-enviada").hidden = !enviada;
+    document.getElementById("mudar-data-motivo").value = "";
+    document.getElementById("mudar-data-avisar-embarcadores").checked = false;
+    // "Manter" só existe (e vem marcado) quando a rota tem motorista
+    const temMotorista = !!r.agent_id;
+    document.getElementById("mudar-data-opcao-manter").hidden = !temMotorista;
+    document.getElementById("mudar-data-nome-manter").textContent = temMotorista ? motoristaDaRota(r) : "";
+    const radios = document.querySelectorAll('input[name="mudar-data-motorista"]');
+    const blocoOutro = document.getElementById("mudar-data-outro");
+    radios.forEach(el => {
+      el.checked = temMotorista && el.value === "manter";
+      el.onchange = () => { blocoOutro.hidden = el.value !== "outro"; };
+    });
+    blocoOutro.hidden = true;
+    const selectMotorista = document.getElementById("mudar-data-select-motorista");
+    const selectVeiculo = document.getElementById("mudar-data-select-veiculo");
+    selectMotorista.innerHTML = montarSelectMotorista({ agent_id: null });
+    selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: null });
+    // escolher o motorista põe o carro do cadastro dele (dá pra trocar o carro depois)
+    selectMotorista.onchange = () => {
+      const m = MOTORISTAS.find(x => x.agent_id === Number(selectMotorista.value));
+      selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: m ? m.vehicle_id : null });
+    };
+    campoDia.onchange = () => checarMudancaData(r);
+    const confirmar = document.getElementById("botao-mudar-data-confirmar");
+    const cancelar = document.getElementById("botao-mudar-data-cancelar");
+    confirmar.textContent = enviada ? "Mudar e enviar" : "Mudar data";
+    confirmar.disabled = cancelar.disabled = false;
+    confirmar.onclick = () => confirmarMudarData(r);
+    cancelar.onclick = () => modal.classList.remove("aberto");
+    modal.classList.add("aberto");
+  }
+
+  async function confirmarMudarData(r) {
+    const confirmar = document.getElementById("botao-mudar-data-confirmar");
+    const cancelar = document.getElementById("botao-mudar-data-cancelar");
+    if (confirmar.disabled) return;  // clique duplo: o pedido anterior ainda não respondeu
+    const erro = document.getElementById("mudar-data-erro");
+    erro.textContent = "";
+    const corpo = { rascunho_id: r.id, nova_data: document.getElementById("mudar-data-dia").value };
+    if (!corpo.nova_data) { erro.textContent = "Escolha o novo dia."; return; }
+    if (r.status === "ENVIADO") {
+      const motivo = document.getElementById("mudar-data-motivo").value.trim();
+      if (!motivo) { erro.textContent = "Informe o motivo da mudança de data."; return; }
+      const escolha = document.querySelector('input[name="mudar-data-motorista"]:checked');
+      const motorista = escolha ? escolha.value : "";
+      const outro = motorista === "outro";
+      const agentId = outro && document.getElementById("mudar-data-select-motorista").value
+        ? Number(document.getElementById("mudar-data-select-motorista").value) : null;
+      const vehicleId = outro && document.getElementById("mudar-data-select-veiculo").value
+        ? Number(document.getElementById("mudar-data-select-veiculo").value) : null;
+      const cadastro = MOTORISTAS.find(m => m.agent_id === agentId);
+      Object.assign(corpo, {
+        motivo, motorista, agent_id: agentId, vehicle_id: vehicleId,
+        motorista_nome: cadastro ? cadastro.nome : null,
+        avisar_embarcadores: document.getElementById("mudar-data-avisar-embarcadores").checked === true,
+      });
+    }
+    const textoOriginal = confirmar.textContent;
+    confirmar.disabled = cancelar.disabled = true;
+    confirmar.textContent = "Mudando...";
+    let resp;
+    try {
+      resp = await postJSON("/api/planejamento/mudar-data", corpo);
+    } catch (e) {
+      resp = { ok: false, erro: e.message };
+    }
+    if (!resp.ok) {
+      const texto = resp.erro || "A data não mudou.";
+      // cancelou na Vuupt mas a data não mudou: a rota mudou de estado, a tela recarrega
+      if (texto.startsWith("A rota foi cancelada na Vuupt")) { alert(texto); location.reload(); return; }
+      erro.textContent = texto;
+      confirmar.disabled = cancelar.disabled = false;
+      confirmar.textContent = textoOriginal;
+      return;
+    }
+    alert(textoResultadoMudarData(resp));
+    location.href = `${location.pathname}?data=${encodeURIComponent(resp.para)}`;
+  }
+
   async function cancelarPedido(serviceId, rascunhoId, botaoOrigem) {
     // rascunhoId é null pro pool; pra parada em rota (rascunho ainda
     // não enviado OU rota já enviada -- ver planejamento_rotas.
@@ -8878,6 +9084,8 @@
         cancelarRota([Number(e.target.dataset.rascunhoId)], e.target);
       } else if (e.target.classList.contains("botao-cancelar-notificar")) {
         cancelarENotificar(Number(e.target.dataset.rascunhoId), e.target);
+      } else if (e.target.classList.contains("botao-mudar-data")) {
+        abrirMudarData(Number(e.target.dataset.rascunhoId));
       } else if (e.target.classList.contains("botao-oferta-enviada")) {
         acaoOfertaEnviada(Number(e.target.dataset.rascunhoId), e.target.dataset.acao, e.target);
       } else if (e.target.classList.contains("botao-lancar-lalamove")) {

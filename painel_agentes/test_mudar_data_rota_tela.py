@@ -10,9 +10,14 @@ trava de dia passado, corpo).
 import builtins
 import importlib.util
 import io
+import json
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
@@ -165,6 +170,224 @@ class TestEndpoints(_Base):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json(), {"ok": True, "status": "RASCUNHO"})
         self.checar.assert_called_once_with(42, "2026-12-23")
+
+
+def _dados_tela(dia, rascunhos):
+    """O minimo de buscar_dados_planejamento pra a tela montar o script principal (com mapa)."""
+    return {"data_alvo": dia.strftime("%d/%m/%Y"), "data_alvo_iso": dia.isoformat(), "rascunhos": rascunhos,
+            "pool": [], "pool_retiradas": [], "retrato_stokki_em": None, "resumo_agendados": [],
+            "base": {"lat": -23.5, "lng": -46.6}, "google_maps_key": "chave-falsa", "motoristas": [],
+            "lalamove": {}, "resumo_ofertas": {"total": 0, "por_regiao": []}, "disponibilidade_ajustes": {},
+            "exige_confirmacao": False, "limite_alerta_caixas": 30, "travas": {"tipos_veiculo": {}},
+            "tipos_carga_por_sender": {}}
+
+
+def _funcao_js(html, nome):
+    """Codigo de `function nome(...) {...}` (ou async) do HTML servido, pelas chaves balanceadas."""
+    inicio = html.index(f"function {nome}(")
+    if html[max(0, inicio - 6):inicio] == "async ":
+        inicio -= 6
+    i = html.index(") {", inicio) + 2
+    nivel = 0
+    for j in range(i, len(html)):
+        nivel += {"{": 1, "}": -1}.get(html[j], 0)
+        if nivel == 0:
+            return html[inicio:j + 1]
+    raise AssertionError(f"funcao {nome} sem fim")
+
+
+# Roda as funcoes da janela no node com um DOM de mentira: clique em Confirmar, resposta
+# controlada pelo teste (o botao fica desabilitado enquanto ela nao chega).
+_JS_CENARIOS = r"""
+const els = {};
+const el = id => els[id] || (els[id] = { id, value: "", checked: false, disabled: false, textContent: "", hidden: false });
+let radio = null;
+global.document = { getElementById: el, querySelector: s => (s.includes("mudar-data-motorista") ? radio : null) };
+global.MOTORISTAS = [{ agent_id: 77, nome: "Maria", vehicle_id: 8 }];
+const chamadas = [], alertas = [];
+let responder = null, recarregou = false;
+global.postJSON = (url, corpo) => { chamadas.push([url, corpo]); return new Promise(r => { responder = r; }); };
+global.alert = t => alertas.push(t);
+global.location = { pathname: "/painel/planejamento", href: "", reload() { recarregou = true; } };
+const espera = () => new Promise(r => setTimeout(r, 0));
+const enviada = { id: 5, status: "ENVIADO", agent_id: 10 };
+const saida = {};
+(async () => {
+  el("botao-mudar-data-confirmar").textContent = "Mudar e enviar";
+  el("mudar-data-dia").value = "2026-12-23";
+  el("mudar-data-avisar-embarcadores").checked = false;
+  await confirmarMudarData(enviada);
+  saida.sem_motivo = { chamadas: chamadas.length, erro: el("mudar-data-erro").textContent };
+
+  el("mudar-data-motivo").value = "  chuva forte ";
+  radio = { value: "outro" };
+  el("mudar-data-select-motorista").value = "77";
+  el("mudar-data-select-veiculo").value = "8";
+  let p = confirmarMudarData(enviada);
+  await espera();
+  saida.durante = { disabled: el("botao-mudar-data-confirmar").disabled, texto: el("botao-mudar-data-confirmar").textContent,
+                    cancelar: el("botao-mudar-data-cancelar").disabled, corpo: chamadas[0] };
+  confirmarMudarData(enviada);   // 2o clique com o 1o pendente: o botao desabilitado nao chega aqui, mas a funcao tambem nao repete
+  responder({ ok: false, erro: "Esta rota já está mudando de data: aguarde terminar." });
+  await p; await espera();
+  saida.recusa = { disabled: el("botao-mudar-data-confirmar").disabled, texto: el("botao-mudar-data-confirmar").textContent,
+                   erro: el("mudar-data-erro").textContent, recarregou, chamadas: chamadas.length };
+
+  radio = { value: "manter" };
+  p = confirmarMudarData(enviada); await espera();
+  responder({ ok: false, erro: "A rota foi cancelada na Vuupt, mas a data não mudou: x. Ela está em Pendentes de envio de 22/12." });
+  await p;
+  saida.cancelada = { recarregou, alerta: alertas[alertas.length - 1], disabled: el("botao-mudar-data-confirmar").disabled };
+
+  recarregou = false;
+  el("botao-mudar-data-confirmar").disabled = false;   // janela aberta de novo (abrirMudarData reabilita)
+  p = confirmarMudarData({ id: 6, status: "RASCUNHO" }); await espera();
+  saida.corpo_rascunho = chamadas[chamadas.length - 1][1];
+  responder({ ok: true, tipo: "rascunho", de: "2026-12-22", para: "2026-12-24", nome: "Planejamento - 24/12/2026 - #3", avisos: [] });
+  await p;
+  saida.ok = { href: location.href, alerta: alertas[alertas.length - 1], recarregou };
+
+  saida.texto_enviada = textoResultadoMudarData({
+    ok: true, tipo: "enviada", de: "2026-12-22", para: "2026-12-23", nome: "Litoral",
+    reenvio: { ok: false, erro: "Vuupt fora" }, sairam: { "PS-9": "não liberado na Stokki" },
+    oferta: { ok: false, erro: "oferta não aberta: clique Ofertar para motoristas no card" },
+    aviso: { grupo: true, embarcadores: [{ nome: "Marchef", codigos: ["PS-1", "PS-2"], aviso: "não avisado (caixa desmarcada)" }] },
+    avisos: ["Aviso extra"] });
+  saida.checagem = avisosChecagemMudarData({ ok: true, fora_do_dia: [{ codigo: "PS-1" }, { codigo: "PS-2" }],
+    agendados: [{ codigo: "PS-3", data: "2026-12-26" }], escolhida_pelo_app: true, motorista_nome: "Fulano",
+    publicada: true }, "2026-12-22");
+  saida.checagem_erro = avisosChecagemMudarData({ ok: false, erro: "A rota já está nesse dia." }, "2026-12-22");
+  saida.historico = [historicoAdiadaHtml({ adiada_de: "2026-12-22", adiada_motivo: "<b>chuva</b>", adiada_por: "ana" }),
+                     historicoAdiadaHtml({ adiada_de: "2026-12-22", adiada_motivo: null, adiada_por: "ana" }),
+                     historicoAdiadaHtml({ adiada_de: null })];
+  console.log(JSON.stringify(saida));
+})();
+"""
+
+
+class TestTela(_Base):
+    """A janela "Mudar data" no /planejamento (tarefa 6): HTML servido com o rascunho do banco de teste."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch("regras.corte_roteirizacao.detalhe_corte",
+                       return_value={"hhmm": "13:00", "alterado_por": "", "alterado_em": ""})
+        p.start()
+        self.addCleanup(p.stop)
+        self.dia = date.today()
+        self.rid = self._rascunho_do_dia(self.dia)
+
+    def _html(self, nivel="operador"):
+        self._logar(nivel)
+        dados = _dados_tela(self.dia, rascunhos_rota.listar_rascunhos_do_dia(self.dia))
+        with mock.patch.object(painel_agentes, "buscar_dados_planejamento", return_value=dados):
+            r = self.cliente.get("/planejamento")
+        self.assertEqual(r.status_code, 200)
+        return r.get_data(as_text=True)
+
+    # sem despejar o HTML inteiro (centenas de KB) na falha
+    def _tem(self, html, trecho):
+        self.assertTrue(trecho in html, f"falta no HTML: {trecho}")
+
+    def _casa(self, html, padrao):
+        self.assertTrue(re.search(padrao, html), f"nada casa no HTML: {padrao}")
+
+    def test_tela_tem_a_janela_e_o_botao(self):
+        html = self._html()
+        for trecho in ('id="modal-mudar-data"', "botao-mudar-data", "/api/planejamento/mudar-data",
+                       "/api/planejamento/checar-mudanca-data", "Avisar embarcadores", "Ofertar para motoristas",
+                       "Direcionar para outro", 'id="mudar-data-dia"', 'type="date"'):
+            self._tem(html, trecho)
+        # janela no padrao das outras (overlay que o foco/Esc do painel ja cobre)
+        self._casa(html, r'<div class="modal-overlay-reagendar" id="modal-mudar-data">')
+        # o clique no card chega na janela
+        self._casa(html, r'classList\.contains\("botao-mudar-data"\)\)\s*\{\s*abrirMudarData\(')
+        # URLs pelo postJSON (que poe o BASE_PATH do prefixo), nunca fetch com caminho absoluto
+        self.assertIsNone(re.search(r'fetch\(\s*["\'`]/api/planejamento/(mudar-data|checar-mudanca-data)', html))
+        self._tem(html, 'postJSON("/api/planejamento/mudar-data"')
+        self._tem(html, 'postJSON("/api/planejamento/checar-mudanca-data"')
+
+    def test_caixa_de_embarcadores_nasce_desmarcada(self):
+        html = self._html()
+        caixas = re.findall(r'<input[^>]*id="mudar-data-avisar-embarcadores"[^>]*>', html)
+        self.assertEqual(len(caixas), 1, caixas)
+        self.assertIn('type="checkbox"', caixas[0])
+        self.assertNotIn("checked", caixas[0])
+        # e volta desmarcada toda vez que a janela abre
+        self.assertIn('getElementById("mudar-data-avisar-embarcadores").checked = false', _funcao_js(html, "abrirMudarData"))
+
+    def test_nivel_leitura_nao_ve_o_botao_ativo(self):
+        self._tem(self._html("leitura"), "const PODE_EDITAR = false;")
+        html = self._html("operador")
+        self._tem(html, "const PODE_EDITAR = true;")
+        # o botao so e montado com PODE_EDITAR (leitura nao ve), em qualquer status de rota
+        self._casa(html, r'\$\{PODE_EDITAR \? `<button type="button" class="botao-mudar-data" data-rascunho-id=')
+
+    def test_card_recebe_o_historico(self):
+        with closing(rascunhos_rota._conectar()) as conn:
+            conn.execute("UPDATE rascunhos_rota SET adiada_de = '2026-12-21', adiada_motivo = 'chuva', "
+                         "adiada_por = 'ana' WHERE id = ?", (self.rid,))
+            conn.commit()
+        html = self._html()
+        rascunhos = json.loads(re.search(r"const RASCUNHOS = (.*);\n", html).group(1))
+        card = next(r for r in rascunhos if r["id"] == self.rid)
+        self.assertEqual((card["adiada_de"], card["adiada_motivo"], card["adiada_por"]), ("2026-12-21", "chuva", "ana"))
+        self._tem(html, "${historicoAdiadaHtml(rascunho)}")
+
+    @unittest.skipUnless(shutil.which("node"), "node ausente")
+    def test_janela_no_node(self):
+        html = self._html()
+        codigo = "\n".join(_funcao_js(html, n) for n in (
+            "escaparHtml", "diaMesBr", "avisosChecagemMudarData", "textoResultadoMudarData",
+            "historicoAdiadaHtml", "confirmarMudarData"))
+        escaparHtml_falso = ("const _escapes = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;'};\n"
+                             "global.document_escapar = s => String(s).replace(/[&<>\"']/g, c => _escapes[c]);\n")
+        # escaparHtml de verdade usa um <div>; no node troca pela mesma regra sem DOM
+        codigo = codigo.replace(_funcao_js(html, "escaparHtml"),
+                                "function escaparHtml(t) { return document_escapar(t == null ? '' : t); }")
+        arq = Path(self._tmp.name) / "janela.js"
+        arq.write_text(escaparHtml_falso + codigo + _JS_CENARIOS, encoding="utf-8")
+        r = subprocess.run(["node", str(arq)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = json.loads(r.stdout)
+
+        # motivo vazio em rota enviada: avisa na janela e nao chama o servidor
+        self.assertEqual(s["sem_motivo"], {"chamadas": 0, "erro": "Informe o motivo da mudança de data."})
+        # do clique ate a resposta: confirmar e cancelar desabilitados, "Mudando..."
+        self.assertEqual((s["durante"]["disabled"], s["durante"]["texto"], s["durante"]["cancelar"]),
+                         (True, "Mudando...", True))
+        self.assertEqual(s["durante"]["corpo"], [MUDAR, {
+            "rascunho_id": 5, "nova_data": "2026-12-23", "motivo": "chuva forte", "motorista": "outro",
+            "agent_id": 77, "vehicle_id": 8, "motorista_nome": "Maria", "avisar_embarcadores": False}])
+        # recusa comum: so mostra na janela e reabilita (o 2o clique pendente nao gerou outra chamada)
+        self.assertEqual(s["recusa"], {"disabled": False, "texto": "Mudar e enviar",
+                                       "erro": "Esta rota já está mudando de data: aguarde terminar.",
+                                       "recarregou": False, "chamadas": 1})
+        # cancelou na Vuupt e a data nao mudou: mostra e recarrega
+        self.assertTrue(s["cancelada"]["recarregou"])
+        self.assertTrue(s["cancelada"]["disabled"])   # a pagina vai recarregar: nao reabilita
+        self.assertIn("A rota foi cancelada na Vuupt", s["cancelada"]["alerta"])
+        # rascunho: so o dia; sucesso vai pro novo dia na propria tela
+        self.assertEqual(s["corpo_rascunho"], {"rascunho_id": 6, "nova_data": "2026-12-23"})
+        self.assertEqual(s["ok"]["href"], "/painel/planejamento?data=2026-12-24")
+        self.assertIn("de 22/12 para 24/12", s["ok"]["alerta"])
+        self.assertIn("Planejamento - 24/12/2026 - #3", s["ok"]["alerta"])
+
+        t = s["texto_enviada"]
+        for trecho in ("de 22/12 para 23/12", "Litoral", "Vuupt fora", "Pendentes de envio de 23/12",
+                       "• PS-9: não liberado na Stokki", "oferta não aberta", "Aviso postado no grupo Rotas canceladas.",
+                       "• Marchef (2): não avisado (caixa desmarcada)", "Aviso extra"):
+            self.assertIn(trecho, t)
+        self.assertEqual(s["checagem"], [
+            "2 pedido(s) de região com dia fixo ficam fora do dia de visita: PS-1, PS-2",
+            "1 pedido(s) com agendamento para outra data: PS-3 (26/12)",
+            "Fulano escolheu esta rota pelo app para 22/12",
+            "Esta rota está publicada para motoristas: a publicação será retirada"])
+        self.assertEqual(s["checagem_erro"], ["A rota já está nesse dia."])
+        self.assertEqual(s["historico"][0],
+                         '<span class="selo-tarde selo-adiada" title="por ana">Adiada de 22/12: &lt;b&gt;chuva&lt;/b&gt;</span>')
+        self.assertIn(">Veio de 22/12</span>", s["historico"][1])
+        self.assertEqual(s["historico"][2], "")
 
 
 if __name__ == "__main__":
