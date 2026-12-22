@@ -546,16 +546,34 @@ class TestMudarEnviada(_BaseOrquestracao):
         self.avisar.assert_called_once()
         self.assertTrue(self.avisar.call_args.kwargs["desfecho"].startswith("REENVIO FALHOU: caiu"))
 
-    def test_data_que_nao_muda_depois_do_cancelamento_ainda_avisa(self):
-        with mock.patch.object(rascunhos_rota, "mudar_data", side_effect=RuntimeError("database is locked")), \
+    def test_data_que_nao_muda_depois_do_cancelamento_nao_avisa(self):   # regra 16: aviso so se a data mudou
+        for motorista, kw in (("manter", {}), ("ofertar", {}), ("outro", dict(agent_id=999, motorista_nome="Maria"))):
+            with self.subTest(motorista):
+                with mock.patch.object(rascunhos_rota, "mudar_data", side_effect=ValueError("x")), \
+                        self.assertLogs("mudar_data_rota", "ERROR"):
+                    r = self._mudar(motorista=motorista, **kw)
+                self.assertFalse(r["ok"])
+                self.assertEqual(r["erro"], "A rota foi cancelada na Vuupt, mas a data não mudou: x. "
+                                            "Ela está em Pendentes de envio de 22/12.")
+                self.assertEqual((self._rascunho()["data_alvo"], self._rascunho()["status"]), ("2026-12-22", "RASCUNHO"))
+                self._sql("UPDATE rascunhos_rota SET status = 'ENVIADO', vuupt_route_id = ? WHERE id = ?",
+                          (ROTA_VUUPT_ANTIGA, self.rid))
+        self.assertEqual(self.cancelar.call_count, 3)
+        self.avisar.assert_not_called()
+        self.registrar_adiamento.assert_not_called()
+        self.confirmar.assert_not_called()
+        self.ofertar.assert_not_called()
+
+    def test_clique_duplo_ao_vivo_nao_gera_segundo_aviso(self):
+        # o 2o pedido acha a rota ja cancelada e o mudar_data dele recusa: nada de aviso falso
+        self.assertTrue(self._mudar()["ok"])
+        self._sql("UPDATE rascunhos_rota SET data_alvo = '2026-12-22' WHERE id = ?", (self.rid,))   # leu antes
+        with mock.patch.object(rascunhos_rota, "mudar_data", side_effect=ValueError("A rota já é de 23/12.")), \
                 self.assertLogs("mudar_data_rota", "ERROR"):
             r = self._mudar()
-        self.assertTrue(r["ok"])
-        self.confirmar.assert_not_called()
-        self.assertEqual(self._rascunho()["data_alvo"], "2026-12-22")
-        desfecho = self.avisar.call_args.kwargs["desfecho"]
-        self.assertTrue(desfecho.startswith("REENVIO FALHOU: a data não mudou (database is locked)"))
-        self.assertIn("Pendentes de envio de 22/12", desfecho)
+        self.assertEqual(r, {"ok": False, "erro": "A rota foi cancelada na Vuupt, mas a data não mudou: "
+                                                  "A rota já é de 23/12. Ela está em Pendentes de envio de 22/12."})
+        self.avisar.assert_called_once()
 
     def test_registro_do_adiamento_falha_e_reenvia_mesmo_assim(self):
         self.registrar_adiamento.side_effect = RuntimeError("nucleo fora")
@@ -585,6 +603,63 @@ class TestMudarEnviada(_BaseOrquestracao):
         self.cancelar.assert_called_once()
         self.confirmar.assert_called_once()
         self.avisar.assert_called_once()
+
+
+class TestPedidoSimultaneo(_BaseOrquestracao):
+    """Guarda de clique duplo no servidor: um mudar por rascunho de cada vez."""
+
+    def _primeiro_preso_no_cancelamento(self):
+        import threading
+        dentro, solta = threading.Event(), threading.Event()
+        normal = self.cancelar.side_effect
+
+        def preso(rid, token):
+            dentro.set()
+            solta.wait(10)
+            return normal(rid, token)
+        self.cancelar.side_effect = preso
+        resultado = {}
+        t = threading.Thread(target=lambda: resultado.update(self._mudar()))
+        t.start()
+        self.assertTrue(dentro.wait(10))
+        return t, solta, resultado, normal
+
+    def test_segundo_pedido_enquanto_o_primeiro_roda_e_recusado(self):
+        t, solta, primeiro, normal = self._primeiro_preso_no_cancelamento()
+        try:
+            r = self._mudar()
+        finally:
+            solta.set()
+            t.join(10)
+        self.assertEqual(r, {"ok": False, "erro": "Esta rota já está mudando de data: aguarde terminar."})
+        self.assertTrue(primeiro["ok"])
+        self.assertEqual(self.cancelar.call_count, 1)
+        self.avisar.assert_called_once()
+        # o id foi liberado: a nova chamada e aceita (e recusada pelo dia, nao pela guarda)
+        self.assertEqual(self._mudar(), {"ok": False, "erro": "A rota já é de 23/12."})
+
+    def test_id_liberado_quando_o_primeiro_termina_em_excecao(self):
+        self.cancelar.side_effect = RuntimeError("caiu")
+        with self.assertRaises(RuntimeError):
+            self._mudar()
+        self.cancelar.side_effect = self._cancelar
+        self.assertTrue(self._mudar()["ok"])
+
+    def test_rascunhos_diferentes_nao_se_bloqueiam(self):
+        rascunhos_rota.criar_lote_rascunhos(HOJE, [{"nome": "Litoral", "start_location_base_id": 1,
+                                                    "start_at": "2026-12-22T09:00:00Z", "sublote": []}],
+                                            lote_id=self._rascunho()["lote_id"])
+        conn = rascunhos_rota._conectar()
+        outro = conn.execute("SELECT id FROM rascunhos_rota WHERE nome = 'Litoral'").fetchone()[0]
+        conn.close()
+        t, solta, primeiro, _ = self._primeiro_preso_no_cancelamento()
+        try:
+            r = self.mdr.mudar(outro, AMANHA, usuario="hugo", config={}, hoje=HOJE)
+        finally:
+            solta.set()
+            t.join(10)
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(primeiro["ok"])
 
 
 class TestMudarRascunho(_BaseOrquestracao):

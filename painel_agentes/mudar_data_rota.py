@@ -10,14 +10,17 @@ docs/superpowers/specs/2026-12-22-mudar-data-rota-design.md, "regra N" = de la).
   - Enviada (ENVIADO): valida TUDO antes de tocar a Vuupt (regra 7); cancela la
     (cancelar_rota_enviada), muda o dia, aplica o motorista (manter / outro /
     ofertar), reenvia (confirmar_envio_rascunhos) e, com ofertar, abre a oferta
-    (regra 11). Depois que o cancelamento deu certo nada volta atras: excecao vira
+    (regra 11). Depois que o cancelamento deu certo nada volta atras. Se a data nao
+    mudou, recusa com o motivo e nenhum aviso de adiamento; se mudou, excecao vira
     aviso e o aviso da equipe (aviso_rota_adiada) sai SEMPRE (regras 14 e 16).
+    Um mudar por rascunho de cada vez (guarda de clique duplo em memoria).
 
 Recebe o config pronto do endpoint: nao le config.yaml.
 
     py -3.11 -m unittest test_mudar_data_rota -v   (de dentro de painel_agentes/)
 """
 import logging
+import threading
 from contextlib import closing
 from datetime import date
 
@@ -33,6 +36,10 @@ logger = logging.getLogger(__name__)
 
 MOTORISTAS = ("manter", "outro", "ofertar")
 OFERTA_NAO_ABERTA = "oferta não aberta: clique Ofertar para motoristas no card"
+
+# Guarda de clique duplo (o painel roda num processo so): um mudar por rascunho de cada vez.
+_EM_ANDAMENTO: set[int] = set()
+_TRAVA_ANDAMENTO = threading.Lock()
 
 
 def _data_br(iso: str) -> str:
@@ -74,7 +81,23 @@ def mudar(rascunho_id: int, nova_data: date, *, usuario: str, config: dict, moti
           motorista: str = "manter", agent_id: int | None = None, vehicle_id: int | None = None,
           motorista_nome: str | None = None, avisar_embarcadores: bool = False, hoje: date | None = None) -> dict:
     """Recusa = {"ok": False, "erro"}. Rascunho = {"ok", "tipo": "rascunho", "de", "para", "nome", "avisos"}.
-    Enviada = idem com "tipo": "enviada", "reenvio", "sairam", "oferta" e "aviso"."""
+    Enviada = idem com "tipo": "enviada", "reenvio", "sairam", "oferta" e "aviso".
+    Segundo pedido pro mesmo rascunho enquanto o primeiro roda: recusado sem ler nem tocar nada."""
+    with _TRAVA_ANDAMENTO:
+        if rascunho_id in _EM_ANDAMENTO:
+            return _recusa("Esta rota já está mudando de data: aguarde terminar.")
+        _EM_ANDAMENTO.add(rascunho_id)
+    try:
+        return _mudar(rascunho_id, nova_data, usuario=usuario, config=config, motivo=motivo, motorista=motorista,
+                      agent_id=agent_id, vehicle_id=vehicle_id, motorista_nome=motorista_nome,
+                      avisar_embarcadores=avisar_embarcadores, hoje=hoje)
+    finally:
+        with _TRAVA_ANDAMENTO:
+            _EM_ANDAMENTO.discard(rascunho_id)
+
+
+def _mudar(rascunho_id, nova_data, *, usuario, config, motivo, motorista, agent_id, vehicle_id, motorista_nome,
+           avisar_embarcadores, hoje) -> dict:
     rascunho = rascunhos_rota.buscar_rascunho(rascunho_id)
     if not rascunho:
         return _recusa("Rota não encontrada.")
@@ -216,13 +239,18 @@ def _mudar_enviada(rascunho: dict, nova_data: date, *, usuario, config, motivo, 
     if not cancelamento.get("ok"):
         return _recusa(cancelamento.get("erro") or "A Vuupt não cancelou a rota.")
 
-    # 6 a 9. a rota ja saiu da Vuupt: daqui nada volta atras, excecao vira aviso
+    # 6. a rota ja saiu da Vuupt. Data que nao mudou = nenhum aviso de adiamento (regra 16)
     de, para = rascunho["data_alvo"], nova_data.isoformat()
-    nome, avisos, sairam, oferta, reenvio, mudou = rascunho["nome"], [], {}, None, None, False
     try:
         mudanca = rascunhos_rota.mudar_data(rid, nova_data, usuario, motivo=motivo, hoje=hoje)
-        mudou, nome = True, mudanca["nome"]
-        avisos += mudanca["avisos"]
+    except Exception as e:  # noqa: BLE001
+        logger.exception(f"Rascunho {rid}: cancelado na Vuupt, mas a data nao mudou ({de} -> {para})")
+        return _recusa(f"A rota foi cancelada na Vuupt, mas a data não mudou: {str(e).rstrip('.')}. "
+                       f"Ela está em Pendentes de envio de {_data_br(de)}.")
+
+    # 7 a 9. daqui nada volta atras, excecao vira aviso
+    nome, avisos, sairam, oferta, reenvio = mudanca["nome"], list(mudanca["avisos"]), {}, None, None
+    try:
         # excecao na troca para aqui: nunca reenvia com o motorista errado
         if motorista == "outro":
             rascunhos_rota.trocar_motorista(rid, agent_id, vehicle_id, motorista_nome)
@@ -242,12 +270,12 @@ def _mudar_enviada(rascunho: dict, nova_data: date, *, usuario, config, motivo, 
         logger.exception(f"Rascunho {rid}: falha depois do cancelamento na Vuupt (mudar data {de} -> {para})")
         avisos.append(f"Erro depois do cancelamento na Vuupt: {e}")
         if reenvio is None:
-            reenvio = {"ok": False, "erro": str(e) if mudou else f"a data não mudou ({e})"}
+            reenvio = {"ok": False, "erro": str(e)}
 
-    # 10. aviso da equipe: sempre, com o que aconteceu
+    # 10. aviso da equipe: sempre que a data mudou, com o que aconteceu
     if not reenvio["ok"]:
         desfecho = (f"REENVIO FALHOU: {reenvio.get('erro') or 'sem detalhe'} "
-                    f"(rota em Pendentes de envio de {_data_br(para if mudou else de)})")
+                    f"(rota em Pendentes de envio de {_data_br(para)})")
     elif motorista == "ofertar":
         oferta = oferta or {"ok": False, "erro": OFERTA_NAO_ABERTA}
         desfecho = ("reenviada sem motorista e ofertada aos motoristas" if oferta["ok"]

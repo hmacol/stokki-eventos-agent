@@ -2182,7 +2182,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            Lalamove, trava de carro), cancelar_rota_enviada, muda o dia, aplica o
                            motorista, confirmar_envio_rascunhos e, com ofertar, ofertar_pela_equipe.
                            Reenvio falho: rota em Pendentes de envio do novo dia. Depois do
-                           cancelamento o aviso da equipe (aviso_rota_adiada) sai sempre.
+                           cancelamento, se a data mudou, o aviso da equipe (aviso_rota_adiada) sai sempre;
+                           data que não mudou = recusa sem aviso. Clique duplo: 2º pedido recusado.
  aviso_rota_adiada.py      Aviso da rota enviada que mudou de dia: grupo "Rotas canceladas" do
                            /atendimento ("Rota adiada", desfecho do reenvio, quem saiu) e, só com a
                            caixa "Avisar embarcadores", conversa no chat do portal (RESPONDIDO).
