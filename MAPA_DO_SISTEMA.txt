@@ -2667,6 +2667,11 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            pedidos e 60 s de pedidos novos por ciclo; chave desligada =
                            não abre sessão).
                            Fluxo Cross: converte pro item XD e enfileira a troca de NF.
+                           Destinatário do pedido de planilha (_resolver_destinatario, 22/12):
+                           CPF/CNPJ achado na Stokki usa o cadastro dele com o MESMO CEP +
+                           número da planilha (lista na tabela client/transport/address/table
+                           por e-mail/nome, a busca por documento só devolve o mais antigo);
+                           nenhum igual = cadastra o da planilha. Nunca edita cadastro.
  trocas_nf.py              Fila trocas_nf_pendentes (portal, importador por e-mail,
                            virada); o worker troca 3x com 10 min entre tentativas,
                            depois ERRO + e-mail só pra equipe.

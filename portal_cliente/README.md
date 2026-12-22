@@ -161,7 +161,10 @@ pedidos pelo wizard de XML — usa o **wizard de importação por Excel**
 gera o xlsx do modelo da Stokki (`SKU | Quantidade | Valor Unitário`,
 `xlsx_pedido_stokki`), resolve o destinatário em
 `/address/search/{client_id}/Destination?search=<cnpj>` (cadastra em
-`client/transport/address/store` se não existir) e faz o POST multipart em
+`client/transport/address/store` se não existir; se existir, usa o cadastro
+desse documento com o mesmo CEP + número da planilha, listado em
+`client/transport/address/table` por e-mail/nome, e sem nenhum igual cadastra
+o endereço da planilha -- PS-47368, 22/12/2026) e faz o POST multipart em
 `inventory/outbound/create/store` (`client_id`, `origin_id`, `po`=referência,
 `destination_id`, `type_transport`, `packaging`, `delivery`, `carrier_id`,
 `expedition_date`, `file_excel[]`) pelo `page.context.request` do navegador
