@@ -11,6 +11,7 @@ Avisos (rotas de hoje e de amanha do motorista, e o chat de Ajuda):
   nova_rota       rota que o motorista ainda nao sabia que tinha
   rota_alterada   entrou/saiu pedido ou mudou o horario de saida (baixa do proprio motorista NAO conta)
   rota_cancelada  rota que ele ja sabia e foi cancelada
+  rota_adiada     igual a cancelada, mas a rota foi adiada com ele mantido (avisos_app_adiamentos): diz a nova data
   chamado         a logistica (equipe) respondeu no chat de Ajuda e ele nao leu no app em 3 minutos
 
 Regras: a rota so e avisada depois de ficar igual por duas rodadas seguidas (a operacao costuma mexer logo
@@ -24,7 +25,7 @@ Trava e teto proprios (notificar_whatsapp.avisar_motorista_app_privado): config.
 
 Uso (na VPS como www-data, venv/bin/python -m nucleo.avisos_app_whatsapp):
   sem flag             mostra o que avisaria agora (nada e enviado, nada e gravado)
-  --exemplos [NUMERO]  manda os 4 textos de exemplo pro NUMERO (padrao: numero de piloto do config), marcados como teste
+  --exemplos [NUMERO]  manda os 5 textos de exemplo pro NUMERO (padrao: numero de piloto do config), marcados como teste
   --real               roda de verdade conforme a trava do config (timer a cada 5 min)
 """
 import argparse
@@ -67,6 +68,11 @@ CREATE TABLE IF NOT EXISTS avisos_app_chamados (
     chamado_id     INTEGER NOT NULL,
     ultima_msg_id  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (cpf, chamado_id)
+);
+CREATE TABLE IF NOT EXISTS avisos_app_adiamentos (
+    rota_id    INTEGER PRIMARY KEY,
+    para_data  TEXT NOT NULL,
+    criado_em  TEXT NOT NULL
 );
 """
 
@@ -118,6 +124,20 @@ def texto_rota_cancelada(nome: str, quando: str) -> str:
             f"Se tiver qualquer dúvida, é só responder esta mensagem.")
 
 
+def texto_rota_adiada(nome: str, quando: str, para_data: str) -> str:
+    novo = date.fromisoformat(para_data)
+    return (f"Olá, {_primeiro_nome(nome)}! A sua rota {quando} foi adiada para o dia {novo:%d/%m}. "
+            f"Ela vai aparecer de novo no app para você aceitar. Se tiver qualquer dúvida, é só responder esta mensagem.")
+
+
+def registrar_adiamento(conn, rota_id: int, para_data: str) -> None:
+    """Marca a rota (cancelada) como ADIADA com o mesmo motorista: o aviso dela sai como "adiada para DD/MM".
+    Nao faz commit: quem chama decide."""
+    conn.executescript(_DDL)
+    conn.execute("INSERT OR REPLACE INTO avisos_app_adiamentos (rota_id, para_data, criado_em) VALUES (?, ?, ?)",
+                 (rota_id, para_data, _agora_str(datetime.now())))
+
+
 def texto_chamado(nome: str, trecho: str) -> str:
     trecho = re.sub(r"\s+", " ", str(trecho or "")).strip()
     if len(trecho) > 220:
@@ -127,12 +147,13 @@ def texto_chamado(nome: str, trecho: str) -> str:
 
 
 def exemplos() -> list[tuple[str, str]]:
-    """Os quatro textos com dados inventados (pra o Hugo ver como chegam)."""
+    """Os cinco textos com dados inventados (pra o Hugo ver como chegam)."""
     hoje = date.today()
     return [
         ("nova_rota", texto_nova_rota("Maria", _quando(hoje.isoformat(), hoje), 8, "07:00")),
         ("rota_alterada", texto_rota_alterada("Maria", _quando((hoje + timedelta(days=1)).isoformat(), hoje), 9, 2, 1, "07:30", True)),
         ("rota_cancelada", texto_rota_cancelada("Maria", _quando(hoje.isoformat(), hoje))),
+        ("rota_adiada", texto_rota_adiada("Maria", _quando(hoje.isoformat(), hoje), (hoje + timedelta(days=1)).isoformat())),
         ("chamado", texto_chamado("Maria", "Pode entregar na portaria, já avisamos o cliente que você está a caminho.")),
     ]
 
@@ -196,7 +217,11 @@ def _avisos_de_rotas(conn, m: dict, hoje: date, agora: datetime) -> list[dict]:
             continue
         if cancelada:
             if linha["avisada"] and not linha["cancelada_avisada"]:
-                avisos.append(_aviso(m, "rota_cancelada", f"rota:{r['id']}:cancelada", texto_rota_cancelada(nome, quando),
+                adiada = conn.execute("SELECT para_data FROM avisos_app_adiamentos WHERE rota_id = ?", (r["id"],)).fetchone()
+                tipo, chave, texto = (("rota_adiada", f"rota:{r['id']}:adiada", texto_rota_adiada(nome, quando, adiada["para_data"]))
+                                      if adiada else
+                                      ("rota_cancelada", f"rota:{r['id']}:cancelada", texto_rota_cancelada(nome, quando)))
+                avisos.append(_aviso(m, tipo, chave, texto,
                                      lambda conn=conn, cpf=cpf, rid=r["id"], ag=agora: conn.execute(
                                          "UPDATE avisos_app_rotas SET cancelada_avisada = 1, atualizado_em = ? WHERE cpf = ? AND rota_id = ?",
                                          (_agora_str(ag), cpf, rid))))
@@ -310,7 +335,7 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Avisos por WhatsApp pro motorista que usa o app no navegador (iPhone).")
     modo = parser.add_mutually_exclusive_group()
-    modo.add_argument("--exemplos", nargs="?", const="", metavar="NUMERO", help="manda os 4 textos de exemplo pro NUMERO, marcados como teste")
+    modo.add_argument("--exemplos", nargs="?", const="", metavar="NUMERO", help="manda os 5 textos de exemplo pro NUMERO, marcados como teste")
     modo.add_argument("--real", action="store_true", help="roda conforme a trava do config (avisos_app_motoristas)")
     parser.add_argument("--pausa", default="5,15", help="MIN,MAX segundos sorteados entre um envio e outro")
     args = parser.parse_args(argv)

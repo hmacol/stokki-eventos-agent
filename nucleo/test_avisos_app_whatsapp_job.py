@@ -150,6 +150,53 @@ class JobTest(unittest.TestCase):
         self.assertEqual(self.coletar(), [])
         self.assertEqual(self.coletar(), [])
 
+    def _cancelar_rota_avisada(self):
+        self.coletar()
+        rid = self.rota(["PS-1"])
+        self.coletar()
+        self.aplicar(self.coletar())
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (rid,))
+        self.conn.commit()
+        return rid
+
+    def test_rota_cancelada_com_adiamento_vira_rota_adiada(self):
+        rid = self._cancelar_rota_avisada()
+        av.registrar_adiamento(self.conn, rid, "2026-12-23")
+        self.conn.commit()
+        avisos = self.coletar()
+        self.assertEqual(self.tipos(avisos), ["rota_adiada"])
+        self.assertIn("foi adiada para o dia 23/12", avisos[0]["texto"])
+        self.assertNotIn("cancelada", avisos[0]["texto"])
+        self.assertIn(f"rota:{rid}:adiada", avisos[0]["assinatura"])
+        self.aplicar(avisos)
+        self.assertEqual(self.coletar(), [])          # nao repete nem manda "cancelada"
+
+    def test_cancelada_sem_adiamento_continua_rota_cancelada(self):
+        rid = self._cancelar_rota_avisada()
+        avisos = self.coletar()
+        self.assertEqual(self.tipos(avisos), ["rota_cancelada"])
+        self.assertIn("foi cancelada", avisos[0]["texto"])
+        self.assertIn(f"rota:{rid}:cancelada", avisos[0]["assinatura"])
+
+    def test_adiamento_de_rota_que_o_motorista_nao_conhecia_nao_avisa(self):
+        self.coletar()
+        rid = self.rota(["PS-1"])
+        self.coletar()                                   # vista, mas nunca avisada
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (rid,))
+        av.registrar_adiamento(self.conn, rid, "2026-12-23")
+        self.conn.commit()
+        self.assertEqual(self.coletar(), [])
+        self.assertEqual(self.coletar(), [])
+
+    def test_registrar_adiamento_substitui_a_data_e_nao_faz_commit(self):
+        av.registrar_adiamento(self.conn, 9, "2026-12-23")
+        self.conn.rollback()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM avisos_app_adiamentos").fetchone()[0], 0)
+        av.registrar_adiamento(self.conn, 9, "2026-12-23")
+        av.registrar_adiamento(self.conn, 9, "2026-12-24")
+        self.assertEqual([tuple(r) for r in self.conn.execute("SELECT rota_id, para_data FROM avisos_app_adiamentos")],
+                         [(9, "2026-12-24")])
+
     def test_rota_de_amanha_diz_amanha_e_rota_sem_paradas_espera(self):
         self.coletar()
         self.rota(["PS-9"], quando=self.hoje + timedelta(days=1))
@@ -252,9 +299,9 @@ class EnvioTest(unittest.TestCase):
         self.assertEqual([r["situacao"] for r in res], ["falhou", "enviado"])
         self.assertEqual(self.aplicados, [1])
 
-    def test_exemplos_tem_os_quatro_tipos_e_link_do_app(self):
+    def test_exemplos_tem_os_cinco_tipos_e_link_do_app(self):
         ex = dict(av.exemplos())
-        self.assertEqual(sorted(ex), ["chamado", "nova_rota", "rota_alterada", "rota_cancelada"])
+        self.assertEqual(sorted(ex), ["chamado", "nova_rota", "rota_adiada", "rota_alterada", "rota_cancelada"])
         for texto in ex.values():
             self.assertTrue(texto.startswith("Olá, Maria!"))
         self.assertIn(av.LINK_APP, ex["nova_rota"])
