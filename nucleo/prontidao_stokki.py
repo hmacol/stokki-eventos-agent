@@ -34,6 +34,12 @@ SITUACAO_STOKKI_NAO_PRONTA = {
 STATUS_STOKKI_BARRA_ROTA = {"On hold", "Em espera"}
 
 
+# Hugo, 21/12: pedidos da Padrão Puro ficam "On hold" na Stokki e devem ser roteirizados mesmo assim.
+# Nome como a Stokki grava em vigia_stokki_abertos.embarcador. Quem está aqui e em espera some do retrato
+# (ausente = pronto): não é barrado no envio do rascunho, no incremento e nem marcado no pool.
+EMBARCADORES_ESPERA_NAO_BARRA = {"PADRAO PURO LTDA"}
+
+
 def _codigo_base(codigo: str) -> str:
     """'#PS-36327-R1' -> 'PS-36327': reentrega é o mesmo pedido na Stokki (mesma regra de
     planejamento_rotas._codigo_base / gerar_pdf_romaneios._codigo_base)."""
@@ -87,7 +93,9 @@ def carregar_retrato_stokki(db_path: Path | None = None) -> tuple[dict[str, str]
         conn = vigia_banco.conectar(db_path)
         try:
             por_codigo = {r["codigo"]: r["status_stokki"]
-                          for r in conn.execute("SELECT codigo, status_stokki FROM vigia_stokki_abertos")}
+                          for r in conn.execute("SELECT codigo, status_stokki, embarcador FROM vigia_stokki_abertos")
+                          if not (r["status_stokki"] in STATUS_STOKKI_BARRA_ROTA
+                                  and (r["embarcador"] or "").strip().upper() in EMBARCADORES_ESPERA_NAO_BARRA)}
             ultima = conn.execute("SELECT concluida_em FROM vigia_listagens ORDER BY id DESC LIMIT 1").fetchone()
         finally:
             conn.close()
