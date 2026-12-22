@@ -3003,6 +3003,8 @@
         <button type="button" class="botao-mini botao-colapsar-coluna" data-coluna="pool" aria-label="Colapsar a coluna do pool" title="Colapsar a coluna — clique na faixa pra reabrir">«</button>
       </span>
     </h2>
+    {# Mudar data (regra 23, 22/12): quem ficou fora do pool por já estar em rota de outro dia #}
+    <div id="fora-pool-outro-dia" hidden style="font-size:12px;color:var(--texto-suave);margin:0 0 8px;"></div>
     {# Ajuda do pool (15/09): era um title de 900 caracteres no botão "?"
        -- não abre no toque e o leitor de tela lia tudo como nome do botão. #}
     <div class="ajuda-pool" id="ajuda-pool" hidden>
@@ -3225,6 +3227,7 @@
   const RASCUNHOS = {{ dados.rascunhos | tojson }};
   const POOL = {{ dados.pool | tojson }};
   const POOL_RETIRADAS = {{ (dados.pool_retiradas or []) | tojson }};
+  const EM_ROTA_DE_OUTRO_DIA = {{ (dados.em_rota_de_outro_dia or []) | tojson }};
   const BASE = {{ dados.base | tojson }};
   const MOTORISTAS = {{ dados.motoristas | tojson }};
   const LALAMOVE = {{ dados.lalamove | tojson }};
@@ -7097,6 +7100,21 @@
     return iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}` : "";
   }
 
+  // Mudar data (regra 23, 22/12): linha no topo do pool com quem ficou fora por já estar em rota de
+  // outro dia (código, dia e rota no title), pra ninguém procurar um pedido que "sumiu"
+  function foraPoolOutroDiaHtml(lista) {
+    if (!lista || !lista.length) return "";
+    const detalhe = lista.map(p => `${String(p.codigo || "").replace(/^#/, "")} (${diaMesBr(p.data_alvo)}, ${p.rota || ""})`).join("; ");
+    return `<span title="${escaparHtml(detalhe)}">${escaparHtml(lista.length)} pedido(s) fora do Pool: já estão em rota de outro dia</span>`;
+  }
+
+  function renderizarForaPoolOutroDia(lista) {
+    const el = document.getElementById("fora-pool-outro-dia");
+    if (!el) return;
+    el.innerHTML = foraPoolOutroDiaHtml(lista);
+    el.hidden = !el.innerHTML;
+  }
+
   // "Adiada de 22/12: motivo" (enviada) ou "Veio de 22/12" (rascunho), só a última mudança
   function historicoAdiadaHtml(rascunho) {
     if (!rascunho.adiada_de) return "";
@@ -8580,6 +8598,7 @@
       const elRetrato = document.getElementById("retrato-stokki");
       if (elRetrato) elRetrato.textContent = dados.retrato_stokki_em ? `· retrato de ${dados.retrato_stokki_em}` : "";
       if (dados.pool_retiradas !== undefined) renderizarRetiradas(dados.pool_retiradas);
+      if (dados.em_rota_de_outro_dia !== undefined) renderizarForaPoolOutroDia(dados.em_rota_de_outro_dia);
 
       // resumo dos agendados (por dia/região) vem já renderizado
       // do servidor -- mesmo partial do load da página, só troca o HTML
@@ -8818,6 +8837,7 @@
     inicializarSecoesPool();
     atualizarContagensSecoesPool();
     renderizarRetiradas(POOL_RETIRADAS);
+    renderizarForaPoolOutroDia(EM_ROTA_DE_OUTRO_DIA);
     // filtros persistem através dos reloads das ações (cancelar, criar
     // rota, enviar...) -- restaura ANTES das aplicações iniciais; a
     // busca é reaplicada mais abaixo, depois do listener dela existir

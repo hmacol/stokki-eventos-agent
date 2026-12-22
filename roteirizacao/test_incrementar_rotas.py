@@ -160,7 +160,7 @@ class TestMainComRascunho(unittest.TestCase):
     """main() de ponta a ponta com tudo que sai do processo mockado."""
 
     def _rodar(self, rotas, rascunhos, modo_teste=False, res_rascunho=None, pool=None, pausados=frozenset(),
-               so_codigos=None):
+               so_codigos=None, vivos=frozenset()):
         pool = pool if pool is not None else [_servico(1), _servico(2)]
         self.aplicar_dia_fixo = mock.Mock(return_value=[])
         modulos_falsos = {
@@ -172,6 +172,8 @@ class TestMainComRascunho(unittest.TestCase):
         self.inc_rascunho = mock.Mock(return_value=res_rascunho or {"alocados": [{"codigo": "#PS-1"}], "orfaos": []})
         self.notificar = mock.Mock()
         self.adicionar = mock.Mock()
+        # rascunhos vivos de hoje em diante (regra 23 do Mudar data): nunca o dados.db de verdade
+        self.vivos = mock.Mock(return_value=set(vivos))
         patches = [
             mock.patch.dict(sys.modules, modulos_falsos),
             mock.patch.object(inc, "_carregar_config", return_value={}),
@@ -195,6 +197,7 @@ class TestMainComRascunho(unittest.TestCase):
             mock.patch.object(inc, "aguardar_documentacao"),
             mock.patch.object(inc, "notificar_execucao", self.notificar),
             mock.patch.object(inc.rascunhos_rota, "listar_rascunhos_do_dia", return_value=rascunhos),
+            mock.patch.object(inc.rascunhos_rota, "service_ids_em_rascunho_vivo", self.vivos),
             mock.patch("mapa_util.carregar_remetentes_por_sender_id", return_value={}),
             mock.patch("planejamento_rotas.incrementar_rascunhos_com_selecionados", self.inc_rascunho),
         ]
@@ -336,6 +339,34 @@ class TestRetornandoNoIncremento(unittest.TestCase):
         with mock.patch("pedidos_retornando._ativos_ou_vazio", return_value=ativos):
             self._rodar([], [{"id": 7, "status": "RASCUNHO", "paradas": []}])
         self.assertEqual([p["service_id"] for p in self.inc_rascunho.call_args[0][1]], [2])
+
+
+class TestRascunhoDeOutroDiaNoIncremento(unittest.TestCase):
+    """Mudar data (regra 23, 22/12): pedido em rascunho vivo de OUTRO dia continua not_assigned na
+    Vuupt, mas ja esta planejado -- nao e "novo" (nem rota enviada, nem rascunho do dia).
+    Classe propria (reusa o _rodar) pra nao ser herdada pelas subclasses de TestMainComRascunho."""
+    _rodar = TestMainComRascunho._rodar
+
+    def _rota(self):
+        return {"id": 50, "name": "Planejamento - 06/10/2026 - #1", "start_at": "2099-10-06T09:00:00Z",
+                "status": "not_started", "agent_id": None, "vehicle_id": None, "services": {"data": []}}
+
+    def test_pedido_em_rascunho_de_outro_dia_nao_e_novo(self):
+        with self.assertLogs(inc.logger, "INFO") as logs:
+            self._rodar([self._rota()], [{"id": 7, "status": "RASCUNHO", "paradas": []}], vivos={2})
+        self.vivos.assert_called_once_with(date.today())
+        self.assertEqual([sid for c in self.adicionar.call_args_list for sid in c.args[2]], [1])
+        self.assertNotIn(2, [p["service_id"] for c in self.inc_rascunho.call_args_list for p in c.args[1]])
+        self.assertTrue(any("1 pedido(s) já estão em rota de outro dia e ficam onde estão." in m
+                            for m in logs.output), logs.output)
+
+    def test_rascunho_do_proprio_dia_nao_conta_como_outro_dia(self):
+        # o vivo inclui o proprio dia: so a linha de sempre, sem a de outro dia
+        with self.assertLogs(inc.logger, "INFO") as logs:
+            self._rodar([], [{"id": 7, "status": "RASCUNHO", "paradas": [{"service_id": 2}]}], vivos={2})
+        self.assertEqual([p["service_id"] for p in self.inc_rascunho.call_args[0][1]], [1])
+        self.assertTrue(any("1 pedido(s) já estão em rascunho de 06/10/2026" in m for m in logs.output))
+        self.assertFalse(any("rota de outro dia" in m for m in logs.output))
 
 
 if __name__ == "__main__":

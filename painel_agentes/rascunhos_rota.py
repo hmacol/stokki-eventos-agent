@@ -470,20 +470,32 @@ def lote_ativo(data_alvo: date) -> str | None:
         conn.close()
 
 
+def rascunho_vivo_por_service_id(a_partir_de: date) -> dict[int, dict]:
+    """{service_id: {"rascunho_id", "data_alvo", "nome"}} dos pedidos que já estão num rascunho que a
+    tela mostra (lote ativo da data + rotas ENVIADAS de qualquer lote), em toda data de `a_partir_de`
+    em diante. Pedido em mais de um rascunho fica com o primeiro (data mais cedo, ordem da tela)."""
+    conn = _conectar()
+    try:
+        datas = [r["data_alvo"] for r in conn.execute(
+            "SELECT DISTINCT data_alvo FROM rascunhos_rota WHERE data_alvo >= ? AND status != ? "
+            "ORDER BY data_alvo",
+            (a_partir_de.isoformat(), STATUS_DESCARTADO))]
+    finally:
+        conn.close()
+    vivos: dict[int, dict] = {}
+    for d in datas:
+        for r in listar_rascunhos_do_dia(date.fromisoformat(d)):
+            for p in r["paradas"]:
+                vivos.setdefault(p["service_id"], {"rascunho_id": r["id"], "data_alvo": d, "nome": r["nome"]})
+    return vivos
+
+
 def service_ids_em_rascunho_vivo(a_partir_de: date) -> set[int]:
     """Pedidos que já estão num rascunho que a tela mostra (lote ativo da data + rotas ENVIADAS de
     qualquer lote), em toda data de `a_partir_de` em diante. É o que a geração automática das 16h
     não pode replanejar (Hugo, 01/12: "o plano das 16h não deveria substituir nada" -- naquele dia
     o lote novo repetiu 103 pedidos de rotas enviadas e escondeu 3 rascunhos em edição)."""
-    conn = _conectar()
-    try:
-        datas = [r["data_alvo"] for r in conn.execute(
-            "SELECT DISTINCT data_alvo FROM rascunhos_rota WHERE data_alvo >= ? AND status != ?",
-            (a_partir_de.isoformat(), STATUS_DESCARTADO))]
-    finally:
-        conn.close()
-    return {p["service_id"] for d in datas for r in listar_rascunhos_do_dia(date.fromisoformat(d))
-            for p in r["paradas"]}
+    return set(rascunho_vivo_por_service_id(a_partir_de))
 
 
 def buscar_rascunho(rascunho_id: int) -> dict | None:

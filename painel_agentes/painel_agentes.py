@@ -4083,6 +4083,7 @@ def api_pool():
         return jsonify({"erro": str(e)}), 500
     return jsonify({
         "pool": resultado["pool"],
+        "em_rota_de_outro_dia": resultado.get("em_rota_de_outro_dia", []),
         "pool_retiradas": resultado.get("pool_retiradas", []),
         "retrato_stokki_em": resultado.get("retrato_stokki_em"),
         # {codigo base: "Em separação"...} pras paradas já em rota (o selo da rota, Hugo 09/11): o

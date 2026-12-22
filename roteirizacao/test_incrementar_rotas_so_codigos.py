@@ -64,6 +64,13 @@ class TestSoCodigos(TestMainComRascunho):
         self.assertEqual(self.resultado["em_rascunho"], ["#PS-1"])
         self.assertEqual(self.resultado["pendentes"], [])
 
+    def test_quem_esta_em_rota_de_outro_dia_e_ja_em_rota(self):
+        # Mudar data (regra 23): rascunho vivo de outro dia tambem e "ja em rota", nunca pendente
+        self._rodar([], RASCUNHO_ABERTO, so_codigos={"PS-1", "PS-2"}, vivos={2})
+        self.assertEqual(self.resultado["ja_em_rota"], ["#PS-2"])
+        self.assertEqual(self.resultado["em_rascunho"], ["#PS-1"])
+        self.assertEqual(self.resultado["pendentes"], [])
+
     def test_pausado_da_selecao_vira_pendente(self):
         self._rodar([], RASCUNHO_ABERTO, so_codigos={"PS-1", "PS-2"}, pausados={"PS-1"},
                     res_rascunho={"alocados": [{"codigo": "#PS-2"}], "orfaos": []})

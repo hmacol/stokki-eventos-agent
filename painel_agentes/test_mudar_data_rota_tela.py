@@ -477,5 +477,82 @@ const casos = {
         self.assertEqual(s["rede"][0], "TypeError")
 
 
+FORA = [{"service_id": 1, "codigo": "#PS-1", "data_alvo": "2026-12-23", "rota": "Planejamento - 23/12/2026 - #1"},
+        {"service_id": 2, "codigo": "#PS-2", "data_alvo": "2026-12-24", "rota": "<b>Litoral</b>"}]
+
+
+class TestTelaRotaDeOutroDia(TestTela):
+    """Regra 23 (22/12): o pool diz quantos pedidos ficaram fora por já estarem em rota de outro dia."""
+    # os da janela ja rodam na classe mae
+    test_tela_tem_a_janela_e_o_botao = test_caixa_de_embarcadores_nasce_desmarcada = None
+    test_nivel_leitura_nao_ve_o_botao_ativo = test_card_recebe_o_historico = None
+    test_janela_no_node = test_postjson_de_verdade_entrega_os_erros_que_a_janela_separa = None
+
+    def _html_com(self, fora):
+        self._logar()
+        dados = dict(_dados_tela(self.dia, rascunhos_rota.listar_rascunhos_do_dia(self.dia)), em_rota_de_outro_dia=fora)
+        with mock.patch.object(painel_agentes, "buscar_dados_planejamento", return_value=dados):
+            r = self.cliente.get("/planejamento")
+        self.assertEqual(r.status_code, 200)
+        return r.get_data(as_text=True)
+
+    def test_html_traz_a_lista_e_o_texto(self):
+        html = self._html_com(FORA)
+        self.assertEqual(json.loads(re.search(r"const EM_ROTA_DE_OUTRO_DIA = (.*);\n", html).group(1)), FORA)
+        self._tem(html, 'id="fora-pool-outro-dia"')
+        self._tem(html, "fora do Pool: já estão em rota de outro dia")
+        # na carga e no "Atualizar" do pool, pela mesma funcao
+        self._tem(html, "renderizarForaPoolOutroDia(EM_ROTA_DE_OUTRO_DIA);")
+        self._tem(html, "renderizarForaPoolOutroDia(dados.em_rota_de_outro_dia);")
+
+    def test_api_do_pool_traz_a_lista(self):
+        self._logar()
+        resultado = {"pool": [], "em_rota_de_outro_dia": FORA, "pool_retiradas": [], "retrato_stokki_em": None,
+                     "retrato_stokki": {}, "resumo_agendados": []}
+        with mock.patch.object(painel_agentes, "buscar_pool_e_agendados", return_value=resultado):
+            r = self.cliente.get(f"/api/planejamento/pool?data={self.dia.isoformat()}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["em_rota_de_outro_dia"], FORA)
+
+    @unittest.skipUnless(shutil.which("node"), "node ausente")
+    def test_linha_no_node(self):
+        html = self._html_com(FORA)
+        codigo = "\n".join(_funcao_js(html, n) for n in ("diaMesBr", "foraPoolOutroDiaHtml", "renderizarForaPoolOutroDia"))
+        js = r"""
+const _escapes = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+function escaparHtml(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => _escapes[c]); }
+const el = { innerHTML: "x", hidden: false };
+global.document = { getElementById: id => (id === "fora-pool-outro-dia" ? el : null) };
+""" + codigo + r"""
+const saida = { html: foraPoolOutroDiaHtml(LISTA), vazio: foraPoolOutroDiaHtml([]), nulo: foraPoolOutroDiaHtml(null) };
+renderizarForaPoolOutroDia(LISTA); saida.cheio = { html: el.innerHTML, hidden: el.hidden };
+renderizarForaPoolOutroDia([]); saida.limpo = { html: el.innerHTML, hidden: el.hidden };
+console.log(JSON.stringify(saida));
+""".replace("LISTA", json.dumps(FORA))
+        arq = Path(self._tmp.name) / "fora_pool.js"
+        arq.write_text(js, encoding="utf-8")
+        r = subprocess.run(["node", str(arq)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = json.loads(r.stdout)
+        self.assertEqual(s["html"], '<span title="PS-1 (23/12, Planejamento - 23/12/2026 - #1); PS-2 (24/12, '
+                                    '&lt;b&gt;Litoral&lt;/b&gt;)">2 pedido(s) fora do Pool: já estão em rota de '
+                                    'outro dia</span>')
+        self.assertEqual((s["vazio"], s["nulo"]), ("", ""))
+        self.assertEqual(s["cheio"], {"html": s["html"], "hidden": False})
+        self.assertEqual(s["limpo"], {"html": "", "hidden": True})
+
+    @unittest.skipUnless(shutil.which("node"), "node ausente")
+    def test_scripts_da_pagina_tem_sintaxe_valida(self):
+        html = self._html_com(FORA)
+        scripts = re.findall(r"<script(?![^>]*\b(?:src|type)=)[^>]*>(.*?)</script>", html, re.S)
+        self.assertTrue(scripts)
+        for n, corpo in enumerate(scripts):
+            arq = Path(self._tmp.name) / f"s{n}.js"
+            arq.write_text(corpo, encoding="utf-8")
+            r = subprocess.run(["node", "--check", str(arq)], capture_output=True, text=True, encoding="utf-8",
+                               timeout=60)
+            self.assertEqual(r.returncode, 0, f"script {n}: {r.stderr[:600]}")
+
+
 if __name__ == "__main__":
     unittest.main()

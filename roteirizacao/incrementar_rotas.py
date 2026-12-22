@@ -733,11 +733,16 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
         # duplicado no rascunho.
         rascunhos_do_dia = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
         ids_em_rascunho = {p["service_id"] for r in rascunhos_do_dia for p in r["paradas"]}
+        # Mudar data (regra 23, 22/12): rascunho vivo de OUTRO dia (hoje em diante) tambem segura o pedido
+        ids_em_outro_dia = rascunhos_rota.service_ids_em_rascunho_vivo(date.today()) - ids_em_rascunho
         tem_rascunho_aberto = any(r.get("status") == rascunhos_rota.STATUS_RASCUNHO for r in rascunhos_do_dia)
         ja_em_rascunho = [s for s in novos if s["id"] in ids_em_rascunho]
         if ja_em_rascunho:
             logger.info(f"{len(ja_em_rascunho)} pedido(s) já estão em rascunho de {data_alvo_br} e ficam onde estão.")
-        novos = [s for s in novos if s["id"] not in ids_em_rascunho]
+        em_outro_dia = [s for s in novos if s["id"] in ids_em_outro_dia]
+        if em_outro_dia:
+            logger.info(f"{len(em_outro_dia)} pedido(s) já estão em rota de outro dia e ficam onde estão.")
+        novos = [s for s in novos if s["id"] not in ids_em_rascunho and s["id"] not in ids_em_outro_dia]
 
         # Corte da noite (plano 1.2 do sistema novo, spec 5.4): pedido que o retrato da Stokki mostra
         # em espera (desde 09/11 so esse; separacao/conferencia entram) nao entra em rota nem em rascunho; vira `nao_aprontou` no freshhub
@@ -761,6 +766,7 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
         # não é pendência; o resto fica pendente com a causa.
         _marcar(destinos, selecionados, ids_ja_em_alguma_rota, _JA_EM_ROTA)
         _marcar(destinos, selecionados, ids_em_rascunho, _JA_EM_ROTA)
+        _marcar(destinos, selecionados, ids_em_outro_dia, _JA_EM_ROTA)
         _marcar(destinos, selecionados, ids_nao_elegivel_data, "agendado pra outra data")
         _marcar(destinos, selecionados, ids_pendentes_agendamento, "aguardando confirmação de agendamento")
         _marcar(destinos, selecionados, ids_area_nao_atendida, "área não atendida")

@@ -1031,7 +1031,10 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
         sido colocado numa rota manualmente antes de ficar fora de área,
         ou por engano): o card continua mostrando o badge de alerta
         mesmo dentro da rota, e se for removido de volta pro pool, cai
-        na seção certa ("Fora da área") em vez de "Pra rotear hoje".
+        na seção certa ("Fora da área") em vez de "Pra rotear hoje";
+      - "em_rota_de_outro_dia": [{service_id, codigo, data_alvo, rota}] dos
+        not_assigned que ficaram fora do pool por estarem num rascunho vivo
+        de OUTRO dia (Mudar data, regra 23, 22/12), pra tela dizer quais são.
     """
     config = config or _carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
@@ -1039,6 +1042,10 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
 
     rascunhos_ativos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
     ids_em_rascunho = {p["service_id"] for r in rascunhos_ativos for p in r["paradas"]}
+    # Mudar data (regra 23, 22/12): pedido em rascunho vivo de OUTRO dia (hoje em diante) tambem
+    # fica fora do pool; a tela lista quais sao (em_rota_de_outro_dia)
+    em_outro_dia = {sid: r for sid, r in rascunhos_rota.rascunho_vivo_por_service_id(date.today()).items()
+                    if sid not in ids_em_rascunho}
 
     remetentes_por_id = carregar_remetentes_por_sender_id()
     vuupt = VuuptClient(token)
@@ -1143,6 +1150,7 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
     # pedido pra rotear ali). resumo_agendados/agendamentos/tipos_area
     # abaixo continuam calculados do jeito de sempre -- não são "o
     # Pool", e já eram os mesmos pra qualquer data_alvo antes desta trava.
+    em_rota_de_outro_dia: list[dict] = []
     if data_alvo < date.today():
         pool = []
     else:
@@ -1151,8 +1159,12 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
                                 mapa_niveis, mapa_horarios, ajustes_manuais, janelas_confirmadas,
                                 dedicados_por_id.get(s["id"]))
             for s in servicos_brutos
-            if s["id"] not in ids_em_rascunho
+            if s["id"] not in ids_em_rascunho and s["id"] not in em_outro_dia
         ]
+        em_rota_de_outro_dia = sorted(
+            ({"service_id": s["id"], "codigo": s.get("code", ""), "data_alvo": em_outro_dia[s["id"]]["data_alvo"],
+              "rota": em_outro_dia[s["id"]]["nome"]} for s in servicos_brutos if s["id"] in em_outro_dia),
+            key=lambda x: (x["data_alvo"], x["codigo"]))
         for p in pool:
             p["fora_dia_fixo"] = fora_dia_fixo.get(p["service_id"])
             p["cliente_fechado"] = cliente_fechado.get(p["service_id"])
@@ -1218,6 +1230,7 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
 
     return {
         "pool": pool,
+        "em_rota_de_outro_dia": em_rota_de_outro_dia,
         "pool_retiradas": pool_retiradas,
         "retrato_stokki_em": retrato_stokki_em,
         "retrato_stokki": retrato_stokki,
@@ -1434,6 +1447,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
         "data_alvo_iso": data_alvo.isoformat(),
         "rascunhos": rascunhos,
         "pool": pool_e_agendados["pool"],
+        "em_rota_de_outro_dia": pool_e_agendados["em_rota_de_outro_dia"],
         "pool_retiradas": pool_e_agendados["pool_retiradas"],
         "retrato_stokki_em": pool_e_agendados["retrato_stokki_em"],
         "resumo_agendados": pool_e_agendados["resumo_agendados"],
@@ -1503,12 +1517,14 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
 
     rascunhos_ativos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
     ids_em_rascunho = {p["service_id"] for r in rascunhos_ativos for p in r["paradas"]}
+    # Mudar data (regra 23, 22/12): rascunho vivo de outro dia tambem conta como indisponivel
+    ids_planejados = ids_em_rascunho | rascunhos_rota.service_ids_em_rascunho_vivo(date.today())
 
     vuupt = VuuptClient(token)
     servicos_brutos = listar_pool_not_assigned(config, vuupt)
     por_id = {s["id"]: s for s in servicos_brutos}
 
-    selecionados = [por_id[sid] for sid in service_ids if sid in por_id and sid not in ids_em_rascunho]
+    selecionados = [por_id[sid] for sid in service_ids if sid in por_id and sid not in ids_planejados]
     indisponiveis = len(service_ids) - len(selecionados)
     # Em espera a pedido do cliente (27/10): pausado selecionado à mão também
     # fica de fora (a tela só marca o card); conta à parte de "indisponíveis".
