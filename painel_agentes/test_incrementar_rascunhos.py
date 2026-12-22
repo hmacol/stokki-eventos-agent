@@ -265,6 +265,7 @@ class AdicionarParadaRetornandoTestCase(unittest.TestCase):
                 mock.patch.object(pr, "VuuptClient"), \
                 mock.patch.object(pr, "listar_pool_not_assigned", return_value=servicos), \
                 mock.patch.object(rascunhos_rota, "listar_rascunhos_do_dia", return_value=[]), \
+                mock.patch.object(rascunhos_rota, "service_ids_em_rascunho_vivo", return_value=set()), \
                 mock.patch("pedidos_pausados_cliente.separar_pausados", side_effect=lambda s: (s, [])), \
                 mock.patch("datas_automaticas.marcar_datas_automaticas"), \
                 mock.patch("pedidos_retornando._ativos_ou_vazio", return_value=ativo):
