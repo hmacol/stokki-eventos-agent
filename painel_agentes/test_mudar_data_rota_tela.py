@@ -53,6 +53,8 @@ ORIGEM = {"Origin": "http://localhost"}
 CONFIG = {"painel_agentes": {"usuario": "u", "senha": "s"}, "vuupt_api": {"token": "T"}}
 MUDAR = "/api/planejamento/mudar-data"
 CHECAR = "/api/planejamento/checar-mudanca-data"
+SEM_RESPOSTA = ("Sem resposta do servidor. A rota pode já ter sido cancelada na Vuupt: recarregue a página para "
+                "ver em que estado ela ficou antes de tentar de novo.")
 
 
 class _Base(unittest.TestCase):
@@ -205,8 +207,10 @@ let radio = null;
 global.document = { getElementById: el, querySelector: s => (s.includes("mudar-data-motorista") ? radio : null) };
 global.MOTORISTAS = [{ agent_id: 77, nome: "Maria", vehicle_id: 8 }];
 const chamadas = [], alertas = [];
-let responder = null, recarregou = false;
-global.postJSON = (url, corpo) => { chamadas.push([url, corpo]); return new Promise(r => { responder = r; }); };
+let responder = null, rejeitar = null, recarregou = false;
+global.postJSON = (url, corpo) => { chamadas.push([url, corpo]); return new Promise((r, j) => { responder = r; rejeitar = j; }); };
+global.VEICULOS = [{ vehicle_id: 8, placa: "ABC1D23", dono: "Maria", rodizio_no_dia: true }];
+global.VEICULOS_FALHOU = false;
 global.alert = t => alertas.push(t);
 global.location = { pathname: "/painel/planejamento", href: "", reload() { recarregou = true; } };
 const espera = () => new Promise(r => setTimeout(r, 0));
@@ -239,6 +243,28 @@ const saida = {};
   await p;
   saida.cancelada = { recarregou, alerta: alertas[alertas.length - 1], disabled: el("botao-mudar-data-confirmar").disabled };
 
+  // C1: sem resposta (502/504 do Caddy, rede) mostra o aviso fixo e reabilita; 400 com {"erro"} mostra o erro
+  recarregou = false;
+  saida.sem_resposta = [];
+  for (const falha of [new SyntaxError("Unexpected token '<', \"<html>\" is not valid JSON"),
+                       new TypeError("Failed to fetch"), new Error("agent_id/vehicle_id inválido: x")]) {
+    el("botao-mudar-data-confirmar").disabled = false;
+    el("botao-mudar-data-confirmar").textContent = "Mudar e enviar";
+    p = confirmarMudarData(enviada); await espera();
+    rejeitar(falha);
+    await p;
+    saida.sem_resposta.push({ erro: el("mudar-data-erro").textContent, disabled: el("botao-mudar-data-confirmar").disabled,
+                              cancelar: el("botao-mudar-data-cancelar").disabled, texto: el("botao-mudar-data-confirmar").textContent,
+                              recarregou });
+  }
+
+  // C3: a janela abriu para enviada, mas o servidor mudou como rascunho
+  el("botao-mudar-data-confirmar").disabled = false;
+  p = confirmarMudarData(enviada); await espera();
+  responder({ ok: true, tipo: "rascunho", de: "2026-12-22", para: "2026-12-23", nome: "Litoral", avisos: [] });
+  await p;
+  saida.desatualizada = alertas[alertas.length - 1];
+
   recarregou = false;
   el("botao-mudar-data-confirmar").disabled = false;   // janela aberta de novo (abrirMudarData reabilita)
   p = confirmarMudarData({ id: 6, status: "RASCUNHO" }); await espera();
@@ -253,7 +279,18 @@ const saida = {};
     oferta: { ok: false, erro: "oferta não aberta: clique Ofertar para motoristas no card" },
     aviso: { grupo: true, embarcadores: [{ nome: "Marchef", codigos: ["PS-1", "PS-2"], aviso: "não avisado (caixa desmarcada)" }] },
     avisos: ["Aviso extra"] });
-  saida.checagem = avisosChecagemMudarData({ ok: true, fora_do_dia: [{ codigo: "PS-1" }, { codigo: "PS-2" }],
+  // C4: o erro do aviso do grupo vai na linha do FALHOU
+  saida.grupo_falhou = [
+    textoResultadoMudarData({ ok: true, tipo: "enviada", de: "2026-12-22", para: "2026-12-23", nome: "L",
+      reenvio: { ok: true }, aviso: { grupo: false, embarcadores: [], erro: "gateway fora" }, avisos: [] }),
+    textoResultadoMudarData({ ok: true, tipo: "enviada", de: "2026-12-22", para: "2026-12-23", nome: "L",
+      reenvio: { ok: true }, aviso: { grupo: false, embarcadores: [] }, avisos: [] })];
+  // C3: rascunho aberto como rascunho nao leva o aviso
+  saida.rascunho_normal = textoResultadoMudarData({ ok: true, tipo: "rascunho", de: "2026-12-22", para: "2026-12-23",
+                                                    nome: "L", avisos: [] }, false);
+  // C2: na janela o carro nao mostra o rodizio do dia da pagina; no card continua
+  saida.veiculo = { card: montarSelectVeiculo({ vehicle_id: 8 }), janela: montarSelectVeiculo({ vehicle_id: 8 }, true) };
+  saida.checagem =avisosChecagemMudarData({ ok: true, fora_do_dia: [{ codigo: "PS-1" }, { codigo: "PS-2" }],
     agendados: [{ codigo: "PS-3", data: "2026-12-26" }], escolhida_pelo_app: true, motorista_nome: "Fulano",
     publicada: true }, "2026-12-22");
   saida.checagem_erro = avisosChecagemMudarData({ ok: false, erro: "A rota já está nesse dia." }, "2026-12-22");
@@ -339,7 +376,7 @@ class TestTela(_Base):
         html = self._html()
         codigo = "\n".join(_funcao_js(html, n) for n in (
             "escaparHtml", "diaMesBr", "avisosChecagemMudarData", "textoResultadoMudarData",
-            "historicoAdiadaHtml", "confirmarMudarData"))
+            "historicoAdiadaHtml", "confirmarMudarData", "montarSelectVeiculo"))
         escaparHtml_falso = ("const _escapes = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;'};\n"
                              "global.document_escapar = s => String(s).replace(/[&<>\"']/g, c => _escapes[c]);\n")
         # escaparHtml de verdade usa um <div>; no node troca pela mesma regra sem DOM
@@ -367,6 +404,27 @@ class TestTela(_Base):
         self.assertTrue(s["cancelada"]["recarregou"])
         self.assertTrue(s["cancelada"]["disabled"])   # a pagina vai recarregar: nao reabilita
         self.assertIn("A rota foi cancelada na Vuupt", s["cancelada"]["alerta"])
+        # C1: 502/504/rede = aviso fixo, nunca "Unexpected token <"; 400 com {"erro"} mostra o erro; sempre reabilita
+        reabilitado = {"disabled": False, "cancelar": False, "texto": "Mudar e enviar", "recarregou": False}
+        self.assertEqual(s["sem_resposta"], [dict(reabilitado, erro=SEM_RESPOSTA), dict(reabilitado, erro=SEM_RESPOSTA),
+                                             dict(reabilitado, erro="agent_id/vehicle_id inválido: x")])
+        # C3: janela de enviada, servidor mudou como rascunho
+        self.assertIn("Atenção: a rota não estava mais enviada. Mudou só o dia; ela está em Pendentes de envio "
+                      "de 23/12.", s["desatualizada"])
+        self.assertNotIn("Atenção", s["rascunho_normal"])
+        self.assertNotIn("Atenção", s["ok"]["alerta"])
+        # C4
+        self.assertIn("FALHOU o aviso no grupo Rotas canceladas -- avise o Atendimento. Erro: gateway fora",
+                      s["grupo_falhou"][0])
+        self.assertIn("FALHOU o aviso no grupo Rotas canceladas -- avise o Atendimento.\n", s["grupo_falhou"][1])
+        self.assertNotIn("Erro:", s["grupo_falhou"][1])
+        # C2
+        self.assertIn("(rodízio no dia)", s["veiculo"]["card"])
+        self.assertNotIn("rodízio", s["veiculo"]["janela"])
+        self.assertIn("ABC1D23 — Maria</option>", s["veiculo"]["janela"])
+        abrir = _funcao_js(html, "abrirMudarData")
+        self.assertEqual(len(re.findall(r"montarSelectVeiculo\(", abrir)), 2)
+        self.assertEqual(len(re.findall(r"montarSelectVeiculo\(\{[^}]*\}, true\)", abrir)), 2)
         # rascunho: so o dia; sucesso vai pro novo dia na propria tela
         self.assertEqual(s["corpo_rascunho"], {"rascunho_id": 6, "nova_data": "2026-12-23"})
         self.assertEqual(s["ok"]["href"], "/painel/planejamento?data=2026-12-24")
@@ -388,6 +446,35 @@ class TestTela(_Base):
                          '<span class="selo-tarde selo-adiada" title="por ana">Adiada de 22/12: &lt;b&gt;chuva&lt;/b&gt;</span>')
         self.assertIn(">Veio de 22/12</span>", s["historico"][1])
         self.assertEqual(s["historico"][2], "")
+
+    @unittest.skipUnless(shutil.which("node"), "node ausente")
+    def test_postjson_de_verdade_entrega_os_erros_que_a_janela_separa(self):
+        # C1: o confirmarMudarData separa pelo tipo do erro que o postJSON real deixa passar
+        js = _funcao_js(self._html(), "postJSON") + r"""
+const BASE_PATH = "/painel";
+const casos = {
+  "400": () => Promise.resolve({ ok: false, json: async () => ({ erro: "Data inválida: 23/12" }) }),
+  "502": () => Promise.resolve({ ok: false, json: async () => JSON.parse("<html>502 Bad Gateway</html>") }),
+  "rede": () => Promise.reject(new TypeError("Failed to fetch")),
+};
+(async () => {
+  const saida = {};
+  for (const [nome, resposta] of Object.entries(casos)) {
+    global.fetch = resposta;
+    try { await postJSON("/api/planejamento/mudar-data", {}); saida[nome] = "sem erro"; }
+    catch (e) { saida[nome] = [e.constructor.name, e.message]; }
+  }
+  console.log(JSON.stringify(saida));
+})();
+"""
+        arq = Path(self._tmp.name) / "postjson.js"
+        arq.write_text(js, encoding="utf-8")
+        r = subprocess.run(["node", str(arq)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = json.loads(r.stdout)
+        self.assertEqual(s["400"], ["Error", "Data inválida: 23/12"])
+        self.assertEqual(s["502"][0], "SyntaxError")
+        self.assertEqual(s["rede"][0], "TypeError")
 
 
 if __name__ == "__main__":

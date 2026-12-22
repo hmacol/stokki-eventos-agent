@@ -3578,14 +3578,15 @@
   }
 
   // Seletor de carro do card (10/11): o valor é o vehicle_id do rascunho;
-  // trocar aqui vale só pra essa rota (o cadastro do motorista não muda)
-  function montarSelectVeiculo(rascunho) {
+  // trocar aqui vale só pra essa rota (o cadastro do motorista não muda).
+  // semRodizio: janela Mudar data -- o rodizio_no_dia da lista é do dia da página, não do novo dia
+  function montarSelectVeiculo(rascunho, semRodizio = false) {
     const atual = rascunho.vehicle_id || null;
     const opcoes = ['<option value="">Sem carro</option>'];
     const lista = VEICULOS || [];
     lista.forEach(v => {
       const dono = v.dono ? ` — ${v.dono}` : "";
-      const rodizio = v.rodizio_no_dia ? " (rodízio no dia)" : "";
+      const rodizio = !semRodizio && v.rodizio_no_dia ? " (rodízio no dia)" : "";
       opcoes.push(`<option value="${v.vehicle_id}" ${v.vehicle_id === atual ? "selected" : ""}>${escaparHtml(v.placa || `Carro ${v.vehicle_id}`)}${escaparHtml(dono)}${rodizio}</option>`);
     });
     // carro atual fora da lista (genérico, excluído ou lista ainda carregando)
@@ -7118,9 +7119,13 @@
     return linhas;
   }
 
-  // texto do alert depois que a data mudou (mesmo formato de aviso do cancelarENotificar)
-  function textoResultadoMudarData(resp) {
+  // texto do alert depois que a data mudou (mesmo formato de aviso do cancelarENotificar).
+  // enviadaNaTela: a janela abriu para rota enviada (a tela pode estar desatualizada)
+  function textoResultadoMudarData(resp, enviadaNaTela = false) {
     const linhas = [`Rota mudou de ${diaMesBr(resp.de)} para ${diaMesBr(resp.para)}.`, `Nome: ${resp.nome}`];
+    if (enviadaNaTela && resp.tipo === "rascunho") {
+      linhas.push(`Atenção: a rota não estava mais enviada. Mudou só o dia; ela está em Pendentes de envio de ${diaMesBr(resp.para)}.`);
+    }
     if (resp.tipo === "enviada") {
       const reenvio = resp.reenvio || {};
       linhas.push(reenvio.ok
@@ -7131,7 +7136,8 @@
       if (resp.oferta) linhas.push(resp.oferta.ok ? "Oferta aberta para os motoristas." : `Oferta: ${resp.oferta.erro}`);
       const aviso = resp.aviso || { grupo: false, embarcadores: [] };
       const embarcadores = (aviso.embarcadores || []).map(e => `• ${e.nome} (${e.codigos.length}): ${e.aviso}`);
-      linhas.push(`\n${aviso.grupo ? "Aviso postado no grupo Rotas canceladas." : "FALHOU o aviso no grupo Rotas canceladas -- avise o Atendimento."}\n\nEmbarcadores:\n${embarcadores.join("\n") || "(rota sem pedidos)"}`);
+      const falhou = `FALHOU o aviso no grupo Rotas canceladas -- avise o Atendimento.${aviso.erro ? ` Erro: ${aviso.erro}` : ""}`;
+      linhas.push(`\n${aviso.grupo ? "Aviso postado no grupo Rotas canceladas." : falhou}\n\nEmbarcadores:\n${embarcadores.join("\n") || "(rota sem pedidos)"}`);
     }
     if ((resp.avisos || []).length) linhas.push(`\nAvisos:\n${resp.avisos.map(a => `• ${a}`).join("\n")}`);
     linhas.push(`\nAbrindo o planejamento de ${diaMesBr(resp.para)}.`);
@@ -7185,11 +7191,11 @@
     const selectMotorista = document.getElementById("mudar-data-select-motorista");
     const selectVeiculo = document.getElementById("mudar-data-select-veiculo");
     selectMotorista.innerHTML = montarSelectMotorista({ agent_id: null });
-    selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: null });
+    selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: null }, true);
     // escolher o motorista põe o carro do cadastro dele (dá pra trocar o carro depois)
     selectMotorista.onchange = () => {
       const m = MOTORISTAS.find(x => x.agent_id === Number(selectMotorista.value));
-      selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: m ? m.vehicle_id : null });
+      selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: m ? m.vehicle_id : null }, true);
     };
     campoDia.onchange = () => checarMudancaData(r);
     const confirmar = document.getElementById("botao-mudar-data-confirmar");
@@ -7233,7 +7239,12 @@
     try {
       resp = await postJSON("/api/planejamento/mudar-data", corpo);
     } catch (e) {
-      resp = { ok: false, erro: e.message };
+      // postJSON: 400 com {"erro"} vira Error(erro); rede caída é TypeError e resposta que não é
+      // JSON (502/504 do Caddy, 500 em HTML) é SyntaxError -- o servidor pode ter cancelado na Vuupt
+      const semResposta = e instanceof TypeError || e instanceof SyntaxError;
+      resp = { ok: false, erro: semResposta
+        ? "Sem resposta do servidor. A rota pode já ter sido cancelada na Vuupt: recarregue a página para ver em que estado ela ficou antes de tentar de novo."
+        : e.message };
     }
     if (!resp.ok) {
       const texto = resp.erro || "A data não mudou.";
@@ -7244,7 +7255,7 @@
       confirmar.textContent = textoOriginal;
       return;
     }
-    alert(textoResultadoMudarData(resp));
+    alert(textoResultadoMudarData(resp, r.status === "ENVIADO"));
     location.href = `${location.pathname}?data=${encodeURIComponent(resp.para)}`;
   }
 

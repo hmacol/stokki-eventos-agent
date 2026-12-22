@@ -789,6 +789,11 @@ class TestDisparo(_Base):
         self.assertEqual(nt.DISPARAVEIS["pedido_em_rota"]["alvos"], ("teste",))
         self.assertIn("pedido_em_rota", nt.SO_PELO_TIMER)
 
+    def test_rota_adiada_diz_onde_sai(self):
+        self.assertEqual(nt.SEM_DISPARO["rota_adiada"],
+                         "Sai no botão Mudar data do card da rota no Planejamento, só com a caixa Avisar "
+                         "embarcadores marcada (mensagem no chat do portal).")
+
     def test_nota_do_teste_por_tipo(self):
         # o --modo-teste do WhatsApp sem resposta so simula; os outros mandam pro Hugo
         self.assertEqual(nt.NOTA_TESTE["whatsapp_sem_resposta"],
