@@ -223,6 +223,12 @@ def _conectar() -> sqlite3.Connection:
     if "oferta_agendada_erro" not in colunas_rota:
         conn.execute("ALTER TABLE rascunhos_rota ADD COLUMN oferta_agendada_erro TEXT")
 
+    # Migração 22/12: "Mudar data da rota" -- de que dia a rota veio, quem mudou, quando e por quê
+    # (só a última mudança; a seguinte sobrescreve).
+    for coluna in ("adiada_de", "adiada_motivo", "adiada_por", "adiada_em"):
+        if coluna not in colunas_rota:
+            conn.execute(f"ALTER TABLE rascunhos_rota ADD COLUMN {coluna} TEXT")
+
     conn.commit()
     return conn
 
@@ -1288,6 +1294,82 @@ def duplicar_rascunho(rascunho_id: int) -> int:
         raise
     finally:
         conn.close()
+
+
+_PADRAO_NOME_AUTOMATICO = re.compile(r"^Planejamento - \d{2}/\d{2}/\d{4} - #\d+$")
+
+
+def validar_nova_data(data_atual: str, nova_data: date, hoje: date | None = None) -> None:
+    """Recusa (ValueError) novo dia anterior a hoje ou igual ao dia atual da rota (`data_atual` ISO)."""
+    hoje = hoje or date.today()
+    if nova_data < hoje:
+        raise ValueError("O novo dia não pode ser anterior a hoje.")
+    atual = date.fromisoformat(data_atual)
+    if nova_data == atual:
+        raise ValueError(f"A rota já é de {atual:%d/%m}.")
+
+
+def mudar_data(rascunho_id: int, nova_data: date, usuario: str, motivo: str | None = None,
+               hoje: date | None = None) -> dict:
+    """Troca o dia de um rascunho em edição (RASCUNHO/ERRO_ENVIO): data, hora de saída (a mesma no
+    novo dia), lote do destino, nome automático renumerado e histórico (adiada_*). Publicação
+    agendada é retirada (vira aviso); lançamento da Lalamove mantém a hora no novo dia. Numa só
+    transação; a foto do plano (rascunhos_plano_original) não muda. Recusa = ValueError."""
+    from roteirizacao_dados import hora_saida_de_start_at, start_at_na_hora, start_at_rota
+    conn = _conectar()
+    try:
+        row = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (rascunho_id,)).fetchone()
+        if not row:
+            raise ValueError("Rota não encontrada.")
+        rascunho = dict(row)
+        if rascunho["status"] not in (STATUS_RASCUNHO, STATUS_ERRO_ENVIO):
+            raise ValueError(f"Só rota em edição muda de dia por aqui (status={rascunho['status']}).")
+        validar_nova_data(rascunho["data_alvo"], nova_data, hoje)
+        _recusar_se_lalamove_com_corrida(rascunho)
+
+        hora = hora_saida_de_start_at(rascunho["start_at"])
+        start_at = start_at_na_hora(nova_data, hora) if hora is not None else start_at_rota(nova_data)
+        lote_id = _lote_ativo_id(conn, nova_data) or f"{nova_data.isoformat()}-{uuid.uuid4().hex[:8]}"
+        nome_antigo = rascunho["nome"] or ""
+        nome = nome_antigo
+        if _PADRAO_NOME_AUTOMATICO.match(nome_antigo):
+            nome = f"Planejamento - {nova_data:%d/%m/%Y} - #{_proximo_numero_ordem(conn, nova_data)}"
+        elif conn.execute("SELECT 1 FROM rascunhos_rota WHERE lote_id = ? AND status != ? AND nome = ?",
+                          (lote_id, STATUS_DESCARTADO, nome_antigo)).fetchone():
+            nome = _nome_copia(conn, nome_antigo, lote_id)
+
+        avisos = []
+        if rascunho.get("oferta_agendada_em"):
+            avisos.append("A publicação agendada foi retirada: agende de novo no novo dia.")
+        lancar_em = rascunho.get("lalamove_lancar_em")
+        if lancar_em:
+            lancar_em = f"{nova_data.isoformat()} {lancar_em.split()[-1]}"
+            conn.execute("UPDATE rascunhos_rota SET lalamove_lancar_tentativas = 0 WHERE id = ?", (rascunho_id,))
+
+        conn.execute("""
+            UPDATE rascunhos_rota
+            SET data_alvo = ?, start_at = ?, lote_id = ?, nome = ?,
+                oferta_agendada_em = NULL, oferta_agendada_erro = NULL, lalamove_lancar_em = ?,
+                adiada_de = ?, adiada_motivo = ?, adiada_por = ?, adiada_em = datetime('now','localtime')
+            WHERE id = ?
+        """, (nova_data.isoformat(), start_at, lote_id, nome, lancar_em,
+              rascunho["data_alvo"], motivo, usuario, rascunho_id))
+        _tocar(conn, rascunho_id)
+        paradas = [dict(p) for p in conn.execute(
+            "SELECT * FROM rascunhos_parada WHERE rascunho_id = ? ORDER BY ordem", (rascunho_id,))]
+        conn.commit()
+        logger.info(f"Rascunho {rascunho_id} mudou de dia: {rascunho['data_alvo']} -> {nova_data.isoformat()} "
+                    f"por {usuario}.")
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    config = _carregar_config()
+    _avisar_freshhub(f"roteirizado, rascunho {rascunho_id} (mudou de dia)", lambda: eventos_freshhub.roteirizados(
+        config, paradas, rascunho_id=rascunho_id, rota_nome=nome, data_alvo=nova_data.isoformat()))
+    return {"de": rascunho["data_alvo"], "para": nova_data.isoformat(), "nome_antigo": nome_antigo,
+            "nome": nome, "avisos": avisos}
 
 
 def descartar_rascunho(rascunho_id: int, *, permitir_enviado: bool = False):
