@@ -3955,6 +3955,7 @@
         ${PODE_EDITAR ? `<button type="button" class="botao-mudar-data" data-rascunho-id="${rascunho.id}" title="${enviada ? "Cancela a rota na VUUPT (só se o motorista ainda não saiu), leva para outro dia com as mesmas paradas e reenvia: mantém, troca ou oferta o motorista e avisa o grupo Rotas canceladas" : ofertada ? "Leva a rota para outro dia com as mesmas paradas; a publicação para motoristas é retirada e precisa ser feita de novo no novo dia" : "Leva a rota para outro dia com as mesmas paradas, ordem, carro e hora de saída; continua em edição"}">Mudar data</button>` : ""}
         ${PODE_EDITAR ? `<button type="button" class="botao-duplicar" data-rascunho-id="${rascunho.id}">Duplicar rota</button>` : ""}
         <button type="button" class="botao-imprimir" data-rascunho-id="${rascunho.id}">Imprimir rota</button>
+        ${enviada ? `<button type="button" class="botao-copiar-rota" data-rascunho-id="${rascunho.id}" title="Copia a rota inteira (motorista, carro e cada parada com NF, destinatário, endereço, caixas e janela) em texto, pronta pra colar no WhatsApp ou e-mail">Copiar rota completa</button>` : ""}
       </div>
       ${(bloqueada || !PODE_EDITAR) ? "" : selectFundirHtml(rascunho)}`;
     const ul = div.querySelector(".lista-paradas");
@@ -8442,6 +8443,37 @@
     mostrarToastPlanejamento(avisos.join("\n"));
   }
 
+  // Rota enviada inteira em texto (motorista, carro, totais e cada parada na ordem
+  // do card), reaproveitando o resumo de parada do "Copiar resumo".
+  async function copiarRotaCompleta(rascunhoId, botao) {
+    const r = RASCUNHOS.find(x => x.id === rascunhoId);
+    const ul = document.getElementById(`lista-parada-${rascunhoId}`);
+    if (!r || !ul) return;
+    const lis = Array.from(ul.children);
+    const cadastro = MOTORISTAS.find(m => m.agent_id === r.agent_id);
+    const motorista = r.agent_id ? (r.motorista_nome || (cadastro && cadastro.nome) || `Motorista ${r.agent_id}`) : "sem motorista";
+    const veiculo = (VEICULOS || []).find(v => v.vehicle_id === r.vehicle_id);
+    const carro = r.vehicle_id ? (veiculo && veiculo.placa ? veiculo.placa : `Carro ${r.vehicle_id}`) : "sem carro";
+    const caixas = lis.reduce((s, li) => s + Number(li.dataset.caixas || 1), 0);
+    const dataBr = DATA_ALVO_ISO.split("-").reverse().join("/");
+    const linhas = [
+      `*${r.nome}* (${dataBr})`,
+      `Motorista: ${motorista} · Carro: ${carro}`,
+      `${lis.length} parada${lis.length === 1 ? "" : "s"} · ${caixas} caixa${caixas === 1 ? "" : "s"}` + (r.km_estimado != null ? ` · ${r.km_estimado.toFixed(1)} km estimado` : ""),
+      "",
+    ];
+    lis.forEach((li, i) => {
+      const [primeira, ...resto] = montarTextoResumoParada(li).split("\n");
+      linhas.push(`${i + 1}. ${primeira}`, ...resto.map(l => `   ${l}`), "");
+    });
+    const texto = linhas.join("\n").trim();
+    if (!(await copiarTextoParaClipboard(texto))) {
+      window.prompt("Não consegui copiar sozinho -- selecione e copie o texto abaixo:", texto);
+      return;
+    }
+    mostrarToastPlanejamento(`Rota copiada: ${lis.length} parada${lis.length === 1 ? "" : "s"}.`);
+  }
+
   let popupDetalhesParada = null;
 
   function esconderDetalhesParada() {
@@ -9152,6 +9184,8 @@
         confirmarEnvio([Number(e.target.dataset.rascunhoId)], e.target);
       } else if (e.target.classList.contains("botao-imprimir")) {
         imprimirRota(Number(e.target.dataset.rascunhoId), e.target);
+      } else if (e.target.classList.contains("botao-copiar-rota")) {
+        copiarRotaCompleta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-duplicar")) {
         duplicarRota(Number(e.target.dataset.rascunhoId));
       } else if (e.target.classList.contains("botao-cancelar-rota")) {
