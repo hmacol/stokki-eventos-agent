@@ -57,6 +57,13 @@ class GeocodificacaoCep(unittest.TestCase):
         with mock.patch.object(g.requests, "get", side_effect=fake):
             self.assertEqual(g.geocodificar(END, "k"), RUA_ERRADA)
 
+    def test_erro_do_requests_nao_vaza_a_chave_no_log(self):
+        erro = g.requests.HTTPError("403 for url: https://maps.googleapis.com/maps/api/geocode/json?address=x&key=SEGREDO123&region=br")
+        with mock.patch.object(g.requests, "get", side_effect=erro):
+            with self.assertLogs(g.logger, level="WARNING") as cap:
+                g.geocodificar(END, "SEGREDO123")
+        self.assertNotIn("SEGREDO123", "\n".join(cap.output))
+
 
 if __name__ == "__main__":
     unittest.main()

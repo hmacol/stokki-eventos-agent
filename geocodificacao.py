@@ -109,6 +109,11 @@ def _salvar_cache(chave: str, lat, lng):
         logger.debug(f"Erro ao salvar geocache: {e}")
 
 
+def _sem_chave(e) -> str:
+    """Texto da excecao sem a chave da API (o requests poe a URL com key= na mensagem)."""
+    return re.sub(r"key=[^&\s'\")]+", "key=***", str(e))
+
+
 def _extrair_cep(endereco: str):
     """CEP de rua (8 digitos); ignora CEP generico de cidade, terminado em 000."""
     achados = _RE_CEP.findall(endereco or "")
@@ -148,7 +153,7 @@ def _coords_do_cep(cep: str, api_key: str):
         resp.raise_for_status()
         body = resp.json()
     except Exception as e:
-        logger.warning(f"Falha ao geocodificar o CEP {cep}: {e}")
+        logger.warning(f"Falha ao geocodificar o CEP {cep}: {_sem_chave(e)}")
         return None
     results = body.get("results") or []
     if body.get("status") == "OK" and results:
@@ -224,7 +229,7 @@ def geocodificar(endereco: str, api_key: str) -> tuple[float, float] | None:
         resp.raise_for_status()
         body = resp.json()
     except Exception as e:
-        logger.warning(f"Falha na chamada de geocodificação: {e}")
+        logger.warning(f"Falha na chamada de geocodificação: {_sem_chave(e)}")
         return None  # erro transitório: NÃO cacheia, tenta de novo na próxima
 
     status = body.get("status", "")
