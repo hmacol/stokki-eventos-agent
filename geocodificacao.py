@@ -24,6 +24,8 @@ Uso:
         lat, lng = coords
 """
 import logging
+import math
+import re
 import sqlite3
 import unicodedata
 from datetime import datetime
@@ -35,6 +37,12 @@ logger = logging.getLogger(__name__)
 
 DB_PATH = Path(__file__).parent / "dados" / "dados.db"
 URL_GEOCODE = "https://maps.googleapis.com/maps/api/geocode/json"
+
+# Se o ponto achado pela rua ficar mais longe que isto do centro do CEP, o Google
+# provavelmente pegou uma rua homonima de outro bairro (ex.: PS-47397, Santo Amaro
+# caiu na zona leste, 17 km). Nesse caso vale o ponto do CEP.
+LIMITE_KM_CEP = 5.0
+_RE_CEP = re.compile(r"(?<!\d)(\d{5})-?(\d{3})(?!\d)")
 
 # Evita repetir o mesmo warning de chave ausente a cada pedido
 _avisou_sem_chave = False
@@ -101,6 +109,75 @@ def _salvar_cache(chave: str, lat, lng):
         logger.debug(f"Erro ao salvar geocache: {e}")
 
 
+def _extrair_cep(endereco: str):
+    """CEP de rua (8 digitos); ignora CEP generico de cidade, terminado em 000."""
+    achados = _RE_CEP.findall(endereco or "")
+    if not achados:
+        return None
+    a, b = achados[-1]
+    if b == "000":
+        return None
+    return f"{a}-{b}"
+
+
+def _distancia_km(lat1, lng1, lat2, lng2) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lng2 - lng1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(h))
+
+
+def _coords_do_cep(cep: str, api_key: str):
+    """Centro do CEP pelo Google (cacheado como 'CEP <cep>'). None se nao resolver."""
+    chave = f"CEP {cep}"
+    cache = _buscar_cache(chave)
+    if cache is not None:
+        return None if cache[0] is None else cache
+    try:
+        resp = requests.get(
+            URL_GEOCODE,
+            params={
+                "address": cep,
+                "key": api_key,
+                "region": "br",
+                "components": f"country:BR|postal_code:{cep}",
+                "language": "pt-BR",
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        body = resp.json()
+    except Exception as e:
+        logger.warning(f"Falha ao geocodificar o CEP {cep}: {e}")
+        return None
+    results = body.get("results") or []
+    if body.get("status") == "OK" and results:
+        loc = results[0].get("geometry", {}).get("location", {})
+        if loc.get("lat") is not None and loc.get("lng") is not None:
+            _salvar_cache(chave, float(loc["lat"]), float(loc["lng"]))
+            return (float(loc["lat"]), float(loc["lng"]))
+    if body.get("status") == "ZERO_RESULTS":
+        _salvar_cache(chave, None, None)
+    return None
+
+
+def _conferir_com_cep(endereco: str, lat: float, lng: float, api_key: str):
+    """(lat, lng) confiavel: o da rua, ou o do CEP se a rua cair longe dele."""
+    cep = _extrair_cep(endereco)
+    if not cep:
+        return (lat, lng)
+    ref = _coords_do_cep(cep, api_key)
+    if not ref:
+        return (lat, lng)
+    km = _distancia_km(lat, lng, ref[0], ref[1])
+    if km > LIMITE_KM_CEP:
+        logger.warning(
+            f"Geocodificacao a {km:.1f} km do CEP {cep}; usando o ponto do CEP: {endereco[:80]}"
+        )
+        return ref
+    return (lat, lng)
+
+
 def geocodificar(endereco: str, api_key: str) -> tuple[float, float] | None:
     """
     Geocodifica um endereço. Retorna (latitude, longitude) ou None.
@@ -157,8 +234,9 @@ def geocodificar(endereco: str, api_key: str) -> tuple[float, float] | None:
         loc = results[0].get("geometry", {}).get("location", {})
         lat, lng = loc.get("lat"), loc.get("lng")
         if lat is not None and lng is not None:
-            _salvar_cache(chave, float(lat), float(lng))
-            return (float(lat), float(lng))
+            lat, lng = _conferir_com_cep(endereco, float(lat), float(lng), api_key)
+            _salvar_cache(chave, lat, lng)
+            return (lat, lng)
 
     if status == "ZERO_RESULTS":
         # Endereço que o Google não resolve: cacheia a falha para não
