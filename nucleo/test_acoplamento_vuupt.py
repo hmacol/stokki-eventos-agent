@@ -64,6 +64,7 @@ PERMITIDOS = {
     "painel_agentes/test_editar_endereco_pedidos_lote.py",
     "painel_agentes/test_agendamento_equipe.py",  # 04/10: so simula a Vuupt (mock) pro reagendar da equipe
     "painel_agentes/test_reagendar_pedidos_lote.py",
+    "painel_agentes/test_mudar_data_rota.py",  # 22/12: so simula o rotas_client (mock) pro mudar data
     "painel_agentes/torre_controle.py",
     "pipeline.py",
     "portal_cliente/dados_cliente.py",

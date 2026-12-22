@@ -6819,13 +6819,13 @@ def _corpo_mudanca_data():
 @exige_mesma_origem
 def api_checar_mudanca_data():
     """Janela "Mudar data" (Hugo, 22/12): ao escolher o dia, avisos de dia fixo, agendamento,
-    escolha pelo app e publicacao (mudar_data_rota.checar). So le."""
+    escolha pelo app, publicacao e rodizio do novo dia (mudar_data_rota.checar). So le."""
     import mudar_data_rota
     try:
         _, rascunho_id, nova_data = _corpo_mudanca_data()
     except ValueError as e:
         return jsonify({"erro": str(e)}), 400
-    return jsonify(mudar_data_rota.checar(rascunho_id, nova_data.isoformat()))
+    return jsonify(mudar_data_rota.checar(rascunho_id, nova_data.isoformat(), config=_carregar_config()))
 
 
 @app.route("/api/planejamento/mudar-data", methods=["POST"])

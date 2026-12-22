@@ -171,7 +171,7 @@ class TestEndpoints(_Base):
         r = self.cliente.post(CHECAR, json={"rascunho_id": 42, "nova_data": "2026-12-23"}, headers=ORIGEM)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json(), {"ok": True, "status": "RASCUNHO"})
-        self.checar.assert_called_once_with(42, "2026-12-23")
+        self.checar.assert_called_once_with(42, "2026-12-23", config=CONFIG)   # regra 24: lista de carros do novo dia
 
 
 def _dados_tela(dia, rascunhos):
@@ -297,6 +297,46 @@ const saida = {};
   saida.historico = [historicoAdiadaHtml({ adiada_de: "2026-12-22", adiada_motivo: "<b>chuva</b>", adiada_por: "ana" }),
                      historicoAdiadaHtml({ adiada_de: "2026-12-22", adiada_motivo: null, adiada_por: "ana" }),
                      historicoAdiadaHtml({ adiada_de: null })];
+
+  // regra 24: rodizio no novo dia, recalculado sem chamar o servidor de novo ao trocar motorista/carro
+  global.VEICULOS = [...VEICULOS, { vehicle_id: 5, placa: "RDZ5E55" }, { vehicle_id: 6, placa: "LVR6F66" }];
+  const rodizio = () => el("mudar-data-aviso-rodizio").innerHTML;
+  const checarCom = async (rota, dia, resposta) => {
+    el("mudar-data-dia").value = dia;
+    const q = checarMudancaData(rota); await espera();
+    const durante = rodizio();
+    responder(resposta); await q;
+    return durante;
+  };
+  const comRodizio = { ok: true, carros_em_rodizio: [5, 7], tem_centro_expandido: true };
+  const enviada5 = { id: 7, status: "ENVIADO", agent_id: 10, vehicle_id: 5, data_alvo: "2026-12-22" };
+  const rz = saida.rodizio = {};
+  radio = { value: "manter" };
+  await checarCom(enviada5, "2026-12-23", comRodizio);
+  rz.manter = rodizio();
+  const chamadasAntes = chamadas.length;
+  radio = { value: "ofertar" }; mostrarAvisoRodizioMudarData(enviada5); rz.ofertar = rodizio();
+  radio = { value: "outro" };
+  for (const [nome, valor] of [["outro6", "6"], ["outro5", "5"], ["outro7", "7"], ["outro_sem_carro", ""]]) {
+    el("mudar-data-select-veiculo").value = valor; mostrarAvisoRodizioMudarData(enviada5); rz[nome] = rodizio();
+  }
+  rz.sem_chamar_o_servidor = chamadas.length === chamadasAntes;
+  el("mudar-data-select-veiculo").value = "5";
+  rz.durante_outro_dia = await checarCom(enviada5, "2026-12-24", comRodizio);   // trocar o dia apaga ate a resposta
+  rz.outro5_dia24 = rodizio();
+  radio = { value: "manter" };
+  await checarCom(enviada5, "2026-12-23", { ...comRodizio, tem_centro_expandido: false });
+  rz.sem_centro = [rodizio()];
+  radio = { value: "outro" }; el("mudar-data-select-veiculo").value = "5"; mostrarAvisoRodizioMudarData(enviada5);
+  rz.sem_centro.push(rodizio());
+  radio = null;
+  await checarCom({ id: 8, status: "RASCUNHO", vehicle_id: 5, data_alvo: "2026-12-22" }, "2026-12-23", comRodizio);
+  rz.rascunho = rodizio();
+  await checarCom({ id: 8, status: "RASCUNHO", vehicle_id: 6, data_alvo: "2026-12-22" }, "2026-12-23", comRodizio);
+  rz.rascunho_livre = rodizio();
+  await checarCom({ id: 8, status: "RASCUNHO", vehicle_id: 5, data_alvo: "2026-12-22" }, "2026-12-23",
+                  { ok: false, erro: "A rota já é de 23/12." });
+  rz.recusa = rodizio();
   console.log(JSON.stringify(saida));
 })();
 """
@@ -376,7 +416,10 @@ class TestTela(_Base):
         html = self._html()
         codigo = "\n".join(_funcao_js(html, n) for n in (
             "escaparHtml", "diaMesBr", "avisosChecagemMudarData", "textoResultadoMudarData",
-            "historicoAdiadaHtml", "confirmarMudarData", "montarSelectVeiculo"))
+            "historicoAdiadaHtml", "confirmarMudarData", "montarSelectVeiculo", "checarMudancaData",
+            "carroDaRotaMudarData", "avisoRodizioMudarData", "mostrarAvisoRodizioMudarData"))
+        self._tem(html, "let checagemMudarData = null;")
+        codigo = "let checagemMudarData = null;\nconst DATA_ALVO_ISO = '2026-12-22';\n" + codigo
         escaparHtml_falso = ("const _escapes = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;'};\n"
                              "global.document_escapar = s => String(s).replace(/[&<>\"']/g, c => _escapes[c]);\n")
         # escaparHtml de verdade usa um <div>; no node troca pela mesma regra sem DOM
@@ -446,6 +489,31 @@ class TestTela(_Base):
                          '<span class="selo-tarde selo-adiada" title="por ana">Adiada de 22/12: &lt;b&gt;chuva&lt;/b&gt;</span>')
         self.assertIn(">Veio de 22/12</span>", s["historico"][1])
         self.assertEqual(s["historico"][2], "")
+
+        # regra 24: rodizio no novo dia (so avisa, nao trava)
+        def aviso(placa, dia="23/12"):
+            return f"<div>A placa {placa} está no rodízio em {dia} e a rota tem parada no Centro Expandido.</div>"
+        rz = s["rodizio"]
+        self.assertEqual(rz["manter"], aviso("RDZ5E55"))
+        self.assertEqual(rz["ofertar"], "")
+        self.assertEqual(rz["outro6"], "")
+        self.assertEqual(rz["outro5"], aviso("RDZ5E55"))
+        self.assertEqual(rz["outro7"], aviso("do carro escolhido"))   # em rodizio, placa fora de VEICULOS
+        self.assertEqual(rz["outro_sem_carro"], "")
+        self.assertTrue(rz["sem_chamar_o_servidor"])
+        self.assertEqual(rz["durante_outro_dia"], "")
+        self.assertEqual(rz["outro5_dia24"], aviso("RDZ5E55", "24/12"))
+        self.assertEqual(rz["sem_centro"], ["", ""])
+        self.assertEqual(rz["rascunho"], aviso("RDZ5E55"))
+        self.assertEqual(rz["rascunho_livre"], "")
+        self.assertEqual(rz["recusa"], "")
+        # abrir a janela zera o aviso; trocar o radio, o motorista ou o carro recalcula
+        self._tem(abrir, "checagemMudarData = null;")
+        self._tem(abrir, 'document.getElementById("mudar-data-aviso-rodizio").innerHTML = "";')
+        self._casa(abrir, r"el\.onchange = \(\) => \{[^}]*mostrarAvisoRodizioMudarData\(r\);")
+        self._casa(abrir, r"selectMotorista\.onchange = \(\) => \{[^}]*\}[^}]*mostrarAvisoRodizioMudarData\(r\);\s*\};")
+        self._tem(abrir, "selectVeiculo.onchange = () => mostrarAvisoRodizioMudarData(r);")
+        self._tem(html, 'id="mudar-data-aviso-rodizio"')
 
     @unittest.skipUnless(shutil.which("node"), "node ausente")
     def test_postjson_de_verdade_entrega_os_erros_que_a_janela_separa(self):

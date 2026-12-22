@@ -281,6 +281,7 @@ class _BaseOrquestracao(unittest.TestCase):
         self.espelhar = dubl(sincronizar_vuupt, "espelhar_rota_agora", return_value=True)   # nunca a Vuupt
         self.avisar =dubl(aviso_rota_adiada, "avisar", return_value={"grupo": True, "embarcadores": []})
         self.trava = dubl(veiculos_regras, "trava_sem_carro_ligada", return_value=False)
+        self.seletor = dubl(planejamento_rotas, "seletor_veiculos", return_value=[])   # checar: nunca a Vuupt
 
         rascunhos_rota.criar_lote_rascunhos(HOJE, [{"nome": "Planejamento - 22/12/2026 - #7",
                                                     "start_location_base_id": 1,
@@ -974,7 +975,8 @@ class TestChecar(_BaseOrquestracao):
         self.assertEqual(r, {"ok": True, "status": "OFERTADA", "motorista_nome": "João",
                              "fora_do_dia": [{"service_id": 2, "codigo": "PS-2"}],
                              "agendados": [{"service_id": 3, "codigo": "PS-3", "data": "2026-12-26"}],
-                             "escolhida_pelo_app": True, "publicada": True})
+                             "escolhida_pelo_app": True, "publicada": True,
+                             "carros_em_rodizio": [], "tem_centro_expandido": False})
         self.assertEqual(self._rascunho()["data_alvo"], "2026-12-22")   # so le
 
     def test_checar_rascunho_sem_oferta(self):
@@ -989,6 +991,52 @@ class TestChecar(_BaseOrquestracao):
         self.assertEqual(self.mdr.checar(999999, "2026-12-23", hoje=HOJE), {"ok": False, "erro": "Rota não encontrada."})
         self.assertFalse(self.mdr.checar(self.rid, "23/12", hoje=HOJE)["ok"])
         self.checagem.assert_not_called()
+
+
+class TestChecarRodizio(TestChecar):
+    """Regra 24 (22/12): a checagem devolve os carros em rodizio no NOVO dia e se a rota tem
+    parada no Centro Expandido. Falha em qualquer dos dois nao derruba a checagem."""
+    # os da checagem ja rodam na classe mae
+    test_checar_devolve_os_avisos_da_janela = test_checar_rascunho_sem_oferta = test_checar_recusa_o_dia = None
+
+    CONFIG = {"vuupt_api": {"token": "T"}}
+
+    def test_checar_devolve_carros_em_rodizio_do_novo_dia(self):
+        self.seletor.return_value = [{"vehicle_id": 5, "placa": "RDZ5E55", "rodizio_no_dia": True},
+                                     {"vehicle_id": 6, "placa": "LVR6F66", "rodizio_no_dia": False}]
+        r = self.mdr.checar(self.rid, "2026-12-23", hoje=HOJE, config=self.CONFIG)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["carros_em_rodizio"], [5])
+        self.seletor.assert_called_once_with(self.CONFIG, AMANHA)   # o novo dia, nao o da rota (22/12)
+
+    def test_checar_sem_lista_de_carros_nao_falha(self):
+        self.seletor.side_effect = RuntimeError("Vuupt fora")
+        with self.assertLogs(self.mdr.logger, "WARNING") as log:
+            r = self.mdr.checar(self.rid, "2026-12-23", hoje=HOJE, config=self.CONFIG)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["carros_em_rodizio"], [])
+        self.assertIn("Vuupt fora", log.output[0])
+
+    def test_checar_sem_config_nao_falha(self):
+        for config in (None, {}):
+            with self.assertLogs(self.mdr.logger, "WARNING"):
+                r = self.mdr.checar(self.rid, "2026-12-23", hoje=HOJE, config=config)
+            self.assertTrue(r["ok"], config)
+            self.assertEqual(r["carros_em_rodizio"], [], config)
+        self.seletor.assert_not_called()   # sem config nao tenta a Vuupt
+
+    def test_checar_tem_centro_expandido(self):
+        self.assertFalse(self.mdr.checar(self.rid, "2026-12-23", hoje=HOJE)["tem_centro_expandido"])  # sem coordenada
+        self._sql("UPDATE rascunhos_parada SET latitude = -23.5503, longitude = -46.6339 "   # Praca da Se
+                  "WHERE rascunho_id = ? AND service_id = 2", (self.rid,))
+        self.assertTrue(self.mdr.checar(self.rid, "2026-12-23", hoje=HOJE)["tem_centro_expandido"])
+        import planejamento_rotas
+        with mock.patch.object(planejamento_rotas, "_anotar_centro_expandido", side_effect=RuntimeError("sem poligono")):
+            with self.assertLogs(self.mdr.logger, "WARNING"):
+                r = self.mdr.checar(self.rid, "2026-12-23", hoje=HOJE)
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["tem_centro_expandido"])
+        self.assertEqual(self._rascunho()["data_alvo"], "2026-12-22")   # so le
 
 
 if __name__ == "__main__":

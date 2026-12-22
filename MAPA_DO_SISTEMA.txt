@@ -2176,7 +2176,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (não abre conversa; prévia do texto no próprio grupo).
  mudar_data_rota.py        Botão "Mudar data" do card (22/12; POST /api/planejamento/mudar-data,
                            janela consulta POST /api/planejamento/checar-mudanca-data: dia fixo,
-                           agendados, escolha pelo app, publicação; só lê). Rascunho/publicada:
+                           agendados, escolha pelo app, publicação e aviso de rodízio do carro no
+                           novo dia com parada no Centro Expandido, só avisa; só lê). Rascunho/publicada:
                            rascunhos_rota.mudar_data (dia, hora, lote, nome, colunas adiada_*);
                            publicação retirada; oferta escolhida pelo app acompanha a data. Enviada:
                            valida tudo ANTES da Vuupt (motivo, dia, motorista manter/outro/ofertar,

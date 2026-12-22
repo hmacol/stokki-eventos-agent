@@ -2337,6 +2337,7 @@
       <input type="date" id="mudar-data-dia" style="width:100%;">
     </div>
     <div class="subtitulo" id="mudar-data-avisos" aria-live="polite"></div>
+    <div class="subtitulo" id="mudar-data-aviso-rodizio" aria-live="polite"></div>
     <div id="mudar-data-campos-enviada">
       <div class="campo-reagendar">
         <label>Motorista</label>
@@ -7162,22 +7163,55 @@
     return linhas.join("\n");
   }
 
+  // Rodízio no novo dia (regra 24): a última checagem desta abertura da janela ({ dia, resp }),
+  // pra recalcular o aviso ao trocar motorista/carro sem chamar o servidor de novo
+  let checagemMudarData = null;
+
+  // carro que vai na rota: rascunho e "Manter" = o atual; "Direcionar para outro" = o escolhido; "Ofertar" = nenhum
+  function carroDaRotaMudarData(r) {
+    if (r.status !== "ENVIADO") return Number(r.vehicle_id) || null;
+    const escolha = document.querySelector('input[name="mudar-data-motorista"]:checked');
+    const motorista = escolha ? escolha.value : "";
+    if (motorista === "manter") return Number(r.vehicle_id) || null;
+    if (motorista === "outro") return Number(document.getElementById("mudar-data-select-veiculo").value) || null;
+    return null;
+  }
+
+  // mesma regra do confirmarRodizio do card, com o rodízio do NOVO dia: só avisa, não trava
+  function avisoRodizioMudarData(resp, vehicleId, dia) {
+    if (!resp || !resp.ok || !resp.tem_centro_expandido || !vehicleId) return "";
+    if (!(resp.carros_em_rodizio || []).includes(vehicleId)) return "";
+    const veiculo = (VEICULOS || []).find(v => v.vehicle_id === vehicleId);
+    const placa = veiculo && veiculo.placa ? veiculo.placa : "do carro escolhido";
+    return `A placa ${placa} está no rodízio em ${diaMesBr(dia)} e a rota tem parada no Centro Expandido.`;
+  }
+
+  function mostrarAvisoRodizioMudarData(r) {
+    const texto = checagemMudarData
+      ? avisoRodizioMudarData(checagemMudarData.resp, carroDaRotaMudarData(r), checagemMudarData.dia) : "";
+    document.getElementById("mudar-data-aviso-rodizio").innerHTML = texto ? `<div>${escaparHtml(texto)}</div>` : "";
+  }
+
   async function checarMudancaData(r) {
     const campoDia = document.getElementById("mudar-data-dia");
     const caixa = document.getElementById("mudar-data-avisos");
     const dia = campoDia.value;
     caixa.innerHTML = "";
+    checagemMudarData = null;
+    mostrarAvisoRodizioMudarData(r);
     if (!dia) return;
     caixa.textContent = "Conferindo o novo dia...";
-    let linhas;
+    let linhas, resp = null;
     try {
-      const resp = await postJSON("/api/planejamento/checar-mudanca-data", { rascunho_id: r.id, nova_data: dia });
+      resp = await postJSON("/api/planejamento/checar-mudanca-data", { rascunho_id: r.id, nova_data: dia });
       linhas = avisosChecagemMudarData(resp, r.data_alvo || DATA_ALVO_ISO);
     } catch (e) {
       linhas = [`A checagem do novo dia falhou: ${e.message}`];
     }
     if (campoDia.value !== dia) return;  // trocou o dia no meio: vale a checagem do dia novo
     caixa.innerHTML = linhas.map(l => `<div>${escaparHtml(l)}</div>`).join("");
+    checagemMudarData = { dia, resp };
+    mostrarAvisoRodizioMudarData(r);
   }
 
   function abrirMudarData(rascunhoId) {
@@ -7191,6 +7225,8 @@
     campoDia.min = new Date().toLocaleDateString("sv-SE");
     campoDia.value = "";
     document.getElementById("mudar-data-avisos").innerHTML = "";
+    checagemMudarData = null;
+    document.getElementById("mudar-data-aviso-rodizio").innerHTML = "";
     document.getElementById("mudar-data-erro").textContent = "";
     document.getElementById("mudar-data-campos-enviada").hidden = !enviada;
     document.getElementById("mudar-data-motivo").value = "";
@@ -7203,7 +7239,7 @@
     const blocoOutro = document.getElementById("mudar-data-outro");
     radios.forEach(el => {
       el.checked = temMotorista && el.value === "manter";
-      el.onchange = () => { blocoOutro.hidden = el.value !== "outro"; };
+      el.onchange = () => { blocoOutro.hidden = el.value !== "outro"; mostrarAvisoRodizioMudarData(r); };
     });
     blocoOutro.hidden = true;
     const selectMotorista = document.getElementById("mudar-data-select-motorista");
@@ -7214,7 +7250,9 @@
     selectMotorista.onchange = () => {
       const m = MOTORISTAS.find(x => x.agent_id === Number(selectMotorista.value));
       selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: m ? m.vehicle_id : null }, true);
+      mostrarAvisoRodizioMudarData(r);
     };
+    selectVeiculo.onchange = () => mostrarAvisoRodizioMudarData(r);
     campoDia.onchange = () => checarMudancaData(r);
     const confirmar = document.getElementById("botao-mudar-data-confirmar");
     const cancelar = document.getElementById("botao-mudar-data-cancelar");

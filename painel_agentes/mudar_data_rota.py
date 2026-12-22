@@ -51,9 +51,35 @@ def _recusa(erro: str) -> dict:
     return {"ok": False, "erro": erro}
 
 
-def checar(rascunho_id: int, data: str, hoje: date | None = None) -> dict:
+def _carros_em_rodizio(config: dict | None, dia: date) -> list[int]:
+    """Regra 24: vehicle_id dos carros com a placa no rodizio no novo dia. Sem a lista
+    (sem config, Vuupt fora) nenhum: a janela so deixa de avisar."""
+    if not config:
+        logger.warning(f"Mudar data: sem config, carros em rodizio de {dia} nao lidos")
+        return []
+    try:
+        return [v["vehicle_id"] for v in planejamento_rotas.seletor_veiculos(config, dia) if v.get("rodizio_no_dia")]
+    except Exception as e:  # noqa: BLE001 -- e so aviso: a checagem nunca falha por isso
+        logger.warning(f"Mudar data: carros em rodizio de {dia} nao lidos: {e}")
+        return []
+
+
+def _tem_centro_expandido(rascunho: dict) -> bool:
+    """Regra 24: alguma parada no Centro Expandido (mesma conta do aviso de troca de carro do card)."""
+    try:
+        copia = {"paradas": rascunho["paradas"]}
+        planejamento_rotas._anotar_centro_expandido([copia])
+        return bool(copia["tem_centro_expandido"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Rascunho {rascunho.get('id')}: Centro Expandido nao conferido: {e}")
+        return False
+
+
+def checar(rascunho_id: int, data: str, hoje: date | None = None, config: dict | None = None) -> dict:
     """O que a janela mostra ao escolher o dia (nada trava): pedidos de dia fixo fora do
-    dia de visita, pedidos agendados pra outra data, escolha pelo app e publicacao. So le."""
+    dia de visita, pedidos agendados pra outra data, escolha pelo app, publicacao e, pro
+    aviso de rodizio (regra 24), os carros em rodizio no novo dia e se a rota passa no
+    Centro Expandido. So le."""
     rascunho = rascunhos_rota.buscar_rascunho(rascunho_id)
     if not rascunho:
         return _recusa("Rota não encontrada.")
@@ -75,7 +101,9 @@ def checar(rascunho_id: int, data: str, hoje: date | None = None) -> dict:
             "fora_do_dia": janela["fora_do_dia"], "agendados": janela["agendados"],
             "escolhida_pelo_app": (status != rascunhos_rota.STATUS_ENVIADO
                                    and bool(oferta and oferta["status"] == "ESCOLHIDA")),
-            "publicada": status == rascunhos_rota.STATUS_OFERTADA or bool(rascunho.get("oferta_agendada_em"))}
+            "publicada": status == rascunhos_rota.STATUS_OFERTADA or bool(rascunho.get("oferta_agendada_em")),
+            "carros_em_rodizio": _carros_em_rodizio(config, nova),
+            "tem_centro_expandido": _tem_centro_expandido(rascunho)}
 
 
 def mudar(rascunho_id: int, nova_data: date, *, usuario: str, config: dict, motivo: str = "",
