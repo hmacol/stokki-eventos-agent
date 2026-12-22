@@ -178,6 +178,23 @@ class JobTest(unittest.TestCase):
         self.assertIn("foi cancelada", avisos[0]["texto"])
         self.assertIn(f"rota:{rid}:cancelada", avisos[0]["assinatura"])
 
+    def test_adiamento_com_data_ruim_cai_para_rota_cancelada(self):
+        rid = self._cancelar_rota_avisada()
+        av.registrar_adiamento(self.conn, rid, "23/12")
+        self.conn.commit()
+        with self.assertLogs("nucleo.avisos_app_whatsapp", "WARNING") as log:
+            avisos = self.coletar()
+        self.assertEqual(self.tipos(avisos), ["rota_cancelada"])
+        self.assertIn(f"rota:{rid}:cancelada", avisos[0]["assinatura"])
+        self.assertIn(str(rid), log.output[0])
+
+    def test_desfazer_adiamento_volta_a_rota_cancelada(self):
+        rid = self._cancelar_rota_avisada()
+        av.registrar_adiamento(self.conn, rid, "2026-12-23")
+        av.desfazer_adiamento(self.conn, rid)
+        self.conn.commit()
+        self.assertEqual(self.tipos(self.coletar()), ["rota_cancelada"])
+
     def test_adiamento_de_rota_que_o_motorista_nao_conhecia_nao_avisa(self):
         self.coletar()
         rid = self.rota(["PS-1"])

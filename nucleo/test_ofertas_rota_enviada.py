@@ -533,6 +533,19 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertNotIn("Vuupt", texto)
         self.assertLessEqual(len(texto), 200)
 
+    def test_aviso_da_escolha_de_rota_sem_motorista_original(self):
+        # mudar data com "ofertar": a rota e reenviada sem motorista e ofertada
+        self._sql("UPDATE nucleo_rotas SET agent_id = NULL, motorista_cpf = NULL WHERE id = ?", (self.rota_id,))
+        self._abrir()
+        r = self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/escolher", headers=self._h(OUTRO))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self._rodar("10:02")
+        texto = [e for e in self.enviados if e["tipo"] == "rota_escolhida"][0]["texto"]
+        self.assertIn(f"Motorista {OUTRO} quer a rota", texto)
+        self.assertNotIn("None", texto)
+        self.assertNotIn("que era de", texto)
+        self.assertIn("Confirme no card da rota, no planejamento.", texto)
+
     def test_grupo_primeiro_sem_aviso_no_grupo_ninguem_recebe_particular(self):
         # revisao 21/11: teto do dia ou canal em pausa no aviso do grupo nao conta como "ja avisado"
         self._sql("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id IN (?, ?)", (OUTRO, TERCEIRO))

@@ -2023,7 +2023,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            chamado (equipe respondeu no chat de Ajuda e ele não leu em 3 min). Rota adiada (22/12,
                            "Mudar data" com o motorista mantido): registrar_adiamento grava a rota cancelada em
                            avisos_app_adiamentos e, no lugar de rota_cancelada, sai rota_adiada ("adiada para DD/MM",
-                           qualquer dia de destino). Canal próprio em
+                           qualquer dia de destino; reenvio falho = desfazer_adiamento, volta a cancelada;
+                           para_data ilegível = log e rota_cancelada). Canal próprio em
                            notificar_whatsapp (origem motorista_aviso_app, teto avisos_app_motoristas.teto_diario=40) com
                            trava avisos_app_motoristas.forcar_destino_whatsapp (ausente = DESLIGADO, número = piloto,
                            "" = real). Sem flag mostra o que avisaria; --exemplos [NUMERO] manda os 5 textos de teste;
@@ -2181,7 +2182,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            valida tudo ANTES da Vuupt (motivo, dia, motorista manter/outro/ofertar,
                            Lalamove, trava de carro), cancelar_rota_enviada, muda o dia, aplica o
                            motorista, confirmar_envio_rascunhos e, com ofertar, ofertar_pela_equipe.
-                           Reenvio falho: rota em Pendentes de envio do novo dia. Depois do
+                           Reenvio falho: rota em Pendentes de envio do novo dia, erro no card e
+                           (motorista mantido) desfazer_adiamento. Depois do reenvio a rota antiga é
+                           espelhada na hora (sincronizar_vuupt.espelhar_rota_agora, só leitura): some
+                           do app sem esperar o :15/:45. "Outro" com o mesmo motorista conta como
+                           manter (adiamento e oferta escolhida acompanham), com o carro novo. Depois do
                            cancelamento, se a data mudou, o aviso da equipe (aviso_rota_adiada) sai sempre;
                            data que não mudou = recusa sem aviso. Clique duplo: 2º pedido recusado.
  aviso_rota_adiada.py      Aviso da rota enviada que mudou de dia: grupo "Rotas canceladas" do

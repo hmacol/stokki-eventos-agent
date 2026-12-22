@@ -13,6 +13,7 @@ docs/superpowers/specs/2026-12-22-mudar-data-rota-design.md, "regra N" = de la).
     (regra 11). Depois que o cancelamento deu certo nada volta atras. Se a data nao
     mudou, recusa com o motivo e nenhum aviso de adiamento; se mudou, excecao vira
     aviso e o aviso da equipe (aviso_rota_adiada) sai SEMPRE (regras 14 e 16).
+    Depois do reenvio a rota antiga e espelhada na hora (espelhar_rota_agora, so leitura).
     Um mudar por rascunho de cada vez (guarda de clique duplo em memoria).
 
 Recebe o config pronto do endpoint: nao le config.yaml.
@@ -194,6 +195,41 @@ def _registrar_adiamento(rota_id: int, para: str) -> list[str]:
         return [f"Aviso de rota adiada ao motorista não registrado ({e}): ele pode receber \"rota cancelada\"."]
 
 
+def _desfazer_adiamento(rota_id: int) -> list[str]:
+    """Reenvio falhou: a rota nao volta pro motorista, entao o aviso volta a ser "cancelada" (A1)."""
+    try:
+        with closing(nucleo_banco.conectar()) as conn:
+            avisos_app_whatsapp.desfazer_adiamento(conn, rota_id)
+            conn.commit()
+        return []
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Rota {rota_id} do nucleo: adiamento nao desfeito: {e}")
+        return [f"Aviso de rota adiada não desfeito ({e}): o motorista pode receber \"rota adiada\"."]
+
+
+def _oferta_acompanha(rid: int, para: str, config: dict) -> list[str]:
+    """Rota enviada escolhida pelo app, com o motorista mantido: a oferta acompanha a data (A5)."""
+    try:
+        if ofertas_rota.mudar_data_oferta(rid, para):
+            avisar_motoristas_rotas.push_ofertas_vps(config.get("confirmacao_rotas", {}))
+        return []
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Rascunho {rid}: oferta escolhida pelo app nao acompanhou a data {para}: {e}")
+        return [f"A escolha pelo app não acompanhou a nova data ({e}): confira em Minhas ofertas do motorista."]
+
+
+def _espelhar_rota_antiga(token: str, vuupt_route_id) -> list[str]:
+    """Tira a rota cancelada do nucleo (e do app) na hora, sem esperar o espelho :15/:45 (A2). So leitura da Vuupt."""
+    try:
+        from nucleo import sincronizar_vuupt
+        if sincronizar_vuupt.espelhar_rota_agora(token, vuupt_route_id):
+            return []
+    except Exception as e:  # noqa: BLE001 -- espelhar_rota_agora nao levanta; defesa
+        logger.warning(f"Rota {vuupt_route_id}: espelho imediato da rota antiga falhou: {e}")
+    return ["A rota antiga pode continuar aparecendo no app do motorista por até 30 minutos "
+            "(o espelho imediato falhou)."]
+
+
 def _sairam(envio: dict) -> dict:
     """Pedidos que o reenvio tirou da rota (voltaram ao pool), com o motivo (regra 19)."""
     sairam = {c: "não liberado na Stokki" for c in envio.get("codigos_nao_prontos") or []}
@@ -231,8 +267,15 @@ def _mudar_enviada(rascunho: dict, nova_data: date, *, usuario, config, motivo, 
     if erro:
         return _recusa(erro)
 
-    # 4. o retrato e `rascunho` (de antes); a rota antiga do nucleo so importa pra quem fica
-    rota_antiga = _rota_antiga(rid) if motorista == "manter" else None
+    # 4. o retrato e `rascunho` (de antes); a rota antiga do nucleo so importa pra quem fica.
+    # "Outro" com o MESMO motorista conta como manter pro adiamento (A6), com o carro escolhido.
+    fica = motorista == "manter" or (motorista == "outro"
+                                     and str(agent_id or "") == str(rascunho.get("agent_id") or ""))
+    if motorista == "outro":
+        quem = motorista_nome or f"agente {agent_id}"
+    else:
+        quem = rascunho.get("motorista_nome") or f"agente {rascunho.get('agent_id')}"
+    rota_antiga = _rota_antiga(rid) if fica else None
 
     # 5. unica recusa depois da validacao: a Vuupt (rota iniciada, falha) -- nada mudou
     cancelamento = rascunhos_rota.cancelar_rota_enviada(rid, config.get("vuupt_api", {}).get("token", ""))
@@ -250,27 +293,58 @@ def _mudar_enviada(rascunho: dict, nova_data: date, *, usuario, config, motivo, 
 
     # 7 a 9. daqui nada volta atras, excecao vira aviso
     nome, avisos, sairam, oferta, reenvio = mudanca["nome"], list(mudanca["avisos"]), {}, None, None
+    if fica and rota_antiga is None:
+        avisos.append(f"Não achei a rota antiga no núcleo: {quem} pode receber \"rota cancelada\" "
+                      f"em vez de \"rota adiada\".")
+    if fica:
+        avisos += _oferta_acompanha(rid, para, config)
+    adiamento_registrado, vuupt_route_id_novo = False, None
     try:
         # excecao na troca para aqui: nunca reenvia com o motorista errado
         if motorista == "outro":
             rascunhos_rota.trocar_motorista(rid, agent_id, vehicle_id, motorista_nome)
         elif motorista == "ofertar":
             rascunhos_rota.trocar_motorista(rid, None, None, None)
-        elif rota_antiga is not None:
-            avisos += _registrar_adiamento(rota_antiga["id"], para)
+        if fica and rota_antiga is not None:
+            erro_adiamento = _registrar_adiamento(rota_antiga["id"], para)
+            adiamento_registrado = not erro_adiamento
+            avisos += erro_adiamento
         envio = planejamento_rotas.confirmar_envio_rascunhos([rid], config)[0]
         reenvio = {"ok": bool(envio.get("ok"))}
         for campo in ("erro", "aviso"):
             if envio.get(campo):
                 reenvio[campo] = envio[campo]
         sairam = _sairam(envio)
-        if motorista == "ofertar" and reenvio["ok"]:
-            oferta = _ofertar(rid, envio.get("vuupt_route_id"), usuario, config)
+        vuupt_route_id_novo = envio.get("vuupt_route_id")
     except Exception as e:  # noqa: BLE001
         logger.exception(f"Rascunho {rid}: falha depois do cancelamento na Vuupt (mudar data {de} -> {para})")
         avisos.append(f"Erro depois do cancelamento na Vuupt: {e}")
         if reenvio is None:
             reenvio = {"ok": False, "erro": str(e)}
+
+    # A4 (regra 12): o erro fica no card. O enviar_rascunho que devolve ok falso ja marca (ERRO_ENVIO);
+    # excecao na troca/no reenvio (ou a que o confirmar_envio_rascunhos engole) deixa RASCUNHO sem erro.
+    if not reenvio["ok"]:
+        try:
+            if (rascunhos_rota.buscar_rascunho(rid) or {}).get("status") == rascunhos_rota.STATUS_RASCUNHO:
+                rascunhos_rota.marcar_erro_envio(rid, reenvio.get("erro") or "Reenvio falhou sem detalhe.")
+        except Exception as e:  # noqa: BLE001
+            logger.exception(f"Rascunho {rid}: erro do reenvio nao gravado no card")
+            avisos.append(f"O erro do reenvio não foi gravado no card ({e}).")
+
+    # A1. reenvio falho: a rota nao volta pro motorista mantido, o aviso dele volta a ser "cancelada"
+    if fica and not reenvio["ok"]:
+        if adiamento_registrado:
+            avisos += _desfazer_adiamento(rota_antiga["id"])
+        avisos.append(f"O reenvio falhou: {quem} vai receber \"rota cancelada\" "
+                      f"(e \"nova rota\" quando ela for reenviada).")
+
+    # A2. a rota antiga sai do nucleo (e do app) agora, depois do A1 e antes da oferta e do aviso da equipe
+    if rascunho.get("vuupt_route_id"):
+        avisos += _espelhar_rota_antiga(config.get("vuupt_api", {}).get("token", ""), rascunho["vuupt_route_id"])
+
+    if motorista == "ofertar" and reenvio["ok"]:
+        oferta = _ofertar(rid, vuupt_route_id_novo, usuario, config)
 
     # 10. aviso da equipe: sempre que a data mudou, com o que aconteceu
     if not reenvio["ok"]:
@@ -281,10 +355,6 @@ def _mudar_enviada(rascunho: dict, nova_data: date, *, usuario, config, motivo, 
         desfecho = ("reenviada sem motorista e ofertada aos motoristas" if oferta["ok"]
                     else f"reenviada sem motorista; {oferta['erro']}")
     else:
-        if motorista == "outro":
-            quem = motorista_nome or f"agente {agent_id}"
-        else:
-            quem = rascunho.get("motorista_nome") or f"agente {rascunho.get('agent_id')}"
         desfecho = f"reenviada para {quem}"
     try:
         aviso = aviso_rota_adiada.avisar(rascunho, de, para, motivo, usuario, config,

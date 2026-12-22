@@ -138,6 +138,11 @@ def registrar_adiamento(conn, rota_id: int, para_data: str) -> None:
                  (rota_id, para_data, _agora_str(datetime.now())))
 
 
+def desfazer_adiamento(conn, rota_id: int) -> None:
+    """Tira a marca de ADIADA (o reenvio falhou): o aviso volta a ser "cancelada". Nao faz commit."""
+    conn.execute("DELETE FROM avisos_app_adiamentos WHERE rota_id = ?", (rota_id,))
+
+
 def texto_chamado(nome: str, trecho: str) -> str:
     trecho = re.sub(r"\s+", " ", str(trecho or "")).strip()
     if len(trecho) > 220:
@@ -218,8 +223,15 @@ def _avisos_de_rotas(conn, m: dict, hoje: date, agora: datetime) -> list[dict]:
         if cancelada:
             if linha["avisada"] and not linha["cancelada_avisada"]:
                 adiada = conn.execute("SELECT para_data FROM avisos_app_adiamentos WHERE rota_id = ?", (r["id"],)).fetchone()
-                tipo, chave, texto = (("rota_adiada", f"rota:{r['id']}:adiada", texto_rota_adiada(nome, quando, adiada["para_data"]))
-                                      if adiada else
+                texto_adiada = None
+                if adiada:
+                    try:
+                        texto_adiada = texto_rota_adiada(nome, quando, adiada["para_data"])
+                    except Exception as e:  # noqa: BLE001 -- linha ruim nao derruba os avisos dos outros
+                        logger.warning(f"Rota {r['id']}: adiamento com para_data invalida "
+                                       f"({adiada['para_data']!r}: {e}), aviso sai como rota_cancelada")
+                tipo, chave, texto = (("rota_adiada", f"rota:{r['id']}:adiada", texto_adiada)
+                                      if texto_adiada else
                                       ("rota_cancelada", f"rota:{r['id']}:cancelada", texto_rota_cancelada(nome, quando)))
                 avisos.append(_aviso(m, tipo, chave, texto,
                                      lambda conn=conn, cpf=cpf, rid=r["id"], ag=agora: conn.execute(

@@ -583,10 +583,12 @@ def texto_disponivel(oferta, valor: float | None, link: str) -> str:
 
 
 def texto_escolhida(oferta, rota, nome_escolheu: str, nome_original: str) -> str:
-    """Aviso pra equipe: alguem escolheu, falta confirmar no card (a troca na Vuupt vai sozinha)."""
+    """Aviso pra equipe: alguem escolheu, falta confirmar no card (a troca na Vuupt vai sozinha).
+    Rota sem motorista original (nome_original vazio) nao leva o "que era de"."""
     dia = f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}"
     nome_rota = _cortar(str(rota["nome"] or f"rota {oferta['rota_id']}").split(" - ")[-1], 20)
-    return _cortar(f"{_cortar(nome_escolheu, 40)} quer a rota {nome_rota} de {dia}, que era de {_cortar(nome_original, 40)}.\n"
+    era = f", que era de {_cortar(nome_original, 40)}" if nome_original else ""
+    return _cortar(f"{_cortar(nome_escolheu, 40)} quer a rota {nome_rota} de {dia}{era}.\n"
                    "Confirme no card da rota, no planejamento.", MAX_MENSAGEM)
 
 
@@ -651,7 +653,8 @@ def enviar_avisos(conn: sqlite3.Connection, config: dict, cfg: dict, modo_teste:
                                      link_da_oferta(cfg, o["id"]))
             tipo, coluna, grupo = "rota_disponivel", "aviso_grupo_em", destino_rotas
         else:
-            texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]), _nome(conn, o["agent_original"]))
+            texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]),
+                                    _nome(conn, o["agent_original"]) if o["agent_original"] else "")
             tipo, coluna, grupo = "rota_escolhida", "aviso_escolha_em", None   # sempre o grupo interno
         situacao = despachar(config, "ofertas_rota_enviada", tipo, texto, f"{tipo}:{o['id']}:{o['escolhido_por'] or 0}",
                              modo_teste=modo_teste, grupo_id=grupo)

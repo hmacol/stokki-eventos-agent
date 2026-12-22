@@ -238,7 +238,7 @@ class _BaseOrquestracao(unittest.TestCase):
         import documentacao_rota
         import mudar_data_rota
         import planejamento_rotas
-        from nucleo import avisos_app_whatsapp, banco as nucleo_banco, ofertas_rota_enviada
+        from nucleo import avisos_app_whatsapp, banco as nucleo_banco, ofertas_rota_enviada, sincronizar_vuupt
         from regras import ofertas_rota
         from regras import veiculos as veiculos_regras
         self.mdr = mudar_data_rota
@@ -277,7 +277,9 @@ class _BaseOrquestracao(unittest.TestCase):
         self.ofertar = dubl(ofertas_rota_enviada, "ofertar_pela_equipe", return_value={"ok": True, "oferta_id": 1})
         self.conectar = dubl(nucleo_banco, "conectar", return_value=self.conn_nucleo)
         self.registrar_adiamento = dubl(avisos_app_whatsapp, "registrar_adiamento")
-        self.avisar = dubl(aviso_rota_adiada, "avisar", return_value={"grupo": True, "embarcadores": []})
+        self.desfazer_adiamento = dubl(avisos_app_whatsapp, "desfazer_adiamento")
+        self.espelhar = dubl(sincronizar_vuupt, "espelhar_rota_agora", return_value=True)   # nunca a Vuupt
+        self.avisar =dubl(aviso_rota_adiada, "avisar", return_value={"grupo": True, "embarcadores": []})
         self.trava = dubl(veiculos_regras, "trava_sem_carro_ligada", return_value=False)
 
         rascunhos_rota.criar_lote_rascunhos(HOJE, [{"nome": "Planejamento - 22/12/2026 - #7",
@@ -603,6 +605,218 @@ class TestMudarEnviada(_BaseOrquestracao):
         self.cancelar.assert_called_once()
         self.confirmar.assert_called_once()
         self.avisar.assert_called_once()
+
+
+class TestMudarEnviadaRevisaoFinal(_BaseOrquestracao):
+    """Correcoes da revisao final (A1 a A6 do final-fix-brief)."""
+
+    FALHOU_MANTER = ("O reenvio falhou: João vai receber \"rota cancelada\" "
+                     "(e \"nova rota\" quando ela for reenviada).")
+    ESPELHO_FALHOU = ("A rota antiga pode continuar aparecendo no app do motorista por até 30 minutos "
+                      "(o espelho imediato falhou).")
+
+    def _oferta_escolhida(self, agente=AGENTE):
+        self.ofertas_rota.criar_ou_atualizar_oferta(self.rid, HOJE, {}, [{"agent_id": agente}])
+        self.ofertas_rota.aplicar_resposta_remota(self.rid, agente, "2026-12-22 08:00:00")
+
+    # A1 -----------------------------------------------------------------------
+    def test_a1_reenvio_falha_desfaz_o_adiamento(self):
+        self.resultado_envio = {"ok": False, "erro": "Rascunho sem paradas."}
+        r = self._mudar()
+        self.registrar_adiamento.assert_called_once_with(self.conn_nucleo, 10, "2026-12-23")
+        self.desfazer_adiamento.assert_called_once_with(self.conn_nucleo, 10)
+        self.assertIn(self.FALHOU_MANTER, r["avisos"])
+
+    def test_a1_excecao_no_reenvio_desfaz_o_adiamento(self):
+        self.confirmar.side_effect = RuntimeError("caiu")
+        with self.assertLogs("mudar_data_rota", "ERROR"):
+            r = self._mudar()
+        self.desfazer_adiamento.assert_called_once_with(self.conn_nucleo, 10)
+        self.assertIn(self.FALHOU_MANTER, r["avisos"])
+
+    def test_a1_reenvio_ok_nao_desfaz(self):
+        r = self._mudar()
+        self.desfazer_adiamento.assert_not_called()
+        self.assertNotIn(self.FALHOU_MANTER, r["avisos"])
+
+    def test_a1_outro_motorista_nao_desfaz_nem_avisa(self):
+        self.resultado_envio = {"ok": False, "erro": "x"}
+        r = self._mudar(motorista="outro", agent_id=999, vehicle_id=8, motorista_nome="Maria")
+        self.desfazer_adiamento.assert_not_called()
+        self.assertFalse(any(a.startswith("O reenvio falhou") for a in r["avisos"]))
+
+    def test_a1_desfazer_que_falha_vira_aviso(self):
+        self.resultado_envio = {"ok": False, "erro": "x"}
+        self.desfazer_adiamento.side_effect = RuntimeError("nucleo fora")
+        with self.assertLogs("mudar_data_rota", "WARNING"):
+            r = self._mudar()
+        self.assertTrue(any("nucleo fora" in a for a in r["avisos"]))
+        self.assertIn(self.FALHOU_MANTER, r["avisos"])
+
+    # A2 -----------------------------------------------------------------------
+    def test_a2_espelha_a_rota_antiga_depois_do_reenvio_e_antes_do_aviso(self):
+        ordem = []
+        self.espelhar.side_effect = lambda token, rota: ordem.append(("espelho", rota)) or True
+        self.confirmar.side_effect = lambda ids, config: ordem.append(("reenvio",)) or self._confirmar(ids, config)
+        self.avisar.side_effect = lambda *a, **kw: ordem.append(("aviso",)) or {"grupo": True, "embarcadores": []}
+        r = self._mudar(config={"vuupt_api": {"token": "TOKEN"}})
+        self.espelhar.assert_called_once_with("TOKEN", ROTA_VUUPT_ANTIGA)
+        self.assertEqual(ordem, [("reenvio",), ("espelho", ROTA_VUUPT_ANTIGA), ("aviso",)])
+        self.assertNotIn(self.ESPELHO_FALHOU, r["avisos"])
+
+    def test_a2_espelho_depois_do_desfazer_e_antes_da_oferta(self):
+        ordem = []
+        self.resultado_envio = {"ok": False, "erro": "x"}
+        self.desfazer_adiamento.side_effect = lambda conn, rid: ordem.append("desfazer")
+        self.espelhar.side_effect = lambda token, rota: ordem.append("espelho") or True
+        self._mudar()
+        self.assertEqual(ordem, ["desfazer", "espelho"])
+        ordem.clear()
+        self.resultado_envio = {"ok": True}
+        self._sql("UPDATE rascunhos_rota SET status = 'ENVIADO', vuupt_route_id = ?, data_alvo = '2026-12-22' "
+                  "WHERE id = ?", (ROTA_VUUPT_ANTIGA, self.rid))
+        self.ofertar.side_effect = lambda *a: ordem.append("oferta") or {"ok": True}
+        self._mudar(motorista="ofertar")
+        self.assertEqual(ordem, ["espelho", "oferta"])
+
+    def test_a2_espelho_em_todas_as_opcoes_e_mesmo_com_reenvio_falho(self):
+        for motorista, kw in (("ofertar", {}), ("outro", dict(agent_id=999, motorista_nome="Maria"))):
+            with self.subTest(motorista):
+                self._sql("UPDATE rascunhos_rota SET status = 'ENVIADO', vuupt_route_id = ?, data_alvo = '2026-12-22', "
+                          "agent_id = ? WHERE id = ?", (ROTA_VUUPT_ANTIGA, AGENTE, self.rid))
+                self.espelhar.reset_mock()
+                self._mudar(motorista=motorista, **kw)
+                self.espelhar.assert_called_once_with("", ROTA_VUUPT_ANTIGA)
+        self.resultado_envio = {"ok": False, "erro": "x"}
+        self._sql("UPDATE rascunhos_rota SET status = 'ENVIADO', vuupt_route_id = ?, data_alvo = '2026-12-22', "
+                  "agent_id = ? WHERE id = ?", (ROTA_VUUPT_ANTIGA, AGENTE, self.rid))
+        self.espelhar.reset_mock()
+        self._mudar()
+        self.espelhar.assert_called_once_with("", ROTA_VUUPT_ANTIGA)
+
+    def test_a2_espelho_falho_ou_com_excecao_vira_aviso_e_nao_recusa(self):
+        for efeito in ({"return_value": False}, {"side_effect": RuntimeError("caiu")}):
+            with self.subTest(efeito):
+                self._sql("UPDATE rascunhos_rota SET status = 'ENVIADO', vuupt_route_id = ?, data_alvo = '2026-12-22' "
+                          "WHERE id = ?", (ROTA_VUUPT_ANTIGA, self.rid))
+                self.espelhar.reset_mock(return_value=True, side_effect=True)
+                self.espelhar.configure_mock(**efeito)
+                r = self._mudar()
+                self.assertTrue(r["ok"])
+                self.assertTrue(r["reenvio"]["ok"])
+                self.assertIn(self.ESPELHO_FALHOU, r["avisos"])
+                self.assertEqual(self.avisar.call_args.kwargs["desfecho"], "reenviada para João")
+
+    def test_a2_sem_rota_vuupt_no_retrato_nao_espelha(self):
+        # o retrato vem do 1o buscar_rascunho: simula rota enviada sem id da Vuupt no retrato
+        original = rascunhos_rota.buscar_rascunho
+        chamadas = []
+
+        def buscar(rid):
+            chamadas.append(rid)
+            r = original(rid)
+            return dict(r, vuupt_route_id=None) if len(chamadas) == 1 else r
+        with mock.patch.object(rascunhos_rota, "buscar_rascunho", side_effect=buscar):
+            r = self._mudar()
+        self.assertTrue(r["ok"])
+        self.espelhar.assert_not_called()
+        self.assertNotIn(self.ESPELHO_FALHOU, r["avisos"])
+
+    # A3 -----------------------------------------------------------------------
+    def test_a3_manter_sem_rota_antiga_no_nucleo_avisa(self):
+        self.rota_do_rascunho.side_effect = lambda conn, rid: None
+        r = self._mudar()
+        self.registrar_adiamento.assert_not_called()
+        self.assertIn("Não achei a rota antiga no núcleo: João pode receber \"rota cancelada\" "
+                      "em vez de \"rota adiada\".", r["avisos"])
+
+    def test_a3_rota_antiga_presente_nao_avisa(self):
+        r = self._mudar()
+        self.assertFalse(any(a.startswith("Não achei a rota antiga") for a in r["avisos"]))
+
+    # A4 -----------------------------------------------------------------------
+    def test_a4_excecao_na_troca_marca_erro_no_card(self):
+        with mock.patch.object(rascunhos_rota, "trocar_motorista", side_effect=RuntimeError("banco travado")), \
+                self.assertLogs("mudar_data_rota", "ERROR"):
+            self._mudar(motorista="outro", agent_id=999, motorista_nome="Maria")
+        novo = self._rascunho()
+        self.assertEqual((novo["status"], novo["erro_envio"], novo["data_alvo"]),
+                         ("ERRO_ENVIO", "banco travado", "2026-12-23"))
+
+    def test_a4_excecao_no_reenvio_marca_erro_no_card(self):
+        self.confirmar.side_effect = RuntimeError("caiu")
+        with self.assertLogs("mudar_data_rota", "ERROR"):
+            self._mudar()
+        novo = self._rascunho()
+        self.assertEqual((novo["status"], novo["erro_envio"]), ("ERRO_ENVIO", "caiu"))
+
+    def test_a4_reenvio_que_ja_marcou_o_erro_nao_marca_de_novo(self):
+        self.resultado_envio = {"ok": False, "erro": "Rascunho sem paradas."}
+        with mock.patch.object(rascunhos_rota, "marcar_erro_envio", wraps=rascunhos_rota.marcar_erro_envio) as marcar:
+            self._mudar()
+        marcar.assert_called_once_with(self.rid, "Rascunho sem paradas.")   # so o do envio
+
+    def test_a4_excecao_engolida_pelo_confirmar_marca_erro_no_card(self):
+        # confirmar_envio_rascunhos devolve ok falso sem marcar quando o enviar_rascunho levanta
+        self.confirmar.side_effect = lambda ids, config: [{"rascunho_id": ids[0], "ok": False, "erro": "timeout"}]
+        r = self._mudar()
+        novo = self._rascunho()
+        self.assertEqual((novo["status"], novo["erro_envio"]), ("ERRO_ENVIO", "timeout"))
+        self.assertEqual(r["reenvio"], {"ok": False, "erro": "timeout"})
+
+    def test_a4_marcar_erro_que_falha_vira_aviso(self):
+        self.confirmar.side_effect = RuntimeError("caiu")
+        with mock.patch.object(rascunhos_rota, "marcar_erro_envio", side_effect=RuntimeError("disco cheio")), \
+                self.assertLogs("mudar_data_rota", "ERROR"):
+            r = self._mudar()
+        self.assertTrue(r["ok"])
+        self.assertTrue(any("disco cheio" in a for a in r["avisos"]))
+        self.avisar.assert_called_once()
+
+    # A5 -----------------------------------------------------------------------
+    def test_a5_manter_leva_a_oferta_escolhida_para_o_novo_dia(self):
+        self._oferta_escolhida()
+        self._mudar(config={"confirmacao_rotas": {"url_base": "u"}})
+        self.assertEqual(self.ofertas_rota.buscar_por_rascunho(self.rid)["data_alvo"], "2026-12-23")
+        self.push.assert_called_once_with({"url_base": "u"})
+
+    def test_a5_sem_oferta_escolhida_nao_faz_push(self):
+        self._mudar()
+        self.push.assert_not_called()
+
+    def test_a5_outro_e_ofertar_nao_mexem_na_oferta(self):
+        self._oferta_escolhida()
+        for motorista, kw in (("outro", dict(agent_id=999, motorista_nome="Maria")), ("ofertar", {})):
+            with self.subTest(motorista):
+                self._sql("UPDATE rascunhos_rota SET status = 'ENVIADO', vuupt_route_id = ?, data_alvo = '2026-12-22', "
+                          "agent_id = ? WHERE id = ?", (ROTA_VUUPT_ANTIGA, AGENTE, self.rid))
+                self._mudar(motorista=motorista, **kw)
+                self.assertEqual(self.ofertas_rota.buscar_por_rascunho(self.rid)["data_alvo"], "2026-12-22")
+        self.push.assert_not_called()
+
+    def test_a5_falha_na_oferta_vira_aviso_e_reenvia(self):
+        with mock.patch.object(self.ofertas_rota, "mudar_data_oferta", side_effect=RuntimeError("travado")), \
+                self.assertLogs("mudar_data_rota", "WARNING"):
+            r = self._mudar()
+        self.assertTrue(r["reenvio"]["ok"])
+        self.assertTrue(any("travado" in a for a in r["avisos"]))
+
+    # A6 -----------------------------------------------------------------------
+    def test_a6_outro_com_o_mesmo_motorista_e_adiamento_com_o_carro_novo(self):
+        self._oferta_escolhida()
+        r = self._mudar(motorista="outro", agent_id=AGENTE, vehicle_id=8, motorista_nome="João")
+        novo = self._rascunho()
+        self.assertEqual((novo["agent_id"], novo["vehicle_id"]), (AGENTE, 8))
+        self.registrar_adiamento.assert_called_once_with(self.conn_nucleo, 10, "2026-12-23")
+        self.assertEqual(self.ofertas_rota.buscar_por_rascunho(self.rid)["data_alvo"], "2026-12-23")
+        self.assertEqual(self.avisar.call_args.kwargs["desfecho"], "reenviada para João")
+        self.assertTrue(r["reenvio"]["ok"])
+
+    def test_a6_mesmo_motorista_com_reenvio_falho_desfaz(self):
+        self.resultado_envio = {"ok": False, "erro": "x"}
+        r = self._mudar(motorista="outro", agent_id=AGENTE, vehicle_id=8, motorista_nome="João")
+        self.desfazer_adiamento.assert_called_once_with(self.conn_nucleo, 10)
+        self.assertIn(self.FALHOU_MANTER, r["avisos"])
 
 
 class TestPedidoSimultaneo(_BaseOrquestracao):
