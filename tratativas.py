@@ -60,7 +60,7 @@ def _normalizar_code(pedido_code: str) -> str:
 
 def _conectar():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS tratativas_pedido (

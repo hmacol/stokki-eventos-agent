@@ -373,7 +373,7 @@ def carregar_embarcadores(tipo: str, chave: str = "sender_id", db_path=None) -> 
     if not caminho.exists():
         raise FileNotFoundError(f"Banco nao encontrado: {caminho}")
 
-    conn = sqlite3.connect(caminho)
+    conn = sqlite3.connect(caminho, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
         if _tabela_existe(conn):

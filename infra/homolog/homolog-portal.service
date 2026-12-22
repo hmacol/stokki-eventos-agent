@@ -19,7 +19,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONIOENCODING=utf-8
 # trava que nao depende do codigo do ramo: sem a guarda (SMTP falso) o servico nao sobe
 ExecStartPre=/opt/stokki-homolog/venv/bin/python -c "import smtplib, socket, sys; sys.exit(0 if smtplib.SMTP.__name__ == 'SMTPFalso' else 1)"
-ExecStart=/opt/stokki-homolog/venv/bin/waitress-serve --host=127.0.0.1 --port=8174 --threads=6 app:app
+ExecStart=/opt/stokki-homolog/venv/bin/waitress-serve --host=127.0.0.1 --port=8174 --threads=8 --trusted-proxy=127.0.0.1 --trusted-proxy-count=1 "--trusted-proxy-headers=x-forwarded-for x-forwarded-proto x-forwarded-host" app:app
 Restart=on-failure
 RestartSec=5
 MemoryMax=600M

@@ -46,7 +46,7 @@ def _achar_sender_id_de_teste() -> int:
     remetente real pra pegar um nome de exibição válido no cabeçalho).
     """
     db_path = _RAIZ / "dados" / "dados.db"
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30)
     row = conn.execute(
         "SELECT sender_id FROM interno WHERE sender_id IS NOT NULL AND email IS NOT NULL LIMIT 1"
     ).fetchone()

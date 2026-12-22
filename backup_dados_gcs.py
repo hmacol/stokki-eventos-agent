@@ -99,7 +99,7 @@ def snapshot_sqlite(nome_arquivo: str, carimbo: str) -> Path | None:
         destino.unlink()
 
     uri_origem = f"{origem.resolve().as_uri()}?mode=ro"
-    con = sqlite3.connect(uri_origem, uri=True)
+    con = sqlite3.connect(uri_origem, uri=True, timeout=30)
     try:
         con.execute("VACUUM INTO ?", (str(destino),))
     finally:

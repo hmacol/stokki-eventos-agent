@@ -219,7 +219,7 @@ def _contar_rotas(data_alvo: date, dias: int, conn: sqlite3.Connection | None,
     if conn is None:
         if not _DB_PATH.exists():
             return {}
-        conn = sqlite3.connect(_DB_PATH)
+        conn = sqlite3.connect(_DB_PATH, timeout=30)
     try:
         contagem: dict[int, int] = {}
         vistos_rascunho: set[int] = set()

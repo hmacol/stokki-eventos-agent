@@ -58,7 +58,7 @@ def _agora() -> str:
 
 
 def conectar(db_path: Path = DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30)
     conn.row_factory = sqlite3.Row
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(transportadoras)")]
     if "classificacao" in cols:  # schema antigo de jun/26

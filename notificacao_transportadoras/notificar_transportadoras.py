@@ -121,7 +121,7 @@ def _carregar_embarcadores_por_sender_id() -> dict:
     sender_id -> {"nome", "emails"} a partir da tabela interno."""
     if not DB_PATH.exists():
         raise FileNotFoundError(f"Banco não encontrado: {DB_PATH}")
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
         "SELECT sender_id, nome_remetente, apelido, email FROM interno WHERE sender_id IS NOT NULL"

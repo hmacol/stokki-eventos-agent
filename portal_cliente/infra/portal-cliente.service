@@ -10,7 +10,7 @@ Group=www-data
 WorkingDirectory=/opt/stokki-eventos/portal_cliente
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONIOENCODING=utf-8
-ExecStart=/opt/stokki-eventos/venv/bin/waitress-serve --host=127.0.0.1 --port=8074 --threads=6 app:app
+ExecStart=/opt/stokki-eventos/venv/bin/waitress-serve --host=127.0.0.1 --port=8074 --threads=12 --trusted-proxy=127.0.0.1 --trusted-proxy-count=1 "--trusted-proxy-headers=x-forwarded-for x-forwarded-proto x-forwarded-host" app:app
 Restart=on-failure
 RestartSec=5
 

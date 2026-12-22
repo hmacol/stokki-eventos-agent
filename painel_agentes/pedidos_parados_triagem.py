@@ -172,7 +172,7 @@ def _carregar_config() -> dict:
 
 def _conectar():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS pedidos_parados_classificacao (
@@ -319,7 +319,7 @@ def _resolver_pedido(vuupt: VuuptClient, order_number: str) -> tuple[dict | None
     if servico:
         return servico, code_stokki
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
@@ -1370,7 +1370,7 @@ def _painel_tem_execucao_rodando() -> bool:
     """Mesma checagem de torre_controle._rodando_fora_das_etapas (copiada
     pra não importar o módulo inteiro da Torre aqui)."""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         row = conn.execute("SELECT 1 FROM painel_execucoes WHERE status='RODANDO' LIMIT 1").fetchone()
         conn.close()
         return bool(row)

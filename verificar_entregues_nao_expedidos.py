@@ -168,7 +168,7 @@ def _tem_foto(s: dict) -> bool:
 def cruzar(stokki: dict[str, str], vuupt: dict[str, list[dict]]) -> tuple[list[dict], int]:
     """Retorna (alertas, qtd_so_insucesso). Alerta = entregue com sucesso
     há mais de HORAS_MINIMAS e ainda não expedido na Stokki."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     fingerprint = {r[0] for r in conn.execute("SELECT codigo_ps FROM expedicoes_processadas")}
     try:
         falhas = {r[0]: (r[1], r[2]) for r in conn.execute(
@@ -366,7 +366,7 @@ def main(modo_teste: bool = False) -> int:
         logger.info(f"  {a['codigo']:<16} {a['situacao_stokki']:<22} entregue {a['entregue_em']} "
                     f"({a['dias']}d) -- {a['motivo']}")
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     try:
         agent_lalamove = int((config.get("lalamove") or {}).get("agent_id_vuupt") or 0)
         rotas = listar_rotas_paradas(conn, datetime.now().date(), agent_lalamove)

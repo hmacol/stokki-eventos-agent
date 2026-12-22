@@ -155,7 +155,7 @@ def _carregar_mapa_embarcadores() -> dict:
     if not DB_PATH.exists():
         return {}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT sender_id, cnpj_embarcador, apelido, nome_remetente "

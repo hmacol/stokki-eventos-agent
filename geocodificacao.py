@@ -68,7 +68,7 @@ def _buscar_cache(chave: str):
     if not DB_PATH.exists():
         return None
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         _garantir_tabela(conn)
         row = conn.execute(
             "SELECT latitude, longitude FROM geocache WHERE endereco = ?",
@@ -85,7 +85,7 @@ def _buscar_cache(chave: str):
 def _salvar_cache(chave: str, lat, lng):
     try:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         _garantir_tabela(conn)
         conn.execute(
             "INSERT INTO geocache (endereco, latitude, longitude, atualizado_em) "

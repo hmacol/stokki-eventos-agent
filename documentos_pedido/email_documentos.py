@@ -65,7 +65,7 @@ ULTIMO_ERRO_IMAP: dict[str, str | None] = {"inbox": None, "embarcadores": None}
 
 def _conectar_controle():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS documentos_emails_processados (
             message_id     TEXT PRIMARY KEY,

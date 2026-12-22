@@ -45,7 +45,7 @@ def _decisao_legada(duplicado_apos_resposta) -> str:
 
 
 def backfill_insucessos_aguardando_resposta() -> tuple[int, int]:
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     rows = conn.execute("SELECT * FROM insucessos_aguardando_resposta").fetchall()
     conn.close()
@@ -79,7 +79,7 @@ def backfill_insucessos_aguardando_resposta() -> tuple[int, int]:
 
 
 def backfill_torre_excecoes_tratadas() -> int:
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     rows = conn.execute("SELECT * FROM torre_excecoes_tratadas").fetchall()
     conn.close()

@@ -105,7 +105,7 @@ def _normalizar_cabecalho(s) -> str:
 # ── Controle de e-mails/tabelas ──────────────────────────────────────────
 def _garantir_tabelas():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS entregas_nuu_emails_processados (
             message_id     TEXT PRIMARY KEY,
@@ -153,7 +153,7 @@ def _garantir_tabelas():
 def _ja_processado_email(message_id: str) -> bool:
     if not message_id:
         return False
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     row = conn.execute(
         "SELECT 1 FROM entregas_nuu_emails_processados WHERE message_id = ?", (message_id,)
     ).fetchone()
@@ -165,7 +165,7 @@ def _marcar_processado_email(message_id: str):
     if not message_id:
         return
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute(
         "INSERT OR IGNORE INTO entregas_nuu_emails_processados (message_id, processado_em) VALUES (?, ?)",
         (message_id, agora),
@@ -538,7 +538,7 @@ def _upsert_planilha(item: dict) -> str | None:
     (None se não mudou nada -- evita notificar de novo todo dia a
     mesma observação, já que a mesma NF pode aparecer em várias
     planilhas até ser entregue)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     existente = conn.execute(
         "SELECT endereco_extraido FROM entregas_nuu_planilha WHERE numero_nf = ?",
@@ -575,7 +575,7 @@ def _cnpj_e_email_embarcador_nuu() -> tuple[str, str]:
     """CNPJ + e-mail do embarcador NUU/Maria Dolores, da tabela 'interno'
     (mesmo cadastro usado pelo pipeline de importação) -- evita
     hardcodar esses valores aqui."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     row = conn.execute(
         "SELECT cnpj_embarcador, email FROM interno WHERE email LIKE '%nuualimentos.com.br%' LIMIT 1"
@@ -608,7 +608,7 @@ def _registrar_agendamento_confirmado(codigo_pedido: str, data_agendada: str, se
     preenche o que ainda não tinha confirmação. Retorna True se
     gravou/atualizou, False se pulou por já ter confirmação manual.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     existente = conn.execute(
         "SELECT status, origem FROM agendamentos_pedido WHERE pedido = ?", (codigo_pedido,)
@@ -699,7 +699,7 @@ def _reprocessar_pendencias(vuupt: VuuptClient, cnpj_emb: str, email_emb: str, m
     futuro. Retorna quantos agendamentos foram aplicados nesta
     retentativa.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     pendentes = conn.execute("""
         SELECT numero_nf, agenda_bruto FROM entregas_nuu_planilha
@@ -721,7 +721,7 @@ def _reprocessar_pendencias(vuupt: VuuptClient, cnpj_emb: str, email_emb: str, m
         metodo = correspondencia["metodo"] if correspondencia else None
 
         if not modo_teste:
-            conn = sqlite3.connect(DB_PATH)
+            conn = sqlite3.connect(DB_PATH, timeout=30)
             conn.execute("""
                 UPDATE entregas_nuu_planilha SET codigo_pedido = ?, metodo_casamento = ?,
                     data_agendamento_extraida = ?, atualizado_em = datetime('now','localtime')

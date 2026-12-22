@@ -860,7 +860,7 @@ def _datas_agendadas_confirmadas() -> dict[str, date]:
     banco/tabela: {} (a tela segue avisando como antes)."""
     import sqlite3
     try:
-        conn = sqlite3.connect(str(rascunhos_rota.DB_PATH))
+        conn = sqlite3.connect(str(rascunhos_rota.DB_PATH), timeout=30)
         rows = conn.execute(
             "SELECT pedido, data_agendada FROM agendamentos_pedido "
             "WHERE status = 'RESPONDIDO' AND data_agendada IS NOT NULL"
@@ -1266,7 +1266,7 @@ def carregar_chegadas_carregamento(rascunho_ids: list[int], db_path=None) -> dic
         return {}
     marcas = ",".join("?" * len(rascunho_ids))
     try:
-        conn = sqlite3.connect(str(db_path or rascunhos_rota.DB_PATH))
+        conn = sqlite3.connect(str(db_path or rascunhos_rota.DB_PATH), timeout=30)
         try:
             linhas = conn.execute(f"""
                 SELECT r.rascunho_id, e.ocorrido_em, e.dados_json

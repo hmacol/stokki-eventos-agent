@@ -64,7 +64,7 @@ def executar(modo_teste: bool = False, limite: int | None = None) -> dict:
             "SELECT 1 FROM sqlite_master WHERE name = 'clientes_cnae'").fetchone()
         resolvidos = cc.documentos_ja_resolvidos(conn) if tem_tabela else set()
     else:
-        conn = sqlite3.connect(CAMINHO_BANCO)
+        conn = sqlite3.connect(CAMINHO_BANCO, timeout=30)
         cc.criar_tabela(conn)
         resolvidos = cc.documentos_ja_resolvidos(conn)
 
@@ -135,7 +135,7 @@ def main():
     args = parser.parse_args()
 
     if args.definir:
-        conn = sqlite3.connect(CAMINHO_BANCO)
+        conn = sqlite3.connect(CAMINHO_BANCO, timeout=30)
         try:
             cc.criar_tabela(conn)
             cc.definir_categoria_manual(conn, args.definir[0], args.definir[1])

@@ -46,7 +46,7 @@ def carregar_tipos_carga_por_sender(db_path: str | Path) -> dict[int, str]:
         )
         return {}
 
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(

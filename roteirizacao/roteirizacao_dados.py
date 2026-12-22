@@ -1122,7 +1122,7 @@ def carregar_janelas_confirmadas(db_path) -> dict[str, tuple[str, str]]:
     segue só com as outras fontes)."""
     import sqlite3
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = sqlite3.connect(str(db_path), timeout=30)
         rows = conn.execute(
             "SELECT pedido, horario_inicio_agendado, horario_fim_agendado FROM agendamentos_pedido "
             "WHERE status = 'RESPONDIDO' AND horario_inicio_agendado IS NOT NULL "

@@ -745,7 +745,7 @@ def _rodando_fora_das_etapas() -> bool:
     if not db.exists():
         return False
     try:
-        conn = sqlite3.connect(db)
+        conn = sqlite3.connect(db, timeout=30)
         row = conn.execute(
             "SELECT 1 FROM painel_execucoes WHERE status='RODANDO' LIMIT 1"
         ).fetchone()
@@ -790,7 +790,7 @@ def _badges_insucessos(insucessos: list[dict]) -> None:
     marcas = ",".join("?" * len(ids))
     duplicados, agendadas, aguardando = {}, {}, {}
     try:
-        conn = sqlite3.connect(db)
+        conn = sqlite3.connect(db, timeout=30)
         conn.row_factory = sqlite3.Row
         try:
             for r in conn.execute(
@@ -888,7 +888,7 @@ def _service_ids_duplicados(ids: list) -> set:
     marcas = ",".join("?" * len(ids))
     achados = set()
     try:
-        conn = sqlite3.connect(db)
+        conn = sqlite3.connect(db, timeout=30)
         try:
             for sql in (
                 f"SELECT service_id_original FROM insucessos_duplicados "
@@ -1698,7 +1698,7 @@ def _conectar_tratadas():
     motivo, gerando histórico')."""
     db = _RAIZ / "dados" / "dados.db"
     db.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db)
+    conn = sqlite3.connect(db, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS torre_excecoes_tratadas (
@@ -2209,7 +2209,7 @@ def montar_opcoes_embarcador(linhas: list[tuple]) -> list[dict]:
 def _opcoes_embarcador() -> list[dict]:
     db = _RAIZ / "dados" / "dados.db"
     try:
-        conn = sqlite3.connect(db)
+        conn = sqlite3.connect(db, timeout=30)
         try:
             linhas = conn.execute(
                 "SELECT sender_id, nome_remetente FROM interno WHERE sender_id IS NOT NULL").fetchall()

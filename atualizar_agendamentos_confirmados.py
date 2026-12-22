@@ -69,7 +69,7 @@ def _carregar_config() -> dict:
 def _garantir_coluna_aplicado():
     """Adiciona a coluna aplicado_vuupt_em se ainda não existir (ALTER
     TABLE seguro pra rodar quantas vezes for preciso)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     try:
         conn.execute("ALTER TABLE agendamentos_pedido ADD COLUMN aplicado_vuupt_em TEXT")
         conn.commit()
@@ -81,7 +81,7 @@ def _garantir_coluna_aplicado():
 
 
 def _buscar_confirmados_pendentes_de_aplicar() -> list[dict]:
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
         "SELECT pedido, data_agendada, horario_inicio_agendado, horario_fim_agendado "
@@ -93,7 +93,7 @@ def _buscar_confirmados_pendentes_de_aplicar() -> list[dict]:
 
 
 def _marcar_aplicado(pedido: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute(
         "UPDATE agendamentos_pedido SET aplicado_vuupt_em = datetime('now','localtime') WHERE pedido = ?",
         (pedido,),

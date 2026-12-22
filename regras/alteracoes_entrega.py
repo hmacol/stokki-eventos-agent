@@ -49,7 +49,7 @@ def garantir_tabela(conn) -> None:
 
 
 def conectar(db_path=DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30)
     conn.row_factory = sqlite3.Row
     garantir_tabela(conn)
     return conn

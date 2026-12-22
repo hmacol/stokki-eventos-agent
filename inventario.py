@@ -59,7 +59,7 @@ def _codigos_ja_importados() -> set:
     if not FP_DB_PATH.exists():
         return set()
     try:
-        conn = sqlite3.connect(FP_DB_PATH)
+        conn = sqlite3.connect(FP_DB_PATH, timeout=30)
         rows = conn.execute("SELECT codigo FROM fingerprint_importacao_vuupt").fetchall()
         conn.close()
         return {r[0] for r in rows}
@@ -270,7 +270,7 @@ def main(filtro_embarcador="", somente_novos=False):
                 s = s.upper()
                 s = _ud.normalize("NFKD", s)
                 return "".join(c for c in s if not _ud.combining(c))
-            conn = sqlite3.connect(DB_PATH)
+            conn = sqlite3.connect(DB_PATH, timeout=30)
             conn.row_factory = sqlite3.Row
             rows = conn.execute("SELECT stkkc_id, nome_remetente FROM interno WHERE stkkc_id IS NOT NULL").fetchall()
             conn.close()

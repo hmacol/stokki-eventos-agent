@@ -36,7 +36,7 @@ def main():
         print(f"Banco não encontrado: {DB}")
         raise SystemExit(1)
 
-    conn = sqlite3.connect(DB)
+    conn = sqlite3.connect(DB, timeout=30)
     try:
         antes = conn.execute(
             "SELECT COUNT(*) FROM fingerprint_importacao_vuupt"

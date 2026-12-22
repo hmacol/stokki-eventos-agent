@@ -62,7 +62,7 @@ def resolver_stkkc_id_por_nome(busca: str, db_path: Path) -> int | None:
     """
     if not db_path.exists():
         return None
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
         "SELECT stkkc_id, nome_remetente, apelido FROM interno WHERE stkkc_id IS NOT NULL"

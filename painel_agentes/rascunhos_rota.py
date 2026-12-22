@@ -61,7 +61,7 @@ _PADRAO_NUMERO_ROTA = re.compile(r"#(\d+)")
 
 def _conectar() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("""
@@ -1594,7 +1594,7 @@ def _fechados_no_nucleo(paradas: list[dict]) -> dict:
         return {}
     status = tuple(_FECHADO_NO_NUCLEO)
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         try:
             linhas = conn.execute(
                 f"SELECT vuupt_service_id, id_pool, status FROM nucleo_pedidos "
@@ -2581,7 +2581,7 @@ def espelho_rota_enviada(vuupt_route_id: int) -> dict:
     nucleo (o app proprio anda na frente da Vuupt). Falha ou rota fora do espelho = vazio."""
     vazio = {"status_rota": None, "paradas": {}, "comecadas_app": set()}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         try:
             rota = conn.execute("SELECT id, status_provedor FROM nucleo_rotas WHERE vuupt_route_id = ?",
                                 (vuupt_route_id,)).fetchone()

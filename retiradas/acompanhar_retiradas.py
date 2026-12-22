@@ -56,7 +56,7 @@ def _carregar_config() -> dict:
 
 def _painel_tem_execucao_rodando() -> bool:
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
         row = conn.execute("SELECT 1 FROM painel_execucoes WHERE status='RODANDO' LIMIT 1").fetchone()
         conn.close()
         return bool(row)

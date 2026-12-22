@@ -53,7 +53,7 @@ def _ja_processado(message_id: str, origem: str = "AGENDAMENTO") -> bool:
     """Verifica se este e-mail (pelo Message-ID) já foi processado anteriormente por este leitor."""
     if not message_id:
         return False
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     row = conn.execute(
         "SELECT 1 FROM emails_processados_respostas WHERE message_id = ? AND origem = ?",
         (message_id, origem),
@@ -66,7 +66,7 @@ def _marcar_processado(message_id: str, remetente_email: str, origem: str = "AGE
     """Registra este e-mail como processado, para não reprocessar em execuções futuras."""
     if not message_id:
         return
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute(
         "INSERT OR IGNORE INTO emails_processados_respostas (message_id, origem, remetente_email) VALUES (?, ?, ?)",
         (message_id, origem, remetente_email),
@@ -237,7 +237,7 @@ def _chamar_claude(prompt: str, api_key: str, resposta_falha: dict) -> dict:
 def _atualizar_agendamento(pedido_id: int, data: str, inicio: str | None, fim: str | None, resposta_texto: str):
     """inicio/fim None = embarcador não informou hora (fica NULL, ver
     _janela_informada)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute("""
         UPDATE agendamentos_pedido
         SET status = 'RESPONDIDO', data_agendada = ?, horario_inicio_agendado = ?,
@@ -352,7 +352,7 @@ def processar_respostas_agendamento(config: dict) -> dict:
             pedidos_thread = _extrair_pedidos_do_corpo(corpo)
             cnpj_emb = _extrair_embarcador_do_corpo(corpo)
 
-            conn = sqlite3.connect(DB_PATH)
+            conn = sqlite3.connect(DB_PATH, timeout=30)
             conn.row_factory = sqlite3.Row
 
             if len(pedidos_thread) > 1:

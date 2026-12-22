@@ -28,7 +28,7 @@ from pathlib import Path
 DB_PATH = Path(__file__).parent / "dados" / "dados.db"
 
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-conn = sqlite3.connect(DB_PATH)
+conn = sqlite3.connect(DB_PATH, timeout=30)
 c = conn.cursor()
 
 # ── Tabela agendamentos_pedido ────────────────────────────────────────────

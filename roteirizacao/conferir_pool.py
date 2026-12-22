@@ -136,7 +136,7 @@ def tirar_dos_rascunhos(service_id: int) -> list[int]:
     if painel not in sys.path:
         sys.path.append(painel)
     import rascunhos_rota
-    conn = sqlite3.connect(rascunhos_rota.DB_PATH)
+    conn = sqlite3.connect(rascunhos_rota.DB_PATH, timeout=30)
     try:
         ids = [r for (r,) in conn.execute("""
             SELECT DISTINCT r.id FROM rascunhos_rota r JOIN rascunhos_parada p ON p.rascunho_id = r.id

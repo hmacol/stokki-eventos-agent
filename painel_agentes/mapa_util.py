@@ -27,7 +27,7 @@ def carregar_remetentes_por_sender_id() -> dict[int, str]:
     db_path = _RAIZ / "dados" / "dados.db"
     if not db_path.exists():
         return {}
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30)
     rows = conn.execute(
         "SELECT sender_id, nome_remetente, apelido FROM interno WHERE sender_id IS NOT NULL"
     ).fetchall()

@@ -221,7 +221,7 @@ def carregar_documentos_por_pedido(codigos: set[str]) -> tuple[dict[str, list[di
     if not codigos:
         return docs_por_pedido, em_revisao
 
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
     try:
         lista = sorted(codigos)
@@ -252,7 +252,7 @@ def carregar_embarcadores() -> tuple[dict[int, str], dict[int, float]]:
     VUUPT (= qtd real x fator, ver pipeline.py) quando a DANFE não dá
     a quantidade real de volumes."""
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = sqlite3.connect(DB_PATH, timeout=30)
         con.row_factory = sqlite3.Row
         try:
             nomes, fatores = {}, {}

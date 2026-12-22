@@ -706,6 +706,17 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  ProxyFix(x_prefix=1)). Nos templates use sempre url_for(), nunca caminho
  absoluto.
 
+ Toda unit com waitress-serve declara --threads e o Caddy como proxy
+ confiável (--trusted-proxy=127.0.0.1, count 1, cabeçalhos x-forwarded-for,
+ -proto e -host). Sem isso o waitress roda com 4 threads e DESCARTA esses
+ cabeçalhos antes do ProxyFix: todo request chega como 127.0.0.1 e http
+ (limite "por IP" vira um só pra internet inteira). Threads: painel 16,
+ portal 12, motorista-api/atendimento/insucesso/homologação 8.
+ test_units_waitress.py (raiz) trava isso e prova o IP real; fica de fora só
+ a confirmacao-motoristas (instalação separada, não usa IP).
+ test_sqlite_timeout.py (raiz) falha se aparecer sqlite3.connect sem
+ timeout (padrão 30 s; mode=ro, :memory: e aulas ficam de fora).
+
  Serviço                Porta  URL pública                      Código
  ---------------------  -----  -------------------------------  ---------------------------------
  painel-agentes         8071   app.freshhub.com.br/painel       painel_agentes/painel_agentes.py
