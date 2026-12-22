@@ -220,3 +220,21 @@ Desenho aprovado pelo Hugo em 22/12/2026.
 - A bancada de homologação só lê a Vuupt, então o caminho da rota enviada não roda lá
   por inteiro. A prova real em produção (primeira rota adiada de verdade, ou uma rota de
   teste) fica combinada com o Hugo.
+
+## Acréscimos depois da revisão final (22/12/2026, aprovados pelo Hugo: "pode fazer tudo, push e as duas correções")
+
+23. **Pedido que já está em rota de outro dia não volta ao Pool.** O Pool da tela, a criação de
+    rota a partir de pedidos selecionados e o incremento das rodadas passam a descontar os
+    pedidos de TODO rascunho vivo de hoje em diante (`rascunhos_rota.service_ids_em_rascunho_vivo`,
+    o mesmo critério que a geração das 16h já usa), e não só os do dia que está sendo visto.
+    Antes, um rascunho de outro dia (o caso comum depois do botão Mudar data, ou um reenvio que
+    falhou) deixava os pedidos soltos no Pool dos outros dias e eles podiam entrar numa segunda
+    rota. A tela diz quantos pedidos ficaram fora do Pool por esse motivo e quais são (código,
+    dia e rota), para ninguém procurar um pedido que "sumiu". Rascunho de dia passado que nunca
+    foi enviado não segura pedido: ele volta ao Pool, como hoje.
+24. **Aviso de rodízio no novo dia.** Ao escolher o dia na janela Mudar data, se o carro que vai
+    na rota (o atual, em "Manter" e no rascunho; o escolhido, em "Direcionar para outro") tem a
+    placa no rodízio naquele dia e a rota tem parada no Centro Expandido, a janela avisa:
+    "A placa XXX está no rodízio em DD/MM e a rota tem parada no Centro Expandido." É a mesma
+    regra do aviso de troca de carro do card (rodízio por dia, só com parada no Centro
+    Expandido). Só avisa, não trava. Sem a lista de carros da Vuupt, não avisa.
