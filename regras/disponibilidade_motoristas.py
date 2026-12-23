@@ -59,6 +59,10 @@ def _intervalo_datas(data_inicio: date, data_fim: date) -> list[date]:
 HORA_FIM_CONFIRMACAO_HOJE = 12
 
 
+# Dias sem rota (Hugo, 23/12/2026): nao se pede nem se exige confirmacao de presenca.
+DIAS_SEM_ROTA = frozenset({date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 31), date(2027, 1, 1)})
+
+
 def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date | None = None,
                         agora: datetime | None = None) -> bool:
     """True quando a rota de `data_alvo` so aceita motorista que confirmou
@@ -74,6 +78,8 @@ def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date 
             config = (yaml.safe_load(caminho.read_text(encoding="utf-8")) or {}) if caminho.exists() else {}
         except Exception:
             return False
+    if data_alvo in DIAS_SEM_ROTA:
+        return False
     import chaves_sistema
     if not chaves_sistema.ligado(config or {}, "disponibilidade_confirmacao.exigir"):
         return False

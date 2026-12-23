@@ -28,6 +28,16 @@ class TestPedir(unittest.TestCase):
         self.assertEqual(p.pedir({}, hoje=date(2026, 12, 11), despachar=despachar, achar_grupo=lambda: None), "sem_grupo")
 
 
+class TestDiasSemRota(unittest.TestCase):
+    def test_pula_pedido_e_exigencia(self):
+        def despachar(*a, **k):
+            raise AssertionError("nao devia enviar")
+        for hoje in (date(2026, 12, 23), date(2026, 12, 24), date(2026, 12, 30), date(2026, 12, 31)):
+            self.assertEqual(p.pedir({}, hoje=hoje, despachar=despachar, achar_grupo=lambda: "g"), "sem_rota")
+        cfg = {"disponibilidade_confirmacao": {"exigir": True}}
+        self.assertFalse(confirmacao_exigida(date(2026, 12, 24), cfg, hoje=date(2026, 12, 23)))
+
+
 class TestConfirmacaoExigida(unittest.TestCase):
     LIGADA = {"disponibilidade_confirmacao": {"exigir": True}}
 
@@ -44,7 +54,7 @@ class TestConfirmacaoExigida(unittest.TestCase):
         self.assertTrue(confirmacao_exigida(dia, self.LIGADA, agora=datetime(2026, 12, 23, 0, 5)))
         self.assertTrue(confirmacao_exigida(dia, self.LIGADA, agora=datetime(2026, 12, 23, 11, 59)))
         self.assertFalse(confirmacao_exigida(dia, self.LIGADA, agora=datetime(2026, 12, 23, 12, 0)))
-        self.assertTrue(confirmacao_exigida(date(2026, 12, 24), self.LIGADA, agora=datetime(2026, 12, 23, 15, 0)))
+        self.assertTrue(confirmacao_exigida(date(2026, 12, 29), self.LIGADA, agora=datetime(2026, 12, 28, 15, 0)))
         self.assertFalse(confirmacao_exigida(dia, {}, agora=datetime(2026, 12, 23, 8, 0)))
 
 

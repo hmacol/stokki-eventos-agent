@@ -17,6 +17,8 @@ _RAIZ = Path(__file__).resolve().parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
+from regras.disponibilidade_motoristas import DIAS_SEM_ROTA
+
 logger = logging.getLogger(__name__)
 
 DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
@@ -39,6 +41,9 @@ def pedir(config: dict, hoje: date | None = None, modo_teste: bool = False, desp
         from nucleo import ofertas_rota_enviada as of
         achar_grupo = lambda: of.grupo_rotas(config, of.config_ofertas(config))  # noqa: E731
     amanha = (hoje or date.today()) + timedelta(days=1)
+    if amanha in DIAS_SEM_ROTA:
+        logger.info("Sem rota em %s: pedido de presenca pulado", amanha)
+        return "sem_rota"
     grupo = achar_grupo()
     if grupo is None:
         logger.warning("Grupo Rotas FRESHLOG nao encontrado no WhatsApp: pedido de presenca nao saiu")
