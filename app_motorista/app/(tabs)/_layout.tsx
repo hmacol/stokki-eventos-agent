@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ColorValue } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as api from '../../src/api';
 import * as ofertasContagem from '../../src/ofertasContagem';
+import { tocarAlarme } from '../../src/alarmeOferta';
 import { useSessao } from '../../src/sessao';
 import { cores, FINANCEIRO_OCULTO } from '../../src/tema';
 
@@ -19,6 +20,7 @@ const INTERVALO_OFERTAS_MS = 60000;
 export default function Abas() {
   const [naoLidas, setNaoLidas] = useState(0);
   const [ofertasAbertas, setOfertasAbertas] = useState(ofertasContagem.atual());
+  const conferiu = useRef(false);   // a 1a conferência não toca: só rota que chega depois
   const { motorista } = useSessao();
   const router = useRouter();
 
@@ -27,7 +29,14 @@ export default function Abas() {
     let vivo = true;
     const conferir = () => {
       if (!api.temSessao()) return;
-      api.ofertas().then((r) => { if (vivo) ofertasContagem.definir(r.abertas.length); }).catch(() => {});
+      api.ofertas().then((r) => {
+        if (!vivo) return;
+        const n = r.abertas.length;
+        ofertasContagem.definirPiloto(!!r.piloto);
+        if (r.piloto && conferiu.current && n > ofertasContagem.atual()) void tocarAlarme();
+        conferiu.current = true;
+        ofertasContagem.definir(n);
+      }).catch(() => {});
     };
     conferir();
     const t = setInterval(conferir, INTERVALO_OFERTAS_MS);

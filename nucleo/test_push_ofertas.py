@@ -17,7 +17,7 @@ _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 
 import chaves_sistema
-from nucleo import auth_motorista as auth, banco, operacao, push_ofertas
+from nucleo import auth_motorista as auth, banco, oferta_detalhe, operacao, push_ofertas
 
 TOKEN = "ExponentPushToken[abc]"
 LIGADA = {"api_motorista": {"push_ofertas": {"ativo": True}}}
@@ -34,6 +34,14 @@ class TestPushOfertas(unittest.TestCase):
             self.conn.execute("UPDATE motoristas SET push_token = ? WHERE agent_id = ?", (token, agente))
         self.conn.execute("CREATE TABLE ofertas_rota (rascunho_id INTEGER PRIMARY KEY, criado_em TEXT)")
         self.conn.execute("INSERT INTO ofertas_rota VALUES (10, '2026-12-23 10:00:00')")
+        self.conn.execute("CREATE TABLE rascunhos_rota (id INTEGER PRIMARY KEY, nome TEXT, tipo_veiculo TEXT, start_at TEXT, "
+                          "km_estimado REAL, km_volta_estimado REAL, km_fonte_estimativa TEXT)")
+        self.conn.execute("CREATE TABLE rascunhos_parada (rascunho_id INTEGER, ordem INTEGER, codigo TEXT, endereco TEXT, "
+                          "latitude REAL, longitude REAL, volume_caixas INTEGER)")
+        self.conn.execute("INSERT INTO rascunhos_rota VALUES (10, 'Rota 1', 'FIORINO', '2026-12-29 07:00:00', 40, 10, 'GOOGLE')")
+        self.conn.execute("INSERT INTO rascunhos_parada VALUES (10, 1, '#PS-1', 'Rua A, 1, Centro, Santos - SP', -23.9, -46.3, 3)")
+        auth.criar_ou_atualizar_motorista(self.conn, "44444444444", "Teste", "123456", agent_id=28438, tipo_veiculo="FIORINO")
+        self.conn.execute("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id = 28438")
         self.conn.commit()
         self.abertas = [{"rascunho_id": 10, "data_alvo": "2026-12-29", "resumo": {}, "status": "ABERTA"}]
         self.addCleanup(self._tmp.cleanup)
@@ -103,6 +111,41 @@ class TestPushOfertas(unittest.TestCase):
             r = push_ofertas.rodar(self.conn, LIGADA, enviar=morto)
         self.assertEqual(r["erros"], 1)
         self.assertIsNone(self.conn.execute("SELECT push_token FROM motoristas WHERE agent_id = 1").fetchone()[0])
+
+    def test_detalhe_so_pro_piloto_com_valor_endereco_e_beneficios(self):
+        self.assertIsNone(oferta_detalhe.detalhe(self.conn, 1, 10))
+        d = oferta_detalhe.detalhe(self.conn, 28438, 10)
+        self.assertEqual(d["saida"], "07:00")
+        self.assertEqual(d["paradas"][0]["endereco"], "Rua A, 1, Centro, Santos - SP")
+        self.assertIn("Pedágio e descarga", d["beneficios"])
+        self.assertIsNotNone(d["valor_aproximado"])
+        self.assertIsNone(oferta_detalhe.detalhe(self.conn, 28438, 999))
+
+    def test_whatsapp_so_pro_piloto_uma_vez_com_link_direto(self):
+        enviados = []
+
+        def zap(oferta_id, agent_id, telefone, texto, config):
+            enviados.append((agent_id, telefone, texto))
+            return "enviado"
+        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=zap), 1)
+        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=zap), 0)
+        self.assertEqual([e[0] for e in enviados], [28438])
+        self.assertIn("/motorista/abrir/oferta/10", enviados[0][2])
+        self.assertIn("Valor aprox. R$", enviados[0][2])
+
+    def test_proximo_pagamento_dia_11_ou_26_e_dia_util(self):
+        from datetime import date
+        f = oferta_detalhe.proximo_pagamento
+        self.assertEqual(f(date(2026, 12, 29)), date(2027, 1, 11))    # segunda
+        self.assertEqual(f(date(2026, 12, 5)), date(2026, 12, 11))    # sexta
+        self.assertEqual(f(date(2027, 1, 12)), date(2027, 1, 26))     # terça
+        self.assertEqual(f(date(2026, 7, 5)), date(2026, 7, 13))      # 11/07 é sábado: segunda
+        self.assertEqual(f(date(2026, 12, 11)), date(2026, 12, 28))   # 26/12 é sábado: segunda
+        self.assertEqual(oferta_detalhe.texto_pagamento("2026-12-29"), "segunda-feira, 11/01")
+
+    def test_whatsapp_desligado_tenta_de_novo(self):
+        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=lambda *a: "desligado"), 0)
+        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=lambda *a: "enviado"), 1)
 
 
 if __name__ == "__main__":

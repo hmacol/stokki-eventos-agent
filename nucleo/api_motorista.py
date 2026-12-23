@@ -970,7 +970,35 @@ def criar_app(config: dict | None = None) -> Flask:
     @app.get("/api/ofertas")
     @requer_motorista
     def ofertas():
-        return jsonify(operacao.listar_ofertas(conn(), agent_id()))
+        from nucleo import oferta_detalhe
+        saida = operacao.listar_ofertas(conn(), agent_id())
+        if oferta_detalhe.piloto(agent_id()):     # piloto da oferta completa: o app liga alarme e "ver rota completa"
+            saida["piloto"] = True
+            for o in saida["abertas"] + saida["minhas"]:
+                o["pagamento"] = oferta_detalhe.texto_pagamento(o["data_alvo"])
+        return jsonify(saida)
+
+    @app.get("/api/ofertas/<int:oferta_id>/detalhe")
+    @requer_motorista
+    def oferta_detalhe_rota(oferta_id):
+        from nucleo import oferta_detalhe
+        dados = oferta_detalhe.detalhe(conn(), agent_id(), oferta_id)
+        if dados is None:
+            raise OperacaoInvalida("Essa rota não está disponível pra você.", 404)
+        return jsonify(dados)
+
+    @app.get("/abrir/oferta/<int:oferta_id>")
+    def abrir_oferta_direta(oferta_id):
+        """Link do WhatsApp de rota nova: abre o app direto nessa oferta. Pagina fixa, sem dado nenhum."""
+        destino = f"freshlogmotorista://oferta/{oferta_id}"
+        return ("<!doctype html><html lang=pt-BR><meta charset=utf-8>"
+                "<meta name=viewport content='width=device-width,initial-scale=1'><title>Fresh Log</title>"
+                f"<meta http-equiv=refresh content='0;url={destino}'>"
+                "<body style='font-family:sans-serif;padding:32px 16px;text-align:center'>"
+                "<h1 style='font-size:20px'>Rota disponível</h1>"
+                f"<p><a href='{destino}' style='display:inline-block;padding:14px 22px;background:#1b7f4c;color:#fff;"
+                "border-radius:10px;text-decoration:none;font-weight:700'>Abrir a rota no app Fresh Log</a></p>"
+                "<p style='color:#666'>Se não abrir, entre no app e toque em Ofertas.</p></body></html>")
 
     @app.post("/api/ofertas/<int:rascunho_id>/escolher")
     @requer_motorista

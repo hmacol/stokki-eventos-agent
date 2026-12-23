@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as api from '../../src/api';
 import * as ofertasContagem from '../../src/ofertasContagem';
 import { Botao, Cartao, Vazio } from '../../src/componentes';
@@ -25,9 +25,13 @@ function Resumo({ resumo }: { resumo: Record<string, unknown> }) {
 }
 
 export default function Ofertas() {
-  const [dados, setDadosBruto] = useState<{ abertas: Oferta[]; minhas: Oferta[] }>({ abertas: [], minhas: [] });
+  const router = useRouter();
+  const [dados, setDadosBruto] = useState<{ abertas: Oferta[]; minhas: Oferta[]; piloto?: boolean }>({ abertas: [], minhas: [] });
   // O contador da aba e a faixa da tela inicial seguem o que esta tela mostra.
-  const setDados = (d: { abertas: Oferta[]; minhas: Oferta[] }) => { setDadosBruto(d); ofertasContagem.definir(d.abertas.length); };
+  const setDados = (d: { abertas: Oferta[]; minhas: Oferta[]; piloto?: boolean }) => {
+    setDadosBruto((ant) => ({ ...d, piloto: d.piloto ?? ant.piloto }));
+    ofertasContagem.definir(d.abertas.length);
+  };
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -77,7 +81,9 @@ export default function Ofertas() {
         <Cartao key={o.rascunho_id}>
           <Text style={s.titulo}>Rota de {formatarData(o.data_alvo)}</Text>
           <Resumo resumo={o.resumo} />
-          <Botao titulo="Quero esta rota" onPress={() => escolher(o)} estilo={{ marginTop: 12 }} />
+          {o.pagamento ? <Text style={s.pagamento}>Pagamento: {o.pagamento}</Text> : null}
+          {dados.piloto ? <Botao titulo="Ver rota completa" tipo="secundario" onPress={() => router.push(`/oferta/${o.rascunho_id}`)} estilo={{ marginTop: 12 }} /> : null}
+          <Botao titulo="Quero esta rota" onPress={() => escolher(o)} estilo={{ marginTop: 8 }} />
         </Cartao>
       ))}
     </ScrollView>
@@ -90,6 +96,7 @@ const s = StyleSheet.create({
   titulo: { fontSize: 17, fontWeight: '700', color: cores.texto },
   linha: { color: cores.texto, marginTop: 2 },
   chave: { color: cores.textoSuave, textTransform: 'capitalize' },
+  pagamento: { color: cores.primaria, fontWeight: '700', marginTop: 8 },
   info: { color: cores.primaria, marginTop: 10, fontWeight: '600' },
   erro: { color: '#fff', backgroundColor: cores.alerta, padding: 8, borderRadius: 8, marginBottom: 12, textAlign: 'center' },
 });

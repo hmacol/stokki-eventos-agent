@@ -140,7 +140,7 @@ export async function chamar<T>(caminho: string, op: Opcoes = {}, repetiu = fals
 
 // ── chamadas de alto nível ────────────────────────────────────────────────
 
-import type { Ajuste, CadastroCriado, Desmarcado, RespostaCarregamento, CadastroSituacao, Checklist, EstadoAtendimento, Extrato, MeusDados, Motorista, MudancaCadastro, NovoCadastro, Oferta, Pedagio, RespostaChamado, ResultadoValidacao, Rota, TipoDespesa, Trajeto } from './tipos';
+import type { Ajuste, CadastroCriado, Desmarcado, RespostaCarregamento, CadastroSituacao, Checklist, EstadoAtendimento, Extrato, MeusDados, Motorista, MudancaCadastro, NovoCadastro, Oferta, OfertaDetalhe, Pedagio, RespostaChamado, ResultadoValidacao, Rota, TipoDespesa, Trajeto } from './tipos';
 
 export async function login(cpf: string, pin: string): Promise<Motorista> {
   const r = await chamar<{ acesso: string; refresh: string; motorista: Motorista }>('/login', {
@@ -196,7 +196,8 @@ export const eventoLote = (corpo: object) =>
   chamar<{ ja_registrado: boolean; rota_status: string }>('/paradas/lote/eventos', { metodo: 'POST', corpo });
 export const enviarGps = (pontos: object[]) => chamar<{ novos: number }>('/gps', { metodo: 'POST', corpo: { pontos } });
 export const checklist = () => chamar<Checklist>('/checklist');
-export const ofertas = () => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>('/ofertas');
+export const ofertas = () => chamar<{ abertas: Oferta[]; minhas: Oferta[]; piloto?: boolean }>('/ofertas');
+export const ofertaDetalhe = (id: number) => chamar<OfertaDetalhe>(`/ofertas/${id}/detalhe`);
 export const escolherOferta = (id: number) => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>(`/ofertas/${id}/escolher`, { metodo: 'POST' });
 export const cancelarOferta = (id: number) => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>(`/ofertas/${id}/cancelar`, { metodo: 'POST' });
 export const financeiro = (de: string, ate: string) => chamar<Extrato>(`/financeiro?de=${de}&ate=${ate}`);

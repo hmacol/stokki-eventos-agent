@@ -188,7 +188,19 @@ export type Oferta = {
   data_alvo: string;
   status: string;
   aplicada?: boolean;
+  pagamento?: string | null;
   resumo: Record<string, unknown>;
+};
+
+export type OfertaDetalhe = {
+  rascunho_id: number;
+  data_alvo: string;
+  saida: string | null;
+  resumo: Record<string, unknown>;
+  valor_aproximado: number | null;
+  beneficios: string;
+  pagamento: string | null;
+  paradas: { ordem: number; codigo: string | null; endereco: string | null; latitude: number | null; longitude: number | null }[];
 };
 
 export type LinhaExtrato = {

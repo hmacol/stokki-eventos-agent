@@ -1949,6 +1949,12 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            infra/stokki-push-ofertas.* (2 min). Chave api_motorista.push_ofertas.ativo (desligada: nada
                            registra). Tabela nucleo_push_ofertas. App: faixa na tela inicial (rotas.tsx) e contador na aba
                            (src/ofertasContagem.ts, confere /ofertas a cada 60 s) -- vao por OTA.
+                           SO PILOTO (usuario de teste, agent 28438; oferta_detalhe.PILOTO): alarme sonoro no app com rota
+                           nova (src/alarmeOferta.ts + assets/alarme-oferta.wav), "Ver rota completa" (app/oferta/[id].tsx:
+                           valor aproximado, texto de pedagio e descarga, endereco de cada parada e mapa; API
+                           GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com link direto
+                           (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_piloto; mesma trava de destino de
+                           api_motorista.rota_sem_aceite.forcar_destino_whatsapp). Os demais seguem sem endereco antes de escolher.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/

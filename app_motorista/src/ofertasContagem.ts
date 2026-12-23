@@ -4,6 +4,8 @@ let total = 0;
 let ouvintes: ((n: number) => void)[] = [];
 
 export const atual = () => total;
+export let piloto = false;
+export const definirPiloto = (v: boolean) => { piloto = v; };
 
 export function definir(n: number): void {
   if (n === total) return;
