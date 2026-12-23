@@ -56,10 +56,16 @@ def _intervalo_datas(data_inicio: date, data_fim: date) -> list[date]:
     return [data_inicio + timedelta(days=i) for i in range(dias + 1)]
 
 
-def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date | None = None) -> bool:
+HORA_FIM_CONFIRMACAO_HOJE = 12
+
+
+def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date | None = None,
+                        agora: datetime | None = None) -> bool:
     """True quando a rota de `data_alvo` so aceita motorista que confirmou
     presenca (Hugo, 07/12): a chave `disponibilidade_confirmacao.exigir` (tela
-    /liberacoes, senao o config) esta ligada e a data e AMANHA. Outras datas seguem a escala normal.
+    /liberacoes, senao o config) esta ligada e a data e AMANHA, ou HOJE ate as 12h
+    (Hugo, 23/12: a meia-noite a regra desligava e a tela nao mostrava mais quem
+    confirmou). Outras datas seguem a escala normal.
     Sem config.yaml ou sem a chave: False (comportamento de sempre)."""
     if config is None:
         try:
@@ -71,7 +77,11 @@ def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date 
     import chaves_sistema
     if not chaves_sistema.ligado(config or {}, "disponibilidade_confirmacao.exigir"):
         return False
-    return data_alvo == (hoje or date.today()) + timedelta(days=1)
+    agora = agora or datetime.now()
+    hoje = hoje or agora.date()
+    if data_alvo == hoje:
+        return agora.hour < HORA_FIM_CONFIRMACAO_HOJE
+    return data_alvo == hoje + timedelta(days=1)
 
 
 def carregar_ajustes_dia(data_alvo: date) -> dict[int, dict]:

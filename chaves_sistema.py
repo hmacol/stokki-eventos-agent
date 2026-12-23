@@ -206,7 +206,7 @@ _DESCRICOES = {
     "atualizacao_motoristas.renomear_grupos":
         "Permite renomear os grupos de WhatsApp dos motoristas; só renomeia de verdade com o WhatsApp ligado e sem destino de teste, senão fica só na prévia.",
     "disponibilidade_confirmacao.exigir":
-        "A rota de amanhã só aceita motorista que confirmou presença na aba Agenda do app (o pedido de confirmação sai às 14h no grupo Rotas FRESHLOG). Vale na alocação automática e no planejamento. Desligada, a escala segue normal e a confirmação só informa.",
+        "A rota de amanhã só aceita motorista que confirmou presença na aba Agenda do app (o pedido de confirmação sai às 14h no grupo Rotas FRESHLOG). Vale na alocação automática e no planejamento, e continua valendo para a rota de hoje até as 12h. Desligada, a escala segue normal e a confirmação só informa.",
     "planejamento.trava_sem_carro":
         "No planejamento, o envio da rota e a troca de motorista recusam motorista sem carro cadastrado. Desligada, só avisam; o selo \"sem carro\" do card aparece do mesmo jeito. Ligue depois que a lista de motoristas e carros estiver acertada.",
     "cadastro_produtos.stokki_ativo":
