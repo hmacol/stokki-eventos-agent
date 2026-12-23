@@ -73,7 +73,12 @@ function Guarda() {
       if (st === 'active') void fila.processar();
     });
     const timer = setInterval(() => void fila.processar(), 60000);
+    // Toque no push de oferta abre a aba Ofertas.
+    const toque = Platform.OS === 'web' ? null : Notifications.addNotificationResponseReceivedListener((resp) => {
+      if ((resp.notification.request.content.data as { tela?: string } | undefined)?.tela === 'ofertas') router.push('/(tabs)/ofertas');
+    });
     return () => {
+      toque?.remove();
       sub.remove();
       clearInterval(timer);
     };

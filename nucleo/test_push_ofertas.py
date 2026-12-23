@@ -1,0 +1,109 @@
+# -*- coding: utf-8 -*-
+"""
+test_push_ofertas.py
+
+Push de oferta de rota aberta (nucleo/push_ofertas.py). SQLite temporario, sem rede: a lista de
+ofertas do app e o envio ao Expo sao de mentira.
+    python -m unittest nucleo.test_push_ofertas -v
+"""
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_RAIZ = Path(__file__).parent.parent
+sys.path.insert(0, str(_RAIZ))
+
+import chaves_sistema
+from nucleo import auth_motorista as auth, banco, operacao, push_ofertas
+
+TOKEN = "ExponentPushToken[abc]"
+LIGADA = {"api_motorista": {"push_ofertas": {"ativo": True}}}
+
+
+class TestPushOfertas(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._db = mock.patch.object(banco, "DB_PATH", Path(self._tmp.name) / "t.db")
+        self._db.start()
+        self.conn = banco.conectar()
+        for agente, cpf, token in ((1, "11111111111", TOKEN), (2, "22222222222", None), (3, "33333333333", "lixo")):
+            auth.criar_ou_atualizar_motorista(self.conn, cpf, f"Motorista {agente}", "123456", agent_id=agente, tipo_veiculo="FIORINO")
+            self.conn.execute("UPDATE motoristas SET push_token = ? WHERE agent_id = ?", (token, agente))
+        self.conn.execute("CREATE TABLE ofertas_rota (rascunho_id INTEGER PRIMARY KEY, criado_em TEXT)")
+        self.conn.execute("INSERT INTO ofertas_rota VALUES (10, '2026-12-23 10:00:00')")
+        self.conn.commit()
+        self.abertas = [{"rascunho_id": 10, "data_alvo": "2026-12-29", "resumo": {}, "status": "ABERTA"}]
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(self._db.stop)
+        self.addCleanup(self.conn.close)
+        p = mock.patch.object(operacao, "listar_ofertas", lambda conn, agent_id: {"abertas": self.abertas, "minhas": []})
+        p.start()
+        self.addCleanup(p.stop)
+        self.enviados = []
+
+    def _enviar(self, mensagens):
+        self.enviados.extend(mensagens)
+        return [{"status": "ok", "id": f"t{i}"} for i, _ in enumerate(mensagens)]
+
+    def _rodar(self, config=LIGADA, **kw):
+        with mock.patch.object(chaves_sistema, "_registros_da_tela", return_value={}):
+            return push_ofertas.rodar(self.conn, config, enviar=self._enviar, **kw)
+
+    def test_avisa_so_quem_tem_token_valido_e_so_uma_vez(self):
+        r = self._rodar()
+        self.assertEqual((r["motoristas"], r["enviados"]), (1, 1))
+        self.assertEqual(self.enviados[0]["to"], TOKEN)
+        self.assertEqual(self.enviados[0]["data"], {"tela": "ofertas"})
+        self.assertIn("29/12", self.enviados[0]["body"])
+        self.assertEqual(self._rodar()["enviados"], 0)
+        self.assertEqual(len(self.enviados), 1)
+
+    def test_republicar_avisa_de_novo(self):
+        self._rodar()
+        self.conn.execute("UPDATE ofertas_rota SET criado_em = '2026-12-23 10:30:00' WHERE rascunho_id = 10")
+        self.conn.commit()
+        self.assertEqual(self._rodar()["enviados"], 1)
+
+    def test_varias_novas_vao_num_push_so(self):
+        self.conn.execute("INSERT INTO ofertas_rota VALUES (11, '2026-12-23 10:05:00')")
+        self.conn.commit()
+        self.abertas.append({"rascunho_id": 11, "data_alvo": "2026-12-30", "resumo": {}, "status": "ABERTA"})
+        self._rodar()
+        self.assertEqual(len(self.enviados), 1)
+        self.assertIn("2 rotas", self.enviados[0]["body"])
+
+    def test_chave_desligada_nao_envia_nem_registra(self):
+        r = self._rodar({"api_motorista": {"push_ofertas": {"ativo": False}}})
+        self.assertEqual(r["enviados"], 0)
+        self.assertEqual(self.enviados, [])
+        self.assertIsNone(self.conn.execute("SELECT name FROM sqlite_master WHERE name='nucleo_push_ofertas'").fetchone())
+
+    def test_modo_teste_nao_envia_nem_grava(self):
+        with mock.patch("builtins.print"):
+            r = self._rodar(modo_teste=True)
+        self.assertEqual((r["motoristas"], r["enviados"]), (1, 0))
+        self.assertEqual(self.enviados, [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM nucleo_push_ofertas").fetchone()[0], 0)
+
+    def test_falha_de_rede_nao_grava_e_tenta_de_novo(self):
+        def quebra(_):
+            raise OSError("sem rede")
+        with mock.patch.object(chaves_sistema, "_registros_da_tela", return_value={}):
+            r = push_ofertas.rodar(self.conn, LIGADA, enviar=quebra)
+        self.assertEqual((r["enviados"], r["erros"]), (0, 1))
+        self.assertEqual(self._rodar()["enviados"], 1)
+
+    def test_token_morto_e_apagado(self):
+        def morto(msgs):
+            return [{"status": "error", "message": "x", "details": {"error": "DeviceNotRegistered"}}]
+        with mock.patch.object(chaves_sistema, "_registros_da_tela", return_value={}):
+            r = push_ofertas.rodar(self.conn, LIGADA, enviar=morto)
+        self.assertEqual(r["erros"], 1)
+        self.assertIsNone(self.conn.execute("SELECT push_token FROM motoristas WHERE agent_id = 1").fetchone()[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

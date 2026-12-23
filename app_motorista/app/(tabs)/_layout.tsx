@@ -4,6 +4,7 @@ import type { ColorValue } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as api from '../../src/api';
+import * as ofertasContagem from '../../src/ofertasContagem';
 import { useSessao } from '../../src/sessao';
 import { cores, FINANCEIRO_OCULTO } from '../../src/tema';
 
@@ -13,11 +14,27 @@ const icone = (nome: Icone) => ({ color, size }: { color: ColorValue; size: numb
 // De quanto em quanto tempo o app confere se a logística respondeu. Chamada
 // leve (só um número) -- o chat em si só busca com a tela aberta.
 const INTERVALO_NAO_LIDAS_MS = 60000;
+const INTERVALO_OFERTAS_MS = 60000;
 
 export default function Abas() {
   const [naoLidas, setNaoLidas] = useState(0);
+  const [ofertasAbertas, setOfertasAbertas] = useState(ofertasContagem.atual());
   const { motorista } = useSessao();
   const router = useRouter();
+
+  // Contador da aba Ofertas (e da faixa da tela inicial): mesma lista que a aba mostra.
+  useEffect(() => {
+    let vivo = true;
+    const conferir = () => {
+      if (!api.temSessao()) return;
+      api.ofertas().then((r) => { if (vivo) ofertasContagem.definir(r.abertas.length); }).catch(() => {});
+    };
+    conferir();
+    const t = setInterval(conferir, INTERVALO_OFERTAS_MS);
+    const sub = AppState.addEventListener('change', (e) => { if (e === 'active') conferir(); });
+    const solta = ofertasContagem.aoMudar(setOfertasAbertas);
+    return () => { vivo = false; clearInterval(t); sub.remove(); solta(); };
+  }, []);
 
   useEffect(() => {
     let vivo = true;
@@ -57,7 +74,7 @@ export default function Abas() {
       }}
     >
       <Tabs.Screen name="rotas" options={{ title: 'Rotas', tabBarIcon: icone('map') }} />
-      <Tabs.Screen name="ofertas" options={{ title: 'Ofertas', tabBarIcon: icone('hand-right') }} />
+      <Tabs.Screen name="ofertas" options={{ title: 'Ofertas', tabBarIcon: icone('hand-right'), tabBarBadge: ofertasAbertas || undefined }} />
       {/* Quem dirige carro de outro não vê extrato (Hugo, 08/10): a aba vira "Despesas", só pedágio. */}
       <Tabs.Screen name="financeiro" options={FINANCEIRO_OCULTO
         ? { title: 'Despesas', href: null }

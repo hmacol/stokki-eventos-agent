@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Cartao, Etiqueta, Vazio } from '../../src/componentes';
 import { carregarRotas } from '../../src/rotasStore';
 import * as fila from '../../src/fila';
+import * as ofertasContagem from '../../src/ofertasContagem';
 import { cores, formatarData, hoje, somarDias, statusRotaCor, statusRotaRotulo } from '../../src/tema';
 import type { Rota } from '../../src/tipos';
 
@@ -16,6 +17,8 @@ export default function Rotas() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [pendentes, setPendentes] = useState(0);
+  const [ofertasAbertas, setOfertasAbertas] = useState(ofertasContagem.atual());
+  useEffect(() => ofertasContagem.aoMudar(setOfertasAbertas), []);
 
   const carregar = useCallback(async () => {
     setErro(null);
@@ -46,6 +49,14 @@ export default function Rotas() {
 
   return (
     <View style={s.tela}>
+      {ofertasAbertas > 0 ? (
+        <Pressable onPress={() => router.push('/(tabs)/ofertas')} accessibilityRole="button"
+          accessibilityLabel="Ver as rotas em oferta" style={s.ofertas}>
+          <Text style={s.ofertasTexto}>
+            {ofertasAbertas === 1 ? '1 rota aberta para você' : `${ofertasAbertas} rotas abertas para você`} · Ver →
+          </Text>
+        </Pressable>
+      ) : null}
       {offline ? <Text style={s.aviso}>Sem conexão — mostrando a última versão salva.</Text> : null}
       {pendentes > 0 ? <Text style={s.fila}>{pendentes} registro(s) aguardando envio.</Text> : null}
       {erro ? <Text style={[s.aviso, { backgroundColor: cores.perigo }]}>{erro}</Text> : null}
@@ -96,6 +107,8 @@ export default function Rotas() {
 const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: cores.fundo },
   aviso: { backgroundColor: cores.alerta, color: '#fff', padding: 8, textAlign: 'center', fontWeight: '600' },
+  ofertas: { backgroundColor: cores.acento, padding: 12 },
+  ofertasTexto: { color: '#fff', textAlign: 'center', fontWeight: '800', fontSize: 15 },
   fila: { backgroundColor: cores.info, color: '#fff', padding: 6, textAlign: 'center' },
   secao: { fontSize: 15, fontWeight: '800', color: cores.textoSuave, marginBottom: 8, marginTop: 8, textTransform: 'uppercase' },
   nada: { color: cores.textoSuave, marginBottom: 12 },

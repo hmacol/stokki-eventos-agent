@@ -1942,7 +1942,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            api_motorista.push_rota_mudou.ativo (desligada: grava DESLIGADO). Registro em
                            nucleo_push_enviados (ENVIADO|SEM_TOKEN|ERRO|DESLIGADO); DeviceNotRegistered apaga o token.
                            NAO avisa: checklist de carregamento do app, mudanca direta na Vuupt.
- api_motorista.py          API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
+ push_ofertas.py           Push (Expo) "rota aberta pra voce" (23/12): quando uma oferta passa a aparecer na aba Ofertas do
+                           motorista (mesma lista do app, operacao.listar_ofertas: rascunho publicado com ondas + rota
+                           enviada sem aceite). Um aviso por motorista e por publicacao (republicar avisa de novo); varias
+                           novas vao num push so; o toque abre a aba Ofertas (data.tela=ofertas). Timer
+                           infra/stokki-push-ofertas.* (2 min). Chave api_motorista.push_ofertas.ativo (desligada: nada
+                           registra). Tabela nucleo_push_ofertas. App: faixa na tela inicial (rotas.tsx) e contador na aba
+                           (src/ofertasContagem.ts, confere /ofertas a cada 60 s) -- vao por OTA.
+ api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/
                            {abrir (CPF), dados, concluir}; documentos sobem pelo POST /api/cadastro/<id>/

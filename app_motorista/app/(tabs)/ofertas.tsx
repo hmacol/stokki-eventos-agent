@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as api from '../../src/api';
+import * as ofertasContagem from '../../src/ofertasContagem';
 import { Botao, Cartao, Vazio } from '../../src/componentes';
 import { cores, formatarData } from '../../src/tema';
 import type { Oferta } from '../../src/tipos';
@@ -24,7 +25,9 @@ function Resumo({ resumo }: { resumo: Record<string, unknown> }) {
 }
 
 export default function Ofertas() {
-  const [dados, setDados] = useState<{ abertas: Oferta[]; minhas: Oferta[] }>({ abertas: [], minhas: [] });
+  const [dados, setDadosBruto] = useState<{ abertas: Oferta[]; minhas: Oferta[] }>({ abertas: [], minhas: [] });
+  // O contador da aba e a faixa da tela inicial seguem o que esta tela mostra.
+  const setDados = (d: { abertas: Oferta[]; minhas: Oferta[] }) => { setDadosBruto(d); ofertasContagem.definir(d.abertas.length); };
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
