@@ -202,9 +202,11 @@ def _funcao_js(html, nome):
 # controlada pelo teste (o botao fica desabilitado enquanto ela nao chega).
 _JS_CENARIOS = r"""
 const els = {};
-const el = id => els[id] || (els[id] = { id, value: "", checked: false, disabled: false, textContent: "", hidden: false });
+const el = id => els[id] || (els[id] = { id, value: "", checked: false, disabled: false, textContent: "", hidden: false,
+                                         classList: { add() {}, remove() {} } });
 let radio = null;
-global.document = { getElementById: el, querySelector: s => (s.includes("mudar-data-motorista") ? radio : null) };
+global.document = { getElementById: el, querySelector: s => (s.includes("mudar-data-motorista") ? radio : null),
+                    querySelectorAll: () => [] };
 global.MOTORISTAS = [{ agent_id: 77, nome: "Maria", vehicle_id: 8 }];
 const chamadas = [], alertas = [];
 let responder = null, rejeitar = null, recarregou = false;
@@ -337,6 +339,29 @@ const saida = {};
   await checarCom({ id: 8, status: "RASCUNHO", vehicle_id: 5, data_alvo: "2026-12-22" }, "2026-12-23",
                   { ok: false, erro: "A rota já é de 23/12." });
   rz.recusa = rodizio();
+
+  // regra 28: a resposta atrasada da checagem da rota A nao escreve na janela aberta depois para a rota B
+  global.RASCUNHOS = [{ id: 21, status: "RASCUNHO", paradas: [], vehicle_id: 5, data_alvo: "2026-12-22" },
+                      { id: 22, status: "RASCUNHO", paradas: [], vehicle_id: 6, data_alvo: "2026-12-22" }];
+  global.montarSelectMotorista = () => "";
+  global.motoristaDaRota = () => "";
+  const janela = () => ({ avisos: el("mudar-data-avisos").innerHTML, texto: el("mudar-data-avisos").textContent,
+                          rodizio: rodizio() });
+  const at = saida.atrasada = {};
+  abrirMudarData(21);
+  el("mudar-data-dia").value = "2026-12-23";
+  const qA = checarMudancaData(RASCUNHOS[0]); await espera();
+  const responderA = responder;
+  abrirMudarData(22);
+  el("mudar-data-dia").value = "2026-12-23";
+  const qB = checarMudancaData(RASCUNHOS[1]); await espera();
+  at.antes = janela();
+  responderA({ ...comRodizio, fora_do_dia: [{ codigo: "PS-A" }] }); await qA;
+  at.depois_de_A = janela();
+  at.checagem_depois_de_A = checagemMudarData;
+  responder({ ok: true, fora_do_dia: [{ codigo: "PS-B" }] }); await qB;
+  at.depois_de_B = janela();
+  at.checagem_depois_de_B = checagemMudarData;
   console.log(JSON.stringify(saida));
 })();
 """
@@ -417,9 +442,10 @@ class TestTela(_Base):
         codigo = "\n".join(_funcao_js(html, n) for n in (
             "escaparHtml", "diaMesBr", "avisosChecagemMudarData", "textoResultadoMudarData",
             "historicoAdiadaHtml", "confirmarMudarData", "montarSelectVeiculo", "checarMudancaData",
-            "carroDaRotaMudarData", "avisoRodizioMudarData", "mostrarAvisoRodizioMudarData"))
+            "carroDaRotaMudarData", "avisoRodizioMudarData", "mostrarAvisoRodizioMudarData", "abrirMudarData"))
         self._tem(html, "let checagemMudarData = null;")
-        codigo = "let checagemMudarData = null;\nconst DATA_ALVO_ISO = '2026-12-22';\n" + codigo
+        codigo = ("let checagemMudarData = null;\nlet aberturaMudarData = 0;\nconst DATA_ALVO_ISO = '2026-12-22';\n"
+                  + codigo)
         escaparHtml_falso = ("const _escapes = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;'};\n"
                              "global.document_escapar = s => String(s).replace(/[&<>\"']/g, c => _escapes[c]);\n")
         # escaparHtml de verdade usa um <div>; no node troca pela mesma regra sem DOM
@@ -514,6 +540,18 @@ class TestTela(_Base):
         self._casa(abrir, r"selectMotorista\.onchange = \(\) => \{[^}]*\}[^}]*mostrarAvisoRodizioMudarData\(r\);\s*\};")
         self._tem(abrir, "selectVeiculo.onchange = () => mostrarAvisoRodizioMudarData(r);")
         self._tem(html, 'id="mudar-data-aviso-rodizio"')
+
+        # regra 28: com a rota B aberta no mesmo dia, a resposta atrasada da rota A nao muda nada
+        at = s["atrasada"]
+        self.assertEqual(at["antes"], {"avisos": "", "texto": "Conferindo o novo dia...", "rodizio": ""})
+        self.assertEqual(at["depois_de_A"], at["antes"])
+        self.assertIsNone(at["checagem_depois_de_A"])
+        # a resposta de B, depois, escreve normalmente
+        self.assertEqual(at["depois_de_B"]["avisos"],
+                         "<div>1 pedido(s) de região com dia fixo ficam fora do dia de visita: PS-B</div>")
+        self.assertEqual(at["checagem_depois_de_B"],
+                         {"dia": "2026-12-23", "resp": {"ok": True, "fora_do_dia": [{"codigo": "PS-B"}]}})
+        self._tem(html, "let aberturaMudarData = 0;")
 
     @unittest.skipUnless(shutil.which("node"), "node ausente")
     def test_postjson_de_verdade_entrega_os_erros_que_a_janela_separa(self):

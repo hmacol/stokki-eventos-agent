@@ -1675,6 +1675,8 @@ def incrementar_rascunhos_com_selecionados(data_alvo: date, paradas: list[dict],
                          "não entram. Crie ou roteirize uma rota primeiro.")
 
     ids_em_rascunho = {p["service_id"] for r in rascunhos for p in r["paradas"]}
+    # regra 26 (22/12): pedido em rota de outro dia (de hoje em diante) tambem fica de fora, como no Pool
+    ids_em_rascunho |= rascunhos_rota.service_ids_em_rascunho_vivo(date.today())
     novos = [p for p in paradas if p.get("service_id") not in ids_em_rascunho]
     indisponiveis = len(paradas) - len(novos)
     # Retornando (editar rota enviada, 10/11): volta como nao colocado, com o motivo.

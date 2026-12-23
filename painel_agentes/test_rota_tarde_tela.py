@@ -119,6 +119,7 @@ class IncrementarRascunhoTardeTest(unittest.TestCase):
         for p in (
             mock.patch.object(pr, "_carregar_config", return_value={"google_maps": {"api_key": ""}, "motoristas": {}}),
             mock.patch.object(rascunhos_rota, "listar_rascunhos_do_dia", side_effect=lambda d: self.rascunhos),
+            mock.patch.object(rascunhos_rota, "service_ids_em_rascunho_vivo", return_value=set()),
             mock.patch.object(rascunhos_rota, "adicionar_parada"),
             mock.patch.object(rascunhos_rota, "otimizar_sequencia"),
             mock.patch.object(pr, "carregar_tipos_carga_por_sender", return_value={1000: "Seco"}),

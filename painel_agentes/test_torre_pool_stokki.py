@@ -5,6 +5,7 @@ Torre com o pool direto da Stokki (planejamento.fonte_pool = stokki, Task 7): o 
 Chave desligada: a mesma leitura da Vuupt de sempre. Rodar de dentro de painel_agentes/:
     py -3.11 -m unittest test_torre_pool_stokki
 """
+import sqlite3
 import sys
 import unittest
 from datetime import date
@@ -32,6 +33,8 @@ class BacklogTest(unittest.TestCase):
                               return_value=[{"paradas": [{"service_id": -2}]}])
         p.start()
         self.addCleanup(p.stop)
+        self.vivos = mock.patch.object(tc.rascunhos_rota, "service_ids_em_rascunho_vivo", return_value=set()).start()
+        self.addCleanup(mock.patch.stopall)
 
     def test_fonte_stokki_le_o_nucleo_com_pedido_sem_servico(self):
         vuupt = mock.Mock()
@@ -51,6 +54,26 @@ class BacklogTest(unittest.TestCase):
         vuupt.listar_servicos.assert_called_with([{"field": "status", "operator": "eq", "value": "not_assigned"}],
                                                  per_page=100)
         self.assertEqual([a["codigo"] for a in b["atrasados"]], ["#PS-3"])
+
+    # regra 25 do Mudar data: pedido em rota de outro dia (hoje em diante) nao e "sem rota"
+    def test_pedido_em_rascunho_de_outro_dia_nao_conta_como_atrasado(self):
+        vuupt = mock.Mock()
+        vuupt.listar_servicos.return_value = [
+            {"id": 901, "code": "#PS-4", "title": "#PS-4", "sender_id": 10, "scheduled_start": "2026-11-27 09:00:00"},
+            POOL_NUCLEO[2]]
+        self.vivos.return_value = {901}
+        b = tc._coletar_backlog(vuupt, HOJE, {})
+        self.vivos.assert_called_once_with(date.today())
+        self.assertEqual([a["codigo"] for a in b["atrasados"]], ["#PS-3"])
+
+    def test_falha_nos_vivos_nao_derruba_e_mantem_o_desconto_do_dia(self):
+        self.vivos.side_effect = sqlite3.OperationalError("database is locked")
+        with mock.patch("nucleo.pool.listar_pool", return_value=POOL_NUCLEO), \
+                self.assertLogs(tc.logger, "WARNING") as logs:
+            b = tc._coletar_backlog(mock.Mock(), HOJE, {"planejamento": {"fonte_pool": "stokki"}})
+        self.assertEqual(b["pool"], 1)                                   # o PS-2 do rascunho do dia segue fora
+        self.assertEqual([a["codigo"] for a in b["atrasados"]], ["#PS-3"])
+        self.assertTrue(any("[torre]" in m and "database is locked" in m for m in logs.output), logs.output)
 
 
 if __name__ == "__main__":

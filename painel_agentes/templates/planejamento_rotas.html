@@ -7166,6 +7166,8 @@
   // Rodízio no novo dia (regra 24): a última checagem desta abertura da janela ({ dia, resp }),
   // pra recalcular o aviso ao trocar motorista/carro sem chamar o servidor de novo
   let checagemMudarData = null;
+  // regra 28: conta as aberturas da janela; resposta de checagem de outra abertura (outra rota) é descartada
+  let aberturaMudarData = 0;
 
   // carro que vai na rota: rascunho e "Manter" = o atual; "Direcionar para outro" = o escolhido; "Ofertar" = nenhum
   function carroDaRotaMudarData(r) {
@@ -7201,6 +7203,7 @@
     mostrarAvisoRodizioMudarData(r);
     if (!dia) return;
     caixa.textContent = "Conferindo o novo dia...";
+    const abertura = aberturaMudarData;
     let linhas, resp = null;
     try {
       resp = await postJSON("/api/planejamento/checar-mudanca-data", { rascunho_id: r.id, nova_data: dia });
@@ -7208,6 +7211,7 @@
     } catch (e) {
       linhas = [`A checagem do novo dia falhou: ${e.message}`];
     }
+    if (aberturaMudarData !== abertura) return;  // a janela abriu de novo (outra rota): esta resposta não vale mais
     if (campoDia.value !== dia) return;  // trocou o dia no meio: vale a checagem do dia novo
     caixa.innerHTML = linhas.map(l => `<div>${escaparHtml(l)}</div>`).join("");
     checagemMudarData = { dia, resp };
@@ -7217,6 +7221,7 @@
   function abrirMudarData(rascunhoId) {
     const r = RASCUNHOS.find(x => x.id === rascunhoId);
     if (!r) return;
+    aberturaMudarData++;
     const modal = document.getElementById("modal-mudar-data");
     const enviada = r.status === "ENVIADO";
     const nome = (document.querySelector(`#card-rota-${rascunhoId} .titulo-rota .nome`)?.textContent || r.nome || "").trim();

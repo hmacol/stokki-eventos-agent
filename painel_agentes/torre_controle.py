@@ -920,6 +920,9 @@ def _coletar_backlog(vuupt: VuuptClient, data_alvo: date, config: dict | None = 
     rascunho ser enviado, então sem esse desconto ele aparecia como
     "sem rota" na Fila de ação mesmo já tendo rota, deixando o alerta
     quase sempre superestimado entre a criação do rascunho e o envio).
+    Desde 22/12 (regra 25 do Mudar data) desconta também quem está em
+    rascunho vivo de outro dia, de hoje em diante
+    (rascunhos_rota.service_ids_em_rascunho_vivo, o critério do Pool).
 
     Fonte stokki (planejamento.fonte_pool): o pool vem do núcleo, com o
     pedido ainda sem serviço na Vuupt (id sintético, o mesmo das paradas
@@ -930,6 +933,10 @@ def _coletar_backlog(vuupt: VuuptClient, data_alvo: date, config: dict | None = 
     except Exception as e:
         logger.warning(f"[torre] Falha ao ler rascunhos de {data_alvo} pro desconto do backlog: {e}")
         ids_em_rascunho = set()
+    try:
+        ids_em_rascunho |= rascunhos_rota.service_ids_em_rascunho_vivo(date.today())
+    except Exception as e:
+        logger.warning(f"[torre] Falha ao ler pedidos em rota de outro dia pro desconto do backlog: {e}")
 
     from nucleo import pool as nucleo_pool
     if nucleo_pool.fonte_pool(config) == nucleo_pool.FONTE_STOKKI:

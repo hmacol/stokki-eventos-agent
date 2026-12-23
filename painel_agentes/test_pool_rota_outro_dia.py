@@ -3,10 +3,13 @@
 Pedido que ja esta em rota de outro dia fica fora do Pool e da criacao por selecionados
 (regra 23 do Mudar data, Hugo 22/12): o desconto passa a ser de TODO rascunho vivo de hoje
 em diante (rascunhos_rota.service_ids_em_rascunho_vivo), nao so do dia visto, e o Pool diz
-quais ficaram fora (em_rota_de_outro_dia). Banco temporario, Vuupt e pool simulados, sem rede.
+quais ficaram fora (em_rota_de_outro_dia). Regra 26: o botao Incrementar tambem. Regra 27: pedido
+que ja esta em rota nao entra em outra (arrastar, Criar rota, rota enviada).
+Banco temporario, Vuupt e pool simulados, sem rede.
 
     py -3.11 -m unittest test_pool_rota_outro_dia -v   (de dentro de painel_agentes/)
 """
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -175,6 +178,174 @@ class TestRoteirizarSelecionados(_Base):
         self._rascunho(HOJE, [5], n=2)
         self._rodar([2], [_servico(2)])
         self.assertEqual(self.roteirizar.call_args.kwargs["indice_inicial"], 3)
+
+
+def _parada(sid, codigo=None):
+    """Item do Pool no formato que a tela repassa (sem coordenada: o Incrementar cai no rascunho com menos pedidos)."""
+    return {"service_id": sid, "codigo": f"#PS-{sid}" if codigo is None else codigo, "titulo": "",
+            "endereco": f"Rua {sid}, Sao Paulo - SP", "latitude": None, "longitude": None, "sender_id": 1,
+            "remetente_nome": "X", "destinatario_nome": "", "nivel_dificuldade": 1, "volume_caixas": 1,
+            "horario_atendimento_inicio": "00:00", "horario_atendimento_fim": "23:59",
+            "janela_inicio": None, "janela_fim": None, "janela_fonte": None}
+
+
+class TestIncrementarDoPool(_Base):
+    """Regra 26: o botao "Incrementar" do Pool segue a regra 23."""
+
+    def setUp(self):
+        super().setUp()
+        catalogo = mock.Mock()
+        catalogo.motoristas = []
+        patches = [
+            mock.patch.object(pr, "_carregar_config", return_value={"google_maps": {"api_key": ""}, "motoristas": {}}),
+            mock.patch.object(rascunhos_rota, "adicionar_parada"),
+            mock.patch.object(rascunhos_rota, "otimizar_sequencia"),
+            mock.patch.object(pr, "carregar_tipos_carga_por_sender", return_value={}),
+            mock.patch.object(pr, "macro_regiao_do_servico", return_value="GRANDE_SP"),
+            mock.patch.object(pr, "classificar_rota_viagem", return_value=False),
+            mock.patch.object(pr, "classificar_zona", return_value=None),
+            mock.patch.object(pr, "obter_coordenadas", return_value=None),
+            mock.patch("geocodificacao.geocodificar", return_value=None),
+            mock.patch("pedidos_retornando.retornando_por_servico", return_value={}),
+            mock.patch.object(pr.CatalogoMotoristas, "carregar", return_value=catalogo),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_incrementar_do_pool_pula_pedido_de_rota_de_outro_dia(self):
+        self._rascunho(AMANHA, [1])
+        rid_hoje = self._rascunho(HOJE, [5])
+        r = pr.incrementar_rascunhos_com_selecionados(HOJE, [_parada(1), _parada(2)])
+        self.assertEqual([c.args[:2] for c in rascunhos_rota.adicionar_parada.call_args_list], [(rid_hoje, _parada(2))])
+        self.assertEqual([a["codigo"] for a in r["alocados"]], ["#PS-2"])
+        self.assertEqual(r["pedidos_indisponiveis"], 1)
+
+
+def _ja_em_rota(*itens):
+    """Texto da recusa da regra 27 para (codigo, dia, rota)."""
+    pedidos = [f"{c} ({d.strftime('%d/%m')}, {rota})" for c, d, rota in itens]
+    texto = "; ".join(pedidos[:5]) + (f" e mais {len(pedidos) - 5}" if len(pedidos) > 5 else "")
+    frase = "Tire o pedido de lá" if len(pedidos) == 1 else "Tire os pedidos de lá"
+    return f"Já em rota: {texto}. {frase} antes de colocar em outra rota."
+
+
+class TestPedidoJaEmRota(_Base):
+    """Regra 27: pedido que ja e parada de um rascunho vivo de hoje em diante nao entra em outra rota."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(rascunhos_rota, "_recalcular_km_silencioso")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _paradas(self, rid):
+        return [p["service_id"] for p in rascunhos_rota.buscar_rascunho(rid)["paradas"]]
+
+    def test_adicionar_parada_recusa_pedido_que_ja_esta_em_rota(self):
+        self._rascunho(AMANHA, [47414])
+        rid_hoje = self._rascunho(HOJE, [5])
+        with self.assertRaises(ValueError) as cm:
+            rascunhos_rota.adicionar_parada(rid_hoje, _parada(47414))
+        self.assertEqual(str(cm.exception), "Já em rota: PS-47414 (" + AMANHA.strftime("%d/%m") + ", "
+                         + _nome(AMANHA) + "). Tire o pedido de lá antes de colocar em outra rota.")
+        self.assertEqual(self._paradas(rid_hoje), [5])
+
+    def test_adicionar_parada_recusa_pedido_que_ja_esta_em_rota_na_mesma_rota(self):
+        rid = self._rascunho(HOJE, [7])
+        with self.assertRaises(ValueError) as cm:
+            rascunhos_rota.adicionar_parada(rid, _parada(7))
+        self.assertEqual(str(cm.exception), _ja_em_rota(("PS-7", HOJE, _nome(HOJE))))
+        self.assertEqual(self._paradas(rid), [7])
+
+    def test_sem_codigo_usa_o_id_do_pedido(self):
+        self._rascunho(AMANHA, [8])
+        rid_hoje = self._rascunho(HOJE, [5])
+        with self.assertRaises(ValueError) as cm:
+            rascunhos_rota.adicionar_parada(rid_hoje, _parada(8, codigo=""))
+        self.assertEqual(str(cm.exception), _ja_em_rota(("pedido 8", AMANHA, _nome(AMANHA))))
+
+    def _criar(self, paradas):
+        return rascunhos_rota.criar_rascunho_com_paradas(HOJE, f"lote-{HOJE.isoformat()}", "Seco", "NORMAL", 1, None,
+                                                         f"{HOJE.isoformat()}T09:00:00Z", paradas)
+
+    def _qtd_rascunhos(self):
+        with closing(rascunhos_rota._conectar()) as conn:
+            return conn.execute("SELECT COUNT(*) FROM rascunhos_rota").fetchone()[0]
+
+    def test_criar_rota_com_paradas_recusa_e_nao_cria_nada(self):
+        self._rascunho(AMANHA, [1, 2, 3, 4, 5, 6])
+        antes = self._qtd_rascunhos()
+        with self.assertRaises(ValueError) as cm:
+            self._criar([_parada(sid) for sid in (1, 2, 3, 4, 5, 6, 9)])
+        self.assertEqual(str(cm.exception), _ja_em_rota(*[(f"PS-{sid}", AMANHA, _nome(AMANHA)) for sid in range(1, 7)]))
+        self.assertIn(" e mais 1. Tire os pedidos de lá antes de colocar em outra rota.", str(cm.exception))
+        self.assertEqual(str(cm.exception).count("PS-"), 5)
+        # dois pedidos: plural, sem "e mais"
+        with self.assertRaises(ValueError) as cm:
+            self._criar([_parada(9), _parada(1), _parada(2)])
+        self.assertEqual(str(cm.exception), "Já em rota: PS-1 ({d}, {n}); PS-2 ({d}, {n}). Tire os pedidos de lá "
+                         "antes de colocar em outra rota.".format(d=AMANHA.strftime("%d/%m"), n=_nome(AMANHA)))
+        self.assertEqual(self._qtd_rascunhos(), antes)
+
+    def test_criar_rota_com_paradas_grava_o_nome_padrao(self):
+        self._rascunho(HOJE, [5], n=2)
+        rid = self._criar([_parada(9)])
+        nome = rascunhos_rota.buscar_rascunho(rid)["nome"]
+        self.assertEqual(nome, _nome(HOJE, 3))
+        self.assertTrue(rascunhos_rota._PADRAO_NOME_AUTOMATICO.match(nome), nome)
+        self.assertEqual(self._paradas(rid), [9])
+
+    def test_adicionar_em_rota_enviada_recusa_antes_da_vuupt(self):
+        rid = self._rascunho(HOJE, [5], status=rascunhos_rota.STATUS_ENVIADO)
+        with closing(rascunhos_rota._conectar()) as conn:
+            conn.execute("UPDATE rascunhos_rota SET vuupt_route_id = 900 WHERE id = ?", (rid,))
+            conn.commit()
+        self._rascunho(AMANHA, [1])
+        with mock.patch.object(rascunhos_rota.prontidao_stokki, "carregar_retrato_stokki",
+                               side_effect=AssertionError("leu a Stokki")) as stokki, \
+                mock.patch("edicao_rota.ler_rota", side_effect=AssertionError("leu a Vuupt")) as ler_rota, \
+                mock.patch("vuupt_client.VuuptClient", side_effect=AssertionError("chamou a Vuupt")) as cliente:
+            with self.assertRaises(ValueError) as cm:
+                rascunhos_rota.adicionar_em_rota_enviada(rid, _parada(1), "tk", "hugo")
+        self.assertEqual(str(cm.exception), _ja_em_rota(("PS-1", AMANHA, _nome(AMANHA))))
+        stokki.assert_not_called()
+        ler_rota.assert_not_called()
+        cliente.assert_not_called()
+        self.assertEqual(self._paradas(rid), [5])
+
+    def test_pedido_de_rascunho_de_dia_passado_nao_e_recusado(self):
+        self._rascunho(ONTEM, [3])
+        rid = self._rascunho(HOJE, [5])
+        rascunhos_rota.adicionar_parada(rid, _parada(3))
+        self.assertEqual(self._paradas(rid), [5, 3])
+
+    def test_rascunho_descartado_nao_recusa(self):
+        self._rascunho(AMANHA, [3], status=rascunhos_rota.STATUS_DESCARTADO)
+        rid = self._rascunho(HOJE, [5])
+        rascunhos_rota.adicionar_parada(rid, _parada(3))
+        self.assertEqual(self._paradas(rid), [5, 3])
+
+    def test_falha_ao_ler_rotas_nao_trava(self):
+        self._rascunho(AMANHA, [3])
+        rid = self._rascunho(HOJE, [5])
+        with mock.patch.object(rascunhos_rota, "rascunho_vivo_por_service_id",
+                               side_effect=sqlite3.OperationalError("database is locked")), \
+                self.assertLogs(rascunhos_rota.logger, "WARNING") as logs:
+            rascunhos_rota.adicionar_parada(rid, _parada(3))
+            novo = self._criar([_parada(3)])
+        self.assertEqual(self._paradas(rid), [5, 3])
+        self.assertEqual(self._paradas(novo), [3])
+        self.assertTrue(any("nao checou pedido ja em rota (database is locked); seguindo" in m for m in logs.output),
+                        logs.output)
+
+    def test_mover_parada_e_duplicar_continuam_funcionando(self):
+        r1 = self._rascunho(HOJE, [3])
+        r2 = self._rascunho(HOJE, [5], n=2)
+        rascunhos_rota.mover_parada(3, r1, r2, 0)
+        self.assertEqual((self._paradas(r1), self._paradas(r2)), ([], [3, 5]))
+        copia = rascunhos_rota.duplicar_rascunho(r2)
+        self.assertEqual(self._paradas(copia), [3, 5])
 
 
 if __name__ == "__main__":

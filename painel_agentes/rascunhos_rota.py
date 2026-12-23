@@ -940,6 +940,29 @@ def _recusar_se_retornando(service_ids) -> None:
         raise ValueError("Pedido retornando ao galpão: só entra em rota depois do recebimento em /retornos.")
 
 
+def _recusar_se_ja_em_rota(paradas: list[dict]) -> None:
+    """Pedido que ja e parada de um rascunho vivo de hoje em diante (inclusive da propria rota) nao entra
+    em outra (regra 27 do Mudar data: tela aberta antes de uma mudanca). Falha ao ler as rotas nao barra
+    (so loga)."""
+    try:
+        vivos = rascunho_vivo_por_service_id(date.today())
+    except sqlite3.Error as e:
+        logger.warning(f"nao checou pedido ja em rota ({e}); seguindo")
+        return
+    achados = []
+    for p in paradas:
+        vivo = vivos.get(p.get("service_id"))
+        if vivo:
+            pedido = str(p.get("codigo") or "").lstrip("#") or f"pedido {p.get('service_id')}"
+            dia = date.fromisoformat(vivo["data_alvo"]).strftime("%d/%m")
+            achados.append(f"{pedido} ({dia}, {vivo['nome']})")
+    if not achados:
+        return
+    texto = "; ".join(achados[:5]) + (f" e mais {len(achados) - 5}" if len(achados) > 5 else "")
+    tire = "Tire o pedido de lá" if len(achados) == 1 else "Tire os pedidos de lá"
+    raise ValueError(f"Já em rota: {texto}. {tire} antes de colocar em outra rota.")
+
+
 def adicionar_parada(rascunho_id: int, parada: dict, ordem: int | None = None):
     """`parada` já vem no formato processado (mesmas chaves de
     _parada_de_servico/planejamento_rotas._servico_para_pool: service_id,
@@ -949,6 +972,7 @@ def adicionar_parada(rascunho_id: int, parada: dict, ordem: int | None = None):
     tela repassa o item do pool tal como já foi carregado no GET
     /planejamento, sem precisar bater na VUUPT de novo."""
     _recusar_se_retornando([parada.get("service_id")])
+    _recusar_se_ja_em_rota([parada])
     conn = _conectar()
     try:
         if ordem is None:
@@ -1196,6 +1220,7 @@ def criar_rascunho_com_paradas(data_alvo: date, lote_id: str, particao: str, tip
     vazia e arrastar um por um. `paradas` no mesmo formato processado
     de adicionar_parada (itens do pool, tal como carregados no GET)."""
     _recusar_se_retornando([p.get("service_id") for p in paradas])
+    _recusar_se_ja_em_rota(paradas)
     conn = _conectar()
     try:
         nome = f"Planejamento - {data_alvo.strftime('%d/%m/%Y')} - #{_proximo_numero_ordem(conn, data_alvo)}"
@@ -2370,6 +2395,7 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     rascunho = _rascunho_enviado(rascunho_id)
     service_id = parada["service_id"]
     _recusar_se_retornando([service_id])
+    _recusar_se_ja_em_rota([parada])
     retrato, _ = prontidao_stokki.carregar_retrato_stokki()
     situacao = prontidao_stokki.situacao_nao_pronta(parada.get("codigo"), retrato,
                                                     prontidao_stokki.STATUS_STOKKI_BARRA_ROTA)

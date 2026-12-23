@@ -2138,6 +2138,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            aplicar_efeitos_pos_remocao: helper unico dos efeitos de tirar
                            pedido de rota enviada (Planejamento e Torre); rascunho volta a
                            RASCUNHO se a rota cancela.
+                           Pedido já em rota (22/12, _recusar_se_ja_em_rota): parada de rascunho vivo de
+                           hoje em diante não entra em outra rota (arrastar do Pool, Criar rota, incluir em
+                           enviada); mover parada e duplicar não passam por ela.
                            Card da rota enviada editavel (10/11): motorista/carro, incluir
                            pedido, tirar com motivo (trocar-motorista, adicionar-parada,
                            remover-parada); GET /api/planejamento/veiculos = lista do
