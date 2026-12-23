@@ -98,6 +98,7 @@ function Guarda() {
       <Stack.Screen name="parada/[id]" options={{ title: 'Parada' }} />
       <Stack.Screen name="mapa/[id]" options={{ title: 'Mapa da rota' }} />
       <Stack.Screen name="oferta/[id]" options={{ title: 'Rota em oferta' }} />
+      <Stack.Screen name="+not-found" options={{ title: 'Fresh Log' }} />
       {/* Câmera própria (canhoto e baú): única tela que gira pra horizontal. */}
       <Stack.Screen name="camera" options={{ headerShown: false, orientation: 'all', gestureEnabled: false, animation: 'fade' }} />
     </Stack>
