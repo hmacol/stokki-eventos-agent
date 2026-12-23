@@ -238,3 +238,21 @@ Desenho aprovado pelo Hugo em 22/12/2026.
     "A placa XXX está no rodízio em DD/MM e a rota tem parada no Centro Expandido." É a mesma
     regra do aviso de troca de carro do card (rodízio por dia, só com parada no Centro
     Expandido). Só avisa, não trava. Sem a lista de carros da Vuupt, não avisa.
+
+## Acréscimos de 22/12/2026 à noite (pedido do Hugo: "corrige a Torre e os outros pontos que ficaram de fora")
+
+25. **A Torre não conta como "sem rota" o pedido que já está em rota de outro dia.** O backlog da
+    Torre (atrasados, pool e futuros, e o chip "Sem rota" do Planejamento) passa a descontar os
+    pedidos de todo rascunho vivo de hoje em diante, e não só os do dia visto: o mesmo critério
+    da regra 23.
+26. **O botão "Incrementar" do Pool segue a regra 23.** O pedido selecionado que já está em rota
+    de outro dia não entra em rascunho nenhum e conta nos "indisponíveis".
+27. **Pedido que já está em rota não entra em outra.** Arrastar pedido do Pool para uma rota
+    (rascunho ou enviada) e "Criar rota" com pedidos selecionados recusam o pedido que já é parada
+    de um rascunho vivo de hoje em diante (inclusive da própria rota ou de outra do mesmo dia),
+    dizendo em qual rota e de qual dia ele está. É a defesa contra tela aberta antes de uma
+    mudança: o Pool já não mostra esses pedidos. Mover parada entre rotas e duplicar rota não
+    mudam. Se a leitura das rotas falhar, não trava (só registra), como a trava do Retornando.
+28. **A janela Mudar data ignora resposta de checagem de outra abertura.** A resposta atrasada da
+    checagem de uma rota não escreve avisos na janela aberta depois para outra rota, mesmo com o
+    mesmo dia escolhido.
