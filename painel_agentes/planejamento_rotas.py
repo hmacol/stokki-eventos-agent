@@ -2149,7 +2149,8 @@ def publicar_oferta_rascunho(rascunho_id: int) -> dict:
     priorizados = priorizar(elegiveis, data_alvo, rota_em_area_rodizio, contagem_alocacoes_dia, config)
 
     ofertas_rota.criar_ou_atualizar_oferta(
-        rascunho_id, data_alvo, resumo, [p.para_json() for p in priorizados],
+        rascunho_id, data_alvo, resumo,
+        ofertas_rota.incluir_usuario_teste([p.para_json() for p in priorizados], priorizados[0].visivel_a_partir_de),
     )
     rascunhos_rota.publicar_oferta(rascunho_id)
 

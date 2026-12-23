@@ -299,5 +299,15 @@ class TestFilaDeAvisos(unittest.TestCase):
         self.assertEqual(ofertas_rota.contar_escolhidas_no_dia(1, "2026-09-03"), 0)
 
 
+class TestUsuarioTeste(unittest.TestCase):
+    def test_entra_na_onda_zero_e_nao_duplica(self):
+        base = [{"agent_id": 1, "onda": 1}]
+        r = ofertas_rota.incluir_usuario_teste(base, "2026-12-23T10:00:00Z")
+        self.assertEqual([e["agent_id"] for e in r], [1, ofertas_rota.AGENT_ID_USUARIO_TESTE])
+        self.assertEqual((r[1]["onda"], r[1]["visivel_a_partir_de"]), (0, "2026-12-23T10:00:00Z"))
+        self.assertEqual(ofertas_rota.incluir_usuario_teste(r, "x"), r)
+        self.assertEqual(base, [{"agent_id": 1, "onda": 1}])
+
+
 if __name__ == "__main__":
     unittest.main()
