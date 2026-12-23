@@ -121,6 +121,42 @@ class TestPushOfertas(unittest.TestCase):
         self.assertIsNotNone(d["valor_aproximado"])
         self.assertIsNone(oferta_detalhe.detalhe(self.conn, 28438, 999))
 
+    def _ruas(self, total, volta):
+        """Google de mentira: km pelas ruas e um desenho de 3 pontos; conta as chamadas."""
+        from types import SimpleNamespace
+        self.chamadas = 0
+
+        def km(base, coords, api_key, **kw):
+            self.chamadas += 1
+            return SimpleNamespace(total_km=total, volta_km=volta, fonte=oferta_detalhe.km_rodoviario.FONTE_GOOGLE)
+        a = mock.patch.object(oferta_detalhe.km_rodoviario, "calcular_km", km)
+        b = mock.patch.object(oferta_detalhe.km_rodoviario, "tracar_google", lambda pontos, chave, **kw: [(-23.5, -46.6), (-23.7, -46.5), (-23.9, -46.3)])
+        a.start(); b.start()
+        self.addCleanup(a.stop); self.addCleanup(b.stop)
+
+    def test_fora_da_grande_sp_o_km_conta_a_volta_ate_a_base(self):
+        self._ruas(200.0, 80.0)                      # a parada do setUp fica em Santos
+        d = oferta_detalhe.detalhe(self.conn, 28438, 10, "chave")
+        self.assertEqual((d["km"], d["volta_conta"]), (200.0, True))
+        self.assertEqual(d["caminho"], [[-23.5, -46.6], [-23.7, -46.5], [-23.9, -46.3]])
+        oferta_detalhe.detalhe(self.conn, 28438, 10, "chave")
+        self.assertEqual(self.chamadas, 1)           # km e desenho ficam guardados
+
+    def test_dentro_da_grande_sp_a_volta_nao_entra(self):
+        self._ruas(60.0, 25.0)
+        self.conn.execute("UPDATE rascunhos_parada SET latitude = -23.56, longitude = -46.65")
+        self.conn.commit()
+        d = oferta_detalhe.detalhe(self.conn, 28438, 10, "chave")
+        self.assertEqual((d["km"], d["volta_conta"]), (35.0, False))
+
+    def test_parada_trocada_refaz_o_km(self):
+        self._ruas(200.0, 80.0)
+        oferta_detalhe.detalhe(self.conn, 28438, 10, "chave")
+        self.conn.execute("UPDATE rascunhos_parada SET latitude = -24.0")
+        self.conn.commit()
+        oferta_detalhe.detalhe(self.conn, 28438, 10, "chave")
+        self.assertEqual(self.chamadas, 2)
+
     def test_whatsapp_so_pro_piloto_uma_vez_com_link_direto(self):
         enviados = []
 

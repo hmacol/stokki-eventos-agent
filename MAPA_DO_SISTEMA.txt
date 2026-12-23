@@ -1955,6 +1955,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com link direto
                            (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_piloto; mesma trava de destino de
                            api_motorista.rota_sem_aceite.forcar_destino_whatsapp). Os demais seguem sem endereco antes de escolher.
+                           Valor da oferta de rascunho: km refeito pelas ruas, base -> paradas -> base (o km_estimado do
+                           roteirizador e linha reta e sem a volta); a volta entra quando ha parada fora da Grande SP
+                           (regras/km_cobrado). Km e desenho do caminho guardados em nucleo_ofertas_trajeto (por assinatura
+                           dos pontos); o app desenha a linha no mapa da rota completa.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/

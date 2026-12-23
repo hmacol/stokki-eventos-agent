@@ -6,14 +6,32 @@ Oferta de rota "completa" (Hugo, 23/12): valor, benefícios e a rota inteira (en
 mapa) pro motorista ver ANTES de escolher. Hoje o resumo da oferta nunca mostra endereço; por isso
 isto vale só pro piloto (usuário de teste) até o Hugo aprovar. Os outros seguem como sempre.
 
-Fontes: oferta de rascunho (id = rascunho_id; paradas e km em rascunhos_rota) ou rota enviada sem aceite
+Fontes: oferta de rascunho (id = rascunho_id; paradas em rascunhos_parada) ou rota enviada sem aceite
 (id = ID_BASE + rota_id; nucleo_rotas/nucleo_paradas).
-"""
-import sqlite3
-from datetime import date
 
-from nucleo import operacao
-from nucleo.ofertas_rota_enviada import ID_BASE
+Km do rascunho: o km_estimado que o roteirizador grava é linha reta e SEM a volta (o rodoviário só entra
+quando alguém edita o rascunho), então aqui o km é sempre refeito pelas ruas, base -> paradas -> base
+(Google Routes; sem chave ou com a API fora, linha reta). regras/km_cobrado decide se a volta entra:
+rota com parada fora da Grande SP paga o retorno até a base. O km e o desenho do caminho ficam em
+nucleo_ofertas_trajeto, pela assinatura dos pontos (mudou parada ou ordem, refaz).
+"""
+import json
+import logging
+import sqlite3
+import sys
+from datetime import date
+from pathlib import Path
+
+_RAIZ = Path(__file__).parent.parent
+if str(_RAIZ / "roteirizacao") not in sys.path:
+    sys.path.insert(0, str(_RAIZ / "roteirizacao"))
+
+import km_rodoviario                                    # noqa: E402  (roteirizacao/)
+from nucleo import banco, operacao, trajeto_rota        # noqa: E402
+from nucleo.ofertas_rota_enviada import ID_BASE         # noqa: E402
+from regras.km_cobrado import COORD_CD                  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 PILOTO = {28438}   # "Hugo Maçol Sousa (TESTE)"
 BENEFICIOS = "Pedágio e descarga reembolsados mediante comprovante, quando houver."
@@ -53,11 +71,45 @@ def _tipo_veiculo(conn: sqlite3.Connection, agent_id: int, da_rota: str | None) 
     return (m["tipo_veiculo"] if m and m["tipo_veiculo"] else None) or da_rota or TIPO_VEICULO_SEM_CADASTRO
 
 
-def _valor(conn: sqlite3.Connection, rota: dict, paradas: list[dict], tipo_veiculo: str) -> float | None:
+def _valor(conn: sqlite3.Connection, rota: dict, paradas: list[dict], tipo_veiculo: str):
+    """(valor, KmCobrado): a mesma conta do extrato do motorista."""
     from regras import km_cobrado, tarifa_motorista
-    km = km_cobrado.calcular_km_cobrado(rota, paradas).km
-    r = tarifa_motorista.calcular_valor_rota(tipo_veiculo, km, tarifa_motorista.carregar_tarifas(conn))
-    return r.valor_total if r else None
+    k = km_cobrado.calcular_km_cobrado(rota, paradas)
+    r = tarifa_motorista.calcular_valor_rota(tipo_veiculo, k.km, tarifa_motorista.carregar_tarifas(conn))
+    return (r.valor_total if r else None), k
+
+
+def _km_e_caminho_rascunho(conn: sqlite3.Connection, oferta_id: int, paradas: list[dict], api_key: str | None):
+    """({km_estimado, km_volta_estimado}, pontos do caminho) do rascunho, pelas ruas e com a volta à base."""
+    coords = [(p["latitude"], p["longitude"]) for p in paradas
+              if p.get("latitude") is not None and p.get("longitude") is not None and (p["latitude"], p["longitude"]) != (0, 0)]
+    if not coords:
+        return {}, []
+    pontos = [tuple(COORD_CD)] + coords + [tuple(COORD_CD)]
+    ass = trajeto_rota.assinatura(pontos)
+    conn.execute("""CREATE TABLE IF NOT EXISTS nucleo_ofertas_trajeto (
+        oferta_id INTEGER PRIMARY KEY, assinatura TEXT NOT NULL, km_total REAL, km_volta REAL,
+        pontos_json TEXT NOT NULL, criado_em TEXT NOT NULL)""")
+    g = conn.execute("SELECT km_total, km_volta, pontos_json FROM nucleo_ofertas_trajeto WHERE oferta_id = ? AND assinatura = ?",
+                     (oferta_id, ass)).fetchone()
+    if g:
+        return {"km_estimado": g["km_total"], "km_volta_estimado": g["km_volta"]}, json.loads(g["pontos_json"])
+    km = km_rodoviario.calcular_km(tuple(COORD_CD), coords, api_key)     # Google, ou linha reta se não der
+    desenho, do_google = [list(p) for p in pontos], False
+    if api_key:
+        try:
+            desenho, do_google = [[lat, lng] for lat, lng in km_rodoviario.tracar_google(pontos, api_key)], True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("caminho da oferta %s: Google falhou (%s), linha reta", oferta_id, e)
+    rota_km = {"km_estimado": km.total_km, "km_volta_estimado": km.volta_km} if km else {}
+    if km and km.fonte == km_rodoviario.FONTE_GOOGLE and do_google:      # só guarda o que veio das ruas
+        conn.execute(
+            "INSERT INTO nucleo_ofertas_trajeto (oferta_id, assinatura, km_total, km_volta, pontos_json, criado_em) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(oferta_id) DO UPDATE SET assinatura = excluded.assinatura, "
+            "km_total = excluded.km_total, km_volta = excluded.km_volta, pontos_json = excluded.pontos_json, "
+            "criado_em = excluded.criado_em", (oferta_id, ass, km.total_km, km.volta_km, json.dumps(desenho), banco.agora()))
+        conn.commit()
+    return rota_km, desenho
 
 
 def _paradas_rascunho(conn: sqlite3.Connection, rascunho_id: int) -> list[dict]:
@@ -67,13 +119,12 @@ def _paradas_rascunho(conn: sqlite3.Connection, rascunho_id: int) -> list[dict]:
 
 
 def _paradas_rota(conn: sqlite3.Connection, rota_id: int) -> list[dict]:
-    from nucleo import banco
     return [dict(p) for p in conn.execute(
         "SELECT ordem, codigo, endereco, latitude, longitude FROM nucleo_paradas WHERE rota_id = ? AND situacao != ? ORDER BY ordem",
         (rota_id, banco.PARADA_CANCELADA))]
 
 
-def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int) -> dict | None:
+def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_key: str | None = None) -> dict | None:
     """None = não é piloto, a oferta não é dele ou sumiu (a API responde 404 sem dizer qual)."""
     if not piloto(agent_id):
         return None
@@ -88,16 +139,20 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int) -> d
             return None
         rota, paradas = dict(rota), _paradas_rota(conn, rota["id"])
         saida = (rota.get("start_at") or "")[11:16] or None
+        caminho = trajeto_rota.trajeto(conn, rota["id"], api_key)["pontos"]
     else:
         linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (oferta_id,)).fetchone()
         if linha is None:
             return None
         rota, paradas = dict(linha), _paradas_rascunho(conn, oferta_id)
         saida = (rota.get("start_at") or "")[11:16] or None
-    valor = _valor(conn, rota, paradas, _tipo_veiculo(conn, agent_id, rota.get("tipo_veiculo")))
+        km_ruas, caminho = _km_e_caminho_rascunho(conn, oferta_id, paradas, api_key)
+        rota.update(km_ruas)
+    valor, k = _valor(conn, rota, paradas, _tipo_veiculo(conn, agent_id, rota.get("tipo_veiculo")))
     return {
         "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": saida,
         "resumo": oferta.get("resumo") or {}, "valor_aproximado": valor, "beneficios": BENEFICIOS, "pagamento": texto_pagamento(oferta["data_alvo"]),
+        "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
         "paradas": [{"ordem": p["ordem"], "codigo": p.get("codigo"), "endereco": p.get("endereco"),
                      "latitude": p.get("latitude"), "longitude": p.get("longitude")} for p in paradas],
     }

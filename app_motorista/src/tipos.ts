@@ -200,6 +200,9 @@ export type OfertaDetalhe = {
   valor_aproximado: number | null;
   beneficios: string;
   pagamento: string | null;
+  km?: number | null;
+  volta_conta?: boolean;
+  caminho?: [number, number][];
   paradas: { ordem: number; codigo: string | null; endereco: string | null; latitude: number | null; longitude: number | null }[];
 };
 

@@ -982,7 +982,8 @@ def criar_app(config: dict | None = None) -> Flask:
     @requer_motorista
     def oferta_detalhe_rota(oferta_id):
         from nucleo import oferta_detalhe
-        dados = oferta_detalhe.detalhe(conn(), agent_id(), oferta_id)
+        dados = oferta_detalhe.detalhe(conn(), agent_id(), oferta_id,
+                                       (app.config["CONFIG_PROJETO"].get("google_maps") or {}).get("api_key"))
         if dados is None:
             raise OperacaoInvalida("Essa rota não está disponível pra você.", 404)
         return jsonify(dados)

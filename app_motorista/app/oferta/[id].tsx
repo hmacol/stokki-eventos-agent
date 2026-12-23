@@ -3,9 +3,11 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as api from '../../src/api';
 import { Botao, Cartao, Carregando } from '../../src/componentes';
+import { PinoBase } from '../../src/mapa/PinoParada';
+import { BASE_CD } from '../../src/trajeto';
 import { cores, formatarData } from '../../src/tema';
 import type { OfertaDetalhe } from '../../src/tipos';
 
@@ -24,10 +26,13 @@ export default function OfertaCompleta() {
   }, [id]));
 
   const comCoord = (d?.paradas ?? []).filter((p) => p.latitude != null && p.longitude != null);
+  // Caminho pelas ruas (base -> paradas -> base), desenhado pelo servidor; sem ele o mapa fica só com os pinos.
+  const linha = (d?.caminho ?? []).map(([latitude, longitude]) => ({ latitude, longitude }));
+  const base = { latitude: BASE_CD[0], longitude: BASE_CD[1] };
   const enquadrar = () => {
     if (comCoord.length === 0) return;
     mapa.current?.fitToCoordinates(
-      comCoord.map((p) => ({ latitude: p.latitude as number, longitude: p.longitude as number })),
+      [...comCoord.map((p) => ({ latitude: p.latitude as number, longitude: p.longitude as number })), ...linha, base],
       { edgePadding: { top: 60, right: 50, bottom: 60, left: 50 }, animated: false });
   };
 
@@ -47,11 +52,14 @@ export default function OfertaCompleta() {
         <Text style={s.titulo}>Rota de {formatarData(d.data_alvo)}{d.saida ? ` · saída ${d.saida}` : ''}</Text>
         <Text style={s.linha}>{d.paradas.length} entrega(s)</Text>
         {d.valor_aproximado != null ? <Text style={s.valor}>Valor aproximado {brl(d.valor_aproximado)}</Text> : null}
+        {d.km != null ? <Text style={s.linha}>{Math.round(d.km)} km{d.volta_conta ? ', com o retorno até a base' : ', da base até a última entrega'}</Text> : null}
         <Text style={s.beneficio}>{d.beneficios}</Text>
         {d.pagamento ? <Text style={s.pagamento}>Pagamento: {d.pagamento}</Text> : null}
       </Cartao>
       {comCoord.length > 0 ? (
         <MapView ref={mapa} style={s.mapa} provider={PROVIDER_GOOGLE} onMapReady={enquadrar}>
+          {linha.length >= 2 ? <Polyline coordinates={linha} strokeColor={cores.info} strokeWidth={4} /> : null}
+          <PinoBase coordenada={base} />
           {comCoord.map((p) => (
             <Marker key={p.ordem} coordinate={{ latitude: p.latitude as number, longitude: p.longitude as number }}
               title={`${p.ordem}. ${p.endereco ?? ''}`} />

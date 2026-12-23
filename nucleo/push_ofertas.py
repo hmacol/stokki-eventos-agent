@@ -112,7 +112,8 @@ def _texto_whatsapp(d: dict) -> str:
     if resumo.get("regiao"):
         linhas.append(str(resumo["regiao"]))
     if d.get("valor_aproximado") is not None:
-        linhas.append("Valor aprox. R$ " + f"{d['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+        linhas.append("Valor aprox. R$ " + f"{d['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                      + (f" ({d['km']:.0f} km" + (", com o retorno até a base)" if d.get("volta_conta") else ")") if d.get("km") else ""))
     linhas.append(d["beneficios"])
     if d.get("pagamento"):
         linhas.append(f"Pagamento: {d['pagamento']}")
@@ -134,7 +135,7 @@ def whatsapp_piloto(conn: sqlite3.Connection, config: dict, modo_teste: bool = F
             if conn.execute("SELECT 1 FROM nucleo_push_ofertas WHERE agent_id = ? AND oferta_id = ? AND versao = ?",
                             (agent_id, o["rascunho_id"], versao)).fetchone():
                 continue
-            d = oferta_detalhe.detalhe(conn, agent_id, o["rascunho_id"])
+            d = oferta_detalhe.detalhe(conn, agent_id, o["rascunho_id"], ((config or {}).get("google_maps") or {}).get("api_key"))
             if d is None:
                 continue
             texto = _texto_whatsapp(d)
