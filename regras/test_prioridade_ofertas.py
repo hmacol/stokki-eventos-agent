@@ -305,8 +305,16 @@ class TestUsuarioTeste(unittest.TestCase):
         r = ofertas_rota.incluir_usuario_teste(base, "2026-12-23T10:00:00Z")
         self.assertEqual([e["agent_id"] for e in r], [1, ofertas_rota.AGENT_ID_USUARIO_TESTE])
         self.assertEqual((r[1]["onda"], r[1]["visivel_a_partir_de"]), (0, "2026-12-23T10:00:00Z"))
-        self.assertEqual(ofertas_rota.incluir_usuario_teste(r, "x"), r)
+        self.assertEqual(len(ofertas_rota.incluir_usuario_teste(r, "2026-12-23T10:00:00Z")), 2)
         self.assertEqual(base, [{"agent_id": 1, "onda": 1}])
+
+    def test_ja_elegivel_em_onda_futura_vai_pra_onda_zero(self):
+        base = [{"agent_id": ofertas_rota.AGENT_ID_USUARIO_TESTE, "onda": 2,
+                 "visivel_a_partir_de": "2026-12-23T13:47:28Z", "cpf": "11111111111"}]
+        r = ofertas_rota.incluir_usuario_teste(base, "2026-12-23T13:17:28Z")
+        self.assertEqual(len(r), 1)
+        self.assertEqual((r[0]["onda"], r[0]["visivel_a_partir_de"], r[0]["cpf"]),
+                         (0, "2026-12-23T13:17:28Z", "11111111111"))
 
 
 if __name__ == "__main__":

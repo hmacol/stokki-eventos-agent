@@ -40,15 +40,21 @@ AGENT_ID_USUARIO_TESTE = 28438
 
 
 def incluir_usuario_teste(elegiveis: list[dict], visivel_a_partir_de: str) -> list[dict]:
-    """Devolve `elegiveis` com o usuário de teste dentro (onda 0, vê na hora), sem duplicar.
-    Não passa pelo catálogo: ele não é elegível por regra, só entra pra ver a oferta."""
-    if any(e.get("agent_id") == AGENT_ID_USUARIO_TESTE for e in elegiveis):
-        return elegiveis
-    return elegiveis + [{
-        "agent_id": AGENT_ID_USUARIO_TESTE, "telefone_ultimos4": None, "cpf": None,
-        "onda": 0, "visivel_a_partir_de": visivel_a_partir_de, "vagas_restantes": 1,
-        "rotas_curta": 0, "rotas_longa": 0, "prioridade_rodizio": False,
-    }]
+    """Devolve `elegiveis` com o usuário de teste na onda 0 (vê na hora), sem duplicar.
+    Se o catálogo já o traz elegível, a entrada dele vai pra onda 0 (senão esperaria a onda dele abrir);
+    se não traz, entra mesmo assim: ele só precisa ver a oferta."""
+    saida, achou = [], False
+    for e in elegiveis:
+        if e.get("agent_id") == AGENT_ID_USUARIO_TESTE:
+            e, achou = {**e, "onda": 0, "visivel_a_partir_de": visivel_a_partir_de}, True
+        saida.append(e)
+    if not achou:
+        saida.append({
+            "agent_id": AGENT_ID_USUARIO_TESTE, "telefone_ultimos4": None, "cpf": None,
+            "onda": 0, "visivel_a_partir_de": visivel_a_partir_de, "vagas_restantes": 1,
+            "rotas_curta": 0, "rotas_longa": 0, "prioridade_rodizio": False,
+        })
+    return saida
 
 
 def _conectar():
