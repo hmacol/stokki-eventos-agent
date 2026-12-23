@@ -930,7 +930,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  14h todo dia                pedir-confirmacao-presenca      nucleo/pedir_confirmacao_presenca.py (aviso no grupo Rotas FRESHLOG pedindo
                                                              confirmar presenca de amanha na aba Agenda do app; com
                                                              disponibilidade_confirmacao.exigir=true no config, quem nao
-                                                             confirmou fica fora da alocacao de amanha: regras/disponibilidade_motoristas.py)
+                                                             confirmou fica fora da alocacao de amanha, e da de hoje ate
+                                                             as 12h: regras/disponibilidade_motoristas.py)
  a cada 15 min               sincronizar-confirmacoes        roteirizacao/sincronizar_respostas_confirmacao.py
  a cada 15 min               sincronizar-lalamove            nucleo/sincronizar_lalamove.py
  07-22h a cada 15 min        cancelar-cancelados-stokki      roteirizacao/cancelar_cancelados_stokki.py (cancelado

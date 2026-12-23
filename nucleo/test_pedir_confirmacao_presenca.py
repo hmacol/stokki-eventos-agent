@@ -1,5 +1,5 @@
 import unittest
-from datetime import date
+from datetime import date, datetime
 
 from nucleo import pedir_confirmacao_presenca as p
 from regras.disponibilidade_motoristas import confirmacao_exigida
@@ -34,9 +34,18 @@ class TestConfirmacaoExigida(unittest.TestCase):
     def test_so_amanha_e_so_com_chave(self):
         hoje = date(2026, 12, 11)
         self.assertTrue(confirmacao_exigida(date(2026, 12, 12), self.LIGADA, hoje))
-        self.assertFalse(confirmacao_exigida(date(2026, 12, 11), self.LIGADA, hoje))
+        self.assertFalse(confirmacao_exigida(date(2026, 12, 10), self.LIGADA, hoje))
         self.assertFalse(confirmacao_exigida(date(2026, 12, 14), self.LIGADA, hoje))
         self.assertFalse(confirmacao_exigida(date(2026, 12, 12), {}, hoje))
+
+    def test_hoje_vale_ate_as_12h(self):
+        # Hugo, 23/12: a meia-noite a rota de amanha vira a de hoje e a regra nao pode desligar
+        dia = date(2026, 12, 23)
+        self.assertTrue(confirmacao_exigida(dia, self.LIGADA, agora=datetime(2026, 12, 23, 0, 5)))
+        self.assertTrue(confirmacao_exigida(dia, self.LIGADA, agora=datetime(2026, 12, 23, 11, 59)))
+        self.assertFalse(confirmacao_exigida(dia, self.LIGADA, agora=datetime(2026, 12, 23, 12, 0)))
+        self.assertTrue(confirmacao_exigida(date(2026, 12, 24), self.LIGADA, agora=datetime(2026, 12, 23, 15, 0)))
+        self.assertFalse(confirmacao_exigida(dia, {}, agora=datetime(2026, 12, 23, 8, 0)))
 
 
 if __name__ == "__main__":
