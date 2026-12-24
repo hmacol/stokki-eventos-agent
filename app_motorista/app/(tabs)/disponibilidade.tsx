@@ -23,7 +23,11 @@ export default function Disponibilidade() {
   const comRota = new Set(alvo === null ? minhas.map((o) => o.data_alvo) : []);
   const h = hoje();
   const de = h;
-  const ate = somarDias(h, 27);
+  // Calendario em semanas inteiras, de domingo a sabado: comeca no domingo desta semana e vai ate o
+  // sabado da semana em que caem os 28 dias a partir de hoje. Dia antes de hoje aparece apagado, sem toque.
+  const diaDaSemana = (iso: string) => new Date(`${iso}T12:00:00`).getDay();
+  const inicio = somarDias(h, -diaDaSemana(h));
+  const ate = somarDias(h, 27 + 6 - diaDaSemana(somarDias(h, 27)));
 
   const carregar = useCallback(async () => {
     try {
@@ -38,7 +42,8 @@ export default function Disponibilidade() {
   }, [de, ate, alvo]);
   useFocusEffect(useCallback(() => { void carregar(); }, [carregar]));
 
-  const dias = Array.from({ length: 28 }, (_, i) => somarDias(h, i));
+  const dias: string[] = [];
+  for (let d = inicio; d <= ate; d = somarDias(d, 1)) dias.push(d);
   const alternar = (d: string) => setSelecionados((s) => (s.includes(d) ? s.filter((x) => x !== d) : [...s, d]));
 
   const aplicar = async (disponivel: boolean | null) => {
@@ -95,8 +100,9 @@ export default function Disponibilidade() {
           const sel = selecionados.includes(d);
           const cor = a ? (a.disponivel ? cores.primaria : cores.perigo) : '#fff';
           const dt = new Date(`${d}T12:00:00`);
+          const passou = d < h;
           return (
-            <Pressable key={d} onPress={() => alternar(d)} style={[s.dia, { backgroundColor: cor, borderColor: sel ? cores.texto : cores.borda, borderWidth: sel ? 3 : 1 }]}>
+            <Pressable key={d} disabled={passou} onPress={() => alternar(d)} style={[s.dia, passou && s.diaPassado, { backgroundColor: cor, borderColor: sel ? cores.texto : cores.borda, borderWidth: sel ? 3 : 1 }]}>
               <Text style={[s.diaSemana, a && { color: '#fff' }]}>{DIAS[dt.getDay()]}</Text>
               <Text style={[s.diaNum, a && { color: '#fff' }]}>{dt.getDate()}</Text>
               {comRota.has(d) ? <View style={s.rota} accessibilityLabel="Você escolheu rota neste dia" /> : null}
@@ -134,6 +140,7 @@ const s = StyleSheet.create({
   abaTexto: { fontWeight: '700', color: cores.texto },
   grade: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   dia: { width: '12.5%', flexGrow: 1, aspectRatio: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  diaPassado: { opacity: 0.35 },
   diaSemana: { fontSize: 11, color: cores.textoSuave },
   diaNum: { fontSize: 16, fontWeight: '800', color: cores.texto },
   rota: { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: cores.acento, borderWidth: 1.5, borderColor: '#fff' },
