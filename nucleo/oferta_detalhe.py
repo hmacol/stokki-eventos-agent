@@ -30,6 +30,7 @@ import km_rodoviario                                    # noqa: E402  (roteiriza
 from nucleo import banco, operacao, trajeto_rota        # noqa: E402
 from nucleo.ofertas_rota_enviada import BAIRRO_COLETA, ID_BASE   # noqa: E402
 from regras.km_cobrado import COORD_CD                  # noqa: E402
+from regras.resumo_oferta import juntar_enderecos       # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -147,8 +148,9 @@ def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | Non
         "resumo": json.loads(oferta["resumo_json"] or "{}"), "valor_aproximado": valor, "beneficios": BENEFICIOS,
         "pagamento": texto_pagamento(oferta["data_alvo"]), "veiculo": veiculo.nome if veiculo else None,
         "coleta_bairro": BAIRRO_COLETA, "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
-        "paradas": [{"ordem": p["ordem"], "endereco": p.get("endereco"), "latitude": p.get("latitude"),
-                     "longitude": p.get("longitude")} for p in paradas],
+        # uma linha por endereço, numerada de 1 (Hugo, 24/12): pedidos do mesmo endereço são uma entrega só
+        "paradas": [{"ordem": i, "endereco": p.get("endereco"), "latitude": p.get("latitude"),
+                     "longitude": p.get("longitude")} for i, p in enumerate(juntar_enderecos(paradas), 1)],
     }
 
 
@@ -182,6 +184,7 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_
         "minha": any(o["rascunho_id"] == oferta_id for o in lista["minhas"]),   # ja escolhida: a tela tira o "Quero esta rota"
         "resumo": oferta.get("resumo") or {}, "valor_aproximado": valor, "beneficios": BENEFICIOS, "pagamento": texto_pagamento(oferta["data_alvo"]),
         "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
-        "paradas": [{"ordem": p["ordem"], "codigo": p.get("codigo"), "endereco": p.get("endereco"),
-                     "latitude": p.get("latitude"), "longitude": p.get("longitude")} for p in paradas],
+        "paradas": [{"ordem": i, "codigo": p.get("codigo"), "endereco": p.get("endereco"),
+                     "latitude": p.get("latitude"), "longitude": p.get("longitude")}
+                    for i, p in enumerate(juntar_enderecos(paradas), 1)],   # uma linha por endereço, como no link
     }

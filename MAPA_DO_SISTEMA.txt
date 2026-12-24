@@ -1529,7 +1529,8 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  confirmacao_rotas.py       Estado da confirmação de rota pelo motorista.
  ofertas_rota.py            Marketplace de rotas.
  prioridade_ofertas.py      Ondas de prioridade das ofertas. FIXO vê antes do esporádico (02/11).
- resumo_oferta.py           Resumo da rota exibido ao motorista.
+ resumo_oferta.py           Resumo da rota exibido ao motorista. total_paradas conta endereços diferentes, não pedidos
+                            (contar_enderecos; Hugo, 24/12). Testes: test_resumo_oferta.py.
  tarifa_motorista.py        Remuneração por rota/veículo.
  km_cobrado.py              Qual km entra na franquia.
  test_*.py                  Testes.

@@ -471,6 +471,15 @@ class TestDivulgacaoApi(unittest.TestCase):
         self.cli.get(f"{self.base}?k=&v={'d' * 32}")
         self.assertEqual(abriram(), 2)
 
+    def test_pedidos_do_mesmo_endereco_viram_uma_linha_so(self):
+        conn = banco.conectar()
+        conn.execute("INSERT INTO rascunhos_parada (rascunho_id, ordem, codigo, endereco, latitude, longitude, volume_caixas) "
+                     "VALUES (?, 3, 'PS-SEGREDO-3', 'rua a, 100 -  Moema', -23.60, -46.66, 4)", (OFERTA,))
+        conn.commit()
+        conn.close()
+        paradas = self.cli.get(self.base).get_json()["rota"]["paradas"]
+        self.assertEqual([(p["ordem"], p["endereco"]) for p in paradas], [(1, "Rua A, 100 - Moema"), (2, "Rua B, 200 - Saúde")])
+
     def test_rota_completa_sem_pedido_reserva_login_e_confirmacao(self):
         r = self.cli.get(self.base).get_json()
         self.assertEqual(r["estado"], {"situacao": "DISPONIVEL"})

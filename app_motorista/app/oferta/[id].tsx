@@ -65,7 +65,7 @@ export default function OfertaCompleta() {
     <ScrollView style={s.tela} contentContainerStyle={{ paddingBottom: 40 }}>
       <Cartao estilo={{ margin: 16, marginBottom: 8 }}>
         <Text style={s.titulo}>Rota de {formatarData(d.data_alvo)}{d.saida ? ` · saída ${d.saida}` : ''}</Text>
-        <Text style={s.linha}>{d.paradas.length} entrega(s)</Text>
+        <Text style={s.linha}>{typeof d.resumo.total_paradas === 'number' ? d.resumo.total_paradas : d.paradas.length} entrega(s)</Text>
         {d.valor_aproximado != null ? <Text style={s.valor}>Valor {brl(d.valor_aproximado)}</Text> : null}
         {d.km != null ? <Text style={s.linha}>{Math.round(d.km)} km{d.volta_conta ? ', com o retorno até a base' : ', da base até a última entrega'}</Text> : null}
         <Text style={s.beneficio}>{d.beneficios}</Text>

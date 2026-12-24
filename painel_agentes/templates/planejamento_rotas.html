@@ -4064,7 +4064,9 @@
       `${r.total_caixas} caixa(s)`,
     ];
     if (r.peso_kg != null) {
-      partes.push(`~${r.peso_kg} kg${r.peso_paradas_com_dado < r.total_paradas ? ` (peso parcial, ${r.peso_paradas_com_dado} de ${r.total_paradas} pedidos)` : ""}`);
+      // total_paradas conta endereços (Hugo, 24/12); os pedidos são a soma dos níveis
+      const pedidos = Object.values(r.paradas_por_nivel || {}).reduce((a, b) => a + b, 0) || r.total_paradas;
+      partes.push(`~${r.peso_kg} kg${r.peso_paradas_com_dado < pedidos ? ` (peso parcial, ${r.peso_paradas_com_dado} de ${pedidos} pedidos)` : ""}`);
     }
     if (r.bairros && r.bairros.length) partes.push(`Bairros: ${escaparHtml(r.bairros.join(", "))}`);
     return `<div class="oferta-resumo">🛒 <strong>Publicada</strong> — aguardando escolha (${rascunho.oferta.qtd_elegiveis} motorista(s) elegível/eis)<br>${partes.join(" · ")}</div>`;
@@ -6823,8 +6825,10 @@
       return;
     }
     divulgar.rascunhoId = rascunhoId;
+    const entregas = rascunho && ((rascunho.oferta && rascunho.oferta.resumo.total_paradas)
+      || new Set(rascunho.paradas.map(p => String(p.endereco || "").trim().replace(/\s+/g, " ").toLowerCase())).size);   // endereços, não pedidos (Hugo, 24/12)
     document.getElementById("divulgar-carro-rota").textContent = rascunho
-      ? `Rota de ${rascunho.data_alvo.slice(8, 10)}/${rascunho.data_alvo.slice(5, 7)} · ${rascunho.paradas.length} entrega${rascunho.paradas.length === 1 ? "" : "s"}`
+      ? `Rota de ${rascunho.data_alvo.slice(8, 10)}/${rascunho.data_alvo.slice(5, 7)} · ${entregas} entrega${entregas === 1 ? "" : "s"}`
       : "";
     const lista = document.getElementById("divulgar-carros");
     const marcado = d.escolhido || d.da_rota;
