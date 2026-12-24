@@ -13,7 +13,7 @@ HTTP certo (400 regra, 401 auth, 403, 404, 409 conflito, 429 bloqueio).
 COMO USAR (desenvolvimento, porta livre -- nunca a 8070/8071 do painel):
     py -3.11 nucleo/api_motorista.py --porta 8073
 COMO USAR (produção, VPS -- infra/motorista-api.service):
-    waitress-serve --host=127.0.0.1 --port=8073 --call nucleo.api_motorista:criar_app
+    waitress-serve --host=127.0.0.1 --port=8073 --trusted-proxy=127.0.0.1 --trusted-proxy-headers=x-forwarded-for --call nucleo.api_motorista:criar_app
 Atrás do Caddy em app.freshhub.com.br/motorista (infra/Caddyfile-motorista),
 mesmo padrão handle_path + X-Forwarded-Prefix + ProxyFix do painel.
 
@@ -276,7 +276,8 @@ def criar_app(config: dict | None = None) -> Flask:
         return jsonify({"motorista": auth.publico(m), "mudancas": mudancas})
 
     # Rota pública do app: freio simples em memória contra enxurrada (5 pedidos por
-    # IP a cada hora, 40 por dia no total). O IP real vem do ProxyFix (x_for).
+    # IP a cada hora, 40 por dia no total). O IP real vem do Caddy (X-Forwarded-For): a unit
+    # passa --trusted-proxy ao waitress, que sem isso descarta o cabecalho e tudo vira 127.0.0.1.
     # O cadastro pelo link tem o próprio freio, contado no banco.
     _pedidos_cadastro: dict[str, list[float]] = {}
     LIMITE_CADASTRO_IP, LIMITE_CADASTRO_DIA = 5, 40
