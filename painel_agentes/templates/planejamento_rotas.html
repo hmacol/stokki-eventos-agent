@@ -4003,6 +4003,7 @@
       <div id="status-${rascunho.id}">${statusHtml(rascunho)}</div>
       <div id="confirmacao-${rascunho.id}">${confirmacaoMotoristaHtml(rascunho)}${chegadaCarregamentoHtml(rascunho)}</div>
       <div id="oferta-${rascunho.id}">${ofertaHtml(rascunho)}</div>
+      ${divulgacaoHtml(rascunho)}
       ${/* title também no contêiner: select desligado pode não mostrar o próprio */""}
       <div class="linha-motorista-veiculo" ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>
         <select data-rascunho-id="${rascunho.id}" class="select-motorista" aria-label="Motorista" ${travaMotorista ? "disabled" : ""} ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>${montarSelectMotorista(rascunho)}</select>
@@ -4035,6 +4036,18 @@
     rascunho.paradas.forEach(p => ul.appendChild(criarLiParada(p, { emRota: !bloqueada && PODE_EDITAR, enviada, edicaoEnviada })));
     renumerarRotaEl(ul, rascunho.id);
     return div;
+  }
+
+  function divulgacaoHtml(rascunho) {
+    // Contador do link divulgado em grupos (Hugo, 24/12): fica no card mesmo depois de a rota ser escolhida
+    const d = rascunho.divulgacao;
+    if (!d) return "";
+    const partes = [
+      d.grupos ? `Divulgada em ${d.grupos} grupo${d.grupos === 1 ? "" : "s"}` : "Link divulgado",
+      d.abriram ? `${d.abriram} ${d.abriram === 1 ? "abriu" : "abriram"} o link` : "ninguém abriu o link ainda",
+    ];
+    if (d.reservaram) partes.push(`${d.reservaram} ${d.reservaram === 1 ? "reserva feita" : "reservas feitas"}`);
+    return `<div class="oferta-resumo" title="Navegadores que abriram a página da rota pelo link e reservas feitas nesta publicação.">${partes.join(" · ")}</div>`;
   }
 
   function ofertaHtml(rascunho) {

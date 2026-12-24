@@ -1989,7 +1989,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e a pagina do link saem com esse carro e o valor dele (sem tarifa = sem valor), mais o
                            bairro da coleta (BAIRRO_COLETA em ofertas_rota_enviada.py). Sem carro escolhido nao envia.
                            Contador de aberturas do link (divulgacao_visitas): a pagina manda um id aleatorio do
-                           navegador na carga; a janela mostra "N abriram o link" e as reservas feitas.
+                           navegador na carga; a janela mostra "N abriram o link" e as reservas feitas, e o card
+                           da rota tambem, mesmo depois de escolhida (contadores -> rascunho.divulgacao).
                            A equipe marca quais grupos do numero sao de motoristas (divulgacao_grupos); o pedido de
                            envio vai pra fila (divulgacao_envios, um por grupo e por publicacao; nao repete) e o timer
                            infra/stokki-divulgacao-rotas.* (1 min) manda por notificar_whatsapp.despachar, origem

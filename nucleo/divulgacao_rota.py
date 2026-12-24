@@ -572,6 +572,23 @@ def marcar_grupo(conn: sqlite3.Connection, grupo_id: str, nome: str, ativo: bool
     conn.commit()
 
 
+def contadores(conn: sqlite3.Connection, oferta_ids: list) -> dict:
+    """Pro card da rota no Planejamento (Hugo, 24/12): {oferta_id: {grupos, abriram, reservaram}} da ultima publicacao,
+    so de rota que foi divulgada (grupo que recebeu ou link aberto). Vale mesmo depois de a rota ser escolhida.
+    So leitura: sem as tabelas (ninguem divulgou ainda) devolve vazio."""
+    ids = [int(i) for i in oferta_ids or []]
+    if not ids or not all(operacao._tem_tabela(conn, t) for t in
+                          ("ofertas_rota", "divulgacao_envios", "divulgacao_visitas", "divulgacao_reservas")):
+        return {}
+    linhas = conn.execute(
+        "SELECT o.rascunho_id, "
+        "(SELECT COUNT(*) FROM divulgacao_envios e WHERE e.oferta_id = o.rascunho_id AND e.versao = o.criado_em AND e.situacao = ?), "
+        "(SELECT COUNT(*) FROM divulgacao_visitas v WHERE v.oferta_id = o.rascunho_id AND v.versao = o.criado_em), "
+        "(SELECT COUNT(*) FROM divulgacao_reservas r WHERE r.oferta_id = o.rascunho_id AND r.versao = o.criado_em) "
+        f"FROM ofertas_rota o WHERE o.rascunho_id IN ({','.join('?' * len(ids))})", (ENVIADO, *ids)).fetchall()
+    return {l[0]: {"grupos": l[1], "abriram": l[2], "reservaram": l[3]} for l in linhas if l[1] or l[2]}
+
+
 def previa(conn: sqlite3.Connection, config: dict | None, oferta_id: int, agora: datetime | None = None) -> dict:
     """O que a janela "Divulgar em grupos" mostra: mensagem, link, reserva/fila e o envio por grupo."""
     agora = agora or datetime.now()

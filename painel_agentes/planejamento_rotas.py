@@ -1304,6 +1304,21 @@ def carregar_chegadas_carregamento(rascunho_ids: list[int], db_path=None) -> dic
     return chegadas
 
 
+def _contadores_divulgacao(rascunho_ids: list) -> dict:
+    """Contador do link divulgado em grupos, pro card da rota (Hugo, 24/12: fica no card mesmo depois
+    de escolhida). Nunca derruba a tela: qualquer erro deixa os cards sem a linha."""
+    try:
+        from nucleo import banco as nucleo_banco, divulgacao_rota
+        conn = nucleo_banco.conectar()
+        try:
+            return divulgacao_rota.contadores(conn, rascunho_ids)
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("planejamento: contador da divulgacao nao carregou (%s)", e)
+        return {}
+
+
 def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
     """
     Retorna {"data_alvo", "rascunhos": [...], "pool": [...],
@@ -1361,6 +1376,10 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
             } if oferta else None
         else:
             r["oferta"] = None
+
+    divulgacoes = _contadores_divulgacao([r["id"] for r in rascunhos])
+    for r in rascunhos:
+        r["divulgacao"] = divulgacoes.get(r["id"])
 
     _badges_lote(rascunhos)
 

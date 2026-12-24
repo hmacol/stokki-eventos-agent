@@ -358,6 +358,18 @@ class TestDivulgacaoRota(unittest.TestCase):
             self.conn.commit()
             p = dv.previa(self.conn, CONFIG, OFERTA, T0)
             self.assertEqual((p["abriram"], p["reservaram"]), (0, 0))
+        # card da rota: so rota divulgada aparece, e os numeros sao os da publicacao atual
+        self.assertEqual(dv.contadores(self.conn, [OFERTA, 999]), {})
+        dv.registrar_visita(self.conn, OFERTA, a, T0)
+        self.conn.execute("INSERT INTO divulgacao_envios (oferta_id, versao, grupo_id, grupo_nome, texto, situacao, criado_em) "
+                          "VALUES (?, 'v2', 'g1@g.us', 'Agregados', 't', ?, 'x'), (?, 'v2', 'g2@g.us', 'Vans', 't', ?, 'x')",
+                          (OFERTA, dv.ENVIADO, OFERTA, dv.NAO_ENVIADO))
+        self.conn.execute("UPDATE ofertas_rota SET status = 'ESCOLHIDA', escolhido_por = 11 WHERE rascunho_id = ?", (OFERTA,))
+        self.conn.commit()
+        self.assertEqual(dv.contadores(self.conn, [OFERTA, 999]), {OFERTA: {"grupos": 1, "abriram": 1, "reservaram": 0}})   # mesmo escolhida
+        self.assertEqual(dv.contadores(self.conn, []), {})
+        self.conn.execute("DELETE FROM divulgacao_visitas WHERE versao = 'v2'")
+        self.conn.commit()
         with mock.patch.object(dv, "MAX_VISITAS", 1):               # teto: ninguem enche a tabela
             dv.registrar_visita(self.conn, OFERTA, a, T0)
             dv.registrar_visita(self.conn, OFERTA, b, T0)
