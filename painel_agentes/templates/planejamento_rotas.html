@@ -6769,11 +6769,11 @@
     enviar.textContent = divulgar.gerenciando ? "Volte pra divulgação pra enviar" : n === 0 ? "Marque um grupo" : n === 1 ? "Enviar pra 1 grupo" : `Enviar pra ${n} grupos`;
   }
 
-  async function carregarDivulgar(marcarPadrao) {
+  async function carregarDivulgar() {
     const d = await postJSON("/api/planejamento/divulgar-rota/previa", { rascunho_id: divulgar.rascunhoId });
     divulgar.dados = d;
     const podem = (d.grupos || []).filter(g => g.marcado && !(d.envios[g.id] && ["ENVIADO", "PENDENTE"].includes(d.envios[g.id].situacao))).map(g => g.id);
-    divulgar.marcados = new Set(marcarPadrao ? podem : podem.filter(id => divulgar.marcados.has(id)));
+    divulgar.marcados = new Set(podem.filter(id => divulgar.marcados.has(id)));
     desenharDivulgar();
   }
 
@@ -6782,6 +6782,8 @@
     const rascunho = RASCUNHOS.find(r => r.id === rascunhoId);
     divulgar.rascunhoId = rascunhoId;
     divulgar.gerenciando = false;
+    // a janela abre sem grupo selecionado (Hugo, 24/12): com dezenas de grupos marcados, um clique mandava pra todos
+    divulgar.marcados = new Set();
     document.getElementById("titulo-modal-divulgar").textContent =
       `Divulgar a rota${rascunho ? ` de ${rascunho.data_alvo.slice(8, 10)}/${rascunho.data_alvo.slice(5, 7)}` : ""}`;
     document.getElementById("divulgar-mensagem").textContent = "Carregando...";
@@ -6789,7 +6791,7 @@
     document.getElementById("divulgar-copiada").textContent = "";
     document.getElementById("divulgar-situacao").hidden = true;
     try {
-      await carregarDivulgar(true);
+      await carregarDivulgar();
       modal.classList.add("aberto");
       // depois do foco automático do diálogo, que iria pro "Enviar" (Enter mandaria aos grupos e, no celular,
       // a janela abriria rolada até o fim): o foco fica no título
@@ -6821,7 +6823,7 @@
     ev.target.disabled = true;
     try {
       await postJSON("/api/planejamento/divulgar-rota/liberar", { rascunho_id: divulgar.rascunhoId });
-      await carregarDivulgar(false);
+      await carregarDivulgar();
     } catch (e) { alert(`Não deu pra liberar: ${e.message}`); }
     ev.target.disabled = false;
   });
@@ -6835,7 +6837,7 @@
       if (r.ja_recebeu) partes.push(`${r.ja_recebeu} já tinha(m) recebido esta rota e não recebe(m) de novo.`);
       if (r.fora_da_lista) partes.push(`${r.fora_da_lista} não está(ão) marcado(s) como grupo de motoristas e ficou(aram) de fora.`);
       alert(partes.join("\n"));
-      await carregarDivulgar(false);
+      await carregarDivulgar();
     } catch (e) {
       alert(`Não deu pra divulgar: ${e.message}`);
       rotuloEnviarDivulgar();
