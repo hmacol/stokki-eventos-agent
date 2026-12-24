@@ -146,7 +146,7 @@ def criar_app(config: dict | None = None) -> Flask:
             ms = int((time.monotonic() - getattr(g, "inicio", time.monotonic())) * 1000)
             agente = (getattr(g, "motorista", None) or {}).get("agent_id")
             # chave_envio do cadastro pelo link não vai pro journal
-            caminho = _sem_token(re.sub(r"(chave_envio=)[^&]*", r"\g<1>***", request.full_path.rstrip("?")))
+            caminho = _sem_token(re.sub(r"((?:chave_envio|\bk)=)[^&]*", r"\g<1>***", request.full_path.rstrip("?")))
             logger.info("%s %s -> %s %dms agent=%s ip=%s len=%s",
                         request.method, caminho, resp.status_code, ms, agente,
                         request.remote_addr, request.content_length)
@@ -1010,6 +1010,111 @@ def criar_app(config: dict | None = None) -> Flask:
                 f"<p><a href='{destino}' style='display:inline-block;padding:14px 22px;background:#1b7f4c;color:#fff;"
                 "border-radius:10px;text-decoration:none;font-weight:700'>Abrir a rota no app Fresh Log</a></p>"
                 "<p style='color:#666'>Se não abrir, entre no app e toque em Ofertas.</p></body></html>")
+
+    # ── Rota divulgada em grupos de WhatsApp (Hugo, 24/12; nucleo/divulgacao_rota.py) ──
+    # Link publico /r/<id>-<assinatura>: rota completa, "Quero esta rota" (reserva de 15 min), fila e
+    # confirmacao por CPF e PIN, pelo app ou por cadastro novo. Quem e quem: a chave `k` do navegador.
+    def _divulgacao_oferta(token: str) -> int:
+        from nucleo import divulgacao_rota
+        if not divulgacao_rota.ligada(app.config["CONFIG_PROJETO"]):
+            raise OperacaoInvalida("Página indisponível no momento.", 503)
+        oferta_id = divulgacao_rota.oferta_do_token(app.config["SECRET_TOKENS"], token)
+        if oferta_id is None:
+            raise OperacaoInvalida("Rota não encontrada. Confira o link no grupo.", 404)
+        return oferta_id
+
+    def _divulgacao_resposta(oferta_id: int, chave, com_rota: bool = True) -> dict:
+        from nucleo import divulgacao_rota, oferta_detalhe, ofertas_rota_enviada
+        est = divulgacao_rota.estado(conn(), oferta_id, chave)
+        saida = {"estado": est, "k": chave or None}
+        if com_rota and est["situacao"] != divulgacao_rota.S_ENCERRADA:
+            d = oferta_detalhe.detalhe_publico(conn(), oferta_id, (app.config["CONFIG_PROJETO"].get("google_maps") or {}).get("api_key"))
+            if d and est["situacao"] == divulgacao_rota.S_ESCOLHIDA:
+                d = {**d, "paradas": [], "caminho": []}      # rota que ja e de outro: sem endereco
+            if d:
+                d["coleta"] = ofertas_rota_enviada.LOCAL_COLETA
+            saida["rota"] = d
+        return saida
+
+    @app.get("/r/<token>")
+    def divulgacao_pagina(token):
+        from nucleo import divulgacao_rota
+        if not divulgacao_rota.ligada(app.config["CONFIG_PROJETO"]):
+            return _pagina_simples("Página indisponível no momento.", 503)
+        if divulgacao_rota.oferta_do_token(app.config["SECRET_TOKENS"], token) is None:
+            return _pagina_simples("Rota não encontrada. Confira o link no grupo.", 404)
+        return render_template("divulgacao_rota.html", token=token, cadastro_ligado=_link_ativo(), link_apk=APK_LINK,
+                               minutos_reserva=divulgacao_rota.RESERVA_MIN, minutos_fila=divulgacao_rota.RESERVA_FILA_MIN)
+
+    @app.get("/api/divulgacao/<token>")
+    def divulgacao_estado(token):
+        oferta_id = _divulgacao_oferta(token)
+        return jsonify(_divulgacao_resposta(oferta_id, request.args.get("k"), com_rota=not request.args.get("leve")))
+
+    @app.post("/api/divulgacao/<token>/reservar")
+    def divulgacao_reservar(token):
+        from nucleo import divulgacao_rota
+        oferta_id = _divulgacao_oferta(token)
+        _freio("divulgacao")
+        chave = divulgacao_rota.reservar(conn(), oferta_id, corpo().get("k"), request.remote_addr)
+        return jsonify(_divulgacao_resposta(oferta_id, chave, com_rota=False))
+
+    @app.post("/api/divulgacao/<token>/fila")
+    def divulgacao_fila(token):
+        from nucleo import divulgacao_rota
+        oferta_id = _divulgacao_oferta(token)
+        _freio("divulgacao")
+        d = corpo()
+        chave = divulgacao_rota.entrar_fila(conn(), oferta_id, d.get("k"), d.get("nome"), d.get("telefone"), request.remote_addr)
+        return jsonify(_divulgacao_resposta(oferta_id, chave, com_rota=False))
+
+    @app.post("/api/divulgacao/<token>/desistir")
+    def divulgacao_desistir(token):
+        from nucleo import divulgacao_rota
+        oferta_id = _divulgacao_oferta(token)
+        _freio("divulgacao")
+        chave = corpo().get("k")
+        divulgacao_rota.desistir(conn(), oferta_id, chave)
+        return jsonify(_divulgacao_resposta(oferta_id, chave, com_rota=False))
+
+    @app.post("/api/divulgacao/<token>/confirmar")
+    def divulgacao_confirmar(token):
+        """Quem tem a reserva entra com CPF e PIN (mesmo login do app, com a mesma trava de tentativas)."""
+        from nucleo import divulgacao_rota
+        oferta_id = _divulgacao_oferta(token)
+        _freio("divulgacao_login")
+        d = corpo()
+        m = auth.autenticar(conn(), d.get("cpf", ""), d.get("pin", ""))
+        # PIN provisorio nao faz nada na API antes da troca (requer_motorista): aqui tambem nao pega rota
+        if m.get("trocar_pin"):
+            raise OperacaoInvalida("Seu PIN ainda é o provisório. Abra o app Fresh Log, troque o PIN e volte aqui pra confirmar.", 403)
+        divulgacao_rota.confirmar(conn(), oferta_id, d.get("k"), m.get("agent_id"),
+                                  ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"]))
+        return jsonify(_divulgacao_resposta(oferta_id, d.get("k"), com_rota=False))
+
+    @app.post("/api/divulgacao/<token>/confirmar-app")
+    @requer_motorista
+    def divulgacao_confirmar_app(token):
+        """"Abrir no app": quem ja esta logado confirma a reserva sem digitar nada."""
+        from nucleo import divulgacao_rota
+        oferta_id = _divulgacao_oferta(token)
+        divulgacao_rota.confirmar(conn(), oferta_id, corpo().get("k"), agent_id(),
+                                  ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"]))
+        return jsonify({"ok": True, "rascunho_id": oferta_id})
+
+    @app.post("/api/divulgacao/<token>/cadastro")
+    def divulgacao_cadastro(token):
+        """Quem tem a reserva comecou o cadastro pelo link: a rota fica guardada pra esse cadastro."""
+        from nucleo import divulgacao_rota
+        oferta_id = _divulgacao_oferta(token)
+        _freio("divulgacao")
+        d = corpo()
+        try:
+            cadastro_id = int(d.get("cadastro_id"))
+        except (TypeError, ValueError):
+            raise OperacaoInvalida("Cadastro não encontrado.", 404)
+        divulgacao_rota.vincular_cadastro(conn(), oferta_id, d.get("k"), cadastro_id, d.get("chave_envio"))
+        return jsonify(_divulgacao_resposta(oferta_id, d.get("k"), com_rota=False))
 
     @app.post("/api/ofertas/<int:rascunho_id>/escolher")
     @requer_motorista

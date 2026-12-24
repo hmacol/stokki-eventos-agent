@@ -124,6 +124,33 @@ def _paradas_rota(conn: sqlite3.Connection, rota_id: int) -> list[dict]:
         (rota_id, banco.PARADA_CANCELADA))]
 
 
+def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | None = None) -> dict | None:
+    """Rota completa pra página do link divulgado em grupos (nucleo/divulgacao_rota.py): sem motorista,
+    então o valor é o do veículo da rota; só oferta de rascunho. Endereço de cada parada, nunca o pedido
+    nem o cliente (Hugo, 24/12: endereço antes do login). None = não existe."""
+    if oferta_id >= ID_BASE or not operacao._tem_tabela(conn, "ofertas_rota"):
+        return None
+    oferta = conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (oferta_id,)).fetchone()
+    linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (oferta_id,)).fetchone() if oferta else None
+    if linha is None:
+        return None
+    from regras.tipo_veiculo import tipo_por_codigo
+    rota, paradas = dict(linha), _paradas_rascunho(conn, oferta_id)
+    km_ruas, caminho = _km_e_caminho_rascunho(conn, oferta_id, paradas, api_key)
+    rota.update(km_ruas)
+    tipo = rota.get("tipo_veiculo") or TIPO_VEICULO_SEM_CADASTRO
+    valor, k = _valor(conn, rota, paradas, tipo)
+    veiculo = tipo_por_codigo(tipo)
+    return {
+        "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": (rota.get("start_at") or "")[11:16] or None,
+        "resumo": json.loads(oferta["resumo_json"] or "{}"), "valor_aproximado": valor, "beneficios": BENEFICIOS,
+        "pagamento": texto_pagamento(oferta["data_alvo"]), "veiculo": veiculo.nome if veiculo else None,
+        "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
+        "paradas": [{"ordem": p["ordem"], "endereco": p.get("endereco"), "latitude": p.get("latitude"),
+                     "longitude": p.get("longitude")} for p in paradas],
+    }
+
+
 def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_key: str | None = None) -> dict | None:
     """None = não é piloto, a oferta não é dele ou sumiu (a API responde 404 sem dizer qual)."""
     if not piloto(agent_id):

@@ -1478,6 +1478,8 @@ def planejamento():
         motivos_exclusao=MOTIVOS_EXCLUSAO,
         # selo "sem carro" recalculado no card depois de trocar motorista/carro
         agentes_sem_carro=sorted(veiculos_regras.AGENTES_SEM_CARRO),
+        # botao "Divulgar em grupos" no card da rota OFERTADA (24/12)
+        divulgacao_grupos=chaves_sistema.ligado(_carregar_config(), "api_motorista.divulgacao_rotas.ativo"),
         # corte da roteirizacao: todos veem, so "total" (administrador) edita
         corte=corte_roteirizacao.detalhe_corte(),
         pode_editar_corte=g.nivel_acesso == "total",
@@ -4699,6 +4701,71 @@ def api_despublicar_oferta():
         return jsonify(resultado)
     push_ofertas_vps(_carregar_config().get("confirmacao_rotas", {}))
     return jsonify({"ok": True, "rascunho": _rascunho_ou_404(rascunho_id)})
+
+
+def _divulgacao_grupos(acao):
+    """Janela "Divulgar em grupos" do card da rota OFERTADA (Hugo, 24/12; nucleo/divulgacao_rota.py).
+    `acao(divulgacao_rota, conn, config, usuario, body)` devolve o dict da resposta; recusa vira 400 com o motivo."""
+    from nucleo import banco as nucleo_banco, divulgacao_rota
+    from nucleo.operacao import OperacaoInvalida
+    config = _carregar_config()
+    if not divulgacao_rota.ligada(config):
+        return jsonify({"erro": "Divulgação em grupos desligada (api_motorista.divulgacao_rotas.ativo). Ligue na tela Liberações."}), 400
+    body = request.get_json(force=True, silent=True) or {}
+    conn = nucleo_banco.conectar()
+    try:
+        return jsonify({"ok": True, **acao(divulgacao_rota, conn, config, session.get("usuario") or g.nivel_acesso, body)})
+    except OperacaoInvalida as e:
+        return jsonify({"erro": e.mensagem}), e.codigo
+    except (KeyError, TypeError, ValueError) as e:
+        return jsonify({"erro": f"Pedido incompleto: {e}"}), 400
+    finally:
+        conn.close()
+
+
+@app.route("/api/planejamento/divulgar-rota/previa", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_previa():
+    """Mensagem, link, situacao da reserva e os grupos em que o WhatsApp da Fresh Log esta
+    (`grupos` None = o gateway nao respondeu; a mensagem ainda pode ser copiada)."""
+    def acao(dv, conn, config, usuario, body):
+        return {**dv.previa(conn, config, int(body["rascunho_id"])), "grupos": dv.grupos(conn, config)}
+    return _divulgacao_grupos(acao)
+
+
+@app.route("/api/planejamento/divulgar-rota/enviar", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_enviar():
+    """Poe a rota na fila de envio dos grupos marcados; o timer stokki-divulgacao-rotas manda, um por vez."""
+    def acao(dv, conn, config, usuario, body):
+        grupos = body["grupos"]
+        if not isinstance(grupos, list) or not grupos:
+            raise ValueError("marque pelo menos um grupo")
+        return dv.pedir_envio(conn, config, int(body["rascunho_id"]), grupos, usuario)
+    return _divulgacao_grupos(acao)
+
+
+@app.route("/api/planejamento/divulgar-rota/grupo", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_grupo():
+    """Marca (ou desmarca) um grupo do WhatsApp como grupo de motoristas."""
+    def acao(dv, conn, config, usuario, body):
+        dv.marcar_grupo(conn, str(body["grupo_id"]), str(body.get("nome") or ""), bool(body["ativo"]), usuario)
+        return {}
+    return _divulgacao_grupos(acao)
+
+
+@app.route("/api/planejamento/divulgar-rota/liberar", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_liberar():
+    """Solta a reserva que esta valendo (do link ou de cadastro novo); a fila anda na rodada seguinte."""
+    def acao(dv, conn, config, usuario, body):
+        return {"liberada": dv.liberar_pela_equipe(conn, int(body["rascunho_id"]), usuario)}
+    return _divulgacao_grupos(acao)
 
 
 @app.route("/api/planejamento/despublicar-ofertas-lote", methods=["POST"])

@@ -200,6 +200,9 @@ export const ofertas = () => chamar<{ abertas: Oferta[]; minhas: Oferta[]; pilot
 export const ofertaDetalhe = (id: number) => chamar<OfertaDetalhe>(`/ofertas/${id}/detalhe`);
 export const escolherOferta = (id: number) => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>(`/ofertas/${id}/escolher`, { metodo: 'POST' });
 export const cancelarOferta = (id: number) => chamar<{ abertas: Oferta[]; minhas: Oferta[] }>(`/ofertas/${id}/cancelar`, { metodo: 'POST' });
+// Reserva feita pelo link divulgado nos grupos (24/12): `k` identifica quem reservou na página.
+export const confirmarReserva = (token: string, k?: string) =>
+  chamar<{ ok: boolean; rascunho_id: number }>(`/divulgacao/${encodeURIComponent(token)}/confirmar-app`, { metodo: 'POST', corpo: { k } });
 export const financeiro = (de: string, ate: string) => chamar<Extrato>(`/financeiro?de=${de}&ate=${ate}`);
 export type Gerenciado = { agent_id: number; nome: string };
 export const disponibilidade = (de: string, ate: string, agentId?: number | null) =>

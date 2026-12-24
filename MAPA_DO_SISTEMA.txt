@@ -1976,6 +1976,33 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            equipe (email.email_atendimento, senao email_responsavel). App: botao Desistir no cartao da
                            escolhida, na rota completa e na tela da rota (campo pode_desistir). Pra todos: a escolhida
                            some de "Escolhidas por voce" quando a rota trocou de motorista ou foi recusada.
+ divulgacao_rota.py        Divulgar a rota OFERTADA em grupos de WhatsApp de motoristas de fora (24/12). So oferta de
+                           rascunho ("Publicar para motoristas"); rota enviada sem aceite segue com o aviso proprio.
+                           Painel: botao "Divulgar em grupos" no card OFERTADA do Planejamento (janela com a mensagem,
+                           Copiar mensagem, grupos marcados e situacao por grupo, reserva/fila e "Liberar reserva";
+                           POST /api/planejamento/divulgar-rota/{previa,enviar,grupo,liberar} em painel_agentes.py).
+                           A equipe marca quais grupos do numero sao de motoristas (divulgacao_grupos); o pedido de
+                           envio vai pra fila (divulgacao_envios, um por grupo e por publicacao; nao repete) e o timer
+                           infra/stokki-divulgacao-rotas.* (1 min) manda por notificar_whatsapp.despachar, origem
+                           divulgacao_rota, teto api_motorista.divulgacao_rotas.teto_grupos (padrao 30/dia).
+                           Link publico /motorista/r/<oferta>-<hmac> (api_motorista.secret_key; base em
+                           api_motorista.divulgacao_rotas.link), pagina nucleo/templates/divulgacao_rota.html: rota
+                           completa (endereco e mapa, sem cliente nem pedido) e "Quero esta rota" = reserva de 15 min
+                           (divulgacao_reservas; um por vez; 3 por conexao). Na reserva: CPF + PIN na pagina, "Abrir
+                           no app" (app/reserva/[token].tsx -> POST /api/divulgacao/<token>/confirmar-app) ou cadastro
+                           pelo link (/motorista/cadastro?rota=&k=: a rota fica guardada, status CADASTRO, 40 min pra
+                           enviar e depois sem prazo; o timer confirma quando o motorista ganha login com agente; a
+                           equipe e avisada 1x no grupo interno e pode liberar). Reservada por outro: fila com nome +
+                           WhatsApp (divulgacao_fila); reserva que vence chama o proximo por 5 min e o timer avisa por
+                           WhatsApp particular (trava api_motorista.rota_sem_aceite.forcar_destino_whatsapp). Ja
+                           escolhida: pagina de agradecimento com convite ao cadastro, sem endereco.
+                           Confirmar = entrar em agent_ids_elegiveis da oferta, empurrar a oferta pra pagina publica
+                           (marketplace_remoto.atualizar_oferta) e escolher pelo caminho de sempre
+                           (operacao.escolher_oferta, ignorar_reserva=True). Enquanto ha reserva, a escolha pelo app
+                           responde 409 com o motivo; a pagina publica antiga do marketplace NAO conhece a reserva.
+                           Chave api_motorista.divulgacao_rotas.ativo (/liberacoes; desligada: botao some, link 503,
+                           timer nao faz nada). --modo-teste so imprime. Testes: nucleo/test_divulgacao_rota.py e
+                           painel_agentes/test_divulgar_grupos_tela.py.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/

@@ -1,0 +1,9 @@
+[Unit]
+Description=Stokki Eventos - Divulgacao de rota em grupos de WhatsApp: envio aos grupos, fila da reserva e rota guardada pra cadastro novo
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/nucleo/divulgacao_rota.py

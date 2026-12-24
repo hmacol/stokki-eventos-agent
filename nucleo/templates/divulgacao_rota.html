@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Rota disponível · Fresh Log">
+<meta property="og:description" content="Veja a rota completa, o valor e o dia do pagamento.">
+<title>Rota disponível · Fresh Log</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root { --navy:#141428; --acento:#0EA575; --acento-texto:#0B7A57; --fundo:#F3F4F6; --sup:#FFFFFF; --borda:#E5E7EB;
+          --texto:#1F2937; --suave:#6B7280; --aviso-fundo:#FEF6E0; --aviso-texto:#7A4B00; --erro:#B42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fundo); color:var(--texto); font:16px/1.45 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif; }
+  header { background:var(--navy); color:#fff; padding:14px 16px; display:flex; align-items:center; gap:10px; }
+  header .marca { width:34px; height:34px; border-radius:9px; background:var(--acento); color:var(--navy); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:14px; }
+  header b { font-size:17px; }
+  main { max-width:520px; margin:0 auto; padding:16px 16px 32px; display:flex; flex-direction:column; gap:14px; }
+  h1 { font-size:22px; line-height:1.25; margin:0; }
+  h2 { font-size:16px; margin:0; }
+  p { margin:0; }
+  .suave { color:var(--suave); font-size:14px; }
+  .topo { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .selo { font-size:12px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; padding:4px 12px; border-radius:100px; background:#E3F6EE; color:var(--acento-texto); white-space:nowrap; }
+  .selo.cinza { background:#E5E7EB; color:#4B5563; }
+  .selo.aviso { background:var(--aviso-fundo); color:var(--aviso-texto); }
+  .cartao { background:var(--sup); border:1px solid var(--borda); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .numeros { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
+  .numeros div { background:var(--sup); border:1px solid var(--borda); border-radius:12px; padding:10px 12px; }
+  .numeros span, .rotulo { display:block; font-size:12px; color:var(--suave); }
+  .numeros b { font-size:18px; }
+  .valor b { font-size:26px; }
+  .linha { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid var(--borda); font-size:15px; }
+  .linha:first-child { border-top:0; }
+  .linha span { color:var(--suave); }
+  .linha b { text-align:right; }
+  #mapa { height:240px; border-radius:14px; border:1px solid var(--borda); background:#E5E7EB; z-index:0; }
+  .parada { display:flex; gap:12px; padding:10px 0; border-top:1px solid var(--borda); }
+  .parada:first-child { border-top:0; }
+  .parada .n { flex:none; width:28px; height:28px; border-radius:50%; background:var(--navy); color:#fff; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; }
+  .parada .n.base { background:var(--acento); color:var(--navy); }
+  .parada b { display:block; font-size:13px; color:var(--suave); font-weight:600; }
+  button, .botao { font:inherit; cursor:pointer; display:block; width:100%; text-align:center; text-decoration:none; border-radius:12px; padding:15px 16px; font-weight:700; font-size:17px; border:0; }
+  .principal { background:var(--acento); color:#fff; }
+  .escuro { background:var(--navy); color:#fff; }
+  .contorno { background:var(--sup); color:var(--texto); border:1px solid var(--borda); font-size:16px; }
+  .link { background:none; color:var(--acento-texto); font-size:15px; padding:8px; }
+  .link.perigo { color:var(--erro); }
+  button:disabled { opacity:.55; cursor:default; }
+  label { font-size:14px; font-weight:600; display:flex; flex-direction:column; gap:6px; }
+  input { font:inherit; padding:13px 12px; border:1px solid #9CA3AF; border-radius:10px; width:100%; }
+  input:focus-visible, button:focus-visible, a:focus-visible { outline:3px solid #7DD3B8; outline-offset:2px; }
+  .relogio { text-align:center; }
+  .relogio b { font-size:44px; font-variant-numeric:tabular-nums; line-height:1.1; display:block; }
+  .erro { background:#FEECEA; color:var(--erro); border-radius:10px; padding:10px 12px; font-size:14px; font-weight:600; }
+  .passos { display:flex; flex-direction:column; gap:10px; }
+  .passos div { display:flex; gap:12px; font-size:15px; }
+  .passos i { flex:none; width:26px; height:26px; border-radius:50%; background:#E3F6EE; color:var(--acento-texto); font-style:normal; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; }
+  .grande { text-align:center; }
+  .grande b { font-size:48px; display:block; line-height:1.1; }
+  .ok { width:56px; height:56px; border-radius:50%; background:#E3F6EE; color:var(--acento-texto); font-size:30px; font-weight:700; display:flex; align-items:center; justify-content:center; margin:4px auto 0; }
+  .centro { text-align:center; }
+  .fixo { position:sticky; bottom:0; background:linear-gradient(to top, var(--fundo) 80%, transparent); padding:12px 0 4px; display:flex; flex-direction:column; gap:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header><div class="marca" aria-hidden="true">FL</div><b>Fresh Log</b></header>
+<main id="app" aria-live="polite"><p class="suave">Carregando a rota...</p></main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
+<script>
+(function () {
+  'use strict';
+  var TOKEN = {{ token|tojson }};
+  var URL_API = {{ url_for('divulgacao_estado', token=token)|tojson }};
+  var URL_CADASTRO = {{ url_for('cadastro_pagina')|tojson }};
+  var CADASTRO_LIGADO = {{ 'true' if cadastro_ligado else 'false' }};
+  var LINK_APK = {{ link_apk|tojson }};
+  var MIN_RESERVA = {{ minutos_reserva }}, MIN_FILA = {{ minutos_fila }};
+  var GUARDA = 'fl_rota_' + TOKEN;
+  var SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  var app = document.getElementById('app');
+  var k = null, rota = null, estado = null, relogio = null, consulta = null, verRota = false, falha = '';
+
+  try {
+    var daUrl = new URLSearchParams(location.search).get('k');
+    if (daUrl) { localStorage.setItem(GUARDA, daUrl); history.replaceState(null, '', location.pathname); }
+    k = localStorage.getItem(GUARDA);
+  } catch (e) { k = null; }
+
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+  function brl(v) { return 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function dia(iso, comSemana) {
+    var p = String(iso || '').split('-');
+    if (p.length !== 3) { return ''; }
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return (comSemana ? SEMANA[d.getDay()] + ', ' : '') + p[2] + '/' + p[1];
+  }
+  function guardarK(valor) { if (!valor) { return; } k = valor; try { localStorage.setItem(GUARDA, valor); } catch (e) {} }
+
+  function chamar(metodo, sufixo, corpo) {
+    var op = {method: metodo, headers: {'Accept': 'application/json'}};
+    if (corpo) { op.headers['Content-Type'] = 'application/json'; op.body = JSON.stringify(corpo); }
+    return fetch(URL_API + sufixo, op).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return {ok: r.ok, status: r.status, j: j}; });
+    }).catch(function () { return {ok: false, status: 0, j: {erro: 'Sem conexão. Confira a internet e tente de novo.'}}; });
+  }
+  function erroDe(r) { return (r.j && r.j.erro) || 'Algo deu errado. Tente de novo.'; }
+
+  // ── partes da tela ──
+  function topo(texto, classe) {
+    return '<div class="topo"><h1>Rota de ' + esc(dia(rota.data_alvo, true)) + '</h1>' +
+      (texto ? '<span class="selo ' + (classe || '') + '">' + esc(texto) + '</span>' : '') + '</div>';
+  }
+  function entregas() { return (rota.resumo && rota.resumo.total_paradas) || rota.paradas.length || 0; }
+  function numeros() {
+    return '<div class="numeros"><div><span>Entregas</span><b>' + entregas() + '</b></div>' +
+      '<div><span>Distância</span><b>' + (rota.km ? Math.round(rota.km) + ' km' : '-') + '</b></div>' +
+      '<div><span>Saída</span><b>' + esc(rota.saida || '-') + '</b></div></div>';
+  }
+  function valor() {
+    if (rota.valor_aproximado == null) { return ''; }
+    return '<div class="cartao valor"><div><span class="rotulo">Valor aproximado' + (rota.veiculo ? ' · ' + esc(rota.veiculo) : '') + '</span><b>' + brl(rota.valor_aproximado) + '</b></div>' +
+      '<p class="suave">' + esc(rota.beneficios) + '</p>' +
+      (rota.pagamento ? '<p class="suave">Pagamento: ' + esc(rota.pagamento) + '.</p>' : '') + '</div>';
+  }
+  function resumoLinhas(situacao) {
+    var regiao = rota.resumo && rota.resumo.regiao;
+    return '<div class="cartao">' +
+      (situacao ? '<div class="linha"><span>Situação</span><b>' + esc(situacao) + '</b></div>' : '') +
+      '<div class="linha"><span>Entregas</span><b>' + entregas() + (regiao ? ' · ' + esc(regiao) : '') + '</b></div>' +
+      '<div class="linha"><span>Coleta</span><b>' + esc(rota.saida || '') + (rota.saida ? ' · ' : '') + 'Base Freshlog</b></div>' +
+      (rota.valor_aproximado != null ? '<div class="linha"><span>Valor aproximado</span><b>' + brl(rota.valor_aproximado) + '</b></div>' : '') +
+      (rota.pagamento ? '<div class="linha"><span>Pagamento</span><b>' + esc(rota.pagamento) + '</b></div>' : '') + '</div>';
+  }
+  function paradas() {
+    var h = '<div class="cartao" style="gap:0"><div class="parada"><div class="n base">B</div><div><b>Coleta' + (rota.saida ? ' · ' + esc(rota.saida) : '') + '</b>' + esc(rota.coleta) + '</div></div>';
+    rota.paradas.forEach(function (p, i) {
+      h += '<div class="parada"><div class="n">' + (i + 1) + '</div><div><b>Entrega ' + (i + 1) + '</b>' + esc(p.endereco || 'Endereço não informado') + '</div></div>';
+    });
+    return h + '</div>';
+  }
+  function rotaCompleta() {
+    return '<div id="mapa" role="img" aria-label="Mapa com o caminho da rota"></div>' +
+      '<p class="suave" id="legenda-mapa">' + (rota.volta_conta ? 'Caminho da rota, com a volta até a base.' : 'Caminho da rota, a partir da base.') + '</p>' + paradas();
+  }
+  function desenharMapa() {
+    var el = document.getElementById('mapa');
+    if (!el) { return; }
+    var pontos = rota.paradas.filter(function (p) { return p.latitude != null && p.longitude != null; });
+    if (!window.L || !pontos.length) {
+      if (!window.L && pontos.length && !desenharMapa.esperou) { desenharMapa.esperou = true; window.addEventListener('load', desenharMapa); return; }
+      el.hidden = true; document.getElementById('legenda-mapa').hidden = true; return;
+    }
+    var mapa = L.map(el, {scrollWheelZoom: false, attributionControl: true});
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '&copy; OpenStreetMap'}).addTo(mapa);
+    var limites = [];
+    if (rota.caminho && rota.caminho.length > 1) {
+      L.polyline(rota.caminho, {color: '#141428', weight: 4, opacity: .85}).addTo(mapa);
+      limites = limites.concat(rota.caminho);
+    }
+    function pino(texto, cor, letra) {
+      return L.divIcon({className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+        html: '<div style="width:26px;height:26px;border-radius:50%;background:' + cor + ';color:' + (letra || '#fff') + ';font:700 13px Segoe UI,Arial,sans-serif;display:flex;align-items:center;justify-content:center;border:2px solid #fff">' + texto + '</div>'});
+    }
+    if (rota.caminho && rota.caminho.length) { L.marker(rota.caminho[0], {icon: pino('B', '#0EA575', '#141428')}).addTo(mapa); }
+    rota.paradas.forEach(function (p, i) {
+      if (p.latitude == null || p.longitude == null) { return; }
+      L.marker([p.latitude, p.longitude], {icon: pino(i + 1, '#141428')}).addTo(mapa);
+      limites.push([p.latitude, p.longitude]);
+    });
+    mapa.fitBounds(limites, {padding: [24, 24]});
+  }
+  function convite() {
+    return '<div class="cartao"><h2>Receba as rotas antes do grupo</h2><div class="passos">' +
+      '<div><i>1</i><span>Aviso no celular assim que a rota abre, antes de ela ir pros grupos.</span></div>' +
+      '<div><i>2</i><span>Valor, endereços e mapa da rota antes de escolher.</span></div>' +
+      '<div><i>3</i><span>Pagamento nos dias 11 e 26.</span></div></div>' +
+      (CADASTRO_LIGADO ? '<a class="botao principal" href="' + esc(URL_CADASTRO) + '">Fazer cadastro rápido</a>' : '') +
+      '<a class="botao contorno" href="freshlogmotorista://ofertas">Já tenho cadastro: abrir o app</a></div>';
+  }
+  function linkCadastro() { return URL_CADASTRO + '?rota=' + encodeURIComponent(TOKEN) + '&k=' + encodeURIComponent(k || ''); }
+  function erroHtml() { return falha ? '<div class="erro" role="alert">' + esc(falha) + '</div>' : ''; }
+
+  // ── telas ──
+  function telaDisponivel() {
+    return topo('Disponível') + numeros() + valor() + rotaCompleta() +
+      '<div class="fixo">' + erroHtml() + '<button class="principal" id="quero">Quero esta rota</button>' +
+      '<p class="suave centro">Ao tocar, a rota fica reservada pra você por ' + MIN_RESERVA + ' minutos, enquanto você entra ou faz o cadastro.</p></div>';
+  }
+  function telaReservada() {
+    return '<p class="suave">Rota de ' + esc(dia(rota.data_alvo, true)) + (rota.valor_aproximado != null ? ' · ' + brl(rota.valor_aproximado) : '') + '</p>' +
+      '<div class="cartao relogio"><h1>A rota está reservada pra você</h1><b id="relogio">--:--</b><span class="suave">minutos pra confirmar</span>' +
+      '<p class="suave">Se o tempo acabar sem você entrar, a rota ' + (estado.minutos === MIN_FILA ? 'vai pro próximo da fila.' : 'volta pros outros motoristas.') + '</p></div>' +
+      erroHtml() +
+      '<form class="cartao" id="entrar"><h2>Já tenho cadastro</h2>' +
+      '<label>CPF<input id="cpf" inputmode="numeric" autocomplete="username" maxlength="14" required></label>' +
+      '<label>PIN do app<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required></label>' +
+      '<button class="principal" id="confirmar">Entrar e confirmar a rota</button>' +
+      '<a class="botao contorno" href="freshlogmotorista://reserva/' + esc(TOKEN) + '?k=' + encodeURIComponent(k || '') + '">Abrir no app Fresh Log</a>' +
+      '<p class="suave">Quem já está logado no app confirma por lá, sem digitar nada.</p></form>' +
+      '<div class="cartao"><h2>Ainda não tenho cadastro</h2>' +
+      (CADASTRO_LIGADO
+        ? '<p class="suave">Faça o cadastro rápido agora. A rota continua reservada enquanto você preenche.</p><a class="botao escuro" href="' + esc(linkCadastro()) + '">Fazer cadastro rápido</a>'
+        : '<p class="suave">O cadastro pelo link está indisponível no momento. Fale com a Fresh Log pelo WhatsApp.</p>') + '</div>' +
+      '<button class="link" id="alternar-rota">' + (verRota ? 'Esconder a rota completa' : 'Ver a rota completa') + '</button>' +
+      (verRota ? numeros() + rotaCompleta() : '') +
+      '<button class="link perigo" id="desistir">Desistir da reserva</button>';
+  }
+  function telaCadastro() {
+    if (!estado.enviado) {
+      return topo('Reservada pra você', 'aviso') +
+        '<div class="cartao"><h2>Termine o seu cadastro</h2><p class="suave">A rota continua reservada no seu nome enquanto você envia os documentos.</p>' +
+        '<a class="botao escuro" href="' + esc(linkCadastro()) + '">Continuar o cadastro</a></div>' + resumoLinhas('Cadastro em preenchimento') +
+        '<button class="link perigo" id="desistir">Desistir da reserva</button>';
+    }
+    return '<div class="ok" aria-hidden="true">&#10003;</div><h1 class="centro">Cadastro recebido. A rota está guardada pra você</h1>' +
+      '<p class="suave centro">A operação confere seus documentos e responde pelo WhatsApp. Enquanto isso, a rota de ' + esc(dia(rota.data_alvo, true)) + ' fica reservada no seu nome.</p>' +
+      resumoLinhas('Cadastro em conferência') +
+      '<a class="botao contorno" href="' + esc(LINK_APK) + '">Baixar o app Fresh Log</a>' +
+      '<p class="suave centro">Com o cadastro aprovado, a rota aparece no app e você recebe as próximas antes dos grupos.</p>';
+  }
+  function telaOcupada() {
+    if (estado.posicao) {
+      return '<p class="suave">Rota de ' + esc(dia(rota.data_alvo, true)) + (rota.valor_aproximado != null ? ' · ' + brl(rota.valor_aproximado) : '') + '</p>' +
+        '<div class="cartao grande"><h1>Você está na fila</h1><b>' + estado.posicao + 'º</b><span class="suave">da fila desta rota</span></div>' +
+        '<div class="cartao passos">' +
+        '<div><i>1</i><span>O motorista que reservou tem até ' + MIN_RESERVA + ' minutos pra confirmar.</span></div>' +
+        '<div><i>2</i><span>Se ele não confirmar, você recebe um WhatsApp no número que informou.</span></div>' +
+        '<div><i>3</i><span>A rota fica reservada pra você por ' + MIN_FILA + ' minutos. Passou o tempo, ela vai pro próximo da fila.</span></div></div>' +
+        '<p class="suave centro">Pode fechar esta página. O aviso chega pelo WhatsApp.</p>' +
+        '<button class="link perigo" id="desistir">Sair da fila</button>';
+    }
+    return topo('Reservada', 'aviso') +
+      '<div class="cartao"><h2>Reservada por outro motorista</h2><p class="suave">Outro motorista pediu esta rota e tem um tempo pra confirmar. Se ele não confirmar, ela volta a ficar disponível.</p></div>' +
+      numeros() + valor() +
+      '<button class="link" id="alternar-rota">' + (verRota ? 'Esconder a rota completa' : 'Ver a rota completa') + '</button>' +
+      (verRota ? rotaCompleta() : '') + erroHtml() +
+      '<form class="cartao" id="fila"><h2>Quer ser o próximo?</h2>' +
+      '<p class="suave">Entre na fila. Se a rota ficar disponível, a gente avisa no seu WhatsApp e ela fica reservada pra você por ' + MIN_FILA + ' minutos, na ordem da fila.</p>' +
+      '<label>Seu nome<input id="nome" autocomplete="name" maxlength="60" required></label>' +
+      '<label>Seu WhatsApp, com DDD<input id="telefone" type="tel" inputmode="tel" autocomplete="tel" maxlength="16" required></label>' +
+      '<button class="escuro" id="entrar-fila">Entrar na fila</button></form>';
+  }
+  function telaConfirmada() {
+    return '<div class="ok" aria-hidden="true">&#10003;</div><h1 class="centro">A rota é sua</h1>' +
+      '<p class="suave centro">Você escolheu a rota de ' + esc(dia(rota.data_alvo, true)) + '. A operação confirma e envia a rota pro seu app.</p>' +
+      resumoLinhas() +
+      '<a class="botao principal" href="freshlogmotorista://ofertas">Abrir no app Fresh Log</a>' +
+      '<p class="suave centro">No app, a rota aparece em Rotas, no dia ' + esc(dia(rota.data_alvo)) + ', e na sua Agenda.</p>' +
+      '<button class="link" id="alternar-rota">' + (verRota ? 'Esconder a rota completa' : 'Ver a rota completa') + '</button>' +
+      (verRota ? rotaCompleta() : '');
+  }
+  function telaEscolhida() {
+    return '<p class="suave">Rota de ' + esc(dia(rota.data_alvo)) + ' · já escolhida</p><h1>Obrigado pela disponibilidade</h1>' +
+      '<p>Essa rota já foi escolhida por outro motorista. Quem tem cadastro vê as próximas primeiro.</p>' + convite() +
+      '<p class="suave centro">Se o motorista que escolheu desistir, a rota volta a ficar disponível neste mesmo link.</p>';
+  }
+  function telaEncerrada() {
+    return '<h1>Esta rota não está mais disponível</h1><p>A oferta foi encerrada pela operação ou a data da rota já passou.</p>' + convite();
+  }
+
+  function render() {
+    clearInterval(relogio);
+    var s = estado.situacao;
+    if (s !== 'ENCERRADA' && !rota) { app.innerHTML = '<h1>Rota não encontrada</h1><p class="suave">Confira o link no grupo.</p>'; return; }
+    app.innerHTML = s === 'DISPONIVEL' ? telaDisponivel() : s === 'RESERVADA' ? telaReservada() : s === 'CADASTRO' ? telaCadastro()
+      : s === 'OCUPADA' ? telaOcupada() : s === 'CONFIRMADA' ? telaConfirmada() : s === 'ESCOLHIDA' ? telaEscolhida() : telaEncerrada();
+    ligar();
+    desenharMapa.esperou = false;
+    desenharMapa();
+    if (s === 'RESERVADA') { contar(estado.segundos); }
+  }
+  function contar(segundos) {
+    var fim = Date.now() + segundos * 1000, el = document.getElementById('relogio');
+    function tic() {
+      var falta = Math.max(0, Math.round((fim - Date.now()) / 1000));
+      if (el) { el.textContent = Math.floor(falta / 60) + ':' + ('0' + (falta % 60)).slice(-2); }
+      if (falta <= 0) { clearInterval(relogio); carregar(); }
+    }
+    tic();
+    relogio = setInterval(tic, 1000);
+  }
+  function acao(botao, promessa) {
+    if (botao) { botao.disabled = true; }
+    falha = '';
+    return promessa.then(function (r) {
+      if (r.j && r.j.k) { guardarK(r.j.k); }
+      if (!r.ok) { falha = erroDe(r); }
+      return carregar();
+    });
+  }
+  function ligar() {
+    var b;
+    if ((b = document.getElementById('quero'))) {
+      b.addEventListener('click', function () { acao(b, chamar('POST', '/reservar', {k: k})); });
+    }
+    if ((b = document.getElementById('entrar'))) {
+      b.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        acao(document.getElementById('confirmar'), chamar('POST', '/confirmar', {k: k, cpf: document.getElementById('cpf').value, pin: document.getElementById('pin').value}));
+      });
+    }
+    if ((b = document.getElementById('fila'))) {
+      b.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        acao(document.getElementById('entrar-fila'), chamar('POST', '/fila', {k: k, nome: document.getElementById('nome').value, telefone: document.getElementById('telefone').value}));
+      });
+    }
+    if ((b = document.getElementById('desistir'))) {
+      b.addEventListener('click', function () {
+        if (confirm(estado.situacao === 'OCUPADA' ? 'Sair da fila desta rota?' : 'Desistir da reserva? A rota volta pros outros motoristas.')) { acao(b, chamar('POST', '/desistir', {k: k})); }
+      });
+    }
+    if ((b = document.getElementById('alternar-rota'))) {
+      b.addEventListener('click', function () { verRota = !verRota; guardarCampos(); render(); });
+    }
+  }
+  // O que o motorista ja digitou nao se perde quando a tela e refeita.
+  var campos = {};
+  function guardarCampos() {
+    ['cpf', 'pin', 'nome', 'telefone'].forEach(function (id) { var e = document.getElementById(id); if (e) { campos[id] = e.value; } });
+  }
+  function devolverCampos() {
+    Object.keys(campos).forEach(function (id) { var e = document.getElementById(id); if (e && campos[id]) { e.value = campos[id]; } });
+  }
+
+  function carregar() {
+    return chamar('GET', '?k=' + encodeURIComponent(k || '')).then(function (r) {
+      if (!r.ok) {
+        app.innerHTML = '<h1>' + esc(erroDe(r)) + '</h1><button class="contorno" id="de-novo">Tentar de novo</button>';
+        document.getElementById('de-novo').addEventListener('click', carregar);
+        return;
+      }
+      guardarCampos();
+      estado = r.j.estado; rota = r.j.rota || rota;
+      render();
+      devolverCampos();
+      agendar();
+    });
+  }
+  // Confere de tempos em tempos se a situacao mudou (reserva confirmada pelo app, fila andou, rota escolhida).
+  function agendar() {
+    clearInterval(consulta);
+    if (estado.situacao === 'ENCERRADA') { return; }
+    var espera = estado.situacao === 'DISPONIVEL' || estado.situacao === 'ESCOLHIDA' || estado.situacao === 'CONFIRMADA' ? 30000 : 8000;
+    consulta = setInterval(function () {
+      if (document.hidden) { return; }
+      chamar('GET', '?leve=1&k=' + encodeURIComponent(k || '')).then(function (r) {
+        if (!r.ok) { return; }
+        var n = r.j.estado;
+        if (n.situacao !== estado.situacao || n.posicao !== estado.posicao || n.enviado !== estado.enviado) { falha = ''; carregar(); }
+      });
+    }, espera);
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && estado) { carregar(); } });
+  carregar();
+})();
+</script>
+</body>
+</html>

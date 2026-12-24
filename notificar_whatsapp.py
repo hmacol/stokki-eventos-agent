@@ -158,6 +158,10 @@ TETO_OFERTA_MOTORISTA_PADRAO = 60
 # (escala_motoristas.teto_diario), nao gasta o dos outros avisos
 ORIGEM_ESCALA_MOTORISTA = "escala_motorista"
 TETO_ESCALA_MOTORISTA_PADRAO = 60
+# Rota ofertada divulgada em grupos de motoristas de fora (Hugo, 24/12; nucleo/divulgacao_rota.py):
+# teto proprio (api_motorista.divulgacao_rotas.teto_grupos), pra nao gastar a cota dos alertas internos.
+ORIGEM_DIVULGACAO_ROTA = "divulgacao_rota"
+TETO_DIVULGACAO_ROTA_PADRAO = 30
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS notificacoes_whatsapp (
@@ -216,6 +220,7 @@ NOMES_DAS_TAREFAS = {
     "backup-gcs": "Cópia de segurança diária dos dados",
     "batimento-pedidos": "Batimento diário dos pedidos",
     "backup-horario": "Cópia de segurança de hora em hora",
+    "divulgacao-rotas": "Divulgação de rotas nos grupos de WhatsApp de motoristas",
     "cadastro-motorista-link": "Cadastro do motorista novo na Vuupt",
     "cancelar-rotas-sem-motorista": "Aviso das rotas sem baixa",
     "coleta-emporio-quatro-estrelas": "Coleta diária do Empório Quatro Estrelas",
@@ -759,13 +764,13 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
         filtro, args = "origem = ?", (ORIGEM_CLIENTE,)
     elif origem == ORIGEM_MOTORISTA:
         filtro, args = "origem = ?", (ORIGEM_MOTORISTA,)
-    elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ESCALA_MOTORISTA) or origem in ORIGENS_AVISO_APP:
+    elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ESCALA_MOTORISTA, ORIGEM_DIVULGACAO_ROTA) or origem in ORIGENS_AVISO_APP:
         filtro, args = "origem = ?", (origem,)
     elif origem in ORIGENS_PILOTO:
         filtro, args = f"origem IN ({marcas})", ORIGENS_PILOTO
     else:
         proprias = (ORIGEM_CLIENTE, ORIGEM_MOTORISTA, *ORIGENS_ATUALIZACAO, ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA,
-                    ORIGEM_ESCALA_MOTORISTA, *ORIGENS_AVISO_APP)
+                    ORIGEM_ESCALA_MOTORISTA, ORIGEM_DIVULGACAO_ROTA, *ORIGENS_AVISO_APP)
         filtro, args = (f"origem NOT IN ({','.join('?' * len(proprias))}) AND origem NOT IN ({marcas})",
                         (*proprias, *ORIGENS_PILOTO))
     return conn.execute(
@@ -789,6 +794,9 @@ def _teto(cfg: dict, origem: str, config: dict | None = None) -> int:
     if origem == ORIGEM_OFERTA_MOTORISTA:
         return _inteiro(((config or {}).get("api_motorista") or {}).get("rota_sem_aceite") or {}, "teto_mensagens",
                         TETO_OFERTA_MOTORISTA_PADRAO)
+    if origem == ORIGEM_DIVULGACAO_ROTA:
+        return _inteiro(((config or {}).get("api_motorista") or {}).get("divulgacao_rotas") or {}, "teto_grupos",
+                        TETO_DIVULGACAO_ROTA_PADRAO)
     if origem in ORIGENS_AVISO_APP:
         return _inteiro((config or {}).get("avisos_app_motoristas") or {}, "teto_diario", TETO_AVISO_APP_PADRAO)
     if origem in ORIGENS_PILOTO:
@@ -1550,9 +1558,10 @@ def avisar_motorista_boas_vindas(cadastro_id: int, telefone: str, texto: str, co
 
 
 def avisar_motorista_oferta(oferta_id: int, agent_id: int, telefone: str, texto: str, config: dict,
-                            modo_teste: bool = False, **kw) -> str:
+                            modo_teste: bool = False, assinatura: str | None = None, **kw) -> str:
     """Rota ofertada, mensagem particular ao motorista (uma por oferta e motorista:
-    assinatura oferta_rota:<oferta>:<agente>). Mesma trava do boas-vindas, com a chave
+    assinatura oferta_rota:<oferta>:<agente>; `assinatura` troca, pra quem ainda nao e
+    motorista -- fila do link divulgado em grupos). Mesma trava do boas-vindas, com a chave
     api_motorista.rota_sem_aceite.forcar_destino_whatsapp: numero = piloto (so pra la,
     destino real na 1a linha); "" = envio real; ausente = clientes.forcar_destino, e
     sem ele devolve "desligado" (esquecer a chave nao libera o envio)."""
@@ -1579,7 +1588,7 @@ def avisar_motorista_oferta(oferta_id: int, agent_id: int, telefone: str, texto:
                 return "indeterminado"
             if not existe:
                 return "numero_sem_whatsapp"
-        return despachar(config, ORIGEM_OFERTA_MOTORISTA, "rota_disponivel", texto, f"oferta_rota:{oferta_id}:{agent_id}",
+        return despachar(config, ORIGEM_OFERTA_MOTORISTA, "rota_disponivel", texto, assinatura or f"oferta_rota:{oferta_id}:{agent_id}",
                          modo_teste=modo_teste, grupo_id=f"{destino}@c.us", **kw)
     except Exception as exc:
         logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")

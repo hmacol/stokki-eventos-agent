@@ -1525,6 +1525,25 @@
     align-items: center; justify-content: center;
   }
   .modal-overlay-reagendar.aberto { display: flex; }
+  /* Janela "Divulgar em grupos" (24/12): mensagem a esquerda, grupos de motoristas a direita */
+  .modal-reagendar.modal-divulgar { width: 880px; max-height: calc(100vh - 48px); overflow-y: auto; }
+  .modal-divulgar .divulgar-colunas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .modal-divulgar h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--texto-suave); }
+  .modal-divulgar .divulgar-mensagem { background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 12px 14px;
+    font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 10px; font-family: inherit; }
+  .modal-divulgar .divulgar-lista { border: 1px solid var(--borda); border-radius: 8px; max-height: 300px; overflow-y: auto; }
+  .modal-divulgar .divulgar-lista label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--borda);
+    font-size: 13px; cursor: pointer; }
+  .modal-divulgar .divulgar-lista label:last-child { border-bottom: none; }
+  .modal-divulgar .divulgar-lista small { display: block; font-size: 11.5px; color: var(--texto-suave); font-weight: 400; }
+  .modal-divulgar .divulgar-situacao { background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 9px 12px;
+    font-size: 12.5px; margin: 0 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .modal-divulgar .divulgar-situacao[hidden] { display: none; }
+  .modal-divulgar .divulgar-cabeca { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .modal-divulgar .divulgar-link { background: none; border: none; padding: 2px 0; color: var(--acento-texto); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .modal-divulgar .divulgar-link[hidden] { display: none; }
+  .modal-divulgar .nota { font-size: 12px; color: var(--texto-suave); margin: 8px 0 0; }
+  @media (max-width: 760px) { .modal-divulgar .divulgar-colunas { grid-template-columns: 1fr; } }
   .modal-reagendar {
     background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px;
     box-shadow: 0 6px 20px rgba(0,0,0,0.18);
@@ -2325,6 +2344,40 @@
       <button type="button" class="cancelar" id="botao-publicar-cancelar">Cancelar</button>
       <button type="button" class="cancelar" id="botao-publicar-agora">Publicar agora</button>
       <button type="button" class="confirmar" id="botao-publicar-agendar">Agendar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay-reagendar" id="modal-divulgar-grupos">
+  <div class="modal-reagendar modal-divulgar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-divulgar">
+    <h2 id="titulo-modal-divulgar" tabindex="-1" style="outline:none;">Divulgar a rota</h2>
+    <p class="subtitulo">A mesma mensagem vai pra cada grupo marcado, com o link da rota. Quando alguém escolher, o link passa a mostrar que a rota já foi escolhida.</p>
+    <div class="divulgar-situacao" id="divulgar-situacao" hidden>
+      <span id="divulgar-situacao-texto"></span>
+      <button type="button" class="divulgar-link" id="divulgar-liberar">Liberar reserva</button>
+    </div>
+    <div class="divulgar-colunas">
+      <div>
+        <h3>Mensagem</h3>
+        <pre class="divulgar-mensagem" id="divulgar-mensagem">Carregando...</pre>
+        <button type="button" class="cancelar" id="divulgar-copiar" style="padding:7px 14px; border-radius:6px; font-size:12.5px; cursor:pointer;">Copiar mensagem</button>
+        <span id="divulgar-copiada" role="status" style="margin-left:8px; font-size:12.5px; font-weight:600; color:var(--acento-texto);"></span>
+        <p class="nota">Use o copiar pra colar em grupo que não está na lista ao lado.</p>
+      </div>
+      <div>
+        <div class="divulgar-cabeca">
+          <h3 id="divulgar-titulo-lista">Grupos de motoristas</h3>
+          <button type="button" class="divulgar-link" id="divulgar-todos">Marcar todos</button>
+        </div>
+        <div class="divulgar-lista" id="divulgar-lista"></div>
+        <p class="nota" id="divulgar-nota-lista"></p>
+        <button type="button" class="divulgar-link" id="divulgar-gerenciar">Escolher quais grupos são de motoristas</button>
+      </div>
+    </div>
+    <p class="nota">O envio sai um grupo por vez, com intervalo entre eles. Grupo que já recebeu esta rota não recebe de novo.</p>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="divulgar-fechar">Fechar</button>
+      <button type="button" class="confirmar" id="divulgar-enviar" disabled>Marque um grupo</button>
     </div>
   </div>
 </div>
@@ -3244,6 +3297,7 @@
   // nunca "faltam carro" (regras/veiculos.AGENTES_SEM_CARRO)
   const MOTIVOS_EXCLUSAO = {{ (motivos_exclusao or []) | tojson }};
   const AGENTES_SEM_CARRO = new Set({{ (agentes_sem_carro or []) | tojson }});
+  const DIVULGACAO_GRUPOS = {{ (divulgacao_grupos or false) | tojson }};
   const STATUS_PODE_SAIR = new Set(["not_assigned", "assigned", "accepted"]);
   const ROTULO_STATUS_VUUPT = {
     not_assigned: "sem motorista", assigned: "atribuído", accepted: "aceito",
@@ -3948,6 +4002,7 @@
         ${rascunho.paradas.length ? `<button type="button" class="botao-publicar-oferta" data-rascunho-id="${rascunho.id}" ${rascunho.agent_id ? "hidden" : ""} title="Publica a rota (sem revelar endereços) pro grupo de motoristas elegível escolher. Você pode agendar o dia e a hora da publicação.">Publicar para motoristas</button>` : ""}
         <button type="button" class="botao-enviar" data-rascunho-id="${rascunho.id}">Confirmar e enviar</button>
         <button type="button" class="botao-descartar perigo" data-rascunho-id="${rascunho.id}">Descartar</button>`}
+        ${(ofertada && PODE_EDITAR && DIVULGACAO_GRUPOS) ? `<button type="button" class="botao-divulgar-grupos" data-rascunho-id="${rascunho.id}" title="Manda a mensagem da rota, com o link da rota completa, aos grupos de WhatsApp de motoristas; também dá pra copiar a mensagem">Divulgar em grupos</button>` : ""}
         ${(ofertada && PODE_EDITAR) ? `<button type="button" class="botao-despublicar-oferta perigo" data-rascunho-id="${rascunho.id}" title="Tira a rota do marketplace -- volta a ser rascunho editável (se ninguém já tiver escolhido)">Despublicar</button>` : ""}
         ${(enviada && PODE_EDITAR) ? `<button type="button" class="botao-cancelar-rota perigo" data-rascunho-id="${rascunho.id}" title="Cancela essa rota na VUUPT -- só funciona se o motorista ainda não iniciou o deslocamento; a rota volta a ser rascunho editável, pronta pra ajustar e reenviar">Cancelar rota</button>` : ""}
         ${(enviada && PODE_EDITAR) ? `<button type="button" class="botao-cancelar-notificar perigo" data-rascunho-id="${rascunho.id}" title="Cancela a rota na VUUPT (mesma regra do Cancelar rota) e avisa o grupo Rotas canceladas do Atendimento e os embarcadores dos pedidos, pelo chat do portal">Cancelar e notificar</button>` : ""}
@@ -6622,6 +6677,171 @@
     }
   }
 
+  // ── "Divulgar em grupos" (Hugo, 24/12): mensagem da rota com o link publico nos grupos de WhatsApp de
+  // motoristas que a equipe marcou; o envio vai pra fila do timer (um grupo por vez). ──
+  const divulgar = { rascunhoId: null, dados: null, gerenciando: false, marcados: new Set() };
+
+  function situacaoGrupoDivulgacao(envio) {
+    if (!envio) return "ainda não recebeu esta rota";
+    const hora = (envio.quando || "").slice(11, 16);
+    if (envio.situacao === "ENVIADO") return `recebeu esta rota às ${hora}`;
+    if (envio.situacao === "PENDENTE") return "na fila de envio";
+    return `não enviado: ${envio.motivo || "motivo não informado"}`;
+  }
+
+  function desenharDivulgar() {
+    const d = divulgar.dados;
+    const lista = document.getElementById("divulgar-lista");
+    const nota = document.getElementById("divulgar-nota-lista");
+    const enviar = document.getElementById("divulgar-enviar");
+    document.getElementById("divulgar-mensagem").textContent = d.texto;
+    // reserva pelo link, rota guardada pra cadastro novo e fila
+    const sit = document.getElementById("divulgar-situacao");
+    const partes = [];
+    if (d.reserva) {
+      partes.push(d.reserva.status === "CADASTRO"
+        ? `Guardada para cadastro novo: ${d.reserva.nome || "sem nome"}${d.reserva.ate ? ` (até ${d.reserva.ate} pra terminar o cadastro)` : " (cadastro enviado, sem prazo)"}`
+        : `Reservada pelo link até ${d.reserva.ate}${d.reserva.origem === "FILA" ? " (chamado da fila)" : ""}`);
+    }
+    if (d.fila) partes.push(`${d.fila} na fila`);
+    sit.hidden = !partes.length;
+    document.getElementById("divulgar-situacao-texto").textContent = partes.join(" · ");
+    document.getElementById("divulgar-liberar").hidden = !d.reserva;
+
+    document.getElementById("divulgar-titulo-lista").textContent = divulgar.gerenciando ? "Grupos do WhatsApp da Fresh Log" : "Grupos de motoristas";
+    document.getElementById("divulgar-gerenciar").textContent = divulgar.gerenciando ? "Voltar pra divulgação" : "Escolher quais grupos são de motoristas";
+    document.getElementById("divulgar-todos").hidden = divulgar.gerenciando;
+    lista.innerHTML = "";
+    if (d.grupos === null) {
+      lista.innerHTML = `<label style="cursor:default">O WhatsApp não respondeu agora e a lista de grupos não veio. Feche e abra de novo em instantes, ou use Copiar mensagem.</label>`;
+      nota.textContent = "";
+      enviar.disabled = true; enviar.textContent = "Sem lista de grupos";
+      return;
+    }
+    const grupos = divulgar.gerenciando ? d.grupos : d.grupos.filter(g => g.marcado);
+    if (!grupos.length) {
+      lista.innerHTML = `<label style="cursor:default">${divulgar.gerenciando ? "O WhatsApp da Fresh Log não está em nenhum grupo." : "Nenhum grupo marcado como grupo de motoristas ainda. Use o botão abaixo pra escolher."}</label>`;
+    }
+    for (const g of grupos) {
+      const envio = d.envios[g.id];
+      const jaFoi = envio && (envio.situacao === "ENVIADO" || envio.situacao === "PENDENTE");
+      const linha = document.createElement("label");
+      const caixa = document.createElement("input");
+      caixa.type = "checkbox";
+      if (divulgar.gerenciando) {
+        caixa.checked = g.marcado;
+        caixa.addEventListener("change", async () => {
+          caixa.disabled = true;
+          try {
+            await postJSON("/api/planejamento/divulgar-rota/grupo", { grupo_id: g.id, nome: g.nome, ativo: caixa.checked });
+            g.marcado = caixa.checked;
+            if (!g.marcado) divulgar.marcados.delete(g.id);
+          } catch (e) { alert(`Não deu pra marcar o grupo: ${e.message}`); caixa.checked = g.marcado; }
+          caixa.disabled = false;
+        });
+      } else {
+        caixa.checked = !jaFoi && divulgar.marcados.has(g.id);
+        caixa.disabled = !!jaFoi;
+        caixa.addEventListener("change", () => {
+          if (caixa.checked) divulgar.marcados.add(g.id); else divulgar.marcados.delete(g.id);
+          rotuloEnviarDivulgar();
+        });
+      }
+      const texto = document.createElement("span");
+      texto.style.cssText = "flex:1; min-width:0; font-weight:600;";
+      texto.textContent = g.nome;
+      const detalhe = document.createElement("small");
+      detalhe.textContent = divulgar.gerenciando ? (g.marcado ? "grupo de motoristas" : "não recebe divulgação") : situacaoGrupoDivulgacao(envio);
+      texto.appendChild(detalhe);
+      linha.append(caixa, texto);
+      lista.appendChild(linha);
+    }
+    nota.textContent = divulgar.gerenciando
+      ? "Marque só os grupos de motoristas. Os outros grupos do número nunca recebem divulgação de rota."
+      : "Aparecem aqui os grupos em que o WhatsApp da Fresh Log já está e que a equipe marcou como grupo de motoristas.";
+    rotuloEnviarDivulgar();
+  }
+
+  function rotuloEnviarDivulgar() {
+    const enviar = document.getElementById("divulgar-enviar");
+    const n = divulgar.gerenciando ? 0 : divulgar.marcados.size;
+    enviar.disabled = n === 0;
+    enviar.textContent = divulgar.gerenciando ? "Volte pra divulgação pra enviar" : n === 0 ? "Marque um grupo" : n === 1 ? "Enviar pra 1 grupo" : `Enviar pra ${n} grupos`;
+  }
+
+  async function carregarDivulgar(marcarPadrao) {
+    const d = await postJSON("/api/planejamento/divulgar-rota/previa", { rascunho_id: divulgar.rascunhoId });
+    divulgar.dados = d;
+    const podem = (d.grupos || []).filter(g => g.marcado && !(d.envios[g.id] && ["ENVIADO", "PENDENTE"].includes(d.envios[g.id].situacao))).map(g => g.id);
+    divulgar.marcados = new Set(marcarPadrao ? podem : podem.filter(id => divulgar.marcados.has(id)));
+    desenharDivulgar();
+  }
+
+  async function abrirDivulgarGrupos(rascunhoId) {
+    const modal = document.getElementById("modal-divulgar-grupos");
+    const rascunho = RASCUNHOS.find(r => r.id === rascunhoId);
+    divulgar.rascunhoId = rascunhoId;
+    divulgar.gerenciando = false;
+    document.getElementById("titulo-modal-divulgar").textContent =
+      `Divulgar a rota${rascunho ? ` de ${rascunho.data_alvo.slice(8, 10)}/${rascunho.data_alvo.slice(5, 7)}` : ""}`;
+    document.getElementById("divulgar-mensagem").textContent = "Carregando...";
+    document.getElementById("divulgar-lista").innerHTML = "";
+    document.getElementById("divulgar-copiada").textContent = "";
+    document.getElementById("divulgar-situacao").hidden = true;
+    try {
+      await carregarDivulgar(true);
+      modal.classList.add("aberto");
+      // depois do foco automático do diálogo, que iria pro "Enviar" (Enter mandaria aos grupos e, no celular,
+      // a janela abriria rolada até o fim): o foco fica no título
+      setTimeout(() => document.getElementById("titulo-modal-divulgar").focus(), 50);
+    } catch (e) {
+      alert(`Não deu pra abrir a divulgação: ${e.message}`);
+    }
+  }
+
+  document.getElementById("divulgar-fechar").addEventListener("click", () => document.getElementById("modal-divulgar-grupos").classList.remove("aberto"));
+  document.getElementById("divulgar-gerenciar").addEventListener("click", () => { divulgar.gerenciando = !divulgar.gerenciando; desenharDivulgar(); });
+  document.getElementById("divulgar-todos").addEventListener("click", () => {
+    const d = divulgar.dados;
+    (d.grupos || []).filter(g => g.marcado && !(d.envios[g.id] && ["ENVIADO", "PENDENTE"].includes(d.envios[g.id].situacao)))
+      .forEach(g => divulgar.marcados.add(g.id));
+    desenharDivulgar();
+  });
+  document.getElementById("divulgar-copiar").addEventListener("click", async () => {
+    const aviso = document.getElementById("divulgar-copiada");
+    try {
+      await navigator.clipboard.writeText(divulgar.dados.texto);
+      aviso.textContent = "Mensagem copiada";
+    } catch (e) {
+      aviso.textContent = "Não deu pra copiar sozinho: selecione o texto e copie.";
+    }
+  });
+  document.getElementById("divulgar-liberar").addEventListener("click", async (ev) => {
+    if (!confirm("Soltar a reserva desta rota? Quem reservou perde a vez e a rota vai pro próximo da fila, ou volta a ficar disponível.")) return;
+    ev.target.disabled = true;
+    try {
+      await postJSON("/api/planejamento/divulgar-rota/liberar", { rascunho_id: divulgar.rascunhoId });
+      await carregarDivulgar(false);
+    } catch (e) { alert(`Não deu pra liberar: ${e.message}`); }
+    ev.target.disabled = false;
+  });
+  document.getElementById("divulgar-enviar").addEventListener("click", async (ev) => {
+    const botao = ev.target;
+    botao.disabled = true;
+    botao.textContent = "Colocando na fila...";
+    try {
+      const r = await postJSON("/api/planejamento/divulgar-rota/enviar", { rascunho_id: divulgar.rascunhoId, grupos: [...divulgar.marcados] });
+      const partes = [`${r.na_fila} grupo(s) na fila de envio. O envio começa em até 1 minuto, um grupo por vez.`];
+      if (r.ja_recebeu) partes.push(`${r.ja_recebeu} já tinha(m) recebido esta rota e não recebe(m) de novo.`);
+      if (r.fora_da_lista) partes.push(`${r.fora_da_lista} não está(ão) marcado(s) como grupo de motoristas e ficou(aram) de fora.`);
+      alert(partes.join("\n"));
+      await carregarDivulgar(false);
+    } catch (e) {
+      alert(`Não deu pra divulgar: ${e.message}`);
+      rotuloEnviarDivulgar();
+    }
+  });
+
   async function despublicarOferta(rascunhoId, botao) {
     if (!confirm("Tirar essa rota do marketplace e voltar a editar?")) return;
     const original = botao.textContent;
@@ -9174,6 +9394,8 @@
         postJSON("/api/planejamento/agendar-oferta", { rascunho_id: Number(e.target.dataset.rascunhoId), horario: "" })
           .then(() => location.reload())
           .catch(err => { alert(`Não deu pra cancelar: ${err.message}`); e.target.disabled = false; });
+      } else if (e.target.classList.contains("botao-divulgar-grupos")) {
+        abrirDivulgarGrupos(Number(e.target.dataset.rascunhoId));
       } else if (e.target.classList.contains("botao-despublicar-oferta")) {
         despublicarOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-fundir")) {

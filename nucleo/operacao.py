@@ -1236,7 +1236,8 @@ def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
     return {"abertas": sem_aceite["abertas"] + abertas, "minhas": sem_aceite["minhas"] + minhas}
 
 
-def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id: int, marketplace=None) -> dict:
+def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id: int, marketplace=None,
+                    ignorar_reserva: bool = False) -> dict:
     """Escolha de oferta pelo app.
 
     Com `marketplace` (nucleo/marketplace_remoto.ClienteMarketplace --
@@ -1260,6 +1261,13 @@ def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id:
         raise OperacaoInvalida("Essa rota não está disponível pra você.", 404)
     if not _onda_aberta(elegibilidade, _agora_utc_iso()):
         raise OperacaoInvalida("Essa rota ainda não está liberada pra você -- tente de novo em alguns minutos.", 403)
+    # Rota divulgada em grupos e reservada pelo link (nucleo/divulgacao_rota.py): enquanto a reserva
+    # vale, so quem reservou confirma (ignorar_reserva).
+    if not ignorar_reserva:
+        from nucleo import divulgacao_rota
+        reservada = divulgacao_rota.motivo_reservada(conn, rascunho_id)
+        if reservada:
+            raise OperacaoInvalida(reservada, 409)
     # Teto de escolhas por dia (Hugo, 03/09) -- espelho de
     # confirmacao_motoristas/app.py::_tentar_escolher.
     vagas = elegibilidade.get("vagas_restantes") or 1

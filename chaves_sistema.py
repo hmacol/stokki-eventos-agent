@@ -77,6 +77,8 @@ _ENVIO_REAL = {"escala_motoristas.envio_real", "notificacao_nfs_em_rota.envio_re
 _LINHAS = (
     (_G_MOT, "Rota ofertada aos motoristas", "api_motorista.rota_sem_aceite.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Rota ofertada: vale para todos", "api_motorista.rota_sem_aceite.todos", False, "mensagem a motoristas"),
+    (_G_MOT, "Divulgar rota em grupos de WhatsApp", "api_motorista.divulgacao_rotas.ativo", False,
+     "mensagem em grupos de motoristas de fora e página pública com os endereços da rota"),
     (_G_MOT, "Ponte app → Vuupt", "api_motorista.ponte_vuupt.ativo", False, "escreve na Vuupt"),
     (_G_MOT, "Ponte: vale para todos", "api_motorista.ponte_vuupt.todos", False, "escreve na Vuupt"),
     (_G_MOT, "Validação de fotos", "api_motorista.validacao_fotos.ativo", False, "motorista refaz a foto no app"),
@@ -187,6 +189,8 @@ _DESCRICOES = {
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":
         "Botão Avisar motoristas do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia e de quem confirmou presença e ficou sem rota. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
+    "api_motorista.divulgacao_rotas.ativo":
+        "Botão \"Divulgar em grupos\" no card da rota publicada para motoristas, no planejamento: manda a mensagem da rota aos grupos de WhatsApp que a equipe marcou como de motoristas, com um link público. O link mostra a rota completa (endereço de cada parada e mapa, sem cliente nem pedido) e o botão \"Quero esta rota\", que reserva a rota por 15 minutos para o motorista entrar com CPF e PIN, abrir no app ou fazer o cadastro. Quem chega durante a reserva entra na fila e, se a rota voltar, é avisado por WhatsApp e tem 5 minutos. Desligada, o botão some, o link responde que está indisponível e nada é enviado.",
     "api_motorista.rota_sem_aceite.todos":
         "Desligada, só motoristas da ponte (agentes) recebem a oferta de rota; ligada, todos com login ativo.",
     "api_motorista.ponte_vuupt.ativo":
