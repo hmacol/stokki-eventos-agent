@@ -30,7 +30,7 @@ function Proxima({ o, abrir }: { o: Oferta; abrir: () => void }) {
           <Etiqueta texto="Escolhida por você" cor={cores.acento} />
         </View>
         {linha ? <Text style={s.detalhe}>{linha}</Text> : null}
-        {valor ? <Text style={s.valor}>Valor aproximado {valor}</Text> : null}
+        {valor ? <Text style={s.valor}>Valor {valor}</Text> : null}
         {o.pagamento ? <Text style={s.detalhe}>Pagamento: {o.pagamento}</Text> : null}
         <Text style={s.detalhe}>{o.aplicada ? 'Já confirmada pela operação.' : 'Aguardando a operação confirmar.'}</Text>
         <Text style={s.chamada}>{ofertasContagem.piloto ? 'Toque para ver a rota completa →' : 'Toque para ver em Ofertas →'}</Text>

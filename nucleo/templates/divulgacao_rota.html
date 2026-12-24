@@ -122,7 +122,7 @@
   }
   function valor() {
     if (rota.valor_aproximado == null) { return ''; }
-    return '<div class="cartao valor"><div><span class="rotulo">Valor aproximado' + (rota.veiculo ? ' · ' + esc(rota.veiculo) : '') + '</span><b>' + brl(rota.valor_aproximado) + '</b></div>' +
+    return '<div class="cartao valor"><div><span class="rotulo">Valor' + (rota.veiculo ? ' · ' + esc(rota.veiculo) : '') + '</span><b>' + brl(rota.valor_aproximado) + '</b></div>' +
       '<p class="suave">' + esc(rota.beneficios) + '</p>' +
       (rota.pagamento ? '<p class="suave">Pagamento: ' + esc(rota.pagamento) + '.</p>' : '') + '</div>';
   }
@@ -132,7 +132,7 @@
       (situacao ? '<div class="linha"><span>Situação</span><b>' + esc(situacao) + '</b></div>' : '') +
       '<div class="linha"><span>Entregas</span><b>' + entregas() + (regiao ? ' · ' + esc(regiao) : '') + '</b></div>' +
       '<div class="linha"><span>Coleta</span><b>' + esc(rota.saida || '') + (rota.saida ? ' · ' : '') + 'Base Freshlog</b></div>' +
-      (rota.valor_aproximado != null ? '<div class="linha"><span>Valor aproximado</span><b>' + brl(rota.valor_aproximado) + '</b></div>' : '') +
+      (rota.valor_aproximado != null ? '<div class="linha"><span>Valor</span><b>' + brl(rota.valor_aproximado) + '</b></div>' : '') +
       (rota.pagamento ? '<div class="linha"><span>Pagamento</span><b>' + esc(rota.pagamento) + '</b></div>' : '') + '</div>';
   }
   function paradas() {

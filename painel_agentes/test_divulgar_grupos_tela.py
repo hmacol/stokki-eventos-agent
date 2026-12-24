@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Janela "Divulgar em grupos" do card da rota OFERTADA (Hugo, 24/12): POST
-/api/planejamento/divulgar-rota/{previa,enviar,grupo,liberar}. As regras (reserva, fila, envio)
+/api/planejamento/divulgar-rota/{carro,previa,enviar,grupo,liberar}. As regras (reserva, fila, envio)
 sao testadas em nucleo/test_divulgacao_rota.py; aqui o contrato HTTP (login, nivel, mesma origem,
 chave desligada, corpo) e o caminho ate o banco.
 
@@ -103,7 +103,8 @@ class TestDivulgarGruposTela(unittest.TestCase):
 
     def test_exige_login_nivel_e_mesma_origem(self):
         corpos = {"previa": {"rascunho_id": OFERTA}, "enviar": {"rascunho_id": OFERTA, "grupos": ["111@g.us"]},
-                  "grupo": {"grupo_id": "111@g.us", "nome": "x", "ativo": True}, "liberar": {"rascunho_id": OFERTA}}
+                  "grupo": {"grupo_id": "111@g.us", "nome": "x", "ativo": True}, "liberar": {"rascunho_id": OFERTA},
+                  "carro": {"rascunho_id": OFERTA, "tipo": "VAN_HR"}}
         for caminho, corpo in corpos.items():
             self.assertEqual(self._post(caminho, corpo).status_code, 401, caminho)                 # sem sessao
         self._logar("leitura")
@@ -144,6 +145,30 @@ class TestDivulgarGruposTela(unittest.TestCase):
                          [("Agregados SP", False), ("Familia", False), ("Motoristas ZL", False)])
         self.assertEqual((d["envios"], d["fila"], d["reserva"]), ({}, 0, None))
 
+    def test_popup_do_carro_grava_e_a_mensagem_sai_com_o_carro_escolhido(self):
+        self._logar()
+        d = self._post("carro", {"rascunho_id": OFERTA}).get_json()                       # so abrir o popup nao grava nada
+        self.assertEqual([c["nome"] for c in d["carros"]], ["Fiorino", "VAN/HR", "VUC", "3/4", "Truck"])
+        self.assertEqual((d["da_rota"], d["escolhido"]), ("FIORINO", None))
+        self.assertIn("Carro: Fiorino", self._post("previa", {"rascunho_id": OFERTA}).get_json()["texto"])
+        r = self._post("carro", {"rascunho_id": OFERTA, "tipo": "VAN_HR"})
+        self.assertEqual((r.status_code, r.get_json()["escolhido"]), (200, "VAN_HR"))
+        texto = self._post("previa", {"rascunho_id": OFERTA}).get_json()["texto"]
+        self.assertIn("Carro: VAN/HR\nColeta: Casa Verde Alta, São Paulo\n", texto)
+        self.assertNotIn("aprox", texto)
+        r = self._post("carro", {"rascunho_id": OFERTA, "tipo": "CARROCA"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("tipos da lista", r.get_json()["erro"])
+        self.assertEqual(self._post("carro", {"rascunho_id": 999}).status_code, 409)
+
+    def test_enviar_sem_escolher_o_carro_recusa_com_o_motivo(self):
+        self._logar()
+        self._post("grupo", {"grupo_id": "111@g.us", "nome": "Motoristas ZL", "ativo": True})
+        r = self._post("enviar", {"rascunho_id": OFERTA, "grupos": ["111@g.us"]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Escolha o carro", r.get_json()["erro"])
+        self.assertEqual(self._envios(), {})
+
     def test_whatsapp_fora_do_ar_ainda_deixa_copiar(self):
         self.grupos = None
         self._logar()
@@ -154,6 +179,7 @@ class TestDivulgarGruposTela(unittest.TestCase):
     def test_marca_grupo_e_so_grupo_marcado_entra_na_fila_de_envio(self):
         self._logar()
         self.assertEqual(self._post("grupo", {"grupo_id": "111@g.us", "nome": "Motoristas ZL", "ativo": True}).status_code, 200)
+        self._post("carro", {"rascunho_id": OFERTA, "tipo": "FIORINO"})
         r = self._post("enviar", {"rascunho_id": OFERTA, "grupos": ["111@g.us", "333@g.us"]})
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual({k: r.get_json()[k] for k in ("na_fila", "ja_recebeu", "fora_da_lista")},

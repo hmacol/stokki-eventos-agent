@@ -112,7 +112,7 @@ def _texto_whatsapp(d: dict) -> str:
     if resumo.get("regiao"):
         linhas.append(str(resumo["regiao"]))
     if d.get("valor_aproximado") is not None:
-        linhas.append("Valor aprox. R$ " + f"{d['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        linhas.append("Valor: R$ " + f"{d['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
                       + (f" ({d['km']:.0f} km" + (", com o retorno até a base)" if d.get("volta_conta") else ")") if d.get("km") else ""))
     linhas.append(d["beneficios"])
     if d.get("pagamento"):

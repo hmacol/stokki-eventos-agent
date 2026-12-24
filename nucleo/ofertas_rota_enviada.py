@@ -69,6 +69,7 @@ GRUPO_ROTAS = "Rotas FRESHLOG"
 # Pagina do link (Hugo, 19/11): coleta sempre na base; pagamento ainda sem regra no sistema.
 LOCAL_COLETA = ("Base Freshlog - Rua Zilda, 288, Portão Lateral Ouro Grosso, Casa Verde Alta, "
                 "São Paulo-SP, 02545-000")
+BAIRRO_COLETA = "Casa Verde Alta, São Paulo"   # o que a mensagem dos grupos diz da coleta (nucleo/divulgacao_rota.py)
 TEXTO_PAGAMENTO = "Alinhar no WhatsApp."
 JANELA_TARDE = "12:00"   # entrega com janela abrindo a partir daqui ganha alerta na pagina
 MAX_MENSAGEM = 200
@@ -591,7 +592,7 @@ def texto_disponivel(oferta, valor: float | None, link: str) -> str:
     linhas = [f"Rota disponível {dia}", f"{n} entrega{'s' if n != 1 else ''}"
               + (f", saída {resumo['saida']}" if resumo.get("saida") else "")]
     if valor is not None:
-        linhas.append(f"Valor aprox. {_brl(valor)}")
+        linhas.append(f"Valor: {_brl(valor)}")
     fim = f"Veja e pegue: {link}"
     sobra = MAX_MENSAGEM - len("\n".join(linhas + [fim])) - 1
     regiao = str(resumo.get("regiao") or "")
@@ -724,7 +725,7 @@ def texto_particular(oferta, nome: str, valor: float | None, link: str) -> str:
     partes = [f"Olá, {primeiro}! Rota disponível {dia}: {n} entrega{'s' if n != 1 else ''}"
               + (f", saída {resumo['saida']}" if resumo.get("saida") else "") + "."]
     if valor is not None:
-        partes.append(f"Valor aprox. {_brl(valor)}.")
+        partes.append(f"Valor: {_brl(valor)}.")
     fim = f"Veja e pegue: {link}"
     sobra = MAX_MENSAGEM - len(" ".join(partes + [fim])) - 2
     regiao = str(resumo.get("regiao") or "")

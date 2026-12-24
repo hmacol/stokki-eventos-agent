@@ -101,6 +101,8 @@ def _garantir(conn: sqlite3.Connection) -> None:
         id INTEGER PRIMARY KEY AUTOINCREMENT, oferta_id INTEGER NOT NULL, versao TEXT NOT NULL, chave TEXT NOT NULL,
         nome TEXT NOT NULL, telefone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ESPERANDO', ip TEXT,
         criado_em TEXT NOT NULL, chamado_em TEXT, aviso TEXT, UNIQUE (oferta_id, versao, telefone))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS divulgacao_carros (
+        oferta_id INTEGER PRIMARY KEY, versao TEXT NOT NULL, tipo TEXT NOT NULL, escolhido_por TEXT, escolhido_em TEXT)""")
 
 
 @contextmanager
@@ -444,11 +446,14 @@ def _dia(data_alvo: str) -> str:
 def _linhas_resumo(d: dict) -> list[str]:
     resumo = d.get("resumo") or {}
     n = int(resumo.get("total_paradas") or len(d.get("paradas") or []) or 0)
-    linhas = [f"{n} entrega{'s' if n != 1 else ''}" + (f" · saída {d['saida']}" if d.get("saida") else "")]
+    linhas = [f"Carro: {d['veiculo']}"] if d.get("veiculo") else []
+    if d.get("coleta_bairro"):
+        linhas.append(f"Coleta: {d['coleta_bairro']}")
+    linhas.append(f"{n} entrega{'s' if n != 1 else ''}" + (f" · saída {d['saida']}" if d.get("saida") else ""))
     if resumo.get("regiao"):
         linhas.append(str(resumo["regiao"]))
     if d.get("valor_aproximado") is not None:
-        linhas.append(f"Valor aprox. {_brl(d['valor_aproximado'])}")
+        linhas.append(f"Valor: {_brl(d['valor_aproximado'])}")
     return linhas
 
 
@@ -471,7 +476,53 @@ def texto_vez(d: dict, endereco: str) -> str:
 
 def _detalhe(conn: sqlite3.Connection, config: dict | None, oferta_id: int) -> dict | None:
     from nucleo import oferta_detalhe
-    return oferta_detalhe.detalhe_publico(conn, oferta_id, ((config or {}).get("google_maps") or {}).get("api_key"))
+    return oferta_detalhe.detalhe_publico(conn, oferta_id, ((config or {}).get("google_maps") or {}).get("api_key"),
+                                          tipo=carro_escolhido(conn, oferta_id))
+
+
+# ── Carro da divulgacao ───────────────────────────────────────────────────────
+
+def carro_escolhido(conn: sqlite3.Connection, oferta_id: int) -> str | None:
+    """Carro que a equipe escolheu divulgar nesta publicacao da rota (None = ainda nao escolheu).
+    A mensagem dos grupos e a pagina do link mostram esse carro e o valor dele."""
+    _garantir(conn)
+    o = _oferta(conn, oferta_id)
+    linha = conn.execute("SELECT tipo FROM divulgacao_carros WHERE oferta_id = ? AND versao = ?",
+                         (oferta_id, _versao(o))).fetchone() if o is not None else None
+    return linha["tipo"] if linha else None
+
+
+def carros(conn: sqlite3.Connection, oferta_id: int, agora: datetime | None = None) -> dict:
+    """O que o popup "Qual carro divulgar?" mostra: os tipos, o da rota e o ja escolhido.
+    `tem_valor` False = tipo sem tarifa cadastrada: a mensagem e a pagina saem sem o valor."""
+    from nucleo.oferta_detalhe import TIPO_VEICULO_SEM_CADASTRO
+    from regras import tarifa_motorista
+    from regras.tipo_veiculo import TIPOS_VEICULO
+    o = _oferta(conn, oferta_id)
+    if not _aberta(o, agora or datetime.now()):
+        raise OperacaoInvalida("Só dá pra divulgar rota que está publicada para motoristas e sem motorista escolhido.", 409)
+    rota = conn.execute("SELECT tipo_veiculo FROM rascunhos_rota WHERE id = ?", (oferta_id,)).fetchone()
+    tarifas = tarifa_motorista.carregar_tarifas(conn)
+    return {"carros": [{"codigo": t.codigo, "nome": t.nome,
+                        "tem_valor": tarifa_motorista.calcular_valor_rota(t.codigo, None, tarifas) is not None} for t in TIPOS_VEICULO],
+            "da_rota": (rota["tipo_veiculo"] if rota and rota["tipo_veiculo"] else None) or TIPO_VEICULO_SEM_CADASTRO,
+            "escolhido": carro_escolhido(conn, oferta_id)}
+
+
+def definir_carro(conn: sqlite3.Connection, oferta_id: int, tipo: str, usuario: str, agora: datetime | None = None) -> None:
+    from regras.tipo_veiculo import tipo_por_codigo
+    agora = agora or datetime.now()
+    _garantir(conn)
+    o = _oferta(conn, oferta_id)
+    if not _aberta(o, agora):
+        raise OperacaoInvalida("Só dá pra divulgar rota que está publicada para motoristas e sem motorista escolhido.", 409)
+    if tipo_por_codigo(tipo) is None:
+        raise OperacaoInvalida("Escolha o carro da divulgação entre os tipos da lista.", 400)
+    conn.execute("INSERT INTO divulgacao_carros (oferta_id, versao, tipo, escolhido_por, escolhido_em) VALUES (?, ?, ?, ?, ?) "
+                 "ON CONFLICT(oferta_id) DO UPDATE SET versao = excluded.versao, tipo = excluded.tipo, "
+                 "escolhido_por = excluded.escolhido_por, escolhido_em = excluded.escolhido_em",
+                 (oferta_id, _versao(o), str(tipo), usuario, agora.strftime(_FMT)))
+    conn.commit()
 
 
 # ── Grupos e envio ────────────────────────────────────────────────────────────
@@ -529,6 +580,8 @@ def pedir_envio(conn: sqlite3.Connection, config: dict | None, oferta_id: int, g
     agora = agora or datetime.now()
     p = previa(conn, config, oferta_id, agora)
     o = _oferta(conn, oferta_id)
+    if carro_escolhido(conn, oferta_id) is None:
+        raise OperacaoInvalida("Escolha o carro da divulgação antes de enviar aos grupos.", 400)
     conhecidos = {r["grupo_id"]: r["nome"] for r in conn.execute("SELECT grupo_id, nome FROM divulgacao_grupos WHERE ativo = 1")}
     stats = {"na_fila": 0, "ja_recebeu": 0, "fora_da_lista": 0}
     for gid in dict.fromkeys(str(g) for g in grupo_ids or []):

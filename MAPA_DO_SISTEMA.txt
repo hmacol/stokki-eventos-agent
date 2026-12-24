@@ -1984,7 +1984,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            rascunho ("Publicar para motoristas"); rota enviada sem aceite segue com o aviso proprio.
                            Painel: botao "Divulgar em grupos" no card OFERTADA do Planejamento (janela com a mensagem,
                            Copiar mensagem, grupos marcados e situacao por grupo, reserva/fila e "Liberar reserva";
-                           POST /api/planejamento/divulgar-rota/{previa,enviar,grupo,liberar} em painel_agentes.py).
+                           POST /api/planejamento/divulgar-rota/{carro,previa,enviar,grupo,liberar} em painel_agentes.py).
+                           Antes da janela, popup "Qual carro divulgar?" (divulgacao_carros, por publicacao): a mensagem
+                           e a pagina do link saem com esse carro e o valor dele (sem tarifa = sem valor), mais o
+                           bairro da coleta (BAIRRO_COLETA em ofertas_rota_enviada.py). Sem carro escolhido nao envia.
                            A equipe marca quais grupos do numero sao de motoristas (divulgacao_grupos); o pedido de
                            envio vai pra fila (divulgacao_envios, um por grupo e por publicacao; nao repete) e o timer
                            infra/stokki-divulgacao-rotas.* (1 min) manda por notificar_whatsapp.despachar, origem

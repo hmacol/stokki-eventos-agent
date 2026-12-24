@@ -301,7 +301,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         aviso = self.enviados[0]
         self.assertLessEqual(len(aviso["texto"]), 200)
         self.assertIn("2 entregas", aviso["texto"])
-        self.assertIn("Valor aprox. R$ ", aviso["texto"])
+        self.assertIn("Valor: R$ ", aviso["texto"])
         id_oferta = self._oferta()["id"]
         self.assertTrue(aviso["texto"].endswith(f"{ofertas.LINK_PADRAO}/{ofertas.token_oferta('segredo-de-teste', id_oferta)}"))
         oferta = {"data_rota": "2026-11-17", "resumo_json": '{"regiao": "%s", "total_paradas": 11, "saida": "06:00"}' % ("Campinas, " * 40)}
@@ -758,7 +758,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
         for trecho in ("Rua Zilda, 288", "Casa Verde Alta", "06:00", "janela a partir das 14:00", "Alinhar no WhatsApp.",
-                       "Valor aproximado", "Disponível", "freshlogmotorista://ofertas", "/cadastro"):
+                       "<dt>Valor</dt>", "Disponível", "freshlogmotorista://ofertas", "/cadastro"):
             self.assertIn(trecho, html)
         self.assertNotIn("Rua A, 1", html)                  # endereco de entrega nunca
         self.assertNotIn("PS-9001", html)

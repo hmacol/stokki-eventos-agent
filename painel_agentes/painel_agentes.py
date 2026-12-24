@@ -4734,6 +4734,20 @@ def api_divulgar_rota_previa():
     return _divulgacao_grupos(acao)
 
 
+@app.route("/api/planejamento/divulgar-rota/carro", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_carro():
+    """Popup "Qual carro divulgar?" (Hugo, 24/12): sem `tipo` so le; com `tipo` grava o carro desta publicacao.
+    A mensagem dos grupos e a pagina do link passam a mostrar esse carro e o valor dele."""
+    def acao(dv, conn, config, usuario, body):
+        rascunho_id = int(body["rascunho_id"])
+        if body.get("tipo"):
+            dv.definir_carro(conn, rascunho_id, str(body["tipo"]), usuario)
+        return dv.carros(conn, rascunho_id)
+    return _divulgacao_grupos(acao)
+
+
 @app.route("/api/planejamento/divulgar-rota/enviar", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem

@@ -28,7 +28,8 @@ T0 = datetime.combine(date.today(), datetime.min.time()).replace(hour=10)
 CONFIG = {"api_motorista": {"secret_key": "segredo-de-teste", "divulgacao_rotas": {"ativo": True}}}
 DETALHE = {"rascunho_id": OFERTA, "data_alvo": "2026-12-29", "saida": "09:00",
            "resumo": {"total_paradas": 2, "regiao": "Salto e Votorantim (interior)"}, "valor_aproximado": 524.42,
-           "beneficios": oferta_detalhe.BENEFICIOS, "pagamento": "segunda-feira, 11/01", "paradas": []}
+           "beneficios": oferta_detalhe.BENEFICIOS, "pagamento": "segunda-feira, 11/01", "paradas": [],
+           "veiculo": "VAN/HR", "coleta_bairro": "Casa Verde Alta, São Paulo"}
 
 
 def _min(n: float) -> datetime:
@@ -278,8 +279,9 @@ class TestDivulgacaoRota(unittest.TestCase):
     def test_mensagem_dos_grupos(self):
         texto = dv.texto_grupo(DETALHE, "https://app.freshhub.com.br/motorista/r/3707-abc")
         self.assertEqual(texto.split("\n"), [
-            "*Rota disponível · terça, 29/12*", "2 entregas · saída 09:00", "Salto e Votorantim (interior)",
-            "Valor aprox. R$ 524,42", oferta_detalhe.BENEFICIOS, "Pagamento: segunda-feira, 11/01", "",
+            "*Rota disponível · terça, 29/12*", "Carro: VAN/HR", "Coleta: Casa Verde Alta, São Paulo",
+            "2 entregas · saída 09:00", "Salto e Votorantim (interior)",
+            "Valor: R$ 524,42", oferta_detalhe.BENEFICIOS, "Pagamento: segunda-feira, 11/01", "",
             "Veja a rota completa e pegue:", "https://app.freshhub.com.br/motorista/r/3707-abc"])
 
     def test_envio_so_pra_grupo_marcado_e_uma_vez_por_publicacao(self):
@@ -296,8 +298,14 @@ class TestDivulgacaoRota(unittest.TestCase):
         def despachar(config, origem, tipo, texto, assinatura, grupo_id=None):
             mandados.append((origem, grupo_id, texto))
             return respostas[grupo_id]
-        with mock.patch.object(oferta_detalhe, "detalhe_publico", return_value=DETALHE):
+        with mock.patch.object(oferta_detalhe, "detalhe_publico", return_value=DETALHE) as detalhe:
+            with self.assertRaises(operacao.OperacaoInvalida) as ctx:                     # sem o carro do popup nada vai pra fila
+                dv.pedir_envio(self.conn, CONFIG, OFERTA, ["g1@g.us"], "hugo", T0)
+            self.assertEqual((ctx.exception.codigo, "Escolha o carro" in ctx.exception.mensagem), (400, True))
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM divulgacao_envios").fetchone()[0], 0)
+            dv.definir_carro(self.conn, OFERTA, "VAN_HR", "hugo", T0)
             stats = dv.pedir_envio(self.conn, CONFIG, OFERTA, ["g1@g.us", "g2@g.us", "g3@g.us", "g1@g.us"], "hugo", T0)
+            self.assertEqual(detalhe.call_args.kwargs["tipo"], "VAN_HR")                  # a mensagem sai com o carro escolhido
             self.assertEqual(stats, {"na_fila": 2, "ja_recebeu": 0, "fora_da_lista": 1})  # g3 nao e grupo de motoristas
             self.assertEqual(dv.enviar_pendentes(self.conn, CONFIG, despachar=despachar, agora=T0), 1)
             self.assertEqual([(m[0], m[1]) for m in mandados], [("divulgacao_rota", "g1@g.us"), ("divulgacao_rota", "g2@g.us")])
@@ -317,6 +325,23 @@ class TestDivulgacaoRota(unittest.TestCase):
             with self.assertRaises(operacao.OperacaoInvalida):
                 dv.previa(self.conn, CONFIG, OFERTA, T0)
 
+    def test_carro_da_divulgacao_vale_so_pra_publicacao_em_que_foi_escolhido(self):
+        self.assertIsNone(dv.carro_escolhido(self.conn, OFERTA))
+        with self.assertRaises(operacao.OperacaoInvalida) as ctx:
+            dv.definir_carro(self.conn, OFERTA, "BICICLETA", "hugo", T0)
+        self.assertEqual(ctx.exception.codigo, 400)
+        dv.definir_carro(self.conn, OFERTA, "VAN_HR", "hugo", T0)
+        dv.definir_carro(self.conn, OFERTA, "VUC", "hugo", T0)                           # trocar fica com o ultimo
+        self.assertEqual(dv.carro_escolhido(self.conn, OFERTA), "VUC")
+        self.conn.execute("UPDATE ofertas_rota SET criado_em = 'v2' WHERE rascunho_id = ?", (OFERTA,))   # publicou de novo
+        self.conn.commit()
+        self.assertIsNone(dv.carro_escolhido(self.conn, OFERTA))
+        self.conn.execute("UPDATE ofertas_rota SET status = 'ESCOLHIDA' WHERE rascunho_id = ?", (OFERTA,))
+        self.conn.commit()
+        with self.assertRaises(operacao.OperacaoInvalida) as ctx:                         # rota que ja tem motorista nao se divulga
+            dv.definir_carro(self.conn, OFERTA, "VAN_HR", "hugo", T0)
+        self.assertEqual(ctx.exception.codigo, 409)
+
     def test_chave_desligada_nao_faz_nada(self):
         dv.reservar(self.conn, OFERTA, None, None, T0)
         dv.entrar_fila(self.conn, OFERTA, None, "Bia", "11988887777", None, _min(1))
@@ -327,6 +352,7 @@ class TestDivulgacaoRota(unittest.TestCase):
 
     def test_modo_teste_so_mostra_e_nao_envia_nem_anda_a_fila(self):
         dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo")
+        dv.definir_carro(self.conn, OFERTA, "VAN_HR", "hugo", T0)
         with mock.patch.object(oferta_detalhe, "detalhe_publico", return_value=DETALHE):
             dv.pedir_envio(self.conn, CONFIG, OFERTA, ["g1@g.us"], "hugo", T0)
         dv.reservar(self.conn, OFERTA, None, None, T0)
@@ -402,6 +428,27 @@ class TestDivulgacaoApi(unittest.TestCase):
         self.assertNotIn("PS-SEGREDO", json.dumps(r))                                    # nunca o pedido
         self.assertEqual((rota["saida"], rota["veiculo"] is not None, rota["valor_aproximado"] is not None), ("09:00", True, True))
         self.assertIn("Rua Zilda", rota["coleta"])
+        self.assertEqual((rota["veiculo"], rota["coleta_bairro"]), ("Fiorino", "Casa Verde Alta, São Paulo"))   # sem popup: carro da rota
+        # carro escolhido no popup do Planejamento: a pagina e a mensagem passam a mostrar ele e o valor dele
+        conn = banco.conectar()
+        self.assertEqual(dv.carros(conn, OFERTA)["da_rota"], "FIORINO")
+        self.assertIsNone(dv.carros(conn, OFERTA)["escolhido"])
+        self.assertEqual({c["nome"]: c["tem_valor"] for c in dv.carros(conn, OFERTA)["carros"]},
+                         {"Fiorino": True, "VAN/HR": True, "VUC": True, "3/4": False, "Truck": False})
+        dv.definir_carro(conn, OFERTA, "VAN_HR", "hugo")
+        self.assertEqual(dv.carros(conn, OFERTA)["escolhido"], "VAN_HR")
+        texto = dv.previa(conn, self.config, OFERTA)["texto"].split("\n")
+        da_van = self.cli.get(self.base).get_json()["rota"]
+        self.assertEqual(da_van["veiculo"], "VAN/HR")
+        self.assertGreater(da_van["valor_aproximado"], rota["valor_aproximado"])
+        self.assertEqual(texto[1:3], ["Carro: VAN/HR", "Coleta: Casa Verde Alta, São Paulo"])
+        self.assertIn("Valor: R$ " + f"{da_van['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."), texto)
+        dv.definir_carro(conn, OFERTA, "TRUCK", "hugo")                                  # sem tarifa: sai o carro, sem valor
+        texto = dv.previa(conn, self.config, OFERTA)["texto"]
+        self.assertIn("Carro: Truck", texto)
+        self.assertNotIn("Valor", texto)
+        dv.definir_carro(conn, OFERTA, "VAN_HR", "hugo")
+        conn.close()
 
         r = self.cli.post(f"{self.base}/reservar", json={})
         self.assertEqual(r.status_code, 200, r.get_json())

@@ -173,7 +173,7 @@ class TestPushOfertas(unittest.TestCase):
         self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=zap), 0)
         self.assertEqual([e[0] for e in enviados], [28438])
         self.assertIn("/motorista/abrir/oferta/10", enviados[0][2])
-        self.assertIn("Valor aprox. R$", enviados[0][2])
+        self.assertIn("Valor: R$", enviados[0][2])
 
     def test_proximo_pagamento_dia_11_ou_26_e_dia_util(self):
         from datetime import date

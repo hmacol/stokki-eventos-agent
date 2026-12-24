@@ -1040,7 +1040,8 @@ def criar_app(config: dict | None = None) -> Flask:
         est = divulgacao_rota.estado(conn(), oferta_id, chave)
         saida = {"estado": est, "k": chave or None}
         if com_rota and est["situacao"] != divulgacao_rota.S_ENCERRADA:
-            d = oferta_detalhe.detalhe_publico(conn(), oferta_id, (app.config["CONFIG_PROJETO"].get("google_maps") or {}).get("api_key"))
+            d = oferta_detalhe.detalhe_publico(conn(), oferta_id, (app.config["CONFIG_PROJETO"].get("google_maps") or {}).get("api_key"),
+                                               tipo=divulgacao_rota.carro_escolhido(conn(), oferta_id))
             if d and est["situacao"] == divulgacao_rota.S_ESCOLHIDA:
                 d = {**d, "paradas": [], "caminho": []}      # rota que ja e de outro: sem endereco
             if d:
