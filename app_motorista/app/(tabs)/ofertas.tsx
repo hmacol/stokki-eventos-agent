@@ -31,6 +31,7 @@ export default function Ofertas() {
   const setDados = (d: { abertas: Oferta[]; minhas: Oferta[]; piloto?: boolean }) => {
     setDadosBruto((ant) => ({ ...d, piloto: d.piloto ?? ant.piloto }));
     ofertasContagem.definir(d.abertas.length);
+    ofertasContagem.definirMinhas(d.minhas);
   };
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
@@ -72,6 +73,8 @@ export default function Ofertas() {
         <Cartao key={o.rascunho_id} estilo={{ borderColor: cores.primaria }}>
           <Text style={s.titulo}>Rota de {formatarData(o.data_alvo)}</Text>
           <Resumo resumo={o.resumo} />
+          {o.pagamento ? <Text style={s.pagamento}>Pagamento: {o.pagamento}</Text> : null}
+          {dados.piloto ? <Botao titulo="Ver rota completa" tipo="secundario" onPress={() => router.push(`/oferta/${o.rascunho_id}`)} estilo={{ marginTop: 12 }} /> : null}
           {o.aplicada ? <Text style={s.info}>Já confirmada pela operação.</Text> : <Botao titulo="Desistir" tipo="secundario" onPress={() => cancelar(o)} estilo={{ marginTop: 12 }} />}
         </Cartao>
       ))}

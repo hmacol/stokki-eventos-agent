@@ -82,7 +82,7 @@ export default function DetalheRota() {
 
   const carregar = useCallback(async () => {
     try {
-      const r = await carregarRotas();
+      const r = await carregarRotas(rotaId);
       setOffline(r.offline);
       setRota(r.rotas.find((x) => x.id === rotaId) ?? null);
     } catch (e) {

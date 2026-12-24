@@ -36,6 +36,7 @@ export default function Abas() {
         if (r.piloto && conferiu.current && n > ofertasContagem.atual()) void tocarAlarme();
         conferiu.current = true;
         ofertasContagem.definir(n);
+        ofertasContagem.definirMinhas(r.minhas);
       }).catch(() => {});
     };
     conferir();

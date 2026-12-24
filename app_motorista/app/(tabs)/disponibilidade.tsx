@@ -1,8 +1,9 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as api from '../../src/api';
 import { Botao, Cartao } from '../../src/componentes';
+import * as ofertasContagem from '../../src/ofertasContagem';
 import { cores, formatarData, hoje, somarDias } from '../../src/tema';
 import type { Ajuste } from '../../src/tipos';
 
@@ -16,6 +17,10 @@ export default function Disponibilidade() {
   const [gerenciados, setGerenciados] = useState<api.Gerenciado[]>([]);
   const [alvo, setAlvo] = useState<number | null>(null); // null = eu mesmo
   const nomeAlvo = gerenciados.find((g) => g.agent_id === alvo)?.nome;
+  // Dias em que o motorista já escolheu rota nas Ofertas (só os dele, não os de quem ele gerencia).
+  const [minhas, setMinhas] = useState(ofertasContagem.minhas());
+  useEffect(() => ofertasContagem.aoMudarMinhas(setMinhas), []);
+  const comRota = new Set(alvo === null ? minhas.map((o) => o.data_alvo) : []);
   const h = hoje();
   const de = h;
   const ate = somarDias(h, 27);
@@ -94,6 +99,7 @@ export default function Disponibilidade() {
             <Pressable key={d} onPress={() => alternar(d)} style={[s.dia, { backgroundColor: cor, borderColor: sel ? cores.texto : cores.borda, borderWidth: sel ? 3 : 1 }]}>
               <Text style={[s.diaSemana, a && { color: '#fff' }]}>{DIAS[dt.getDay()]}</Text>
               <Text style={[s.diaNum, a && { color: '#fff' }]}>{dt.getDate()}</Text>
+              {comRota.has(d) ? <View style={s.rota} accessibilityLabel="Você escolheu rota neste dia" /> : null}
             </Pressable>
           );
         })}
@@ -102,6 +108,7 @@ export default function Disponibilidade() {
         <Text style={[s.legItem, { color: cores.primaria }]}>■ Disponível</Text>
         <Text style={[s.legItem, { color: cores.perigo }]}>■ Indisponível</Text>
         <Text style={s.legItem}>□ Escala normal</Text>
+        {comRota.size > 0 ? <Text style={[s.legItem, { color: cores.acento }]}>● Rota escolhida</Text> : null}
       </View>
       {selecionados.length > 0 ? (
         <Cartao>
@@ -129,7 +136,8 @@ const s = StyleSheet.create({
   dia: { width: '12.5%', flexGrow: 1, aspectRatio: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   diaSemana: { fontSize: 11, color: cores.textoSuave },
   diaNum: { fontSize: 16, fontWeight: '800', color: cores.texto },
-  legenda: { flexDirection: 'row', gap: 16, marginVertical: 12 },
+  rota: { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: cores.acento, borderWidth: 1.5, borderColor: '#fff' },
+  legenda: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginVertical: 12 },
   legItem: { color: cores.textoSuave, fontSize: 12, fontWeight: '600' },
   selTitulo: { fontWeight: '700', color: cores.texto },
   campo: { backgroundColor: '#fff', borderWidth: 1, borderColor: cores.borda, borderRadius: 10, padding: 12, marginTop: 10 },

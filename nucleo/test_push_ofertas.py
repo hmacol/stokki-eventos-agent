@@ -120,6 +120,12 @@ class TestPushOfertas(unittest.TestCase):
         self.assertIn("Pedágio e descarga", d["beneficios"])
         self.assertIsNotNone(d["valor_aproximado"])
         self.assertIsNone(oferta_detalhe.detalhe(self.conn, 28438, 999))
+        self.assertFalse(d["minha"])
+
+    def test_detalhe_da_rota_ja_escolhida_avisa_que_e_minha(self):
+        minhas = [{"rascunho_id": 10, "data_alvo": "2026-12-29", "resumo": {}, "status": "ESCOLHIDA"}]
+        with mock.patch.object(operacao, "listar_ofertas", lambda conn, agent_id: {"abertas": [], "minhas": minhas}):
+            self.assertTrue(oferta_detalhe.detalhe(self.conn, 28438, 10)["minha"])
 
     def _ruas(self, total, volta):
         """Google de mentira: km pelas ruas e um desenho de 3 pontos; conta as chamadas."""

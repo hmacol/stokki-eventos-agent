@@ -151,6 +151,7 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_
     valor, k = _valor(conn, rota, paradas, _tipo_veiculo(conn, agent_id, rota.get("tipo_veiculo")))
     return {
         "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": saida,
+        "minha": any(o["rascunho_id"] == oferta_id for o in lista["minhas"]),   # ja escolhida: a tela tira o "Quero esta rota"
         "resumo": oferta.get("resumo") or {}, "valor_aproximado": valor, "beneficios": BENEFICIOS, "pagamento": texto_pagamento(oferta["data_alvo"]),
         "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
         "paradas": [{"ordem": p["ordem"], "codigo": p.get("codigo"), "endereco": p.get("endereco"),

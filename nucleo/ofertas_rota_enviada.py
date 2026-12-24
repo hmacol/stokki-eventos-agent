@@ -450,6 +450,7 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
         item = {"rascunho_id": ID_BASE + o["rota_id"], "data_alvo": o["data_rota"], "resumo": resumo, "status": o["status"]}
         if minha:
             item["aplicada"] = o["status"] == APLICADA
+            item["rota_id"] = o["rota_id"]
             saida["minhas"].append(item)
         else:
             saida["abertas"].append(item)

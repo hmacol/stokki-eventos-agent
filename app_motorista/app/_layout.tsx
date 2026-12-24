@@ -95,6 +95,7 @@ function Guarda() {
       <Stack.Screen name="meus-dados" options={{ title: 'Meus dados' }} />
       <Stack.Screen name="cadastro" options={{ headerShown: false }} />
       <Stack.Screen name="rota/[id]" options={{ title: 'Rota' }} />
+      <Stack.Screen name="historico" options={{ title: 'Rotas passadas' }} />
       <Stack.Screen name="parada/[id]" options={{ title: 'Parada' }} />
       <Stack.Screen name="mapa/[id]" options={{ title: 'Mapa da rota' }} />
       <Stack.Screen name="oferta/[id]" options={{ title: 'Rota em oferta' }} />

@@ -1225,6 +1225,9 @@ def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
             abertas.append(item)
         elif o["status"] == "ESCOLHIDA" and o["escolhido_por"] == agent_id:
             item["aplicada"] = o["aplicado_em"] is not None
+            # Rascunho ja enviado: o app tira a escolhida das "Proximas rotas" quando a rota entra na lista dele.
+            rota = ofertas_rota_enviada.rota_do_rascunho(conn, o["rascunho_id"])
+            item["rota_id"] = rota["id"] if rota else None
             minhas.append(item)
     return {"abertas": sem_aceite["abertas"] + abertas, "minhas": sem_aceite["minhas"] + minhas}
 

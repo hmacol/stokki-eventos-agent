@@ -673,6 +673,23 @@ class TestApiMotorista(unittest.TestCase):
         self.assertEqual((row[0], row[1], row[2]), ("ESCOLHIDA", AGENT, None))  # sincronizado_em=NULL -> push pra VPS
         conn.close()
 
+        # A escolhida diz se o rascunho ja virou rota enviada (o app tira das "Proximas rotas" quando a rota chega).
+        self.assertIsNone(self.cli.get("/api/ofertas", headers=h).get_json()["minhas"][0]["rota_id"])
+        rota_id = self._rota_app()
+        conn = banco.conectar()
+        conn.execute("UPDATE nucleo_rotas SET rascunho_id = 10, provedor = ? WHERE id = ?", (banco.PROVEDOR_VUUPT, rota_id))
+        conn.commit()
+        conn.close()
+        self.assertEqual(self.cli.get("/api/ofertas", headers=h).get_json()["minhas"][0]["rota_id"], rota_id)
+
+        # Piloto da oferta completa: a escolhida leva valor, saida e dia de pagamento (card "Proximas rotas" do app).
+        from nucleo import oferta_detalhe
+        with mock.patch.object(oferta_detalhe, "PILOTO", {AGENT}), \
+             mock.patch.object(oferta_detalhe, "detalhe", return_value={"valor_aproximado": 524.42, "saida": "09:00"}):
+            minha = self.cli.get("/api/ofertas", headers=h).get_json()["minhas"][0]
+        self.assertEqual((minha["valor_aproximado"], minha["saida"]), (524.42, "09:00"))
+        self.assertTrue(minha["pagamento"])
+
         r = self.cli.post("/api/ofertas/10/cancelar", headers=h)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.get_json()["abertas"]), 1)

@@ -1959,6 +1959,13 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            roteirizador e linha reta e sem a volta); a volta entra quando ha parada fora da Grande SP
                            (regras/km_cobrado). Km e desenho do caminho guardados em nucleo_ofertas_trajeto (por assinatura
                            dos pontos); o app desenha a linha no mapa da rota completa.
+                           Tela inicial do app (rotas.tsx, 24/12): so hoje e os dias a frente, hoje no topo; a rota
+                           escolhida nas Ofertas entra no dia dela ("minhas" de GET /api/ofertas, com rota_id quando o
+                           rascunho ja virou rota, pra nao duplicar) e ganha bolinha verde na Agenda (disponibilidade.tsx).
+                           Rota de ontem aceita ou em rota fica no topo ("Em andamento"). O que passou: botao
+                           "Rotas passadas" -> app/historico.tsx (30 dias; so abre rota iniciada ou concluida, porque o
+                           servidor nao barra aceitar/iniciar rota de data passada). src/rotasStore.carregarRotas(rotaId)
+                           busca sozinha a rota que esta fora da janela (ontem ate +27 dias).
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/

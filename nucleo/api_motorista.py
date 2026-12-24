@@ -967,16 +967,25 @@ def criar_app(config: dict | None = None) -> Flask:
         return render_template("oferta_rota.html", oferta=ofertas_rota_enviada.dados_pagina(conn(), oferta),
                                abrir_app="freshlogmotorista://ofertas")
 
+    def _ofertas_do_piloto(saida: dict) -> dict:
+        """Piloto da oferta completa: o app liga alarme e "ver rota completa"; a escolhida leva valor e saída."""
+        from nucleo import oferta_detalhe
+        if not oferta_detalhe.piloto(agent_id()):
+            return saida
+        saida["piloto"] = True
+        chave = (app.config["CONFIG_PROJETO"].get("google_maps") or {}).get("api_key")
+        for o in saida["abertas"] + saida["minhas"]:
+            o["pagamento"] = oferta_detalhe.texto_pagamento(o["data_alvo"])
+        for o in saida["minhas"]:
+            d = oferta_detalhe.detalhe(conn(), agent_id(), o["rascunho_id"], chave)
+            if d:
+                o["valor_aproximado"], o["saida"] = d["valor_aproximado"], d["saida"]
+        return saida
+
     @app.get("/api/ofertas")
     @requer_motorista
     def ofertas():
-        from nucleo import oferta_detalhe
-        saida = operacao.listar_ofertas(conn(), agent_id())
-        if oferta_detalhe.piloto(agent_id()):     # piloto da oferta completa: o app liga alarme e "ver rota completa"
-            saida["piloto"] = True
-            for o in saida["abertas"] + saida["minhas"]:
-                o["pagamento"] = oferta_detalhe.texto_pagamento(o["data_alvo"])
-        return jsonify(saida)
+        return jsonify(_ofertas_do_piloto(operacao.listar_ofertas(conn(), agent_id())))
 
     @app.get("/api/ofertas/<int:oferta_id>/detalhe")
     @requer_motorista
@@ -1005,14 +1014,14 @@ def criar_app(config: dict | None = None) -> Flask:
     @requer_motorista
     def escolher(rascunho_id):
         # A disputa é na página pública do marketplace (Hugo, 14/09).
-        return jsonify(operacao.escolher_oferta(conn(), agent_id(), rascunho_id,
-                                                marketplace=ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"])))
+        return jsonify(_ofertas_do_piloto(operacao.escolher_oferta(
+            conn(), agent_id(), rascunho_id, marketplace=ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"]))))
 
     @app.post("/api/ofertas/<int:rascunho_id>/cancelar")
     @requer_motorista
     def cancelar_escolha(rascunho_id):
-        return jsonify(operacao.cancelar_escolha_oferta(conn(), agent_id(), rascunho_id,
-                                                        marketplace=ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"])))
+        return jsonify(_ofertas_do_piloto(operacao.cancelar_escolha_oferta(
+            conn(), agent_id(), rascunho_id, marketplace=ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"]))))
 
     def _alvo_disp(d, escrita: bool):
         bruto = d.get("agent_id")

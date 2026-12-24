@@ -5,10 +5,20 @@ import * as local from './local';
 import { hoje, somarDias } from './tema';
 import type { Rota } from './tipos';
 
-export async function carregarRotas(): Promise<{ rotas: Rota[]; offline: boolean }> {
+// `rotaId`: a tela de detalhe diz qual rota quer; se ela não está na janela (rota aberta pelo
+// histórico de rotas passadas), vem buscada sozinha.
+export async function carregarRotas(rotaId?: number): Promise<{ rotas: Rota[]; offline: boolean }> {
   try {
-    const rotas = await api.rotas(somarDias(hoje(), -1), somarDias(hoje(), 1));
+    // De ontem (rota que virou a meia-noite na rua) até 4 semanas à frente, como a Agenda.
+    const rotas = await api.rotas(somarDias(hoje(), -1), somarDias(hoje(), 27));
     await local.guardarCacheRotas(rotas);
+    if (rotaId != null && !rotas.some((r) => r.id === rotaId)) {
+      try {
+        rotas.push(await api.rota(rotaId));
+      } catch (e) {
+        if (e instanceof api.ErroRede) throw e;   // sem conexão: cai no cache, como o resto
+      }
+    }
     return { rotas: await local.mesclar(rotas), offline: false };
   } catch (e) {
     if (e instanceof api.ErroRede) {

@@ -189,6 +189,9 @@ export type Oferta = {
   status: string;
   aplicada?: boolean;
   pagamento?: string | null;
+  rota_id?: number | null;           // escolhida cujo rascunho já virou rota enviada
+  valor_aproximado?: number | null;  // só piloto, na escolhida
+  saida?: string | null;
   resumo: Record<string, unknown>;
 };
 
@@ -202,6 +205,7 @@ export type OfertaDetalhe = {
   pagamento: string | null;
   km?: number | null;
   volta_conta?: boolean;
+  minha?: boolean;
   caminho?: [number, number][];
   paradas: { ordem: number; codigo: string | null; endereco: string | null; latitude: number | null; longitude: number | null }[];
 };

@@ -73,7 +73,7 @@ export default function OfertaCompleta() {
         </Cartao>
       ))}
       <View style={{ paddingHorizontal: 16, marginTop: 8 }}>
-        <Botao titulo="Quero esta rota" onPress={escolher} />
+        {d.minha ? <Text style={s.minha}>Você já escolheu esta rota.</Text> : <Botao titulo="Quero esta rota" onPress={escolher} />}
       </View>
     </ScrollView>
   );
@@ -89,5 +89,6 @@ const s = StyleSheet.create({
   mapa: { height: 280, marginHorizontal: 16, borderRadius: 12, overflow: 'hidden' },
   secao: { fontSize: 15, fontWeight: '800', color: cores.textoSuave, margin: 16, marginBottom: 8, textTransform: 'uppercase' },
   parada: { color: cores.texto, fontWeight: '600' },
+  minha: { color: cores.primaria, fontWeight: '800', textAlign: 'center', padding: 12 },
   erro: { color: '#fff', backgroundColor: cores.alerta, padding: 8, borderRadius: 8, margin: 16, textAlign: 'center' },
 });
