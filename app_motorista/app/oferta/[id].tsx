@@ -5,6 +5,7 @@ import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as api from '../../src/api';
+import * as ofertasContagem from '../../src/ofertasContagem';
 import { Botao, Cartao, Carregando } from '../../src/componentes';
 import { PinoBase } from '../../src/mapa/PinoParada';
 import { BASE_CD } from '../../src/trajeto';
@@ -44,6 +45,20 @@ export default function OfertaCompleta() {
       } },
     ]);
 
+  const desistir = () =>
+    Alert.alert('Desistir desta rota?', 'A rota volta a ficar disponível para os outros motoristas e a operação é avisada.', [
+      { text: 'Voltar', style: 'cancel' },
+      { text: 'Desistir', style: 'destructive', onPress: async () => {
+        try {
+          const r = await api.cancelarOferta(Number(id));
+          ofertasContagem.definir(r.abertas.length);
+          ofertasContagem.definirMinhas(r.minhas);
+          router.replace('/(tabs)/ofertas');
+        } catch (e) { Alert.alert('Não deu', (e as Error).message); }
+      } },
+    ]);
+  const podeDesistir = ofertasContagem.minhas().some((o) => o.rascunho_id === Number(id) && o.pode_desistir);
+
   if (erro) return <View style={s.tela}><Text style={s.erro}>{erro}</Text></View>;
   if (!d) return <Carregando />;
   return (
@@ -74,6 +89,7 @@ export default function OfertaCompleta() {
       ))}
       <View style={{ paddingHorizontal: 16, marginTop: 8 }}>
         {d.minha ? <Text style={s.minha}>Você já escolheu esta rota.</Text> : <Botao titulo="Quero esta rota" onPress={escolher} />}
+        {d.minha && podeDesistir ? <Botao titulo="Desistir desta rota" tipo="secundario" onPress={desistir} /> : null}
       </View>
     </ScrollView>
   );

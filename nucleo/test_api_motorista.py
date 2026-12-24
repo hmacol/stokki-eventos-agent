@@ -694,6 +694,124 @@ class TestApiMotorista(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.get_json()["abertas"]), 1)
 
+    def _oferta_aplicada(self, rascunho_id):
+        """Oferta ja escolhida pelo motorista e aplicada no planejamento (rascunho com o nome dele)."""
+        conn = banco.conectar()
+        conn.execute("""CREATE TABLE IF NOT EXISTS ofertas_rota (id INTEGER PRIMARY KEY, rascunho_id INTEGER UNIQUE, data_alvo TEXT,
+                        resumo_json TEXT, agent_ids_elegiveis TEXT, status TEXT DEFAULT 'ABERTA', escolhido_por INTEGER,
+                        escolhido_em TEXT, criado_em TEXT, sincronizado_em TEXT, aplicado_em TEXT)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS rascunhos_rota (id INTEGER PRIMARY KEY, nome TEXT, status TEXT, agent_id INTEGER,
+                        vehicle_id INTEGER, motorista_nome TEXT, atualizado_em TEXT)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS ofertas_avisos (rascunho_id INTEGER NOT NULL, agent_id INTEGER NOT NULL,
+                        onda INTEGER NOT NULL DEFAULT 0, avisado_em TEXT NOT NULL, PRIMARY KEY (rascunho_id, agent_id))""")
+        conn.execute("INSERT INTO ofertas_rota (rascunho_id, data_alvo, resumo_json, agent_ids_elegiveis, status, escolhido_por, "
+                     "escolhido_em, criado_em, sincronizado_em, aplicado_em) VALUES (?, ?, '{}', ?, 'ESCOLHIDA', ?, 'e', 'c0', 'x', 'a')",
+                     (rascunho_id, (date.today() + timedelta(days=3)).isoformat(), json.dumps([{"agent_id": AGENT}, {"agent_id": 7}]), AGENT))
+        conn.execute("INSERT INTO rascunhos_rota (id, nome, status, agent_id, vehicle_id, motorista_nome) VALUES (?, 'Planejamento #1', 'RASCUNHO', ?, 9, 'Motorista Teste')",
+                     (rascunho_id, AGENT))
+        conn.execute("INSERT INTO ofertas_avisos VALUES (?, 7, 0, 'antes')", (rascunho_id,))
+        conn.commit()
+        conn.close()
+
+    def _desistir_como_piloto(self, h, rascunho_id):
+        """POST /cancelar com o motorista no piloto. Devolve (resposta, info que iria no e-mail da equipe ou None)."""
+        import threading
+        from nucleo import desistencia_oferta, oferta_detalhe
+        avisado, infos = threading.Event(), []
+        def aviso(_cfg, info):
+            infos.append(info)
+            avisado.set()
+        with mock.patch.object(oferta_detalhe, "PILOTO", {AGENT}), mock.patch.object(oferta_detalhe, "detalhe", return_value=None), \
+             mock.patch.object(desistencia_oferta, "avisar_equipe", side_effect=aviso):
+            r = self.cli.post(f"/api/ofertas/{rascunho_id}/cancelar", headers=h)
+            if r.status_code == 200:
+                self.assertTrue(avisado.wait(5), "e-mail da equipe nao foi disparado")
+        return r, (infos[0] if infos else None)
+
+    def test_piloto_desiste_de_rota_ja_no_planejamento_e_ela_volta_a_ser_oferta(self):
+        from nucleo import desistencia_oferta
+        h = self._auth()
+        self._oferta_aplicada(30)
+        # Fora do piloto segue como sempre: depois de aplicada nao desiste pelo app.
+        r = self.cli.post("/api/ofertas/30/cancelar", headers=h)
+        self.assertEqual(r.status_code, 409)
+        self.assertNotIn("pode_desistir", self.cli.get("/api/ofertas", headers=h).get_json()["minhas"][0])
+
+        r, info = self._desistir_como_piloto(h, 30)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual([o["rascunho_id"] for o in r.get_json()["abertas"]], [30])     # voltou a ser oferta
+        self.assertEqual(r.get_json()["minhas"], [])
+        self.assertEqual((info["resultado"], info["motorista"], info["rota"]), (desistencia_oferta.REABERTA, "Motorista Teste", "Planejamento #1"))
+        conn = banco.conectar()
+        rasc = conn.execute("SELECT status, agent_id, vehicle_id, motorista_nome FROM rascunhos_rota WHERE id = 30").fetchone()
+        self.assertEqual(tuple(rasc), ("OFERTADA", None, None, None))
+        o = conn.execute("SELECT status, escolhido_por, aplicado_em, criado_em, sincronizado_em FROM ofertas_rota WHERE rascunho_id = 30").fetchone()
+        self.assertEqual((o["status"], o["escolhido_por"], o["aplicado_em"], o["sincronizado_em"]), ("ABERTA", None, None, None))
+        self.assertNotEqual(o["criado_em"], "c0")       # versao nova: o push de rota nova sai de novo pros outros
+        # so quem desistiu fica marcado como ja avisado
+        self.assertEqual([a["agent_id"] for a in conn.execute("SELECT agent_id FROM ofertas_avisos WHERE rascunho_id = 30")], [AGENT])
+        conn.close()
+
+    def test_piloto_nao_desiste_se_a_operacao_ja_mexeu_no_rascunho(self):
+        h = self._auth()
+        self._oferta_aplicada(31)
+        conn = banco.conectar()
+        conn.execute("UPDATE rascunhos_rota SET agent_id = 7 WHERE id = 31")
+        conn.commit()
+        conn.close()
+        r, info = self._desistir_como_piloto(h, 31)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("alterada pela operação", r.get_json()["erro"])
+        self.assertIsNone(info)
+
+    def test_piloto_desiste_de_rota_ja_enviada_ate_iniciar(self):
+        from nucleo import desistencia_oferta, ofertas_rota_enviada
+        h = self._auth()
+        self._oferta_aplicada(32)
+        rota_id = self._rota_app(data=(date.today() + timedelta(days=3)).isoformat())
+        conn = banco.conectar()
+        conn.execute("UPDATE nucleo_rotas SET rascunho_id = 32, provedor = ?, status = ? WHERE id = ?",
+                     (banco.PROVEDOR_VUUPT, banco.ROTA_ACEITA, rota_id))
+        conn.execute("UPDATE rascunhos_rota SET status = 'ENVIADO' WHERE id = 32")
+        conn.commit()
+        conn.close()
+        with mock.patch.object(ofertas_rota_enviada, "montar_resumo", return_value={"paradas": 2}):
+            # chave da oferta de rota enviada desligada: recusa registrada, sem oferta, e o e-mail diz
+            r, info = self._desistir_como_piloto(h, 32)
+            self.assertEqual(r.status_code, 200, r.get_json())
+            self.assertEqual(info["resultado"], desistencia_oferta.ENVIADA_SEM_OFERTA)
+            self.assertEqual(r.get_json()["minhas"], [])        # saiu das escolhidas dele
+            conn = banco.conectar()
+            self.assertEqual(conn.execute("SELECT status FROM nucleo_rotas WHERE id = ?", (rota_id,)).fetchone()[0], banco.ROTA_PLANEJADA)
+            ev = conn.execute("SELECT tipo, dados_json FROM nucleo_eventos WHERE rota_id = ? ORDER BY id DESC LIMIT 1", (rota_id,)).fetchone()
+            self.assertEqual(ev["tipo"], "ROTA_RECUSADA")
+            self.assertIn(desistencia_oferta.MOTIVO, ev["dados_json"])
+            self.assertIsNone(ofertas_rota_enviada.oferta_da_rota(conn, rota_id))
+            # ele aceita de novo e, com a chave ligada, a desistencia abre a rota pros outros na hora (rota de daqui a 3 dias)
+            conn.execute("UPDATE nucleo_rotas SET status = ? WHERE id = ?", (banco.ROTA_ACEITA, rota_id))
+            conn.execute("INSERT INTO nucleo_eventos (tipo, origem, rota_id, agent_id, ocorrido_em) VALUES ('ROTA_ACEITA', 'APP', ?, ?, ?)",
+                         (rota_id, AGENT, banco.agora()))
+            conn.commit()
+            conn.close()
+            self.app.config["CONFIG_PROJETO"]["api_motorista"]["rota_sem_aceite"] = {"ativo": True}
+            r, info = self._desistir_como_piloto(h, 32)
+            self.assertEqual(r.status_code, 200, r.get_json())
+            self.assertEqual(info["resultado"], desistencia_oferta.ENVIADA_OFERTADA)
+            conn = banco.conectar()
+            oferta = ofertas_rota_enviada.oferta_da_rota(conn, rota_id)
+            self.assertEqual((oferta["status"], oferta["motivo"], oferta["agent_original"]),
+                             (ofertas_rota_enviada.ABERTA, ofertas_rota_enviada.MOTIVO_RECUSA, AGENT))
+            # rota ja iniciada nao tem desistencia
+            conn.execute("DELETE FROM nucleo_ofertas_rota WHERE rota_id = ?", (rota_id,))
+            conn.execute("UPDATE nucleo_rotas SET status = ? WHERE id = ?", (banco.ROTA_EM_ROTA, rota_id))
+            conn.execute("INSERT INTO nucleo_eventos (tipo, origem, rota_id, agent_id, ocorrido_em) VALUES ('ROTA_ACEITA', 'APP', ?, ?, ?)",
+                         (rota_id, AGENT, banco.agora()))
+            conn.commit()
+            conn.close()
+            r, info = self._desistir_como_piloto(h, 32)
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("não dá mais pra desistir", r.get_json()["erro"])
+
     def test_ofertas_escolha_passa_pela_pagina_publica(self):
         # Hugo, 14/09: com o marketplace configurado, a disputa é na página
         # pública; aqui só espelha. Sem isso a reconciliação desfazia a escolha.

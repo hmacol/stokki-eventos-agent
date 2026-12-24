@@ -192,6 +192,7 @@ export type Oferta = {
   rota_id?: number | null;           // escolhida cujo rascunho já virou rota enviada
   valor_aproximado?: number | null;  // só piloto, na escolhida
   saida?: string | null;
+  pode_desistir?: boolean;           // só piloto: desiste mesmo já confirmada, até iniciar a rota
   resumo: Record<string, unknown>;
 };
 

@@ -969,7 +969,7 @@ def criar_app(config: dict | None = None) -> Flask:
 
     def _ofertas_do_piloto(saida: dict) -> dict:
         """Piloto da oferta completa: o app liga alarme e "ver rota completa"; a escolhida leva valor e saída."""
-        from nucleo import oferta_detalhe
+        from nucleo import desistencia_oferta, oferta_detalhe
         if not oferta_detalhe.piloto(agent_id()):
             return saida
         saida["piloto"] = True
@@ -980,6 +980,7 @@ def criar_app(config: dict | None = None) -> Flask:
             d = oferta_detalhe.detalhe(conn(), agent_id(), o["rascunho_id"], chave)
             if d:
                 o["valor_aproximado"], o["saida"] = d["valor_aproximado"], d["saida"]
+            o["pode_desistir"] = desistencia_oferta.pode_desistir(conn(), o.get("rota_id"))
         return saida
 
     @app.get("/api/ofertas")
@@ -1020,8 +1021,16 @@ def criar_app(config: dict | None = None) -> Flask:
     @app.post("/api/ofertas/<int:rascunho_id>/cancelar")
     @requer_motorista
     def cancelar_escolha(rascunho_id):
-        return jsonify(_ofertas_do_piloto(operacao.cancelar_escolha_oferta(
-            conn(), agent_id(), rascunho_id, marketplace=ClienteMarketplace.do_config(app.config["CONFIG_PROJETO"]))))
+        from nucleo import desistencia_oferta, oferta_detalhe
+        cfg = app.config["CONFIG_PROJETO"]
+        mercado = ClienteMarketplace.do_config(cfg)
+        # Piloto: desiste tambem depois de a escolha chegar ao planejamento, ate iniciar a rota.
+        feito = (desistencia_oferta.desistir(conn(), agent_id(), rascunho_id, mercado, cfg)
+                 if oferta_detalhe.piloto(agent_id()) else None)
+        if feito:
+            threading.Thread(target=desistencia_oferta.avisar_equipe, args=(cfg, feito), daemon=True).start()
+            return jsonify(_ofertas_do_piloto(operacao.listar_ofertas(conn(), agent_id())))
+        return jsonify(_ofertas_do_piloto(operacao.cancelar_escolha_oferta(conn(), agent_id(), rascunho_id, marketplace=mercado)))
 
     def _alvo_disp(d, escrita: bool):
         bruto = d.get("agent_id")

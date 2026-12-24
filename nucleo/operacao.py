@@ -695,9 +695,11 @@ def aceitar_rota(conn: sqlite3.Connection, rota_id: int, agent_id: int, ocorrido
 
 
 def recusar_rota(conn: sqlite3.Connection, rota_id: int, agent_id: int, motivo: str | None,
-                 ocorrido_em: str | None = None, uuid: str | None = None) -> dict:
+                 ocorrido_em: str | None = None, uuid: str | None = None, exigir_liberada: bool = True) -> dict:
+    """`exigir_liberada=False`: desistência de rota escolhida (nucleo/desistencia_oferta.py), que vale antes do dia da rota."""
     rota = rota_do_motorista(conn, rota_id, agent_id)
-    _exigir_liberada(rota)
+    if exigir_liberada:
+        _exigir_liberada(rota)
     if rota["status"] not in (banco.ROTA_PLANEJADA, banco.ROTA_ACEITA):
         raise OperacaoInvalida(f"Rota já está {rota['status'].lower()} -- não dá mais pra recusar.", 409)
     motivo = (motivo or "").strip()[:500] or None
@@ -1227,6 +1229,8 @@ def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
             item["aplicada"] = o["aplicado_em"] is not None
             # Rascunho ja enviado: o app tira a escolhida das "Proximas rotas" quando a rota entra na lista dele.
             rota = ofertas_rota_enviada.rota_do_rascunho(conn, o["rascunho_id"])
+            if rota is not None and rota["status"] != banco.ROTA_CANCELADA and ofertas_rota_enviada.deixou_a_rota(conn, rota, agent_id):
+                continue        # a equipe trocou o motorista, ou ele recusou/desistiu depois de enviada
             item["rota_id"] = rota["id"] if rota else None
             minhas.append(item)
     return {"abertas": sem_aceite["abertas"] + abertas, "minhas": sem_aceite["minhas"] + minhas}

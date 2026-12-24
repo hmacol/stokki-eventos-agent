@@ -132,6 +132,21 @@ def candidatas(conn: sqlite3.Connection, cfg: dict, agora: datetime) -> list[tup
     return saida
 
 
+def deixou_a_rota(conn: sqlite3.Connection, rota, agent_id: int) -> bool:
+    """A rota que ele escolheu nao e mais dele: a equipe trocou o motorista, ou ele recusou/desistiu depois de enviada."""
+    return rota["agent_id"] not in (None, agent_id) or _recusou(conn, rota)
+
+
+def ofertar_por_desistencia(conn: sqlite3.Connection, rota, config: dict | None) -> bool:
+    """Quem tinha escolhido a rota desistiu depois de enviada (nucleo/desistencia_oferta.py, 24/12): abre
+    pros outros na hora, em qualquer data, sem esperar o dia da rota. False = nao abriu (chave desligada,
+    ou rota que ja teve oferta: e uma linha por rota). Sem commit."""
+    if not _tem_tabela(conn) or not config_ofertas(config)["ativo"] or oferta_da_rota(conn, rota["id"]):
+        return False
+    gmaps_key = ((config or {}).get("google_maps") or {}).get("api_key", "")
+    return publicar(conn, rota, MOTIVO_RECUSA, motoristas_com_app(conn, rota), montar_resumo(conn, rota, gmaps_key))
+
+
 # ── Resumo, valor e elegiveis ─────────────────────────────────────────────────
 
 def _paradas(conn: sqlite3.Connection, rota_id: int) -> list[dict]:
@@ -444,6 +459,8 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
             continue
         resumo = json.loads(o["resumo_json"] or "{}")
         rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (o["rota_id"],)).fetchone()
+        if minha and o["status"] == APLICADA and rota and deixou_a_rota(conn, rota, agent_id):
+            continue
         valor = valor_aproximado(conn, rota, tipo) if rota else None
         if valor is not None:
             resumo["valor_aproximado"] = _brl(valor)

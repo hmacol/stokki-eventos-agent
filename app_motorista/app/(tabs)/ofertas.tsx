@@ -57,7 +57,7 @@ export default function Ofertas() {
     ]);
 
   const cancelar = (o: Oferta) =>
-    Alert.alert('Desistir desta rota?', undefined, [
+    Alert.alert('Desistir desta rota?', o.aplicada ? 'A rota volta a ficar disponível para os outros motoristas e a operação é avisada.' : undefined, [
       { text: 'Voltar', style: 'cancel' },
       { text: 'Desistir', style: 'destructive', onPress: async () => {
         try { setDados(await api.cancelarOferta(o.rascunho_id)); } catch (e) { Alert.alert('Não deu', (e as Error).message); void carregar(); }
@@ -75,7 +75,8 @@ export default function Ofertas() {
           <Resumo resumo={o.resumo} />
           {o.pagamento ? <Text style={s.pagamento}>Pagamento: {o.pagamento}</Text> : null}
           {dados.piloto ? <Botao titulo="Ver rota completa" tipo="secundario" onPress={() => router.push(`/oferta/${o.rascunho_id}`)} estilo={{ marginTop: 12 }} /> : null}
-          {o.aplicada ? <Text style={s.info}>Já confirmada pela operação.</Text> : <Botao titulo="Desistir" tipo="secundario" onPress={() => cancelar(o)} estilo={{ marginTop: 12 }} />}
+          {o.aplicada ? <Text style={s.info}>Já confirmada pela operação.</Text> : null}
+          {!o.aplicada || o.pode_desistir ? <Botao titulo="Desistir" tipo="secundario" onPress={() => cancelar(o)} estilo={{ marginTop: 12 }} /> : null}
         </Cartao>
       ))}
       <Text style={s.secao}>Disponíveis</Text>
