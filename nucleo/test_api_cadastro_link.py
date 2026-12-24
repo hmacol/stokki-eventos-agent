@@ -95,6 +95,13 @@ class TestApiCadastroLink(unittest.TestCase):
         self.assertIn('href="/cadastro"', html)
         self.assertIn('href="/como-funciona"', self.cli.get("/cadastro").get_data(as_text=True))
 
+    def test_privacidade_publica_mesmo_desligado(self):
+        r = self._app(ativo=False).get("/privacidade")
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        for trecho in ("Política de privacidade", "atendimento@freshlogbr.com", "LGPD", "Exclusão de dados FreshLog Motorista"):
+            self.assertIn(trecho, html)
+
     def test_desligado_nao_derruba_rotas_antigas(self):
         cli = self._app(ativo=False)
         r = cli.post("/api/cadastro", json={})
