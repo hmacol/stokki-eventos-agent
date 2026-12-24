@@ -90,6 +90,18 @@
     k = localStorage.getItem(GUARDA);
   } catch (e) { k = null; }
 
+  // contador de aberturas do link: um id aleatorio por navegador (nao identifica a pessoa)
+  var visita = '';
+  try {
+    visita = localStorage.getItem('fl_visita') || '';
+    if (!visita) {
+      var bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      visita = Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      localStorage.setItem('fl_visita', visita);
+    }
+  } catch (e) {}
+
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
   function brl(v) { return 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
   function dia(iso, comSemana) {
@@ -328,7 +340,7 @@
   }
 
   function carregar() {
-    return chamar('GET', '?k=' + encodeURIComponent(k || '')).then(function (r) {
+    return chamar('GET', '?k=' + encodeURIComponent(k || '') + '&v=' + encodeURIComponent(visita)).then(function (r) {
       if (!r.ok) {
         app.innerHTML = '<h1>' + esc(erroDe(r)) + '</h1><button class="contorno" id="de-novo">Tentar de novo</button>';
         document.getElementById('de-novo').addEventListener('click', carregar);

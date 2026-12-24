@@ -58,6 +58,7 @@ RESERVA_MIN = 15            # "Quero esta rota" pelo link
 RESERVA_FILA_MIN = 5        # chamado da fila
 CADASTRO_MIN = 40           # depois de comecar o cadastro, tempo pra terminar de enviar
 MAX_FILA = 20
+MAX_VISITAS = 5000          # teto do contador de aberturas do link por publicacao (ninguem enche a tabela)
 MAX_POR_IP = 3              # reservas (ou entradas na fila) do mesmo IP por publicacao da rota
 MAX_GRUPOS_RODADA = 3       # o gateway espera 20 s entre envios e a rodada e de minuto em minuto
 MAX_TENTATIVAS_GRUPO = 3
@@ -101,6 +102,9 @@ def _garantir(conn: sqlite3.Connection) -> None:
         id INTEGER PRIMARY KEY AUTOINCREMENT, oferta_id INTEGER NOT NULL, versao TEXT NOT NULL, chave TEXT NOT NULL,
         nome TEXT NOT NULL, telefone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ESPERANDO', ip TEXT,
         criado_em TEXT NOT NULL, chamado_em TEXT, aviso TEXT, UNIQUE (oferta_id, versao, telefone))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS divulgacao_visitas (
+        oferta_id INTEGER NOT NULL, versao TEXT NOT NULL, visitante TEXT NOT NULL, primeira_em TEXT NOT NULL,
+        PRIMARY KEY (oferta_id, versao, visitante))""")
     conn.execute("""CREATE TABLE IF NOT EXISTS divulgacao_carros (
         oferta_id INTEGER PRIMARY KEY, versao TEXT NOT NULL, tipo TEXT NOT NULL, escolhido_por TEXT, escolhido_em TEXT)""")
 
@@ -237,6 +241,23 @@ def estado(conn: sqlite3.Connection, oferta_id: int, chave: str | None = None, a
     fila = _fila(conn, o)
     posicao = next((i + 1 for i, f in enumerate(fila) if chave and hmac.compare_digest(f["chave"], chave)), None)
     return {"situacao": S_OCUPADA, "posicao": posicao, "fila": len(fila)}
+
+
+def registrar_visita(conn: sqlite3.Connection, oferta_id: int, visitante: str | None, agora: datetime | None = None) -> None:
+    """Contador de aberturas do link (Hugo, 24/12): um por navegador e por publicacao da rota. `visitante` e um
+    id aleatorio que a pagina guarda no aparelho (nao e IP nem pessoa); quem so busca a previa do link (o
+    proprio WhatsApp) nao roda a pagina e nao conta."""
+    visitante = _chave(visitante)
+    o = _oferta(conn, oferta_id) if visitante else None
+    if o is None:
+        return
+    _garantir(conn)
+    ja = conn.execute("SELECT COUNT(*) FROM divulgacao_visitas WHERE oferta_id = ? AND versao = ?", (oferta_id, _versao(o))).fetchone()[0]
+    if ja >= MAX_VISITAS:
+        return
+    conn.execute("INSERT OR IGNORE INTO divulgacao_visitas (oferta_id, versao, visitante, primeira_em) VALUES (?, ?, ?, ?)",
+                 (oferta_id, _versao(o), visitante, (agora or datetime.now()).strftime(_FMT)))
+    conn.commit()
 
 
 def motivo_reservada(conn: sqlite3.Connection, oferta_id: int, agora: datetime | None = None) -> str | None:
@@ -567,7 +588,10 @@ def previa(conn: sqlite3.Connection, config: dict | None, oferta_id: int, agora:
     envios = {e["grupo_id"]: {"situacao": e["situacao"], "motivo": e["motivo"], "quando": e["enviado_em"] or e["criado_em"]}
               for e in conn.execute("SELECT * FROM divulgacao_envios WHERE oferta_id = ? AND versao = ?", (oferta_id, _versao(o)))}
     viva = _viva(conn, o, agora)
+    abriram = conn.execute("SELECT COUNT(*) FROM divulgacao_visitas WHERE oferta_id = ? AND versao = ?", (oferta_id, _versao(o))).fetchone()[0]
+    reservaram = conn.execute("SELECT COUNT(*) FROM divulgacao_reservas WHERE oferta_id = ? AND versao = ?", (oferta_id, _versao(o))).fetchone()[0]
     return {"texto": texto_grupo(d, endereco), "link": endereco, "envios": envios, "fila": len(_fila(conn, o)),
+            "abriram": abriram, "reservaram": reservaram,
             "reserva": None if viva is None else {
                 "status": viva["status"], "origem": viva["origem"], "nome": viva["nome"], "cadastro_id": viva["cadastro_id"],
                 "ate": viva["expira_em"][11:16] if viva["expira_em"] else None}}

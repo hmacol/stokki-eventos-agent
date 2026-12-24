@@ -144,6 +144,7 @@ class TestDivulgarGruposTela(unittest.TestCase):
         self.assertEqual([(g["nome"], g["marcado"]) for g in d["grupos"]],
                          [("Agregados SP", False), ("Familia", False), ("Motoristas ZL", False)])
         self.assertEqual((d["envios"], d["fila"], d["reserva"]), ({}, 0, None))
+        self.assertEqual((d["abriram"], d["reservaram"]), (0, 0))                       # contador de aberturas do link
 
     def test_popup_do_carro_grava_e_a_mensagem_sai_com_o_carro_escolhido(self):
         self._logar()

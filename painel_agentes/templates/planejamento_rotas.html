@@ -6723,7 +6723,10 @@
         : `Reservada pelo link até ${d.reserva.ate}${d.reserva.origem === "FILA" ? " (chamado da fila)" : ""}`);
     }
     if (d.fila) partes.push(`${d.fila} na fila`);
-    sit.hidden = !partes.length;
+    // contador do link (Hugo, 24/12): navegadores que abriram a página e reservas feitas nesta publicação
+    partes.unshift(d.abriram ? `${d.abriram} ${d.abriram === 1 ? "abriu" : "abriram"} o link` : "Ninguém abriu o link ainda",
+                   ...(d.reservaram ? [`${d.reservaram} ${d.reservaram === 1 ? "reserva feita" : "reservas feitas"}`] : []));
+    sit.hidden = false;
     document.getElementById("divulgar-situacao-texto").textContent = partes.join(" · ");
     document.getElementById("divulgar-liberar").hidden = !d.reserva;
 

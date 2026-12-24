@@ -31,6 +31,7 @@ import json
 import logging
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -1061,7 +1062,13 @@ def criar_app(config: dict | None = None) -> Flask:
 
     @app.get("/api/divulgacao/<token>")
     def divulgacao_estado(token):
+        from nucleo import divulgacao_rota
         oferta_id = _divulgacao_oferta(token)
+        if not request.args.get("leve"):       # a carga da pagina conta uma abertura do link; a consulta de 8 em 8 s nao
+            try:
+                divulgacao_rota.registrar_visita(conn(), oferta_id, request.args.get("v"))
+            except sqlite3.Error as e:
+                logger.warning("divulgacao: contador de aberturas nao gravou (%s)", e)
         return jsonify(_divulgacao_resposta(oferta_id, request.args.get("k"), com_rota=not request.args.get("leve")))
 
     @app.post("/api/divulgacao/<token>/reservar")

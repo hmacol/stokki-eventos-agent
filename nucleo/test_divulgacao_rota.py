@@ -342,6 +342,27 @@ class TestDivulgacaoRota(unittest.TestCase):
             dv.definir_carro(self.conn, OFERTA, "VAN_HR", "hugo", T0)
         self.assertEqual(ctx.exception.codigo, 409)
 
+    def test_contador_de_aberturas_do_link_conta_um_por_navegador_e_por_publicacao(self):
+        a, b = "a" * 32, "b" * 32
+        dv.registrar_visita(self.conn, OFERTA, a, T0)
+        dv.registrar_visita(self.conn, OFERTA, a, _min(5))          # recarregou a pagina: nao conta de novo
+        dv.registrar_visita(self.conn, OFERTA, b, _min(6))
+        for invalido in (None, "", "curto", "x" * 200, "<script>alert(1)</script>"):
+            dv.registrar_visita(self.conn, OFERTA, invalido, T0)
+        dv.registrar_visita(self.conn, 999, a, T0)                  # rota que nao existe
+        dv.reservar(self.conn, OFERTA, None, "1.1.1.1", T0)
+        with mock.patch.object(oferta_detalhe, "detalhe_publico", return_value=DETALHE):
+            p = dv.previa(self.conn, CONFIG, OFERTA, T0)
+            self.assertEqual((p["abriram"], p["reservaram"]), (2, 1))
+            self.conn.execute("UPDATE ofertas_rota SET criado_em = 'v2' WHERE rascunho_id = ?", (OFERTA,))   # publicou de novo
+            self.conn.commit()
+            p = dv.previa(self.conn, CONFIG, OFERTA, T0)
+            self.assertEqual((p["abriram"], p["reservaram"]), (0, 0))
+        with mock.patch.object(dv, "MAX_VISITAS", 1):               # teto: ninguem enche a tabela
+            dv.registrar_visita(self.conn, OFERTA, a, T0)
+            dv.registrar_visita(self.conn, OFERTA, b, T0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM divulgacao_visitas WHERE versao = 'v2'").fetchone()[0], 1)
+
     def test_chave_desligada_nao_faz_nada(self):
         dv.reservar(self.conn, OFERTA, None, None, T0)
         dv.entrar_fila(self.conn, OFERTA, None, "Bia", "11988887777", None, _min(1))
@@ -419,6 +440,24 @@ class TestDivulgacaoApi(unittest.TestCase):
         pagina = self.cli.get(f"/r/{self.token}")
         self.assertEqual(pagina.status_code, 200)
         self.assertIn("Quero esta rota", pagina.get_data(as_text=True))
+
+    def test_so_a_carga_da_pagina_conta_abertura_do_link(self):
+        def abriram():
+            conn = banco.conectar()
+            try:
+                return conn.execute("SELECT COUNT(*) FROM divulgacao_visitas").fetchone()[0] if operacao._tem_tabela(conn, "divulgacao_visitas") else 0
+            finally:
+                conn.close()
+        self.assertEqual(self.cli.get(f"/r/{self.token}").status_code, 200)             # previa do WhatsApp: so o HTML
+        self.assertEqual(abriram(), 0)
+        v = "c" * 32
+        self.assertEqual(self.cli.get(f"{self.base}?k=&v={v}").status_code, 200)        # a pagina carregou no navegador
+        self.cli.get(f"{self.base}?leve=1&k=&v={v}")                                    # consulta periodica
+        self.cli.get(f"{self.base}?k=&v={v}")                                           # recarregou
+        self.cli.get(f"{self.base}?k=")                                                 # navegador sem id: nao conta
+        self.assertEqual(abriram(), 1)
+        self.cli.get(f"{self.base}?k=&v={'d' * 32}")
+        self.assertEqual(abriram(), 2)
 
     def test_rota_completa_sem_pedido_reserva_login_e_confirmacao(self):
         r = self.cli.get(self.base).get_json()
