@@ -368,6 +368,17 @@ def criar_app(config: dict | None = None) -> Flask:
         from regras.tarifa_motorista import TARIFAS_PADRAO
         return render_template("como_funciona_motorista.html", tarifas=list(TARIFAS_PADRAO.values()))
 
+    @app.get("/privacidade")
+    def privacidade_pagina():
+        """Política de privacidade pública (exigida pela Google Play). Razão social e CNPJ vêm de
+        config.yaml > privacidade_motorista.{razao_social, cnpj} (opcionais; sem eles aparece só
+        "Fresh Log"). O e-mail de contato pode ser trocado por privacidade_motorista.contato_email."""
+        cfg = (app.config["CONFIG_PROJETO"] or {}).get("privacidade_motorista") or {}
+        return render_template("privacidade_motorista.html", atualizada_em="24/12/2026",
+                               razao_social=cfg.get("razao_social") or "Fresh Log",
+                               cnpj=cfg.get("cnpj") or "",
+                               contato_email=cfg.get("contato_email") or "atendimento@freshlogbr.com")
+
     @app.post("/api/cadastro-link")
     def cadastro_link_novo():
         """Freio contado no banco (5/IP/hora, 40/24 h; restart não zera), à

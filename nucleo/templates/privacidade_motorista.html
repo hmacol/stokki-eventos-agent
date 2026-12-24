@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Política de privacidade - FreshLog Motorista</title>
+<style>
+  :root { --verde:#1a7f45; --verde-esc:#17693a; --texto:#1c2420; --suave:#5b6660; --linha:#cfd6d2; --fundo:#eaf6ee; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--texto); font:17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background:var(--verde); color:#fff; padding:14px 16px; font-size:20px; font-weight:700; }
+  main { max-width:720px; margin:0 auto; padding:16px 16px 48px; }
+  h1 { font-size:28px; line-height:1.2; margin:12px 0 4px; }
+  h2 { font-size:20px; margin:28px 0 6px; padding-top:8px; border-top:2px solid var(--linha); }
+  p, li { margin:6px 0; }
+  ul { padding-left:22px; }
+  .suave { color:var(--suave); font-size:15px; }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:15px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--linha); vertical-align:top; }
+  th { background:var(--fundo); }
+</style>
+</head>
+<body>
+<header>Fresh Log</header>
+<main>
+<h1>Política de privacidade do app FreshLog Motorista</h1>
+<p class="suave">Atualizada em {{ atualizada_em }}.</p>
+
+<p>Este aplicativo (<b>FreshLog Motorista</b>, pacote <code>br.com.freshlog.motorista</code>) é usado por motoristas e
+entregadores parceiros da <b>{{ razao_social }}</b>{% if cnpj %}, CNPJ {{ cnpj }}{% endif %} ("Fresh Log", "nós"),
+para receber rotas de entrega, registrar entregas e acompanhar pagamentos. Ele não é um aplicativo de uso público e
+não exibe anúncios. Esta política explica quais dados tratamos, para quê e quais são os seus direitos, conforme a
+Lei Geral de Proteção de Dados (Lei 13.709/2018, LGPD).</p>
+
+<h2>1. Quais dados coletamos</h2>
+<table>
+<tr><th>Dado</th><th>Quando e para quê</th></tr>
+<tr><td>Nome, CPF, telefone, e-mail</td><td>Cadastro e identificação do motorista, contato operacional e pagamentos.</td></tr>
+<tr><td>CNH, documento do veículo (CRLV), placa, tipo de veículo</td><td>Verificar que o motorista e o veículo podem fazer as entregas e escolher a rota adequada. Enviados por fotografia no cadastro.</td></tr>
+<tr><td>Chave Pix e dados de pagamento</td><td>Pagar as rotas realizadas.</td></tr>
+<tr><td>PIN de acesso</td><td>Login no app. Guardamos apenas uma versão protegida (hash), nunca o PIN em texto.</td></tr>
+<tr><td>Localização (GPS) <b>com o app em uso</b></td><td>Registrar o trajeto e o local de cada entrega enquanto a rota está em andamento. O app <b>não</b> coleta localização com o app fechado ou em segundo plano.</td></tr>
+<tr><td>Fotos (câmera ou galeria)</td><td>Canhoto e comprovante de entrega, fotos do baú no carregamento, pedágio e despesas, e anexos do chat de Ajuda.</td></tr>
+<tr><td>Assinatura e dados do recebedor</td><td>Comprovar a entrega ao cliente quando exigido.</td></tr>
+<tr><td>Áudio (microfone)</td><td>Somente quando você grava uma mensagem de voz na aba Ajuda, para falar com a equipe de logística.</td></tr>
+<tr><td>Mensagens da aba Ajuda</td><td>Atendimento de dúvidas e ocorrências da rota.</td></tr>
+<tr><td>Identificador de notificações (push) e dados do aparelho (modelo, versão do app e do Android)</td><td>Enviar avisos de rota e diagnosticar problemas do app.</td></tr>
+<tr><td>Histórico de rotas, entregas, ocorrências, disponibilidade e valores</td><td>Operar a logística, calcular o extrato financeiro e atender reclamações.</td></tr>
+</table>
+
+<h2>2. Para que usamos</h2>
+<ul>
+<li>Executar o contrato de transporte/entrega e a operação logística (rotas, entregas, comprovantes, ocorrências).</li>
+<li>Pagar e prestar contas ao motorista (extrato, pedágios, despesas).</li>
+<li>Comprovar a entrega ao embarcador e ao cliente final.</li>
+<li>Segurança, prevenção a fraude e cumprimento de obrigações legais e fiscais.</li>
+</ul>
+<p>Não vendemos dados pessoais e não os usamos para publicidade.</p>
+
+<h2>3. Com quem compartilhamos</h2>
+<ul>
+<li><b>Embarcadores e clientes finais:</b> o comprovante de entrega (foto do canhoto, assinatura, horário e local da entrega) e o nome do motorista responsável pela entrega.</li>
+<li><b>Prestadores de tecnologia</b> que hospedam ou operam o serviço, sob contrato: hospedagem do servidor, serviço de notificações push e de atualização do app (Expo), serviços de mapas e cálculo de rotas (Google) e plataformas de roteirização e gestão de entregas usadas na operação.</li>
+<li><b>Autoridades</b>, quando houver obrigação legal ou ordem judicial.</li>
+</ul>
+
+<h2>4. Por quanto tempo guardamos</h2>
+<p>Mantemos os dados enquanto você atuar conosco e depois pelo prazo necessário para obrigações fiscais, contratuais e de
+defesa em processos (em regra, até 5 anos). Fotos de comprovantes ficam arquivadas pelo mesmo motivo. Depois disso,
+os dados são apagados ou anonimizados.</p>
+
+<h2>5. Segurança</h2>
+<p>A comunicação do app com o servidor usa HTTPS. O acesso é protegido por CPF e PIN pessoal, que deve ser trocado no
+primeiro acesso. O app guarda a sessão no armazenamento seguro do aparelho. O acesso interno aos dados é restrito à
+equipe que precisa deles.</p>
+
+<h2>6. Permissões do aparelho</h2>
+<p>O app pede <b>câmera</b> (comprovantes), <b>localização</b> apenas durante o uso, <b>microfone</b> (áudio na Ajuda)
+e <b>notificações</b>. Você pode negar ou revogar cada permissão nas configurações do Android; algumas funções
+(como fotografar o canhoto) deixam de funcionar sem a permissão correspondente.</p>
+
+<h2>7. Seus direitos</h2>
+<p>Você pode, a qualquer momento, pedir: confirmação de que tratamos seus dados, acesso, correção, portabilidade,
+informação sobre com quem compartilhamos, e a eliminação dos dados tratados com base no seu consentimento. Alguns
+dados precisam ser mantidos por obrigação legal. Para exercer seus direitos, escreva para o e-mail abaixo.</p>
+
+<h2>8. Crianças</h2>
+<p>O app é destinado a maiores de 18 anos, que é a idade exigida para dirigir e prestar o serviço. Não coletamos dados
+de crianças de forma intencional.</p>
+
+<h2>9. Exclusão de conta e dados</h2>
+<p>Para pedir a exclusão da sua conta e dos dados associados, envie um e-mail para {{ contato_email }} com o assunto
+"Exclusão de dados FreshLog Motorista", informando seu nome e CPF. Respondemos em até 15 dias. Dados que a lei nos obriga
+a guardar (por exemplo, registros de entregas e pagamentos) serão mantidos pelo prazo legal e depois apagados.</p>
+
+<h2>10. Alterações desta política</h2>
+<p>Podemos atualizar esta política. A data de atualização fica no topo desta página, e mudanças relevantes serão
+avisadas no app ou pelo grupo de motoristas.</p>
+
+<h2>11. Contato</h2>
+<p><b>{{ razao_social }}</b>{% if cnpj %}, CNPJ {{ cnpj }}{% endif %}<br>
+E-mail para dúvidas e pedidos sobre privacidade: <a href="mailto:{{ contato_email }}">{{ contato_email }}</a></p>
+</main>
+</body>
+</html>
