@@ -1319,6 +1319,21 @@ def _contadores_divulgacao(rascunho_ids: list) -> dict:
         return {}
 
 
+def _escolhas_oferta(rascunho_ids: list) -> dict:
+    """Quem pegou a rota pela oferta e se a equipe ja confirmou (Hugo, 24/12; nucleo/escolha_oferta.py),
+    pro card da rota. Nunca derruba a tela: qualquer erro deixa os cards sem a linha."""
+    try:
+        from nucleo import banco as nucleo_banco, escolha_oferta
+        conn = nucleo_banco.conectar()
+        try:
+            return escolha_oferta.situacao_dos_cards(conn, rascunho_ids)
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("planejamento: escolha de oferta nao carregou (%s)", e)
+        return {}
+
+
 def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
     """
     Retorna {"data_alvo", "rascunhos": [...], "pool": [...],
@@ -1378,8 +1393,10 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
             r["oferta"] = None
 
     divulgacoes = _contadores_divulgacao([r["id"] for r in rascunhos])
+    escolhas = _escolhas_oferta([r["id"] for r in rascunhos])
     for r in rascunhos:
         r["divulgacao"] = divulgacoes.get(r["id"])
+        r["escolha_oferta"] = escolhas.get(r["id"])
 
     _badges_lote(rascunhos)
 

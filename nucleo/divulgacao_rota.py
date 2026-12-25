@@ -804,6 +804,11 @@ def main(argv: list[str] | None = None) -> int:
         stats = rodar(conn, config, modo_teste=args.modo_teste, marketplace=ClienteMarketplace.do_config(config))
         if any(v for k, v in stats.items() if k != "fila"):
             logger.info("Divulgacao de rotas: %s", stats)
+        # mesmo timer: aviso a equipe de rota pega e comunicado de rota confirmada (nao depende da chave da divulgacao)
+        from nucleo import escolha_oferta
+        escolhas = escolha_oferta.rodar(conn, config, modo_teste=args.modo_teste)
+        if any(escolhas.values()):
+            logger.info("Escolhas de oferta: %s", escolhas)
         return 0
     finally:
         conn.close()

@@ -732,10 +732,12 @@ class TestApiMotorista(unittest.TestCase):
         from nucleo import desistencia_oferta
         h = self._auth()
         self._oferta_aplicada(30)
-        # Fora do piloto segue como sempre: depois de aplicada nao desiste pelo app.
-        r = self.cli.post("/api/ofertas/30/cancelar", headers=h)
-        self.assertEqual(r.status_code, 409)
-        self.assertNotIn("pode_desistir", self.cli.get("/api/ofertas", headers=h).get_json()["minhas"][0])
+        # Com a trava religada (ABERTO_A_TODOS False), fora do piloto segue como antes: depois de aplicada nao desiste pelo app.
+        from nucleo import oferta_detalhe
+        with mock.patch.object(oferta_detalhe, "ABERTO_A_TODOS", False):
+            r = self.cli.post("/api/ofertas/30/cancelar", headers=h)
+            self.assertEqual(r.status_code, 409)
+            self.assertNotIn("pode_desistir", self.cli.get("/api/ofertas", headers=h).get_json()["minhas"][0])
 
         r, info = self._desistir_como_piloto(h, 30)
         self.assertEqual(r.status_code, 200, r.get_json())

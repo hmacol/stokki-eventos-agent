@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { pararAlarme } from '../../src/alarmeOferta';
 import * as api from '../../src/api';
 import * as ofertasContagem from '../../src/ofertasContagem';
 import { Botao, Cartao, Vazio } from '../../src/componentes';
@@ -46,7 +47,7 @@ export default function Ofertas() {
       setCarregando(false);
     }
   }, []);
-  useFocusEffect(useCallback(() => { void carregar(); }, [carregar]));
+  useFocusEffect(useCallback(() => { pararAlarme(); void carregar(); }, [carregar]));
 
   const escolher = (o: Oferta) =>
     Alert.alert('Escolher esta rota?', 'A escolha vale por ordem de chegada. Depois a operação confirma e envia a rota.', [

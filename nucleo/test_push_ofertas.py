@@ -112,8 +112,14 @@ class TestPushOfertas(unittest.TestCase):
         self.assertEqual(r["erros"], 1)
         self.assertIsNone(self.conn.execute("SELECT push_token FROM motoristas WHERE agent_id = 1").fetchone()[0])
 
-    def test_detalhe_so_pro_piloto_com_valor_endereco_e_beneficios(self):
-        self.assertIsNone(oferta_detalhe.detalhe(self.conn, 1, 10))
+    def test_detalhe_aberto_a_todo_motorista_e_a_trava_volta_pro_piloto(self):
+        self.assertIsNone(oferta_detalhe.detalhe(self.conn, None, 10))                    # sem agente nunca
+        self.assertIsNotNone(oferta_detalhe.detalhe(self.conn, 1, 10)["valor_aproximado"])   # Hugo, 24/12: aberto a todos
+        with mock.patch.object(oferta_detalhe, "ABERTO_A_TODOS", False):
+            self.assertIsNone(oferta_detalhe.detalhe(self.conn, 1, 10))
+            self.assertIsNotNone(oferta_detalhe.detalhe(self.conn, 28438, 10))
+
+    def test_detalhe_com_valor_endereco_e_beneficios(self):
         d = oferta_detalhe.detalhe(self.conn, 28438, 10)
         self.assertEqual(d["saida"], "07:00")
         self.assertEqual(d["paradas"][0]["endereco"], "Rua A, 1, Centro, Santos - SP")
@@ -166,14 +172,46 @@ class TestPushOfertas(unittest.TestCase):
     def test_whatsapp_so_pro_piloto_uma_vez_com_link_direto(self):
         enviados = []
 
-        def zap(oferta_id, agent_id, telefone, texto, config):
+        def zap(oferta_id, agent_id, telefone, texto, config, **kw):
             enviados.append((agent_id, telefone, texto))
             return "enviado"
-        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=zap), 1)
-        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=zap), 0)
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, LIGADA, enviar=zap), 1)
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, LIGADA, enviar=zap), 0)
         self.assertEqual([e[0] for e in enviados], [28438])
         self.assertIn("/motorista/abrir/oferta/10", enviados[0][2])
         self.assertIn("Valor: R$", enviados[0][2])
+
+    def test_whatsapp_com_envio_real_vai_pra_todo_motorista_com_telefone_uma_vez(self):
+        # Hugo, 24/12: aberto a todos; so quando o config manda pro numero do proprio motorista (chave vazia)
+        real = {"api_motorista": {"push_ofertas": {"ativo": True}, "rota_sem_aceite": {"forcar_destino_whatsapp": ""}}}
+        self.conn.execute("UPDATE motoristas SET telefone = '11988880001' WHERE agent_id = 1")
+        self.conn.commit()
+        enviados = []
+
+        def zap(oferta_id, agent_id, telefone, texto, config, **kw):
+            enviados.append(agent_id)
+            return "enviado"
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, real, enviar=zap), 2)
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, real, enviar=zap), 0)
+        self.assertEqual(enviados, [1, 28438])                       # 2 e 3 nao tem telefone
+        piloto = {"api_motorista": {"push_ofertas": {"ativo": True}, "rota_sem_aceite": {"forcar_destino_whatsapp": "5511999990000"}}}
+        self.conn.execute("DELETE FROM nucleo_push_ofertas")
+        self.conn.commit()
+        enviados.clear()
+        push_ofertas.whatsapp_motoristas(self.conn, piloto, enviar=zap)
+        self.assertEqual(enviados, [28438])                          # desvio de teste ligado: so o piloto, sem copia por motorista
+
+    def test_canal_fora_para_a_rodada_no_primeiro_motorista(self):
+        real = {"api_motorista": {"push_ofertas": {"ativo": True}, "rota_sem_aceite": {"forcar_destino_whatsapp": ""}}}
+        self.conn.execute("UPDATE motoristas SET telefone = '11988880001' WHERE agent_id IN (1, 2)")
+        self.conn.commit()
+        tentados = []
+
+        def zap(oferta_id, agent_id, telefone, texto, config, **kw):
+            tentados.append(agent_id)
+            return "falhou"
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, real, enviar=zap), 0)
+        self.assertEqual(tentados, [1])
 
     def test_proximo_pagamento_dia_11_ou_26_e_dia_util(self):
         from datetime import date
@@ -186,8 +224,20 @@ class TestPushOfertas(unittest.TestCase):
         self.assertEqual(oferta_detalhe.texto_pagamento("2026-12-29"), "segunda-feira, 11/01")
 
     def test_whatsapp_desligado_tenta_de_novo(self):
-        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=lambda *a: "desligado"), 0)
-        self.assertEqual(push_ofertas.whatsapp_piloto(self.conn, LIGADA, enviar=lambda *a: "enviado"), 1)
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, LIGADA, enviar=lambda *a, **k: "desligado"), 0)
+        self.assertEqual(push_ofertas.whatsapp_motoristas(self.conn, LIGADA, enviar=lambda *a, **k: "enviado"), 1)
+
+    def test_whatsapp_nao_enviado_nao_repete_e_a_assinatura_leva_a_publicacao(self):
+        chamadas = []
+
+        def enviar(*a, **k):
+            chamadas.append(k.get("assinatura"))
+            return "nao_enviado"
+        push_ofertas.whatsapp_motoristas(self.conn, LIGADA, enviar=enviar)
+        push_ofertas.whatsapp_motoristas(self.conn, LIGADA, enviar=enviar)      # rodada seguinte: nao tenta de novo
+        self.assertEqual(len(chamadas), len(set(chamadas)))
+        for assinatura in chamadas:
+            self.assertRegex(assinatura, r"^oferta_rota:\d+:\d+:.+")       # termina na versao da publicacao
 
 
 if __name__ == "__main__":

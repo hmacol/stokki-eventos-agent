@@ -122,6 +122,35 @@ class TestDivulgarGruposTela(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_confirmar_motorista_da_oferta(self):
+        # botao "Confirmar motorista" do card (Hugo, 24/12; nucleo/escolha_oferta.py): nao depende da chave da divulgacao
+        self.config["api_motorista"]["divulgacao_rotas"]["ativo"] = False
+        url, corpo = "/api/planejamento/confirmar-motorista-oferta", {"rascunho_id": OFERTA}
+        self.assertEqual(self.cliente.post(url, json=corpo, headers=ORIGEM).status_code, 401)        # sem sessao
+        self._logar("leitura")
+        self.assertEqual(self.cliente.post(url, json=corpo, headers=ORIGEM).status_code, 403)        # so leitura
+        self._logar()
+        self.assertEqual(self.cliente.post(url, json=corpo).status_code, 403)                        # sem Origin
+        self.assertEqual(self.cliente.post(url, json={}, headers=ORIGEM).status_code, 400)
+        r = self.cliente.post(url, json=corpo, headers=ORIGEM)                                       # ninguem pegou
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Ninguém pegou essa rota", r.get_json()["erro"])
+        import planejamento_rotas
+        self.assertEqual(planejamento_rotas._escolhas_oferta([OFERTA]), {})
+        conn = banco.conectar()
+        conn.execute("UPDATE ofertas_rota SET status = 'ESCOLHIDA', escolhido_por = 4343, escolhido_em = '2026-12-24 20:31:00'")
+        conn.commit()
+        conn.close()
+        card = planejamento_rotas._escolhas_oferta([OFERTA])[OFERTA]
+        self.assertEqual((card["motorista"], card["confirmado_em"]), ("agente 4343", ""))            # card mostra o botao
+        r = self.cliente.post(url, json=corpo, headers=ORIGEM)
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True, "motorista": "agente 4343"}))
+        card = planejamento_rotas._escolhas_oferta([OFERTA])[OFERTA]
+        self.assertEqual((card["confirmado_por"], card["push"], card["comunicado"]), ("teste", None, False))   # comunicado sai pelo timer
+        r = self.cliente.post(url, json=corpo, headers=ORIGEM)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("já foi confirmado", r.get_json()["erro"])
+
     def test_chave_desligada_recusa_com_o_motivo(self):
         self.config["api_motorista"]["divulgacao_rotas"]["ativo"] = False
         self._logar()

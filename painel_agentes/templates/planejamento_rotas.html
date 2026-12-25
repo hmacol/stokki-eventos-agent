@@ -4004,6 +4004,7 @@
       <div id="confirmacao-${rascunho.id}">${confirmacaoMotoristaHtml(rascunho)}${chegadaCarregamentoHtml(rascunho)}</div>
       <div id="oferta-${rascunho.id}">${ofertaHtml(rascunho)}</div>
       ${divulgacaoHtml(rascunho)}
+      ${escolhaOfertaHtml(rascunho)}
       ${/* title também no contêiner: select desligado pode não mostrar o próprio */""}
       <div class="linha-motorista-veiculo" ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>
         <select data-rascunho-id="${rascunho.id}" class="select-motorista" aria-label="Motorista" ${travaMotorista ? "disabled" : ""} ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>${montarSelectMotorista(rascunho)}</select>
@@ -4048,6 +4049,39 @@
     ];
     if (d.reservaram) partes.push(`${d.reservaram} ${d.reservaram === 1 ? "reserva feita" : "reservas feitas"}`);
     return `<div class="oferta-resumo" title="Navegadores que abriram a página da rota pelo link e reservas feitas nesta publicação.">${partes.join(" · ")}</div>`;
+  }
+
+  // Motorista pegou a rota pela oferta (Hugo, 24/12): a equipe confirma no card e só então ele recebe o
+  // comunicado de rota confirmada, por push e WhatsApp (nucleo/escolha_oferta.py; sai pelo timer, em até 1 min)
+  const SITUACAO_COMUNICADO = { enviado: "enviado", sem_app: "sem notificação ativa no app", desligado: "canal desligado",
+    numero_sem_whatsapp: "número sem WhatsApp", sem_telefone: "sem telefone", nao_enviado: "não enviado",
+    falhou: "falhou", indeterminado: "falhou", desfeita: "não saiu: a escolha foi desfeita" };
+  function escolhaOfertaHtml(rascunho) {
+    const e = rascunho.escolha_oferta;
+    if (!e) return "";
+    const dataHora = (s) => s ? escaparHtml(`${s.slice(8, 10)}/${s.slice(5, 7)} às ${s.slice(11, 16)}`) : "";
+    const quem = `<strong>${escaparHtml(e.motorista)}</strong>${e.telefone ? ` (${escaparHtml(String(e.telefone))})` : ""}`;
+    if (!e.confirmado_em) {
+      return `<div class="oferta-resumo">${quem} pegou esta rota pela oferta${e.escolhido_em ? ` em ${dataHora(e.escolhido_em)}` : ""} e ainda não foi avisado.
+        ${PODE_EDITAR ? `<button type="button" class="botao-confirmar-motorista-oferta" data-rascunho-id="${rascunho.id}" title="Ele recebe o comunicado de rota confirmada por push e WhatsApp, em até 1 minuto">Confirmar motorista</button>` : ""}</div>`;
+    }
+    const situacao = (v, motivo) => v == null ? "saindo em até 1 minuto"
+      : escaparHtml((SITUACAO_COMUNICADO[v] || v) + (motivo ? ` (${motivo})` : ""));
+    return `<div class="oferta-resumo">${quem} confirmado nesta rota${e.confirmado_por ? ` por ${escaparHtml(e.confirmado_por)}` : ""} em ${dataHora(e.confirmado_em)}.
+      Comunicado ao motorista: push ${situacao(e.push)} · WhatsApp ${situacao(e.whatsapp, e.whatsapp_motivo)}</div>`;
+  }
+
+  async function confirmarMotoristaOferta(rascunhoId, botao) {
+    if (!confirm("Confirmar esse motorista?\nEle recebe o comunicado de rota confirmada por push e WhatsApp em até 1 minuto.")) return;
+    const texto = botao.textContent;
+    botao.disabled = true; botao.textContent = "Confirmando...";
+    try {
+      await postJSON("/api/planejamento/confirmar-motorista-oferta", { rascunho_id: rascunhoId });
+      location.reload();
+    } catch (e) {
+      alert(`Não deu pra confirmar: ${e.message}`);
+      botao.disabled = false; botao.textContent = texto;
+    }
   }
 
   function ofertaHtml(rascunho) {
@@ -9488,6 +9522,8 @@
           .catch(err => { alert(`Não deu pra cancelar: ${err.message}`); e.target.disabled = false; });
       } else if (e.target.classList.contains("botao-divulgar-grupos")) {
         abrirCarroDivulgar(Number(e.target.dataset.rascunhoId));
+      } else if (e.target.classList.contains("botao-confirmar-motorista-oferta")) {
+        confirmarMotoristaOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-despublicar-oferta")) {
         despublicarOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-fundir")) {

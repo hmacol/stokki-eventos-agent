@@ -35,8 +35,11 @@ from regras.resumo_oferta import juntar_enderecos       # noqa: E402
 logger = logging.getLogger(__name__)
 
 PILOTO = {28438}   # "Hugo Maçol Sousa (TESTE)"
+# Hugo, 24/12: rota completa, valor, alarme e desistência valem pra todo motorista com login. False volta
+# tudo pro PILOTO.
+ABERTO_A_TODOS = True
 BENEFICIOS = "Pedágio e descarga reembolsados mediante comprovante, quando houver."
-TIPO_VEICULO_SEM_CADASTRO = "FIORINO"   # o usuário de teste não tem veículo cadastrado
+TIPO_VEICULO_SEM_CADASTRO = "FIORINO"   # sem veículo no cadastro nem na rota: Fiorino, como no extrato (tarifa_motorista.tipo_tarifa_de)
 
 
 DIAS_PAGAMENTO = (11, 26)
@@ -64,7 +67,7 @@ def texto_pagamento(data_alvo: str) -> str | None:
 
 
 def piloto(agent_id) -> bool:
-    return agent_id in PILOTO
+    return agent_id is not None and (ABERTO_A_TODOS or agent_id in PILOTO)
 
 
 def _tipo_veiculo(conn: sqlite3.Connection, agent_id: int, da_rota: str | None) -> str:
@@ -155,7 +158,8 @@ def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | Non
 
 
 def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_key: str | None = None) -> dict | None:
-    """None = não é piloto, a oferta não é dele ou sumiu (a API responde 404 sem dizer qual)."""
+    """None = sem agente (ou fora do piloto, com ABERTO_A_TODOS desligado), a oferta não é dele ou sumiu
+    (a API responde 404 sem dizer qual)."""
     if not piloto(agent_id):
         return None
     lista = operacao.listar_ofertas(conn, agent_id)

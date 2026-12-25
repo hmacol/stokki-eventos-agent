@@ -1954,12 +1954,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            infra/stokki-push-ofertas.* (2 min). Chave api_motorista.push_ofertas.ativo (desligada: nada
                            registra). Tabela nucleo_push_ofertas. App: faixa na tela inicial (rotas.tsx) e contador na aba
                            (src/ofertasContagem.ts, confere /ofertas a cada 60 s) -- vao por OTA.
-                           SO PILOTO (usuario de teste, agent 28438; oferta_detalhe.PILOTO): alarme sonoro no app com rota
-                           nova (src/alarmeOferta.ts + assets/alarme-oferta.wav), "Ver rota completa" (app/oferta/[id].tsx:
-                           valor aproximado, texto de pedagio e descarga, endereco de cada parada e mapa; API
-                           GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com link direto
-                           (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_piloto; mesma trava de destino de
-                           api_motorista.rota_sem_aceite.forcar_destino_whatsapp). Os demais seguem sem endereco antes de escolher.
+                           ABERTO A TODO MOTORISTA COM LOGIN desde 24/12 (oferta_detalhe.ABERTO_A_TODOS; False volta tudo
+                           pro usuario de teste, agent 28438, oferta_detalhe.PILOTO): alarme sonoro no app com rota
+                           nova (src/alarmeOferta.ts + assets/alarme-oferta.wav; tres toques com 1 s de pausa, abrir a aba Ofertas cala), "Ver rota completa" (app/oferta/[id].tsx:
+                           valor, texto de pedagio e descarga, endereco de cada parada e mapa; API
+                           GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com valor e link
+                           direto (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_motoristas: uma vez por publicacao
+                           e motorista que ve a oferta, depois do push). O WhatsApp so vai a todos com
+                           api_motorista.rota_sem_aceite.forcar_destino_whatsapp VAZIA no config (envio real); com
+                           numero de teste ou sem a chave, so o usuario de teste recebe (senao o numero de teste levava
+                           uma copia por motorista). Teto de 60/dia (teto_mensagens); canal fora ou desligado para a rodada.
                            Valor da oferta de rascunho: km refeito pelas ruas, base -> paradas -> base (o km_estimado do
                            roteirizador e linha reta e sem a volta); a volta entra quando ha parada fora da Grande SP
                            (regras/km_cobrado). Km e desenho do caminho guardados em nucleo_ofertas_trajeto (por assinatura
@@ -1971,7 +1975,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            "Rotas passadas" -> app/historico.tsx (30 dias; so abre rota iniciada ou concluida, porque o
                            servidor nao barra aceitar/iniciar rota de data passada). src/rotasStore.carregarRotas(rotaId)
                            busca sozinha a rota que esta fora da janela (ontem ate +27 dias).
-                           Desistir de rota escolhida (SO PILOTO, 24/12; nucleo/desistencia_oferta.py, chamado pelo
+                           Desistir de rota escolhida (todo motorista desde 24/12; nucleo/desistencia_oferta.py, chamado pelo
                            POST /api/ofertas/<id>/cancelar): vale tambem depois de a escolha chegar ao planejamento,
                            ate iniciar a rota. Rascunho nao enviado: fica sem motorista, volta pra OFERTADA e a oferta
                            reabre com criado_em novo (aviso de rota nova sai de novo, menos pra quem desistiu). Rota ja
@@ -2014,6 +2018,20 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            Chave api_motorista.divulgacao_rotas.ativo (/liberacoes; desligada: botao some, link 503,
                            timer nao faz nada). --modo-teste so imprime. Testes: nucleo/test_divulgacao_rota.py e
                            painel_agentes/test_divulgar_grupos_tela.py.
+ escolha_oferta.py         Motorista pegou a rota ofertada (rascunho publicado; app, link dos grupos ou pagina de
+                           escolha), 24/12: (1) aviso no grupo de alertas da equipe (notificar_whatsapp.despachar, origem
+                           escolha_oferta; um por rota e motorista dentro da janela do canal); (2) o card da rota no
+                           Planejamento mostra quem pegou e o botao "Confirmar motorista" (POST
+                           /api/planejamento/confirmar-motorista-oferta; planejamento_rotas._escolhas_oferta); (3) so
+                           depois do clique o motorista recebe o comunicado de rota confirmada, por push ("Rota
+                           confirmada", abre a aba Ofertas) e WhatsApp (avisar_motorista_oferta(confirmada=True): vai pro
+                           numero dele, sem o desvio de piloto, origem rota_confirmada_motorista com teto proprio
+                           api_motorista.rota_confirmada.teto_diario, padrao 60). Tabela ofertas_escolhas (uma linha por
+                           rascunho, agente e hora da escolha). Envios pelo timer stokki-divulgacao-rotas (1 min;
+                           divulgacao_rota.main chama rodar daqui, sem depender da chave da divulgacao); o clique so
+                           grava. Envio que falha tenta de novo por 30 min; escolha desfeita antes do envio nao comunica.
+                           So rota de hoje em diante. Nao cobre a oferta de rota ja enviada (ofertas_rota_enviada.py tem
+                           o Confirmar/Recusar dela). Testes: nucleo/test_escolha_oferta.py.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/

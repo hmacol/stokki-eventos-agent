@@ -18,7 +18,7 @@ from unittest import mock
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 
-from nucleo import api_motorista, auth_motorista as auth, banco, ofertas_rota_enviada as ofertas, sincronizar_vuupt
+from nucleo import api_motorista, auth_motorista as auth, banco, oferta_detalhe, ofertas_rota_enviada as ofertas, sincronizar_vuupt
 
 PIN = "123456"
 ORIGINAL, OUTRO, TERCEIRO = 4242, 4343, 4444
@@ -294,7 +294,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         hoje = HOJE.isoformat()
         self.assertEqual(self.cli.get(f"/api/rotas?de={hoje}&ate={hoje}", headers=h).get_json()["rotas"], [])
         # quem recusou nao e elegivel: nao ve a oferta
-        self.assertEqual(self.cli.get("/api/ofertas", headers=h).get_json(), {"abertas": [], "minhas": []})
+        self.assertEqual(self.cli.get("/api/ofertas", headers=h).get_json(), {"abertas": [], "minhas": [], "piloto": True})
 
     def test_aviso_do_grupo_cabe_em_200_e_leva_link_valor_e_entregas(self):
         self._abrir()
@@ -338,7 +338,9 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertEqual(self._rodar("05:50")["aplicadas"], 1)
         self.assertEqual(self._oferta()["status"], "APLICADA")
         self.assertTrue(self.cli.get("/api/ofertas", headers=h_outro).get_json()["minhas"][0]["aplicada"])
-        self.assertEqual(self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/cancelar", headers=h_outro).status_code, 409)
+        # com a desistencia fechada no piloto, escolha ja aplicada nao se cancela pelo app
+        with mock.patch.object(oferta_detalhe, "ABERTO_A_TODOS", False):
+            self.assertEqual(self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/cancelar", headers=h_outro).status_code, 409)
 
     def test_desistir_da_escolha_reabre_a_oferta(self):
         self._abrir()
@@ -511,7 +513,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         conn.close()
         o = self._oferta()
         self.assertEqual((o["status"], o["escolhido_por"]), ("ABERTA", None))
-        self.assertEqual(self.cli.get("/api/ofertas", headers=self._h(OUTRO)).get_json(), {"abertas": [], "minhas": []})
+        self.assertEqual(self.cli.get("/api/ofertas", headers=self._h(OUTRO)).get_json(), {"abertas": [], "minhas": [], "piloto": True})
         self.assertEqual(self.cli.post(url, headers=self._h(OUTRO)).status_code, 409)
         self.assertEqual(self.cli.post(url, headers=self._h(TERCEIRO)).status_code, 200)
 

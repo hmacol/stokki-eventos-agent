@@ -4,7 +4,7 @@ nucleo/desistencia_oferta.py
 
 Desistir de uma rota escolhida DEPOIS de a escolha chegar ao Planejamento (Hugo, 24/12). Até aqui o app
 só deixava desistir nos primeiros minutos (operacao.cancelar_escolha_oferta, antes do aplicado_em).
-Vale só pro piloto (oferta_detalhe.PILOTO) até o Hugo abrir. Decisões dele: pode desistir até iniciar a
+Vale pra todo motorista desde 24/12 (oferta_detalhe.ABERTO_A_TODOS; antes só o piloto). Decisões dele: pode desistir até iniciar a
 rota, a rota volta a ser oferta e a equipe recebe um e-mail.
 
   Rascunho ainda não enviado: fica sem motorista e volta pra OFERTADA; a oferta reabre pros mesmos

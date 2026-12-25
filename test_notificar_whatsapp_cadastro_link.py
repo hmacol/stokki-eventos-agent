@@ -140,6 +140,26 @@ class OfertaRotaMotorista(unittest.TestCase):
             self.assertEqual(nw.avisar_motorista_oferta(3, 4343, "11998765432", "oi", config), "enviado")
         self.assertEqual(d.call_args.kwargs["grupo_id"], "5511900000000@c.us")
 
+    def test_rota_confirmada_vai_pro_motorista_com_origem_e_teto_proprios(self):
+        # comunicado de rota confirmada (Hugo, 24/12): vai pro motorista mesmo com o piloto no config
+        with mock.patch.object(nw.integracao_openwa, "numero_existe", return_value=True):
+            with mock.patch.object(nw, "despachar", return_value="enviado") as d:
+                r = nw.avisar_motorista_oferta(3, 4343, "(11) 99876-5432", "oi", self._cfg(forcar_destino_whatsapp="5511999990000"),
+                                               assinatura="rota_confirmada:3:4343:x", confirmada=True)
+        self.assertEqual(r, "enviado")
+        self.assertEqual(d.call_args.kwargs["grupo_id"], "5511998765432@c.us")
+        self.assertEqual(d.call_args.args[1:5], (nw.ORIGEM_ROTA_CONFIRMADA, "rota_confirmada", "oi", "rota_confirmada:3:4343:x"))
+        self.assertEqual(nw.avisar_motorista_oferta(3, 4343, "11998765432", "oi", {"whatsapp_notificacoes": {"ativo": False}},
+                                                    confirmada=True), "desligado")       # canal desligado continua valendo
+        self.assertEqual(nw._teto(self.BASE, nw.ORIGEM_ROTA_CONFIRMADA, self._cfg()), 60)
+        self.assertEqual(nw._teto(self.BASE, nw.ORIGEM_ROTA_CONFIRMADA, {"api_motorista": {"rota_confirmada": {"teto_diario": 5}}}), 5)
+
+    def test_envio_real_de_oferta_so_com_a_chave_vazia(self):
+        self.assertTrue(nw.oferta_motorista_envio_real(self._cfg(forcar_destino_whatsapp="")))
+        self.assertFalse(nw.oferta_motorista_envio_real(self._cfg(forcar_destino_whatsapp="5511999990000")))
+        self.assertFalse(nw.oferta_motorista_envio_real(self._cfg()))
+        self.assertFalse(nw.oferta_motorista_envio_real(None))
+
     def test_sem_telefone_e_numero_sem_whatsapp(self):
         config = self._cfg(forcar_destino_whatsapp="")
         self.assertEqual(nw.avisar_motorista_oferta(3, 4343, "", "oi", config), "desligado")

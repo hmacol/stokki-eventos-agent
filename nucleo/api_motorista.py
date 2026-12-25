@@ -990,7 +990,12 @@ def criar_app(config: dict | None = None) -> Flask:
         for o in saida["abertas"] + saida["minhas"]:
             o["pagamento"] = oferta_detalhe.texto_pagamento(o["data_alvo"])
         for o in saida["minhas"]:
-            d = oferta_detalhe.detalhe(conn(), agent_id(), o["rascunho_id"], chave)
+            try:
+                d = oferta_detalhe.detalhe(conn(), agent_id(), o["rascunho_id"], chave)
+            except sqlite3.Error:
+                # Valor e saida sao enfeite: a lista de ofertas nao cai por causa deles.
+                logger.exception("Detalhe da oferta %s falhou na lista do motorista %s", o["rascunho_id"], agent_id())
+                d = None
             if d:
                 o["valor_aproximado"], o["saida"] = d["valor_aproximado"], d["saida"]
             o["pode_desistir"] = desistencia_oferta.pode_desistir(conn(), o.get("rota_id"))
