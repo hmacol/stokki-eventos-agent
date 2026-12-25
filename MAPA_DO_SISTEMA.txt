@@ -465,6 +465,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              /privacidade + nucleo/templates/privacidade_motorista.html). Pública; contato
                                              atendimento@freshlogbr.com; razão social/CNPJ opcionais em
                                              config.yaml > privacidade_motorista.{razao_social, cnpj, contato_email}.
+ Ficha da Google Play (app motoristas) ... docs/play_store/ficha_play_store.md (textos da loja, declarações, Data safety,
+                                             acesso do revisor, teste fechado) + docs/play_store/arte/ (ícone 512, destaque
+                                             1024x500 e 5 capturas). Rascunho pra colar no Play Console; o .aab fica fora do repo.
  Atualização cadastral de motorista ........ tela /motoristas (selos de pendência, "Copiar link", bloco WhatsApp) ->
                                              link pessoal app.freshhub.com.br/motorista/atualizar/<token>
                                              (nucleo/atualizacao_motorista.py + nucleo/api_motorista.py +
@@ -1333,6 +1336,7 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                                área antes de propor refatoração.
  docs/revisoes/                Relatórios de code review antes de deploy.
  docs/superpowers/             Specs e planos de setembro/2026.
+ docs/play_store/              Ficha, Data safety e arte da Google Play (app dos motoristas).
  README.md                     Desatualizado (2 linhas).
  requirements.txt              Dependências Python.
  config.yaml                   SEGREDOS. Gitignored. Nunca commitar/colar.
