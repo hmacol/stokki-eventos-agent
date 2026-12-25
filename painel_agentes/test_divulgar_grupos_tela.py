@@ -151,6 +151,49 @@ class TestDivulgarGruposTela(unittest.TestCase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("já foi confirmado", r.get_json()["erro"])
 
+    def test_pagina_aprovacoes_fila_confirmar_e_recusar(self):
+        # pagina Aprovacoes (Hugo, 25/12): fila de quem pegou rota e espera a equipe; link do aviso do grupo
+        self.assertEqual(self.cliente.get("/aprovacoes").status_code, 302)                           # sem sessao: login
+        self.assertEqual(self.cliente.get("/api/aprovacoes").status_code, 401)
+        corpo = {"rascunho_id": OFERTA}
+        self.assertEqual(self.cliente.post("/api/aprovacoes/recusar", json=corpo, headers=ORIGEM).status_code, 401)
+        self._logar("leitura")
+        pagina = self.cliente.get(f"/aprovacoes?rota={OFERTA}")
+        self.assertEqual(pagina.status_code, 200)
+        self.assertIn("const PODE_DECIDIR = false;", pagina.get_data(as_text=True))                  # leitura so acompanha
+        self.assertEqual(self.cliente.post("/api/aprovacoes/recusar", json=corpo, headers=ORIGEM).status_code, 403)
+        self.assertEqual(self.cliente.post("/api/aprovacoes/confirmar", json=corpo, headers=ORIGEM).status_code, 403)
+        self._logar()
+        html = self.cliente.get("/aprovacoes").get_data(as_text=True)
+        self.assertIn("const PODE_DECIDIR = true;", html)
+        self.assertIn('data-contador="aprovacoes_oferta"', html)                                     # item do menu com contador
+        self.assertEqual(self.cliente.get("/api/aprovacoes").get_json(), {"pendentes": [], "resolvidas": []})
+        self.assertEqual(self.cliente.post("/api/aprovacoes/recusar", json=corpo).status_code, 403)  # sem Origin
+        self.assertEqual(self.cliente.post("/api/aprovacoes/recusar", json={}, headers=ORIGEM).status_code, 400)
+        r = self.cliente.post("/api/aprovacoes/recusar", json=corpo, headers=ORIGEM)                 # ninguem pegou
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Ninguém pegou essa rota", r.get_json()["erro"])
+        conn = banco.conectar()
+        conn.execute("UPDATE ofertas_rota SET status = 'ESCOLHIDA', escolhido_por = 4343, escolhido_em = '2026-12-24 20:31:00', "
+                     "agent_ids_elegiveis = '[{\"agent_id\": 4343}, {\"agent_id\": 77}]'")
+        conn.commit()
+        fila = self.cliente.get("/api/aprovacoes").get_json()
+        self.assertEqual([(p["rascunho_id"], p["motorista"], p["fixo"]) for p in fila["pendentes"]], [(OFERTA, "agente 4343", False)])
+        import contadores_menu
+        self.assertEqual(contadores_menu._contar_aprovacoes_oferta(), {"qtd": 1, "criticas": 0})
+        r = self.cliente.post("/api/aprovacoes/recusar", json=corpo, headers=ORIGEM)
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True, "motorista": "agente 4343"}))
+        o = conn.execute("SELECT status, escolhido_por, agent_ids_elegiveis FROM ofertas_rota").fetchone()
+        self.assertEqual((o[0], o[1], o[2]), ("ABERTA", None, '[{"agent_id": 77}]'))
+        fila = self.cliente.get("/api/aprovacoes").get_json()
+        self.assertEqual((fila["pendentes"], fila["resolvidas"][0]["recusado_por"]), ([], "teste"))
+        self.assertEqual(contadores_menu._contar_aprovacoes_oferta(), {"qtd": 0, "criticas": 0})
+        conn.execute("UPDATE ofertas_rota SET status = 'ESCOLHIDA', escolhido_por = 77, escolhido_em = '2026-12-24 21:10:00'")
+        conn.commit()
+        conn.close()
+        r = self.cliente.post("/api/aprovacoes/confirmar", json=corpo, headers=ORIGEM)               # o proximo que pegou
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True, "motorista": "agente 77"}))
+
     def test_reenviar_comunicado_da_oferta(self):
         # botao "Reenviar comunicado" do card (Hugo, 25/12): so reabre o canal que nao saiu
         url, corpo = "/api/planejamento/reenviar-comunicado-oferta", {"rascunho_id": OFERTA}

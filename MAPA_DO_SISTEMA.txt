@@ -2037,6 +2037,26 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            WhatsApp que nao saiu (ex.: numero_sem_whatsapp por telefone errado): botao "Reenviar
                            comunicado" no card (POST /api/planejamento/reenviar-comunicado-oferta -> reenviar; reabre
                            so o canal que nao saiu, uma tentativa na rodada seguinte).
+                           25/12: MOTORISTA FIXO (bd_motoristas.POSICAO; ofertas_rota_enviada.motorista_fixo) NAO PASSA
+                           POR APROVACAO: o timer confirma sozinho (confirmado_por = "regra do motorista fixo") e o
+                           aviso da equipe so informa. Os outros caem na PAGINA APROVACOES (/aprovacoes, endpoint
+                           aprovacoes_oferta, templates/aprovacoes_oferta.html; menu Rotas com contador
+                           aprovacoes_oferta em contadores_menu.py; tela propria no /acessos): fila "Esperando" com
+                           Confirmar e Recusar, e "Resolvidas" com a situacao dos envios e o Reenviar. APIs: GET
+                           /api/aprovacoes (fila_aprovacoes), POST /api/aprovacoes/confirmar, /recusar e /reenviar. O
+                           aviso da equipe leva o link <painel>/aprovacoes?rota=<rascunho> (base em
+                           painel_agentes.url_base). RECUSAR (recusar): a rota volta a ser oferta (escolha ainda nao
+                           aplicada: operacao.cancelar_escolha_oferta; ja aplicada: desistencia_oferta._rascunho), o
+                           recusado sai de agent_ids_elegiveis (aqui e na pagina publica), nao pega de novo pelo link
+                           dos grupos (foi_recusado em divulgacao_rota.confirmar) e recebe push + WhatsApp de "rota
+                           nao confirmada" pelo timer. Nao recusa quem ja foi confirmado nem rota ja enviada
+                           (Planejamento). Republicar a rota recalcula os elegiveis: o recusado volta a poder pegar.
+                           DATA DE PAGAMENTO POR POSICAO (oferta_detalhe.proximo_pagamento(data, fixo)): esporadico =
+                           proximo dia 11 ou 26 depois da rota; fixo fecha por periodo (rota de 10 a 24 paga no dia
+                           11 do mes seguinte; de 25 a 9, no dia 26 seguinte ao fim do periodo); nos dois rola pro
+                           dia util. Vale no app (lista e rota completa), no WhatsApp de rota nova e no comunicado de
+                           rota confirmada. MENSAGEM DOS GRUPOS E PAGINA DO LINK NAO MOSTRAM DATA DE PAGAMENTO (Hugo, 25/12): na
+                           pagina ela so aparece depois do cadastro enviado (esporadico) ou da rota confirmada (ai se sabe quem e).
                            So rota de hoje em diante. Nao cobre a oferta de rota ja enviada (ofertas_rota_enviada.py tem
                            o Confirmar/Recusar dela). Testes: nucleo/test_escolha_oferta.py.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,

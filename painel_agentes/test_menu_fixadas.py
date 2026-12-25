@@ -46,7 +46,7 @@ CONFIG = {"painel_agentes": {"usuario": "u", "senha": "s"}}
 # A organizacao que o Hugo escolheu (modelo 1, 15/12): operacao por area e o apoio separado.
 ORGANIZACAO = {
     "Entregas": ["torre", "vigia_pedidos", "pedidos_parados", "canhotos", "canhotos_pendentes", "ciencias_dedicado"],
-    "Rotas": ["planejamento", "mapa_rotas", "acompanhamento", "laboratorio_rotas"],
+    "Rotas": ["planejamento", "aprovacoes_oferta", "mapa_rotas", "acompanhamento", "laboratorio_rotas"],
     "Galpão": ["wms", "wms_estoque", "ondas", "expedicao", "expedicao_coletas", "fila_etiquetas", "retornos_tela"],
     "Clientes": ["atendimento", "solicitacoes_portal"],
     "Financeiro": ["pedagios", "pagamentos", "relatorio_esporadicos", "compras_tela"],
@@ -201,7 +201,7 @@ class Menu(_ComBanco):
     def test_cada_tela_do_menu_e_uma_pagina_e_aparece_uma_vez(self):
         rotas = SOLTOS + [r for ls in ORGANIZACAO.values() for r in ls]
         self.assertEqual(len(rotas), len(set(rotas)))
-        self.assertEqual(len(rotas), 45)
+        self.assertEqual(len(rotas), 46)
         with painel_agentes.app.test_request_context():
             for rota in rotas:
                 painel_agentes.url_for(rota)

@@ -28,7 +28,7 @@ T0 = datetime.combine(date.today(), datetime.min.time()).replace(hour=10)
 CONFIG = {"api_motorista": {"secret_key": "segredo-de-teste", "divulgacao_rotas": {"ativo": True}}}
 DETALHE = {"rascunho_id": OFERTA, "data_alvo": "2026-12-29", "saida": "09:00",
            "resumo": {"total_paradas": 2, "regiao": "Salto e Votorantim (interior)"}, "valor_aproximado": 524.42,
-           "beneficios": oferta_detalhe.BENEFICIOS, "pagamento": "segunda-feira, 11/01", "paradas": [],
+           "beneficios": oferta_detalhe.BENEFICIOS, "paradas": [],
            "veiculo": "VAN/HR", "coleta_bairro": "Casa Verde Alta, São Paulo"}
 
 
@@ -194,6 +194,18 @@ class TestDivulgacaoRota(unittest.TestCase):
         self.assertIn("Você já escolheu", r["motivo"])
         self.assertEqual(dv.estado(self.conn, OFERTA, None, _min(2)), {"situacao": dv.S_DISPONIVEL})
 
+    def test_recusado_pela_equipe_nao_pega_de_novo_pelo_link(self):
+        from nucleo import escolha_oferta
+        escolha_oferta._garantir(self.conn)
+        self.conn.execute("INSERT INTO ofertas_escolhas (rascunho_id, agent_id, escolhido_em, recusado_em, recusado_por) "
+                          "VALUES (?, ?, '2026-12-24 20:31:00', '2026-12-24 21:00:00', 'hugom')", (OFERTA, AGENT_DE_FORA))
+        self.conn.commit()
+        a = dv.reservar(self.conn, OFERTA, None, None, T0)
+        with self.assertRaises(operacao.OperacaoInvalida) as ctx:
+            dv.confirmar(self.conn, OFERTA, a, AGENT_DE_FORA, None, _min(1))
+        self.assertIn("não está disponível para você", ctx.exception.mensagem)
+        self.assertEqual(self.conn.execute("SELECT status FROM ofertas_rota WHERE rascunho_id = ?", (OFERTA,)).fetchone()[0], "ABERTA")
+
     def test_motorista_sem_agente_nao_confirma(self):
         a = dv.reservar(self.conn, OFERTA, None, None, T0)
         with self.assertRaises(operacao.OperacaoInvalida) as ctx:
@@ -281,7 +293,7 @@ class TestDivulgacaoRota(unittest.TestCase):
         self.assertEqual(texto.split("\n"), [
             "*Rota disponível · terça, 29/12*", "Carro: VAN/HR", "Coleta: Casa Verde Alta, São Paulo",
             "2 entregas · saída 09:00", "Salto e Votorantim (interior)",
-            "Valor: R$ 524,42", oferta_detalhe.BENEFICIOS, "Pagamento: segunda-feira, 11/01", "",
+            "Valor: R$ 524,42", oferta_detalhe.BENEFICIOS, "",                                  # sem dia de pagamento no grupo
             "Veja a rota completa e pegue:", "https://app.freshhub.com.br/motorista/r/3707-abc"])
 
     def test_envio_so_pra_grupo_marcado_e_uma_vez_por_publicacao(self):
@@ -489,6 +501,7 @@ class TestDivulgacaoApi(unittest.TestCase):
         self.assertEqual((rota["saida"], rota["veiculo"] is not None, rota["valor_aproximado"] is not None), ("09:00", True, True))
         self.assertIn("Rua Zilda", rota["coleta"])
         self.assertEqual((rota["veiculo"], rota["coleta_bairro"]), ("Fiorino", "Casa Verde Alta, São Paulo"))   # sem popup: carro da rota
+        self.assertNotIn("pagamento", rota)                                              # antes de confirmar nao se sabe quem e
         # carro escolhido no popup do Planejamento: a pagina e a mensagem passam a mostrar ele e o valor dele
         conn = banco.conectar()
         self.assertEqual(dv.carros(conn, OFERTA)["da_rota"], "FIORINO")
@@ -507,6 +520,7 @@ class TestDivulgacaoApi(unittest.TestCase):
         texto = dv.previa(conn, self.config, OFERTA)["texto"]
         self.assertIn("Carro: Truck", texto)
         self.assertNotIn("Valor", texto)
+        self.assertNotIn("Pagamento", texto)
         dv.definir_carro(conn, OFERTA, "VAN_HR", "hugo")
         conn.close()
 
@@ -537,10 +551,15 @@ class TestDivulgacaoApi(unittest.TestCase):
         r = self.cli.post(f"{self.base}/confirmar", json={"k": k, "cpf": self.CPF, "pin": self.PIN})
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual(r.get_json()["estado"], {"situacao": "CONFIRMADA"})
-        # quem nao e o dono da rota ve "ja escolhida", sem endereco
+        # so depois de confirmar aparece o dia do pagamento, o do tipo dele (aqui esporadico)
+        dele = self.cli.get(f"{self.base}?k={k}").get_json()
+        self.assertEqual(dele["estado"], {"situacao": "CONFIRMADA"})
+        self.assertEqual(dele["rota"]["pagamento"], oferta_detalhe.texto_pagamento(dele["rota"]["data_alvo"], False))
+        # quem nao e o dono da rota ve "ja escolhida", sem endereco nem pagamento
         outro = self.cli.get(self.base).get_json()
         self.assertEqual(outro["estado"], {"situacao": "ESCOLHIDA"})
         self.assertEqual(outro["rota"]["paradas"], [])
+        self.assertNotIn("pagamento", outro["rota"])
         # e a rota aparece como escolhida no app dele
         h = {"Authorization": "Bearer " + self.cli.post("/api/login", json={"cpf": self.CPF, "pin": self.PIN}).get_json()["acesso"]}
         self.assertEqual([o["rascunho_id"] for o in self.cli.get("/api/ofertas", headers=h).get_json()["minhas"]], [OFERTA])
@@ -568,6 +587,16 @@ class TestDivulgacaoApi(unittest.TestCase):
         self.assertEqual(r.status_code, 404)
         r = self.cli.post(f"{self.base}/cadastro", json={"k": k, "cadastro_id": cad, "chave_envio": "chave-envio"})
         self.assertEqual((r.status_code, r.get_json()["estado"]), (200, {"situacao": "CADASTRO", "enviado": False, "nome": "Novo"}))
+        # dia do pagamento: so depois que ele envia o cadastro (entra como esporadico)
+        self.assertNotIn("pagamento", self.cli.get(f"{self.base}?k={k}").get_json()["rota"])
+        conn = banco.conectar()
+        conn.execute("UPDATE divulgacao_reservas SET expira_em = NULL WHERE chave = ?", (k,))
+        conn.commit()
+        conn.close()
+        r = self.cli.get(f"{self.base}?k={k}").get_json()
+        self.assertEqual(r["estado"], {"situacao": "CADASTRO", "enviado": True, "nome": "Novo"})
+        self.assertEqual(r["rota"]["pagamento"], oferta_detalhe.texto_pagamento(r["rota"]["data_alvo"], False))
+        self.assertNotIn("pagamento", self.cli.get(self.base).get_json()["rota"])          # outro visitante nao ve
 
 
 if __name__ == "__main__":

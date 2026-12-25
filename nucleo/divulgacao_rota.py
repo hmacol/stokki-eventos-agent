@@ -405,6 +405,9 @@ def confirmar(conn: sqlite3.Connection, oferta_id: int, chave: str | None, agent
     _garantir(conn)
     if agent_id is None:
         raise OperacaoInvalida("Seu cadastro ainda não está liberado para pegar rota. Fale com a Fresh Log.", 403)
+    from nucleo import escolha_oferta
+    if escolha_oferta.foi_recusado(conn, oferta_id, agent_id):      # a equipe recusou ele nesta rota (Aprovacoes)
+        raise OperacaoInvalida("Essa rota não está disponível para você. Outras rotas aparecem no app, na aba Ofertas.", 403)
     o = _exigir_aberta(conn, oferta_id, agora)
     chave = _chave(chave)
     with _trava(conn):
@@ -479,10 +482,9 @@ def _linhas_resumo(d: dict) -> list[str]:
 
 
 def texto_grupo(d: dict, endereco: str) -> str:
-    """Mensagem dos grupos (e do botao Copiar). `d` = oferta_detalhe.detalhe_publico."""
+    """Mensagem dos grupos (e do botao Copiar). `d` = oferta_detalhe.detalhe_publico.
+    Sem data de pagamento (Hugo, 25/12): no grupo nao se sabe quem vai pegar (fixo e esporadico recebem em dias diferentes)."""
     linhas = [f"*Rota disponível · {_dia(d['data_alvo'])}*", *_linhas_resumo(d), d["beneficios"]]
-    if d.get("pagamento"):
-        linhas.append(f"Pagamento: {d['pagamento']}")
     return "\n".join(linhas + ["", "Veja a rota completa e pegue:", endereco])
 
 

@@ -691,6 +691,13 @@ def enviar_avisos(conn: sqlite3.Connection, config: dict, cfg: dict, modo_teste:
 # Depois do aviso no grupo, a rota que ninguem pegou vai por WhatsApp particular,
 # nesta ordem: quem esta perto de terminar a rota de hoje, fixos, esporadicos.
 
+def motorista_fixo(conn: sqlite3.Connection, agent_id) -> bool:
+    """FIXO em bd_motoristas.POSICAO; qualquer outro valor, ou sem cadastro, e esporadico."""
+    cadastro = conn.execute("SELECT POSICAO FROM bd_motoristas WHERE CAST(AGENT_ID_VUUPT AS INTEGER) = ? ORDER BY id LIMIT 1",
+                            (agent_id,)).fetchone()
+    return bool(cadastro) and str(cadastro["POSICAO"] or "").strip().upper() == "FIXO"
+
+
 def etapa_do_motorista(conn: sqlite3.Connection, agent_id: int, hoje: date) -> str:
     """PERTO_DO_FIM: rota de hoje concluida, ou em andamento com ate 2 paradas pendentes.
     Senao FIXO (bd_motoristas.POSICAO) ou ESPORADICO (qualquer outro valor, ou sem cadastro)."""
@@ -703,9 +710,7 @@ def etapa_do_motorista(conn: sqlite3.Connection, agent_id: int, hoje: date) -> s
                                  (rota["id"], *_PARADA_ABERTA)).fetchone()[0]
         if pendentes <= PERTO_DO_FIM_PARADAS:
             return ETAPAS[0]
-    cadastro = conn.execute("SELECT POSICAO FROM bd_motoristas WHERE CAST(AGENT_ID_VUUPT AS INTEGER) = ? ORDER BY id LIMIT 1",
-                            (agent_id,)).fetchone()
-    return "FIXO" if cadastro and str(cadastro["POSICAO"] or "").strip().upper() == "FIXO" else "ESPORADICO"
+    return "FIXO" if motorista_fixo(conn, agent_id) else "ESPORADICO"
 
 
 def _telefone(conn: sqlite3.Connection, motorista) -> str:

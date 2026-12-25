@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta property="og:title" content="Rota disponível · Fresh Log">
-<meta property="og:description" content="Veja a rota completa, o valor e o dia do pagamento.">
+<meta property="og:description" content="Veja a rota completa e o valor.">
 <title>Rota disponível · Fresh Log</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
@@ -135,8 +135,7 @@
   function valor() {
     if (rota.valor_aproximado == null) { return ''; }
     return '<div class="cartao valor"><div><span class="rotulo">Valor' + (rota.veiculo ? ' · ' + esc(rota.veiculo) : '') + '</span><b>' + brl(rota.valor_aproximado) + '</b></div>' +
-      '<p class="suave">' + esc(rota.beneficios) + '</p>' +
-      (rota.pagamento ? '<p class="suave">Pagamento: ' + esc(rota.pagamento) + '.</p>' : '') + '</div>';
+      '<p class="suave">' + esc(rota.beneficios) + '</p></div>';
   }
   function resumoLinhas(situacao) {
     var regiao = rota.resumo && rota.resumo.regiao;

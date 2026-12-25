@@ -19,7 +19,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
-from nucleo import auth_motorista as auth, banco, escolha_oferta as eo  # noqa: E402
+from nucleo import auth_motorista as auth, banco, escolha_oferta as eo, oferta_detalhe  # noqa: E402
 
 ROTA, AGENTE, OUTRO = 3741, 4343, 5151
 TOKEN = "ExponentPushToken[abc]"
@@ -87,7 +87,8 @@ class TestEscolhaOferta(unittest.TestCase):
         self.assertEqual(len(self.equipe), 1)
         origem, tipo, texto, assinatura = self.equipe[0]
         self.assertEqual((origem, tipo, assinatura), ("escolha_oferta", "rota_escolhida", f"rota_escolhida:{ROTA}:{AGENTE}"))
-        for trecho in ("Motorista pegou rota ofertada", "joao da silva", "11998765432", "VUC", "1 entrega", "ZONA OESTE", "Confirmar motorista"):
+        for trecho in ("Motorista pegou rota ofertada", "joao da silva", "11998765432", "VUC", "1 entrega", "ZONA OESTE", "Aprovar ou recusar",
+                       f"https://app.freshhub.com.br/painel/aprovacoes?rota={ROTA}"):
             self.assertIn(trecho, texto)
         self.assertEqual((self.pushes, self.whats), ([], []))                     # o motorista so e avisado depois do clique
 
@@ -203,6 +204,114 @@ class TestEscolhaOferta(unittest.TestCase):
 
     def test_reenviar_sem_escolha_recusa_com_o_motivo(self):
         self.assertIn("Ninguém pegou essa rota", eo.reenviar(self.conn, ROTA, "hugom")["erro"])
+
+    # ── fixo nao passa por aprovacao; esporadico espera na fila (Hugo, 25/12) ──
+    def _fixo(self, agente=AGENTE):
+        self.conn.execute("INSERT INTO bd_motoristas (NOME_MOTORISTA, CPF_MOTORISTA, ATIVO, AGENT_ID_VUUPT, POSICAO, criado_em, atualizado_em) "
+                          "VALUES ('Joao', '12345678901', '1', ?, 'FIXO', '2026-12-01', '2026-12-01')", (str(agente),))
+        self.conn.commit()
+
+    def _elegiveis(self, *agentes):
+        self.conn.execute("UPDATE ofertas_rota SET agent_ids_elegiveis = ? WHERE rascunho_id = ?",
+                          (json.dumps([{"agent_id": a} for a in agentes]), ROTA))
+        self.conn.commit()
+
+    def _oferta(self):
+        return self.conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (ROTA,)).fetchone()
+
+    def test_motorista_fixo_e_confirmado_sozinho_e_ja_recebe_o_comunicado(self):
+        self._fixo()
+        self._escolher()
+        self.assertEqual(self._rodar(), {"equipe": 1, "comunicados": 1})
+        texto = self.equipe[0][2]
+        self.assertIn("Motorista fixo pegou rota ofertada", texto)
+        self.assertIn("Confirmado sozinho", texto)
+        self.assertNotIn("Aprovar ou recusar", texto)
+        linha = self._linha()
+        self.assertEqual((linha["confirmado_por"], linha["push"], linha["whatsapp"]), (eo.AUTOMATICO, "enviado", "enviado"))
+        self.assertIn(f"Pagamento: {oferta_detalhe.texto_pagamento(self.data, True)}", self.whats[0]["texto"])
+        self.assertEqual(eo.contar_pendentes(self.conn), 0)
+        fila = eo.fila_aprovacoes(self.conn)
+        self.assertEqual((fila["pendentes"], len(fila["resolvidas"]), fila["resolvidas"][0]["automatico"]), ([], 1, True))
+
+    def test_esporadico_espera_na_fila_de_aprovacoes(self):
+        self._escolher()
+        self._rodar()
+        self.assertEqual(eo.contar_pendentes(self.conn), 1)
+        fila = eo.fila_aprovacoes(self.conn)
+        self.assertEqual(fila["resolvidas"], [])
+        p = fila["pendentes"][0]
+        self.assertEqual((p["rascunho_id"], p["motorista"], p["telefone"], p["veiculo"], p["fixo"], p["rotas_feitas"], p["pelo_link"]),
+                         (ROTA, "joao da silva", "11998765432", "VUC", False, 0, False))
+        self.assertEqual((p["entregas"], p["regiao"], p["saida"], p["escolhido_em"]), ("1 entrega", "ZONA OESTE", "09:00", "2026-12-24 20:31"))
+        self.assertEqual(p["pagamento"], oferta_detalhe.texto_pagamento(self.data, False))
+        eo.confirmar(self.conn, ROTA, "hugom")
+        self._rodar()
+        self.assertIn(f"Pagamento: {oferta_detalhe.texto_pagamento(self.data, False)}", self.whats[0]["texto"])
+        fila = eo.fila_aprovacoes(self.conn)
+        self.assertEqual((fila["pendentes"], fila["resolvidas"][0]["confirmado_por"], fila["resolvidas"][0]["automatico"]), ([], "hugom", False))
+
+    def test_pagamento_do_fixo_fecha_por_periodo_e_o_do_esporadico_e_o_proximo_11_ou_26(self):
+        pg = oferta_detalhe.proximo_pagamento
+        fixo = {date(2027, 1, 5): date(2027, 1, 26), date(2027, 1, 9): date(2027, 1, 26),       # 25 a 9 -> dia 26
+                date(2027, 1, 10): date(2027, 2, 11), date(2027, 1, 24): date(2027, 2, 11),     # 10 a 24 -> dia 11 seguinte
+                date(2027, 1, 25): date(2027, 2, 26), date(2026, 12, 31): date(2027, 1, 26)}
+        for rota, paga in fixo.items():
+            self.assertEqual(pg(rota, fixo=True), paga, rota)
+        self.assertEqual(pg(date(2027, 1, 10)), date(2027, 1, 11))
+        self.assertEqual(pg(date(2027, 1, 12)), date(2027, 1, 26))
+        self.assertEqual(pg(date(2027, 1, 26)), date(2027, 2, 11))
+
+    # ── recusar ──
+    def test_recusar_devolve_a_rota_pra_oferta_tira_o_motorista_e_avisa(self):
+        self._elegiveis(AGENTE, OUTRO)
+        self._escolher()
+        self._rodar()
+        self.assertEqual(eo.recusar(self.conn, ROTA, "hugom"), {"ok": True, "motorista": "joao da silva"})
+        o = self._oferta()
+        self.assertEqual((o["status"], o["escolhido_por"]), ("ABERTA", None))
+        self.assertEqual([e["agent_id"] for e in json.loads(o["agent_ids_elegiveis"])], [OUTRO])     # ele nao pega de novo
+        self.assertTrue(eo.foi_recusado(self.conn, ROTA, AGENTE))
+        self.assertFalse(eo.foi_recusado(self.conn, ROTA, OUTRO))
+        self.assertEqual(self._rodar(), {"equipe": 0, "comunicados": 1})
+        self.assertEqual(self._rodar(), {"equipe": 0, "comunicados": 0})
+        self.assertEqual((len(self.pushes), len(self.whats)), (1, 1))
+        self.assertEqual(self.pushes[0]["title"], "Rota não confirmada")
+        w = self.whats[0]
+        self.assertEqual((w["telefone"], w["assinatura"], w["confirmada"]),
+                         ("11998765432", f"rota_recusada:{ROTA}:{AGENTE}:2026-12-24 20:31:00", True))
+        for trecho in ("Olá, Joao.", "não foi confirmada", "voltou para as ofertas", eo.LINK_APP):
+            self.assertIn(trecho, w["texto"])
+        fila = eo.fila_aprovacoes(self.conn)
+        r = fila["resolvidas"][0]
+        self.assertEqual((fila["pendentes"], r["recusado_por"], r["push"], r["whatsapp"]), ([], "hugom", "enviado", "enviado"))
+        self._escolher(OUTRO, "2026-12-24 21:00:00")                                               # outro pega: fila de novo
+        self.assertEqual([p["motorista"] for p in eo.fila_aprovacoes(self.conn)["pendentes"]], ["Maria Souza"])
+
+    def test_recusar_escolha_ja_aplicada_tira_o_motorista_do_rascunho(self):
+        for coluna in ("nome TEXT", "status TEXT", "agent_id INTEGER", "vehicle_id INTEGER", "motorista_nome TEXT", "atualizado_em TEXT"):
+            self.conn.execute(f"ALTER TABLE rascunhos_rota ADD COLUMN {coluna}")
+        self.conn.execute("UPDATE rascunhos_rota SET nome = 'Rota 1', status = 'RASCUNHO', agent_id = ?, motorista_nome = 'joao'", (AGENTE,))
+        self._elegiveis(AGENTE, OUTRO)
+        self._escolher()
+        self.conn.execute("UPDATE ofertas_rota SET aplicado_em = '2026-12-24 20:45:00'")
+        self.conn.commit()
+        self.assertTrue(eo.recusar(self.conn, ROTA, "hugom")["ok"])
+        self.assertEqual(tuple(self.conn.execute("SELECT status, agent_id, motorista_nome FROM rascunhos_rota").fetchone()), ("OFERTADA", None, None))
+        o = self._oferta()
+        self.assertEqual((o["status"], o["escolhido_por"], o["aplicado_em"]), ("ABERTA", None, None))
+        self.assertEqual([e["agent_id"] for e in json.loads(o["agent_ids_elegiveis"])], [OUTRO])
+        self.assertTrue(eo.foi_recusado(self.conn, ROTA, AGENTE))
+
+    def test_recusar_sem_escolha_ou_depois_de_confirmado_recusa_com_o_motivo(self):
+        self.assertIn("Ninguém pegou essa rota", eo.recusar(self.conn, ROTA, "hugom")["erro"])
+        self._escolher()
+        eo.confirmar(self.conn, ROTA, "hugom")
+        r = eo.recusar(self.conn, ROTA, "outra")
+        self.assertFalse(r["ok"])
+        self.assertIn("já foi confirmado", r["erro"])
+        self.assertEqual(self._oferta()["status"], "ESCOLHIDA")
+        self.assertFalse(eo.foi_recusado(self.conn, ROTA, AGENTE))
 
     def test_desistiu_depois_de_confirmado_nao_recebe_comunicado(self):
         self._escolher()

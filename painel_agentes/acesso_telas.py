@@ -63,6 +63,7 @@ TELAS = [
     ("solicitacoes_portal", "Pedidos do portal", "Clientes", [r"^/solicitacoes-portal$", r"^/api/solicitacoes-portal"]),
     ("retornos_tela", "Retornos", "Galpão", [r"^/retornos(/|$)", r"^/api/retornos(/|$)"]),
     ("demandas", "Demandas", "", [r"^/demandas$", r"^/api/demandas(/|$)"]),
+    ("aprovacoes_oferta", "Aprovações de rota", "Rotas", [r"^/aprovacoes$", r"^/api/aprovacoes(/|$)"]),
     ("planejamento", "Planejamento", "Rotas", [r"^/planejamento(/|$)", r"^/api/planejamento/",
                                                   r"^/api/torre/(marcar-entregue|validar-lote-foto)$"]),
     ("mapa_rotas", "Mapa", "Rotas", [r"^/mapa-rotas$"]),

@@ -987,8 +987,9 @@ def criar_app(config: dict | None = None) -> Flask:
             return saida
         saida["piloto"] = True
         chave = (app.config["CONFIG_PROJETO"].get("google_maps") or {}).get("api_key")
+        fixo = oferta_detalhe.motorista_fixo(conn(), agent_id())      # fixo e esporadico recebem em datas diferentes
         for o in saida["abertas"] + saida["minhas"]:
-            o["pagamento"] = oferta_detalhe.texto_pagamento(o["data_alvo"])
+            o["pagamento"] = oferta_detalhe.texto_pagamento(o["data_alvo"], fixo)
         for o in saida["minhas"]:
             try:
                 d = oferta_detalhe.detalhe(conn(), agent_id(), o["rascunho_id"], chave)
@@ -1052,6 +1053,13 @@ def criar_app(config: dict | None = None) -> Flask:
                 d = {**d, "paradas": [], "caminho": []}      # rota que ja e de outro: sem endereco
             if d:
                 d["coleta"] = ofertas_rota_enviada.LOCAL_COLETA
+            # dia do pagamento so pra quem ja se sabe quem e (Hugo, 25/12): quem confirmou a rota (fixo ou
+            # esporadico) e quem ja enviou o cadastro pelo link (entra como esporadico)
+            if d and est["situacao"] == divulgacao_rota.S_CONFIRMADA:
+                dono = conn().execute("SELECT escolhido_por FROM ofertas_rota WHERE rascunho_id = ?", (oferta_id,)).fetchone()
+                d["pagamento"] = oferta_detalhe.texto_pagamento(d["data_alvo"], oferta_detalhe.motorista_fixo(conn(), dono[0]))
+            elif d and est["situacao"] == divulgacao_rota.S_CADASTRO and est.get("enviado"):
+                d["pagamento"] = oferta_detalhe.texto_pagamento(d["data_alvo"])
             saida["rota"] = d
         return saida
 

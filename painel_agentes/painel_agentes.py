@@ -4748,6 +4748,54 @@ def api_divulgar_rota_carro():
     return _divulgacao_grupos(acao)
 
 
+NIVEIS_APROVACOES_DECIDIR = ("total", "operador", "logistica")
+NIVEIS_APROVACOES_VER = NIVEIS_APROVACOES_DECIDIR + ("leitura", "atendimento")
+
+
+@app.route("/aprovacoes")
+@requer_auth(niveis=NIVEIS_APROVACOES_VER)
+def aprovacoes_oferta():
+    """Pagina Aprovacoes (Hugo, 25/12; nucleo/escolha_oferta.py): fila de quem pegou rota ofertada e
+    espera a equipe confirmar ou recusar. O aviso do grupo da equipe traz o link com ?rota=<rascunho>.
+    Motorista fixo nao entra na fila: e confirmado sozinho pelo timer."""
+    return render_template("aprovacoes_oferta.html", pode_decidir=g.nivel_acesso in NIVEIS_APROVACOES_DECIDIR)
+
+
+@app.route("/api/aprovacoes")
+@requer_auth(niveis=NIVEIS_APROVACOES_VER)
+def api_aprovacoes():
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    chave = (_carregar_config().get("google_maps") or {}).get("api_key")
+    conn = nucleo_banco.conectar()
+    try:
+        return jsonify(escolha_oferta.fila_aprovacoes(conn, api_key=chave))
+    finally:
+        conn.close()
+
+
+@app.route("/api/aprovacoes/recusar", methods=["POST"])
+@requer_auth(niveis=NIVEIS_APROVACOES_DECIDIR)
+@exige_mesma_origem
+def api_aprovacoes_recusar():
+    """Recusar o motorista que pegou a rota: ela volta a ser oferta pros outros, ele sai da lista de
+    quem pode pegar e e avisado (push e WhatsApp) pelo timer. Recusa volta com o motivo."""
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    from nucleo.marketplace_remoto import ClienteMarketplace
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        rascunho_id = int(body["rascunho_id"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Pedido incompleto: rascunho_id"}), 400
+    conn = nucleo_banco.conectar()
+    try:
+        r = escolha_oferta.recusar(conn, rascunho_id, session.get("usuario") or g.nivel_acesso,
+                                   marketplace=ClienteMarketplace.do_config(_carregar_config()))
+    finally:
+        conn.close()
+    return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
+
+
+@app.route("/api/aprovacoes/confirmar", methods=["POST"])
 @app.route("/api/planejamento/confirmar-motorista-oferta", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem
@@ -4769,6 +4817,7 @@ def api_confirmar_motorista_oferta():
     return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
 
 
+@app.route("/api/aprovacoes/reenviar", methods=["POST"])
 @app.route("/api/planejamento/reenviar-comunicado-oferta", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem

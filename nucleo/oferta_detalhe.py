@@ -28,7 +28,7 @@ if str(_RAIZ / "roteirizacao") not in sys.path:
 
 import km_rodoviario                                    # noqa: E402  (roteirizacao/)
 from nucleo import banco, operacao, trajeto_rota        # noqa: E402
-from nucleo.ofertas_rota_enviada import BAIRRO_COLETA, ID_BASE   # noqa: E402
+from nucleo.ofertas_rota_enviada import BAIRRO_COLETA, ID_BASE, motorista_fixo   # noqa: E402
 from regras.km_cobrado import COORD_CD                  # noqa: E402
 from regras.resumo_oferta import juntar_enderecos       # noqa: E402
 
@@ -46,9 +46,18 @@ DIAS_PAGAMENTO = (11, 26)
 _SEMANA = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo")
 
 
-def proximo_pagamento(referencia: date) -> date:
-    """Próximo dia 11 ou 26 depois de `referencia` (a data da rota); se não for dia útil, o próximo dia útil (Hugo, 23/12)."""
+def proximo_pagamento(referencia: date, fixo: bool = False) -> date:
+    """Esporádico: próximo dia 11 ou 26 depois de `referencia` (a data da rota) (Hugo, 23/12).
+    Fixo fecha por período (Hugo, 25/12): rota de 10 a 24 paga no dia 11 seguinte ao fim do período
+    (o do mês seguinte); rota de 25 a 9 paga no dia 26 seguinte (25 em diante, o do mês seguinte).
+    Nos dois, se não for dia útil, o próximo dia útil."""
     from regras import feriados
+    if fixo:
+        ano, mes, dia = referencia.year, referencia.month, 26
+        if referencia.day >= 10:
+            dia = 11 if referencia.day <= 24 else 26
+            ano, mes = (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+        return feriados.rolar_para_dia_util(date(ano, mes, dia))
     candidatos = []
     ano, mes = referencia.year, referencia.month
     for _ in range(3):
@@ -58,9 +67,9 @@ def proximo_pagamento(referencia: date) -> date:
     return min(c for c in candidatos if c > referencia)
 
 
-def texto_pagamento(data_alvo: str) -> str | None:
+def texto_pagamento(data_alvo: str, fixo: bool = False) -> str | None:
     try:
-        d = proximo_pagamento(date.fromisoformat(data_alvo))
+        d = proximo_pagamento(date.fromisoformat(str(data_alvo)[:10]), fixo)
     except (TypeError, ValueError):
         return None
     return f"{_SEMANA[d.weekday()]}, {d:%d/%m}"
@@ -132,7 +141,9 @@ def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | Non
                     tipo: str | None = None) -> dict | None:
     """Rota completa pra página do link divulgado em grupos (nucleo/divulgacao_rota.py): sem motorista,
     então o valor é o do carro escolhido na divulgação (`tipo`; sem ele, o da rota); só oferta de rascunho.
-    Endereço de cada parada, nunca o pedido nem o cliente (Hugo, 24/12: endereço antes do login). None = não existe."""
+    Endereço de cada parada, nunca o pedido nem o cliente (Hugo, 24/12: endereço antes do login). None = não existe.
+    Sem data de pagamento (Hugo, 25/12): ela depende de o motorista ser fixo ou esporádico, então só aparece
+    depois que ele envia o cadastro ou confirma a rota (api_motorista._divulgacao_resposta)."""
     if oferta_id >= ID_BASE or not operacao._tem_tabela(conn, "ofertas_rota"):
         return None
     oferta = conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (oferta_id,)).fetchone()
@@ -149,7 +160,7 @@ def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | Non
     return {
         "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": (rota.get("start_at") or "")[11:16] or None,
         "resumo": json.loads(oferta["resumo_json"] or "{}"), "valor_aproximado": valor, "beneficios": BENEFICIOS,
-        "pagamento": texto_pagamento(oferta["data_alvo"]), "veiculo": veiculo.nome if veiculo else None,
+        "veiculo": veiculo.nome if veiculo else None,
         "coleta_bairro": BAIRRO_COLETA, "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
         # uma linha por endereço, numerada de 1 (Hugo, 24/12): pedidos do mesmo endereço são uma entrega só
         "paradas": [{"ordem": i, "endereco": p.get("endereco"), "latitude": p.get("latitude"),
@@ -186,7 +197,8 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_
     return {
         "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": saida,
         "minha": any(o["rascunho_id"] == oferta_id for o in lista["minhas"]),   # ja escolhida: a tela tira o "Quero esta rota"
-        "resumo": oferta.get("resumo") or {}, "valor_aproximado": valor, "beneficios": BENEFICIOS, "pagamento": texto_pagamento(oferta["data_alvo"]),
+        "resumo": oferta.get("resumo") or {}, "valor_aproximado": valor, "beneficios": BENEFICIOS,
+        "pagamento": texto_pagamento(oferta["data_alvo"], motorista_fixo(conn, agent_id)),
         "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
         "paradas": [{"ordem": i, "codigo": p.get("codigo"), "endereco": p.get("endereco"),
                      "latitude": p.get("latitude"), "longitude": p.get("longitude")}
