@@ -151,6 +151,30 @@ class TestDivulgarGruposTela(unittest.TestCase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("já foi confirmado", r.get_json()["erro"])
 
+    def test_reenviar_comunicado_da_oferta(self):
+        # botao "Reenviar comunicado" do card (Hugo, 25/12): so reabre o canal que nao saiu
+        url, corpo = "/api/planejamento/reenviar-comunicado-oferta", {"rascunho_id": OFERTA}
+        self.assertEqual(self.cliente.post(url, json=corpo, headers=ORIGEM).status_code, 401)        # sem sessao
+        self._logar("leitura")
+        self.assertEqual(self.cliente.post(url, json=corpo, headers=ORIGEM).status_code, 403)        # so leitura
+        self._logar()
+        self.assertEqual(self.cliente.post(url, json=corpo).status_code, 403)                        # sem Origin
+        self.assertEqual(self.cliente.post(url, json={}, headers=ORIGEM).status_code, 400)
+        conn = banco.conectar()
+        conn.execute("UPDATE ofertas_rota SET status = 'ESCOLHIDA', escolhido_por = 4343, escolhido_em = '2026-12-24 20:31:00'")
+        conn.commit()
+        r = self.cliente.post(url, json=corpo, headers=ORIGEM)                                       # nem confirmado
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("ainda não foi confirmado", r.get_json()["erro"])
+        self.cliente.post("/api/planejamento/confirmar-motorista-oferta", json=corpo, headers=ORIGEM)
+        conn.execute("UPDATE ofertas_escolhas SET push = 'enviado', whatsapp = 'numero_sem_whatsapp', comunicado_em = '2026-12-25 00:04:56'")
+        conn.commit()
+        r = self.cliente.post(url, json=corpo, headers=ORIGEM)
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True, "motorista": "agente 4343"}))
+        linha = conn.execute("SELECT push, whatsapp, comunicado_em FROM ofertas_escolhas").fetchone()
+        conn.close()
+        self.assertEqual(tuple(linha), ("enviado", None, None))
+
     def test_chave_desligada_recusa_com_o_motivo(self):
         self.config["api_motorista"]["divulgacao_rotas"]["ativo"] = False
         self._logar()

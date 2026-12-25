@@ -2034,6 +2034,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            rascunho, agente e hora da escolha). Envios pelo timer stokki-divulgacao-rotas (1 min;
                            divulgacao_rota.main chama rodar daqui, sem depender da chave da divulgacao); o clique so
                            grava. Envio que falha tenta de novo por 30 min; escolha desfeita antes do envio nao comunica.
+                           WhatsApp que nao saiu (ex.: numero_sem_whatsapp por telefone errado): botao "Reenviar
+                           comunicado" no card (POST /api/planejamento/reenviar-comunicado-oferta -> reenviar; reabre
+                           so o canal que nao saiu, uma tentativa na rodada seguinte).
                            So rota de hoje em diante. Nao cobre a oferta de rota ja enviada (ofertas_rota_enviada.py tem
                            o Confirmar/Recusar dela). Testes: nucleo/test_escolha_oferta.py.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,

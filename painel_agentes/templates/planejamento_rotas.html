@@ -4067,8 +4067,23 @@
     }
     const situacao = (v, motivo) => v == null ? "saindo em até 1 minuto"
       : escaparHtml((SITUACAO_COMUNICADO[v] || v) + (motivo ? ` (${motivo})` : ""));
+    // WhatsApp que nao saiu (telefone errado, canal fora, teto): depois de corrigir, a equipe manda de novo
+    const reenviar = PODE_EDITAR && e.comunicado && e.whatsapp !== "enviado" && e.whatsapp !== "desfeita";
     return `<div class="oferta-resumo">${quem} confirmado nesta rota${e.confirmado_por ? ` por ${escaparHtml(e.confirmado_por)}` : ""} em ${dataHora(e.confirmado_em)}.
-      Comunicado ao motorista: push ${situacao(e.push)} · WhatsApp ${situacao(e.whatsapp, e.whatsapp_motivo)}</div>`;
+      Comunicado ao motorista: push ${situacao(e.push)} · WhatsApp ${situacao(e.whatsapp, e.whatsapp_motivo)}
+      ${reenviar ? `<button type="button" class="botao-reenviar-comunicado-oferta" data-rascunho-id="${rascunho.id}" title="Tenta de novo só o que não saiu. Se o telefone estava errado, corrija no cadastro do motorista antes.">Reenviar comunicado</button>` : ""}</div>`;
+  }
+
+  async function reenviarComunicadoOferta(rascunhoId, botao) {
+    const texto = botao.textContent;
+    botao.disabled = true; botao.textContent = "Reenviando...";
+    try {
+      await postJSON("/api/planejamento/reenviar-comunicado-oferta", { rascunho_id: rascunhoId });
+      location.reload();
+    } catch (e) {
+      alert(`Não deu pra reenviar: ${e.message}`);
+      botao.disabled = false; botao.textContent = texto;
+    }
   }
 
   async function confirmarMotoristaOferta(rascunhoId, botao) {
@@ -9524,6 +9539,8 @@
         abrirCarroDivulgar(Number(e.target.dataset.rascunhoId));
       } else if (e.target.classList.contains("botao-confirmar-motorista-oferta")) {
         confirmarMotoristaOferta(Number(e.target.dataset.rascunhoId), e.target);
+      } else if (e.target.classList.contains("botao-reenviar-comunicado-oferta")) {
+        reenviarComunicadoOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-despublicar-oferta")) {
         despublicarOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-fundir")) {

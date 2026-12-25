@@ -4769,6 +4769,26 @@ def api_confirmar_motorista_oferta():
     return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
 
 
+@app.route("/api/planejamento/reenviar-comunicado-oferta", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_reenviar_comunicado_oferta():
+    """ "Reenviar comunicado" no card (Hugo, 25/12): reabre o canal do comunicado de rota confirmada
+    que nao saiu (ex.: telefone errado no cadastro, ja corrigido). O timer manda em ate 1 minuto."""
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        rascunho_id = int(body["rascunho_id"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Pedido incompleto: rascunho_id"}), 400
+    conn = nucleo_banco.conectar()
+    try:
+        r = escolha_oferta.reenviar(conn, rascunho_id, session.get("usuario") or g.nivel_acesso)
+    finally:
+        conn.close()
+    return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
+
+
 @app.route("/api/planejamento/divulgar-rota/enviar", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem

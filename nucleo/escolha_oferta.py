@@ -180,6 +180,30 @@ def confirmar(conn: sqlite3.Connection, rascunho_id: int, usuario: str) -> dict:
     return {"ok": True, "motorista": nome}
 
 
+def reenviar(conn: sqlite3.Connection, rascunho_id: int, usuario: str) -> dict:
+    """Botao "Reenviar comunicado" (Hugo, 25/12): reabre so o canal que nao saiu (telefone errado no
+    cadastro fecha como numero_sem_whatsapp e nao seria tentado de novo). O que ja foi enviado nao repete.
+    Uma tentativa na proxima rodada; se falhar de novo, o botao volta. Devolve como o confirmar. Commita."""
+    _garantir(conn)
+    o = conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (rascunho_id,)).fetchone() if _tem_ofertas(conn) else None
+    if o is None or o["status"] != "ESCOLHIDA" or not o["escolhido_por"]:
+        return {"ok": False, "erro": "Ninguém pegou essa rota, ou quem pegou desistiu. Recarregue a página."}
+    e, nome = _linha(conn, o), _motorista(conn, o["escolhido_por"])["nome"]
+    if e is None or not e["confirmado_em"]:
+        return {"ok": False, "erro": f"{nome} ainda não foi confirmado nessa rota."}
+    if not e["comunicado_em"]:
+        return {"ok": False, "erro": "O comunicado ainda está saindo. Aguarde 1 minuto e recarregue a página."}
+    if e["push"] == "enviado" and e["whatsapp"] == "enviado":
+        return {"ok": False, "erro": f"{nome} já recebeu o comunicado por push e por WhatsApp."}
+    conn.execute("UPDATE ofertas_escolhas SET push = CASE WHEN push = 'enviado' THEN push END, "
+                 "whatsapp = CASE WHEN whatsapp = 'enviado' THEN whatsapp END, comunicado_em = NULL "
+                 "WHERE rascunho_id = ? AND agent_id = ? AND escolhido_em = ?", _chave(o))
+    conn.commit()
+    logger.info("escolha de oferta: rota %s, comunicado ao agente %s reaberto por %s (push %s, WhatsApp %s)",
+                rascunho_id, o["escolhido_por"], usuario, e["push"], e["whatsapp"])
+    return {"ok": True, "motorista": nome}
+
+
 # ── Comunicado ao motorista ───────────────────────────────────────────────────
 
 def _push(motorista: dict, oferta, enviar) -> str:

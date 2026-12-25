@@ -167,6 +167,43 @@ class TestEscolhaOferta(unittest.TestCase):
         linha = self._linha()
         self.assertEqual((self.pushes, len(self.whats), linha["push"], linha["whatsapp"]), ([], 1, "sem_app", "enviado"))
 
+    def test_reenviar_manda_so_o_canal_que_nao_saiu(self):
+        # telefone errado no cadastro (caso real de 25/12): fecha como numero_sem_whatsapp e nao tentaria de novo
+        self._escolher()
+        self.assertIn("ainda não foi confirmado", eo.reenviar(self.conn, ROTA, "hugom")["erro"])
+        eo.confirmar(self.conn, ROTA, "hugom")
+        self.assertIn("ainda está saindo", eo.reenviar(self.conn, ROTA, "hugom")["erro"])
+        self.situacao_whats = "numero_sem_whatsapp"
+        self._rodar()
+        self.assertEqual(self._rodar(), {"equipe": 0, "comunicados": 0})                 # final: nao tenta sozinho
+        self.conn.execute("UPDATE motoristas SET telefone = '11912345678' WHERE agent_id = ?", (AGENTE,))
+        self.conn.commit()
+        self.assertEqual(eo.reenviar(self.conn, ROTA, "outra"), {"ok": True, "motorista": "joao da silva"})
+        linha = self._linha()
+        self.assertEqual((linha["push"], linha["whatsapp"], linha["comunicado_em"], linha["confirmado_por"]),
+                         ("enviado", None, None, "hugom"))
+        self.situacao_whats = "enviado"
+        self.assertEqual(self._rodar(agora=self.agora + timedelta(hours=3)), {"equipe": 0, "comunicados": 1})
+        self.assertEqual((len(self.pushes), len(self.whats)), (1, 2))                    # push nao repete
+        self.assertEqual(self.whats[1]["telefone"], "11912345678")
+        self.assertEqual((self._linha()["push"], self._linha()["whatsapp"]), ("enviado", "enviado"))
+        r = eo.reenviar(self.conn, ROTA, "hugom")
+        self.assertFalse(r["ok"])
+        self.assertIn("já recebeu o comunicado", r["erro"])
+
+    def test_reenviar_que_falha_de_novo_fecha_na_mesma_rodada(self):
+        self._escolher()
+        eo.confirmar(self.conn, ROTA, "hugom")
+        self.situacao_whats = "sem_telefone"
+        self._rodar()
+        self.assertTrue(eo.reenviar(self.conn, ROTA, "hugom")["ok"])
+        self.situacao_whats = "falhou"
+        self.assertEqual(self._rodar(agora=self.agora + timedelta(hours=3)), {"equipe": 0, "comunicados": 1})
+        self.assertEqual(self._linha()["whatsapp"], "falhou")                           # o botao volta no card
+
+    def test_reenviar_sem_escolha_recusa_com_o_motivo(self):
+        self.assertIn("Ninguém pegou essa rota", eo.reenviar(self.conn, ROTA, "hugom")["erro"])
+
     def test_desistiu_depois_de_confirmado_nao_recebe_comunicado(self):
         self._escolher()
         eo.confirmar(self.conn, ROTA, "hugom")
