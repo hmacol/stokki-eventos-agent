@@ -11,6 +11,7 @@ sempre injetavel) fica fora de transacao.
 Config (secao assistente_whatsapp): grupos_piloto (vazio = todos os vinculados) e
 numeros_equipe.
 """
+import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -287,3 +288,31 @@ def registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "",
 def ja_tratada(conn, wa_id: str) -> bool:
     garantir_tabelas(conn)
     return conn.execute("SELECT 1 FROM ouvidos_mensagens WHERE wa_id = ?", (wa_id,)).fetchone() is not None
+
+
+# ── Pergunta "qual parada?" pendente ───────────────────────────────────────────
+
+def pergunta_pendente(conn, grupo_id: str) -> dict | None:
+    """`paradas` sao os ids na ordem em que foram numerados."""
+    garantir_tabelas(conn)
+    r = conn.execute("SELECT * FROM ouvidos_perguntas WHERE grupo_id = ?", (grupo_id,)).fetchone()
+    if not r:
+        return None
+    return dict(r, paradas=json.loads(r["paradas"]), perguntado_em=ec._ler(r["perguntado_em"]))
+
+
+def guardar_pergunta(conn, grupo_id: str, agent_id: int, rota_id: int, parada_ids: list[int], motivo: str,
+                     pergunta: str, agora: datetime) -> None:
+    """Comita; nao chamar com transacao aberta."""
+    garantir_tabelas(conn)
+    conn.execute("INSERT OR REPLACE INTO ouvidos_perguntas (grupo_id, agent_id, rota_id, paradas, motivo, pergunta, "
+                 "perguntado_em) VALUES (?,?,?,?,?,?,?)",
+                 (grupo_id, agent_id, rota_id, json.dumps(parada_ids), motivo, pergunta, ec._txt(agora)))
+    conn.commit()
+
+
+def apagar_pergunta(conn, grupo_id: str) -> None:
+    """Comita; nao chamar com transacao aberta."""
+    garantir_tabelas(conn)
+    conn.execute("DELETE FROM ouvidos_perguntas WHERE grupo_id = ?", (grupo_id,))
+    conn.commit()

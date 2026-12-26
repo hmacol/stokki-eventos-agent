@@ -1,0 +1,241 @@
+# -*- coding: utf-8 -*-
+"""
+assistente_whatsapp.py
+
+Assistente de WhatsApp (Hugo, 25/12/2026): o que fazer com as mensagens novas de um grupo
+de motorista. A IA so devolve a ficha (nucleo/interprete_whatsapp.py); quem decide sao as
+regras daqui, e os textos sao fixos. O acionamento e o mesmo do botao do app
+(assistente_motorista.acionar_espera). O cursor de leitura e de quem chama: cada mensagem
+recebida fica registrada em ouvidos_mensagens, o que impede tratar duas vezes.
+
+Rede (interprete, janela, avisar) sempre fora de transacao. Log sem texto de mensagem e
+sem telefone.
+"""
+import logging
+import re
+import sys
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+
+_RAIZ = Path(__file__).parent.parent
+sys.path.insert(0, str(_RAIZ))
+sys.path.insert(0, str(_RAIZ / "portal_cliente"))
+
+import chamados as ch  # noqa: E402  (portal_cliente/chamados.py)
+import notificar_whatsapp  # noqa: E402
+from nucleo import assistente_motorista, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
+from nucleo import interprete_whatsapp, ouvidos_whatsapp as ouvidos  # noqa: E402
+
+logger = logging.getLogger("nucleo.assistente_whatsapp")
+
+MIN_CONTEXTO = 10
+MIN_RESPOSTA_PARADA = 5
+MIN_ENTRE_AUDIOS = 60
+
+TEXTO_AUDIO = "Não consigo ouvir áudio. Escreva aqui ou use Ajuda no app."
+TEXTO_LOGISTICA = "Passei para a logística. Eles falam com você por aqui ou pelo app."
+TEXTO_SEM_PARADA_NO_CHAMADO = "O motorista pediu ajuda pelo WhatsApp e não disse qual pedido."
+
+# marca no registro qual audio teve resposta: so ele conta para o intervalo
+_AUDIO_RESPONDIDO = "áudio: pedi para escrever"
+_COM_A_LOGISTICA = (ch.STATUS_NA_FILA, ch.STATUS_EM_ATENDIMENTO, ch.STATUS_AGUARDANDO_FL)
+
+
+def texto_qual_parada(paradas: list[dict]) -> str:
+    linhas = [f"{n}. {assistente_motorista.codigo_base(p.get('codigo'))} · {p.get('destinatario_nome') or ''}"
+              for n, p in enumerate(paradas, 1)]
+    return "Sobre qual pedido? Responda com o número:\n" + "\n".join(linhas)
+
+
+def tratar_motorista(conn, grupo: dict, novas: list[dict], config: dict, agora: datetime, *,
+                     interprete=interprete_whatsapp.interpretar_motorista,
+                     avisar=notificar_whatsapp.avisar_assistente,
+                     janela=ouvidos.ler_janela,
+                     acionar=assistente_motorista.acionar_espera) -> dict:
+    """Mensagens novas de UM grupo de motorista (item de ouvidos.grupos_de_motoristas).
+    Devolve {tratamento: quantas}. Chamar tambem sem mensagem nova: e o que vence a pergunta
+    "qual parada?" sem resposta."""
+    t = _Turno(conn, grupo, config, agora, avisar, acionar, interprete, janela)
+    textos = []
+    for msg in sorted(novas, key=lambda m: m["quando"]):
+        if ouvidos.ja_tratada(conn, msg["wa_id"]):
+            continue
+        if ouvidos.eh_da_equipe(msg["de"], config):
+            t.registrar(msg, "EQUIPE", "EQUIPE", "mensagem da equipe")
+        elif not ouvidos.eh_do_motorista(msg["de"], grupo):
+            t.registrar(msg, "OUTRO", "IGNORADA_REMETENTE", "quem escreveu não é o motorista do grupo")
+        elif msg["tipo"] == "audio":
+            t.audio(msg)
+        elif msg["tipo"] == "texto" and msg["texto"].strip():
+            textos.append(msg)
+        else:
+            t.registrar(msg, "MOTORISTA", "SEM_TEXTO", "mensagem sem texto")
+
+    resultado = t.decidir(textos)
+    if resultado:
+        tratamento, motivo, espera_id = resultado
+        for msg in textos:
+            t.registrar(msg, "MOTORISTA", tratamento, motivo, espera_id=espera_id,
+                        guardar_texto=tratamento == "ABRIU")
+        if not textos:   # pergunta vencida sem mensagem nova
+            t.contagem[tratamento] += 1
+    return dict(t.contagem)
+
+
+def _numero_escolhido(textos: list[dict], pendente: dict) -> int | None:
+    """Id da parada cujo numero o motorista mandou dentro do prazo."""
+    limite = pendente["perguntado_em"] + timedelta(minutes=MIN_RESPOSTA_PARADA)
+    for msg in textos:
+        achado = re.fullmatch(r"\s*(\d{1,2})\s*[.)]?\s*", msg["texto"])
+        if achado and msg["quando"] <= limite and 1 <= int(achado[1]) <= len(pendente["paradas"]):
+            return pendente["paradas"][int(achado[1]) - 1]
+    return None
+
+
+def _paradas_abertas(conn, rota_id: int) -> list[dict]:
+    linhas = conn.execute("SELECT * FROM nucleo_paradas WHERE rota_id = ? ORDER BY ordem, id", (rota_id,))
+    return [dict(p) for p in linhas if ec.parada_em_aberto(p)]
+
+
+class _Turno:
+    """Uma rodada de um grupo. Os metodos de decisao devolvem (tratamento, motivo, espera_id)."""
+
+    def __init__(self, conn, grupo, config, agora, avisar, acionar, interprete, janela):
+        self.conn, self.grupo, self.config, self.agora = conn, grupo, config, agora
+        self._avisar, self._acionar, self._interprete, self._janela = avisar, acionar, interprete, janela
+        self.contagem = Counter()
+        self.textos: list[str] = []
+
+    def registrar(self, msg: dict, papel: str, tratamento: str, motivo: str, **kw) -> None:
+        ouvidos.registrar(self.conn, msg, papel, tratamento, motivo, **kw)
+        self.contagem[tratamento] += 1
+        logger.info("rota %s: mensagem tratada como %s (%s)", self.grupo["rota_id"], tratamento, motivo)
+
+    def avisar(self, assinatura: str, texto: str) -> None:
+        situacao = self._avisar(assinatura, self.grupo["grupo_id"], self.grupo["grupo_nome"], texto, self.config)
+        logger.info("rota %s: aviso %s: %s", self.grupo["rota_id"], assinatura.split(":")[0], situacao)
+
+    def audio(self, msg: dict) -> None:
+        desde = ec._txt(msg["quando"] - timedelta(minutes=MIN_ENTRE_AUDIOS))
+        if self.conn.execute("SELECT 1 FROM ouvidos_mensagens WHERE grupo_id = ? AND tratamento = 'AUDIO' "
+                             "AND motivo = ? AND quando > ?",
+                             (self.grupo["grupo_id"], _AUDIO_RESPONDIDO, desde)).fetchone():
+            motivo = "áudio: já pedi para escrever há menos de 1 hora"
+        else:
+            self.avisar(f"audio:{self.grupo['grupo_id']}:{self.agora:%Y%m%d%H}", TEXTO_AUDIO)
+            motivo = _AUDIO_RESPONDIDO
+        self.registrar(msg, "MOTORISTA", "AUDIO", motivo)
+
+    def decidir(self, textos: list[dict]) -> tuple | None:
+        gid = self.grupo["grupo_id"]
+        self.textos = [m["texto"] for m in textos]
+        pendente = ouvidos.pergunta_pendente(self.conn, gid)
+        if pendente:
+            parada_id = _numero_escolhido(textos, pendente)
+            if parada_id is not None:
+                parada = assistente_motorista.parada_do_motorista(self.conn, parada_id, self.grupo["agent_id"])
+                resultado = (self.encaminhar(parada, pendente["motivo"], pendente["pergunta"]) if parada
+                             else self.para_logistica(None, "a parada escolhida não está mais na rota"))
+                ouvidos.apagar_pergunta(self.conn, gid)
+                return resultado
+            if self.agora - pendente["perguntado_em"] > timedelta(minutes=MIN_RESPOSTA_PARADA):
+                resultado = self.para_logistica(None, "não disse qual pedido", pergunta=pendente["pergunta"])
+                ouvidos.apagar_pergunta(self.conn, gid)
+                return resultado
+        if not textos:
+            return None
+
+        paradas = _paradas_abertas(self.conn, self.grupo["rota_id"])
+        try:
+            ficha = self._interprete(self.contexto(textos), paradas, self.config)
+        except interprete_whatsapp.ErroInterprete as erro:
+            logger.warning("rota %s: %s", self.grupo["rota_id"], erro)
+            resultado = self.para_logistica(None, "a IA não conseguiu interpretar", tratamento="FALHA_IA")
+            if pendente:   # ja esta com a logistica: a pergunta nao vence depois
+                ouvidos.apagar_pergunta(self.conn, gid)
+            return resultado
+        if not ficha["ajuda"]:
+            return "NAO_E_AJUDA", "não é pedido de ajuda", None
+        parada = next((p for p in paradas if p["id"] == ficha["parada_id"]), None)
+        if not parada:
+            if pendente:
+                return "PERGUNTOU_PARADA", "ainda sem saber a parada; a pergunta já foi feita", None
+            if not paradas:
+                return self.para_logistica(None, "a rota não tem parada em aberto")
+            ouvidos.guardar_pergunta(self.conn, gid, self.grupo["agent_id"], self.grupo["rota_id"],
+                                     [p["id"] for p in paradas], ficha["motivo"], ficha["pergunta"], self.agora)
+            self.avisar(f"parada:{gid}:{self.agora:%H%M}", texto_qual_parada(paradas))
+            return "PERGUNTOU_PARADA", "não deu para saber a parada", None
+        resultado = self.encaminhar(parada, ficha["motivo"], ficha["pergunta"])
+        if pendente:
+            ouvidos.apagar_pergunta(self.conn, gid)
+        return resultado
+
+    def contexto(self, novas: list[dict]) -> list[str]:
+        """Textos do motorista nos ultimos MIN_CONTEXTO minutos mais os novos, da mais antiga
+        pra mais nova. Sem a janela (gateway falhou), so os novos."""
+        lidas = self._janela(self.conn, self.config.get("whatsapp_notificacoes") or {}, self.grupo["grupo_id"],
+                             self.agora - timedelta(minutes=MIN_CONTEXTO))
+        por_id = {m["wa_id"]: m for m in lidas or []
+                  if m["tipo"] == "texto" and ouvidos.eh_do_motorista(m["de"], self.grupo)}
+        por_id.update((m["wa_id"], m) for m in novas)
+        return [m["texto"] for m in sorted(por_id.values(), key=lambda m: m["quando"])]
+
+    def chamado(self, parada: dict | None) -> dict:
+        """Chamado aberto do motorista para a parada (mesma consulta de chamados_motorista), ou
+        um novo. Ja grava nele o texto novo do motorista."""
+        motorista = self.grupo["motorista"]
+        parada_id = parada["id"] if parada else None
+        aberto = self.conn.execute(
+            "SELECT id FROM portal_chamados WHERE tipo = ? AND motorista_cpf = ? AND parada_id IS ? "
+            "AND status != ? ORDER BY id DESC LIMIT 1",
+            (ch.TIPO_MOTORISTA, motorista["cpf"], parada_id, ch.STATUS_RESOLVIDO)).fetchone()
+        if aberto:
+            chamado = ch.buscar_chamado(self.conn, aberto[0])
+        else:
+            chamado = ch.criar_chamado(
+                self.conn, {"tipo": ch.TIPO_MOTORISTA, "cpf": motorista["cpf"], "nome": motorista.get("nome"),
+                            "agent_id": self.grupo["agent_id"], "rota_id": self.grupo["rota_id"]},
+                origem="whatsapp", status=ch.STATUS_COM_ASSISTENTE, assunto="Ajuda pelo WhatsApp",
+                pedido_ref=assistente_motorista.codigo_base(parada.get("codigo")) if parada else "")
+            if parada:
+                ch.atualizar_chamado(self.conn, chamado["id"], parada_id=parada_id)
+        if self.textos:
+            ch.adicionar_mensagem(self.conn, chamado, ch.ORIGEM_CLIENTE, motorista.get("nome") or "Motorista",
+                                  "\n".join(self.textos))
+        return ch.buscar_chamado(self.conn, chamado["id"])
+
+    def encaminhar(self, parada: dict, motivo: str, pergunta: str) -> tuple:
+        rotulo = ec.MOTIVOS[motivo]["rotulo"]
+        if not ec.MOTIVOS[motivo]["aciona"]:
+            return self.para_logistica(parada, f"o motivo \"{rotulo}\" não aciona o embarcador")
+        existente = ec.espera_da_parada(self.conn, parada["id"])
+        if not existente and motivo == "duvida" and not ge.grupo_do_embarcador(self.conn, parada.get("sender_id")):
+            return self.para_logistica(parada, "dúvida e o embarcador não tem grupo")
+        chamado = self.chamado(parada)
+        try:
+            falas = self._acionar(self.conn, chamado, self.grupo["motorista"], parada, motivo, self.config,
+                                  origem="WHATSAPP", pergunta=pergunta)
+        except ec.ErroEspera as erro:
+            return self.para_logistica(parada, f"o acionamento não abriu: {erro}", chamado=chamado)
+        espera = ec.espera_da_parada(self.conn, parada["id"])
+        if not espera:   # o acionar_espera responde a recusa no chat em vez de levantar
+            recusa = falas[-1]["texto"] if falas else "sem resposta"
+            return self.para_logistica(parada, f"o acionamento não abriu: {recusa}", chamado=chamado)
+        if existente:
+            self.avisar(f"andamento:{espera['id']}", falas[-1]["texto"])
+            return "ANDAMENTO", "a parada já tinha acionamento aberto", espera["id"]
+        return "ABRIU", f"acionei o embarcador: {rotulo}", espera["id"]
+
+    def para_logistica(self, parada: dict | None, motivo: str, *, tratamento: str = "PARA_LOGISTICA",
+                       chamado: dict | None = None, pergunta: str = "") -> tuple:
+        chamado = chamado or self.chamado(parada)
+        if not self.textos:   # pergunta vencida: o chamado nao pode chegar vazio na fila
+            ch.adicionar_mensagem(self.conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente",
+                                  f"{TEXTO_SEM_PARADA_NO_CHAMADO} {pergunta or ''}".strip())
+        chamado = ch.buscar_chamado(self.conn, chamado["id"])
+        if chamado["status"] not in _COM_A_LOGISTICA:   # nao tira de quem ja esta atendendo
+            ch.entrar_na_fila(self.conn, chamado, self.config)
+        self.avisar(f"logistica:{chamado['id']}", TEXTO_LOGISTICA)
+        return tratamento, motivo, None

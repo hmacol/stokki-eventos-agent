@@ -214,6 +214,18 @@ class TestLeitura(Base):
         self.conn.rollback()
 
 
+class TestPerguntaPendente(Base):
+    def test_guardar_ler_e_apagar(self):
+        self.assertIsNone(ov.pergunta_pendente(self.conn, "g1@g.us"))
+        ov.guardar_pergunta(self.conn, "g1@g.us", 4242, 7, [11, 12], "duvida", "Pode deixar?", AGORA)
+        self.assertEqual(ov.pergunta_pendente(self.conn, "g1@g.us"), {
+            "grupo_id": "g1@g.us", "agent_id": 4242, "rota_id": 7, "paradas": [11, 12], "motivo": "duvida",
+            "pergunta": "Pode deixar?", "perguntado_em": AGORA})
+        self.assertFalse(self.conn.in_transaction)
+        ov.apagar_pergunta(self.conn, "g1@g.us")
+        self.assertIsNone(ov.pergunta_pendente(self.conn, "g1@g.us"))
+
+
 class TestEquipe(unittest.TestCase):
     def test_eh_da_equipe_ignora_nono_digito_e_ddi(self):
         config = {"assistente_whatsapp": {"numeros_equipe": ["+55 (11) 99999-0000"]}}
