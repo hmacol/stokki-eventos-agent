@@ -375,5 +375,117 @@ class TestFluxoEPergunta(Base):
         self.assertEqual(self.conn.execute("SELECT resposta FROM esperas_cliente_perguntas").fetchone()[0], "SIM")
 
 
+class TestDuvidaERespostaWhatsapp(Base):
+    def duvida(self, codigo="PS-200", pergunta="Posso deixar na portaria?"):
+        return ec.abrir(self.conn, {"id": 5}, dict(self.parada(codigo)), "duvida", "MOTORISTA", AGORA,
+                        pergunta=pergunta)
+
+    def test_duvida_exige_pergunta(self):
+        ec.garantir_tabelas(self.conn)
+        for pergunta in ("", "  ab  ", "x" * 201):
+            with self.assertRaises(ec.ErroEspera):
+                self.duvida(pergunta=pergunta)
+        self.assertEqual(self.n_esperas(), 0)
+
+    def test_duvida_grava_pergunta(self):
+        e = self.duvida(pergunta="  Posso deixar na portaria?  ")[0]
+        self.assertEqual((e["motivo"], e["pergunta"]), ("duvida", "Posso deixar na portaria?"))
+
+    def test_decidir_via_whatsapp(self):
+        e = self.abrir("PS-200")[0]
+        d = ec.decidir(self.conn, e["id"], "RETORNAR", "Fulano", "WHATSAPP", agora=AGORA)
+        self.assertEqual((d["estado"], d["decisao_via"]), ("DECIDIDA", "WHATSAPP"))
+
+    def test_via_invalida_continua_recusada(self):
+        e = self.abrir("PS-200")[0]
+        with self.assertRaises(ec.ErroEspera):
+            ec.decidir(self.conn, e["id"], "RETORNAR", "F", "TELEFONE")
+
+    def test_resposta_so_em_duvida(self):
+        e = self.abrir("PS-200", "nota")[0]
+        with self.assertRaises(ec.ErroEspera):
+            ec.decidir(self.conn, e["id"], "RESPOSTA", "F", "WHATSAPP", texto="Pode sim")
+        self.assertEqual(ec.detalhe(self.conn, e["id"])["estado"], "ABERTA")
+
+    def test_resposta_em_duvida_fica_decidida_com_texto_e_autor(self):
+        e = self.duvida()[0]
+        for texto in ("", "   ", "x" * 501):
+            with self.assertRaises(ec.ErroEspera):
+                ec.decidir(self.conn, e["id"], "RESPOSTA", "Maria", "WHATSAPP", texto=texto)
+        d = ec.decidir(self.conn, e["id"], "RESPOSTA", "Maria", "WHATSAPP", texto="S", agora=AGORA)
+        self.assertEqual((d["estado"], d["decisao"], d["decisao_texto"], d["decisao_por"], d["prazo_ate"]),
+                         ("DECIDIDA", "RESPOSTA", "S", "Maria", None))
+
+
+class TestRegra21(Base):
+    def espera(self, codigo="PS-200", canal="GRUPO", etapas=("AVISO", "COBRANCA_1", "COBRANCA_2"), **kw):
+        e = ec.abrir(self.conn, {"id": 5}, dict(self.parada(codigo)), kw.pop("motivo", "nota"), "MOTORISTA",
+                     AGORA, **kw)[0]
+        ec.marcar_canal(self.conn, e["id"], canal)
+        for etapa in etapas:
+            ec.registrar_envio(self.conn, e["id"], "GRUPO_EMBARCADOR", etapa, "enviado")
+        return ec.detalhe(self.conn, e["id"])
+
+    def baixar(self, *codigos):
+        for codigo in codigos:
+            self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE' WHERE id = ?", (self.ids[codigo],))
+        self.conn.commit()
+
+    def test_regra_21_seguir(self):
+        e = self.espera()                                        # PS-300 em aberto, em outro endereco
+        self.assertEqual(ec.regra_21(self.conn, e), "SEGUIR")
+        self.assertTrue(ec.vai_seguir(self.conn, e))
+
+    def test_regra_21_reabertura_vale_como_aviso(self):
+        e = self.espera(etapas=("REABERTURA", "COBRANCA_1", "COBRANCA_2"))
+        self.assertEqual(ec.regra_21(self.conn, e), "SEGUIR")
+
+    def test_regra_21_ultima_parada_aguarda(self):
+        e = self.espera()
+        self.baixar("PS-100", "PS-101", "PS-300")
+        self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
+        self.assertFalse(ec.vai_seguir(self.conn, e))
+
+    def test_regra_21_outra_parada_no_mesmo_local_aguarda(self):
+        e = self.espera()
+        self.baixar("PS-300")                                    # sobram PS-100/101, no mesmo local
+        self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
+        self.assertFalse(ec.vai_seguir(self.conn, e))
+
+    def test_regra_21_sem_cobranca_2_enviada_aguarda(self):
+        e = self.espera(etapas=("AVISO", "COBRANCA_1"))
+        ec.registrar_envio(self.conn, e["id"], "GRUPO_EMBARCADOR", "COBRANCA_2", "falhou")
+        self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
+        self.assertTrue(ec.vai_seguir(self.conn, e))             # aos 14 min a cobranca 2 ainda vai sair
+
+    def test_regra_21_envio_de_ciclo_anterior_nao_conta(self):
+        e = self.espera()
+        ec.reiniciar_ciclo(self.conn, e["id"], datetime.now() + timedelta(hours=1))
+        e = ec.detalhe(self.conn, e["id"])
+        self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
+        self.assertFalse(ec.vai_seguir(self.conn, e))
+
+    def test_regra_21_canal_email_aguarda(self):
+        e = self.espera(canal="EMAIL")
+        self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
+        self.assertFalse(ec.vai_seguir(self.conn, e))
+
+    def test_regra_21_duvida_vai_para_logistica(self):
+        e = self.espera(motivo="duvida", pergunta="Posso deixar na portaria?")
+        self.assertEqual(ec.regra_21(self.conn, e), "LOGISTICA")
+        self.assertFalse(ec.vai_seguir(self.conn, e))
+
+
+class TestMigracao(Base):
+    def test_migracao_cria_coluna_pergunta_em_tabela_antiga(self):
+        ec.garantir_tabelas(self.conn)
+        self.conn.execute("ALTER TABLE esperas_cliente DROP COLUMN pergunta")
+        self.conn.commit()
+        ec.garantir_tabelas(self.conn)
+        ec.garantir_tabelas(self.conn)                           # segunda vez nao quebra
+        colunas = [r["name"] for r in self.conn.execute("PRAGMA table_info(esperas_cliente)")]
+        self.assertEqual(colunas.count("pergunta"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

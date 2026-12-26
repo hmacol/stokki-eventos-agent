@@ -267,7 +267,7 @@ def _opcoes_problemas(conn, chamado: dict, motorista: dict, config: dict) -> tup
     """Pergunta e chips do "o que aconteceu?" daquele pedido."""
     if _parada_em_espera(conn, chamado, motorista, config):
         return TEXTO_PERGUNTA_ESPERA, [{"rotulo": m["rotulo"], "valor": PREFIXO_PROBLEMA + k, "acao": "chip"}
-                                       for k, m in espera_cliente.MOTIVOS.items()]
+                                       for k, m in espera_cliente.MOTIVOS.items() if m.get("app", True)]
     return TEXTO_PERGUNTA_PROBLEMA, [{"rotulo": r, "valor": PREFIXO_PROBLEMA + k, "acao": "chip"}
                                      for k, r in PROBLEMAS_ENTREGA.items()]
 
@@ -482,7 +482,7 @@ def _texto_andamento(conn, espera: dict) -> str:
 
 
 def acionar_espera(conn, chamado: dict, motorista: dict, parada: dict, motivo: str, config: dict,
-                   origem: str = "MOTORISTA") -> list[dict]:
+                   origem: str = "MOTORISTA", pergunta: str = "") -> list[dict]:
     """Motivo que aciona o embarcador: abre a espera (uma por parada) e responde na hora,
     sem modelo. Os envios (o despachar pode esperar até 20 s) vão por em_segundo_plano;
     o "Já avisamos" só é escrito pelo iniciar_envios, depois que algo saiu de verdade.
@@ -490,7 +490,7 @@ def acionar_espera(conn, chamado: dict, motorista: dict, parada: dict, motivo: s
     existente = espera_cliente.espera_da_parada(conn, parada["id"])
     if not existente:
         try:
-            esperas = espera_cliente.abrir(conn, chamado, parada, motivo, origem, datetime.now())
+            esperas = espera_cliente.abrir(conn, chamado, parada, motivo, origem, datetime.now(), pergunta)
         except espera_cliente.ErroEspera as e:
             logger.warning("chamado %s: espera nao aberta na parada %s (motivo %s): %s",
                            chamado["id"], parada["id"], motivo, e)

@@ -21,7 +21,6 @@ from nucleo import grupos_embarcadores as ge, grupos_motoristas as gm
 
 logger = logging.getLogger("nucleo.ouvidos_whatsapp")
 
-CHAVE = "assistente_whatsapp.ativo"
 JANELA_MAX_MIN = 15
 MIN_ESPERA_LID = 2
 _MIN_APOS_ENCERRAR = 30

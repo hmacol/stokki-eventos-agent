@@ -597,9 +597,14 @@ class TestEsperaNoChat(unittest.TestCase):
     def _lista_nova(self, msg):
         self.assertTrue(msg["texto"].endswith("Que tipo de ajuda você precisa?"), msg["texto"])
         self.assertEqual(msg["opcoes"], [{"rotulo": m["rotulo"], "valor": "problema:" + k, "acao": "chip"}
-                                         for k, m in ec.MOTIVOS.items()])
+                                         for k, m in ec.MOTIVOS.items() if m.get("app", True)])
 
     # testes ------------------------------------------------------------------
+    def test_duvida_nao_aparece_nos_chips_do_app(self):
+        msg = self._pela_parada(self._auth())["mensagens"][-1]
+        self.assertIn("duvida", ec.MOTIVOS)
+        self.assertNotIn("problema:duvida", [o["valor"] for o in msg["opcoes"]])
+
     def test_chave_desligada_mostra_a_lista_e_a_pergunta_de_hoje(self):
         self.config["espera_cliente"]["ativo"] = False
         self._lista_de_hoje(self._pela_parada(self._auth())["mensagens"][-1])
