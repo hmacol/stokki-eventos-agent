@@ -63,7 +63,8 @@ class TestFicha(unittest.TestCase):
         self._pedido("PS-1", 1)
         self._devida("PS-1", "2026-11-12")
         self._situacao("PS-1", "NO_PRAZO", "2026-11-12")
-        datas.corrigir(self.conn, "PS-1", date(2026, 11, 13), "cliente pediu", "maria")
+        datas.corrigir(self.conn, "PS-1", date(2026, 11, 13), "cliente pediu", "maria",
+                       datetime(2026, 11, 11, 9, 0))
         self._listar("PS-1", "PS-7")
         self._por("portal_chamados", assunto="Cadê o pedido?", pedido_ref="#PS-1", status="NA_FILA", criado_em="2026-11-11")
         self._devida("PS-9", "2026-11-10")
@@ -187,6 +188,16 @@ class TestFicha(unittest.TestCase):
                   motivo_texto="Local fechado")
         for codigo in ("PS-40", "PS-41"):
             self.assertEqual([t["motivo"] for t in self._montar(codigo)["tentativas"]], ["Local fechado"])
+
+    def test_parada_repetida_em_duas_rotas_do_dia_aparece_uma_vez(self):
+        self._pedido("PS-60", 60, "INSUCESSO")
+        for nome, motivo in (("Rota A", "Local fechado"), ("Rota B", "Local fechado"), ("Rota C", "Recusado")):
+            rota = self.conn.execute("INSERT INTO nucleo_rotas (data_rota, nome) VALUES ('2026-11-10', ?)",
+                                     (nome,)).lastrowid
+            self._por("nucleo_paradas", rota_id=rota, ordem=1, codigo="PS-60", situacao="INSUCESSO", motivo_texto=motivo)
+        t = self._montar("PS-60")["tentativas"]
+        self.assertEqual([(x["rota"], x["motivo"]) for x in t], [("Rota A", "Local fechado"), ("Rota C", "Recusado")])
+        self.assertEqual(t, tabela_pedidos.tentativas([(7, "PS-60")], self.conn)[(7, "PS-60")])
 
     def test_tentativas_iguais_as_da_tabela_de_pedidos(self):
         self._pedido("PS-50", 50, "INSUCESSO")

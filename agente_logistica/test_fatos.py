@@ -286,6 +286,11 @@ class TestFatos(unittest.TestCase):
         self.conn.execute("INSERT INTO motivos_ocorrencia VALUES (1, 5431, 'Local fechado')")
         self.assertEqual(self._por_base()["PS-1"]["insucesso_motivo"], "Local fechado")
 
+    def test_servico_excluido_nao_gera_insucesso(self):
+        self._servico(1, "PS-1", "2026-11-10 15:00:00")
+        self.conn.execute("UPDATE nucleo_servicos SET excluido_em = '2026-11-10 16:00:00'")
+        self.assertIsNone(self._por_base()["PS-1"]["insucesso_em"])
+
     def test_vale_o_insucesso_mais_recente_entre_parada_e_servico(self):
         self._parada("PS-1", self._rota(ONTEM), "INSUCESSO", "2026-11-10 15:00:00", "Cliente ausente")
         self._servico(1, "PS-1", "2026-11-09 15:00:00")

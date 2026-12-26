@@ -87,7 +87,7 @@ def _insucessos(conn: sqlite3.Connection) -> list[dict]:
     lista = [{"codigo": s["codigo"], "em": s["concluido_em"], "motivo": motivos.get(s["failed_reason_id"])}
              for s in _consultar(conn, """
                  SELECT vuupt_service_id, codigo, concluido_em, failed_reason_id FROM nucleo_servicos
-                 WHERE status = 'INSUCESSO' AND concluido_em IS NOT NULL
+                 WHERE status = 'INSUCESSO' AND concluido_em IS NOT NULL AND excluido_em IS NULL
              """) if s["vuupt_service_id"] not in com_parada]
     lista += [{"codigo": p["codigo"], "em": p["completed_at"], "motivo": p["motivo_texto"]} for p in paradas]
     return sorted(lista, key=lambda i: i["em"])   # estavel: no empate fica a parada, que entrou depois

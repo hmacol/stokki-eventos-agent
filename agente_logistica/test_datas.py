@@ -242,7 +242,7 @@ class TestDatas(unittest.TestCase):
         with self.assertRaises(sqlite3.Error):
             aplicar_eventos(self.conn, l, self.fato(data_cliente=date(2026, 11, 20)), CORTE, self.agora)
         with self.assertRaises(sqlite3.Error):
-            corrigir(self.conn, "PS-1", date(2026, 11, 25), "motivo", "quecia")
+            corrigir(self.conn, "PS-1", date(2026, 11, 25), "motivo", "quecia", self.agora)
         self.assertFalse(self.conn.in_transaction)
         self.assertEqual(self._linha(), dict(l))
 
@@ -258,7 +258,7 @@ class TestDatas(unittest.TestCase):
         self.assertEqual(vigente(), "2026-11-12")
         aplicar_eventos(self.conn, l, self.fato(data_cliente=date(2026, 11, 20)), CORTE, self.agora)
         self.assertEqual(vigente(), "2026-11-20")
-        corrigir(self.conn, "PS-1", date(2026, 11, 25), "motivo", "quecia")
+        corrigir(self.conn, "PS-1", date(2026, 11, 25), "motivo", "quecia", self.agora)
         self.assertEqual(vigente(), "2026-11-25")
 
     # --- correcao manual ---
@@ -277,13 +277,13 @@ class TestDatas(unittest.TestCase):
     def test_correcao_manual_nao_e_desfeita_pela_data_do_cliente_antiga(self):
         f = self.fato(data_cliente=date(2026, 11, 20))
         garantir(self.conn, f, CORTE, self.agora)
-        corrigir(self.conn, "PS-1", date(2026, 11, 25), "cliente pediu por telefone", "quecia")
+        corrigir(self.conn, "PS-1", date(2026, 11, 25), "cliente pediu por telefone", "quecia", self.agora)
         l = aplicar_eventos(self.conn, garantir(self.conn, f, CORTE, self.agora), f, CORTE, self.agora)
         self.assertEqual(l["data_vigente"], "2026-11-25")
 
     def test_correcao_no_meio_da_rodada_nao_se_perde(self):
         l = garantir(self.conn, self.fato(), CORTE, self.agora)
-        corrigir(self.conn, "PS-1", date(2026, 11, 25), "cliente pediu", "quecia")   # a rodada ja tinha lido a linha
+        corrigir(self.conn, "PS-1", date(2026, 11, 25), "cliente pediu", "quecia", self.agora)   # a rodada ja tinha lido a linha
         f = self.fato(insucesso_em=datetime(2026, 11, 12, 11, 0))
         l = aplicar_eventos(self.conn, l, f, CORTE, datetime(2026, 11, 12, 11, 5))
         self.assertEqual(l["data_vigente"], "2026-11-25")
@@ -292,18 +292,38 @@ class TestDatas(unittest.TestCase):
         garantir(self.conn, self.fato(), CORTE, self.agora)
         for motivo in (" ", "", None):
             with self.assertRaises(ErroData):
-                corrigir(self.conn, "PS-1", date(2026, 11, 25), motivo, "quecia")
+                corrigir(self.conn, "PS-1", date(2026, 11, 25), motivo, "quecia", self.agora)
         self.assertEqual(self._linha()["data_vigente"], "2026-11-12")
+
+    def test_correcao_recusa_data_fora_do_intervalo(self):   # hoje = 09/11/2026
+        garantir(self.conn, self.fato(), CORTE, self.agora)
+        for data in (date(26, 11, 25), date(2026, 9, 9), date(2027, 11, 10)):
+            with self.subTest(data), self.assertRaisesRegex(
+                    ErroData, r"Data fora do intervalo aceito \(de 10/09/2026 a 09/11/2027\)\."):
+                corrigir(self.conn, "PS-1", data, "motivo", "quecia", self.agora)
+        self.assertEqual((self._linha()["data_vigente"], historico(self.conn, "PS-1")), ("2026-11-12", []))
+        for data in (date(2026, 9, 10), date(2027, 11, 9)):
+            corrigir(self.conn, "PS-1", data, "motivo", "quecia", self.agora)
+            self.assertEqual(self._linha()["data_vigente"], data.isoformat())
+
+    def test_correcao_recusa_pedido_encerrado(self):
+        garantir(self.conn, self.fato(), CORTE, self.agora)
+        with self.conn:
+            self.conn.execute("INSERT INTO agente_desfechos (codigo_base, desfecho, fechado_em) "
+                              "VALUES ('PS-1', 'ENTREGUE', '2026-11-09 10:00:00')")
+        with self.assertRaisesRegex(ErroData, "já foi encerrado"):
+            corrigir(self.conn, "PS-1", date(2026, 11, 25), "motivo", "quecia", self.agora)
+        self.assertEqual((self._linha()["data_vigente"], historico(self.conn, "PS-1")), ("2026-11-12", []))
 
     def test_correcao_exige_pedido_existente(self):
         with self.assertRaises(ErroData):
-            corrigir(self.conn, "PS-99", date(2026, 11, 25), "motivo", "quecia")
+            corrigir(self.conn, "PS-99", date(2026, 11, 25), "motivo", "quecia", self.agora)
         self.assertFalse(self.conn.in_transaction)
 
     def test_correcao_em_pedido_sem_data_preenche_a_original(self):
         f = self.fato(sem_data_motivo="AREA_NAO_ATENDIDA")
         garantir(self.conn, f, CORTE, self.agora)
-        corrigir(self.conn, "PS-1", date(2026, 11, 25), "combinado", "quecia")
+        corrigir(self.conn, "PS-1", date(2026, 11, 25), "combinado", "quecia", self.agora)
         l = garantir(self.conn, self.fato(), CORTE, self.agora)   # ganhar data depois nao desfaz a correcao
         self.assertEqual((l["data_original"], l["data_vigente"]), ("2026-11-25", "2026-11-25"))
         h = historico(self.conn, "PS-1")

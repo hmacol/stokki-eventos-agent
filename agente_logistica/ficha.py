@@ -128,7 +128,11 @@ def _tentativas(conn, base, pedidos) -> list[dict]:
         lista.append({"data": data, "codigo": s["codigo"], "situacao": s["status"], "motivo": None,
                       "rota": rota.get("rota"), "rota_id": rota.get("rota_id"), "motorista": rota.get("motorista"),
                       "conclusao": None})
-    return sorted(lista, key=lambda t: t["data"] or "")
+    # a mesma parada em duas rotas do dia conta uma vez, como em tabela_pedidos
+    unicas = {}
+    for t in lista:
+        unicas.setdefault((t["data"], t["codigo"], t["situacao"], t["motivo"]), t)
+    return sorted(unicas.values(), key=lambda t: t["data"] or "")
 
 
 # ── agente ────────────────────────────────────────────────────────────────

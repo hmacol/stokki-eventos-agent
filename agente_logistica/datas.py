@@ -7,7 +7,7 @@ depois), aplica os eventos que mudam a vigente e faz a correcao manual da equipe
 So escreve em agente_datas_devidas e agente_datas_historico; cada escrita faz commit.
 """
 import sqlite3
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from agente_logistica.banco import agora_txt
 from agente_logistica.data_devida import DataDevida, Pedido, calcular
@@ -171,6 +171,12 @@ def aplicar_eventos(conn: sqlite3.Connection, linha: sqlite3.Row, fato: dict, co
     return _ler(conn, base)
 
 
+def intervalo_aceito(hoje: date | None = None) -> tuple[date, date]:
+    """(menor, maior) data que a correcao manual aceita: barra erro de digitacao, como o ano 0026."""
+    hoje = hoje or datetime.now().date()
+    return hoje - timedelta(days=60), hoje + timedelta(days=365)
+
+
 def corrigir(conn: sqlite3.Connection, codigo_base: str, nova_data: date, motivo: str, por: str,
              agora: datetime | None = None) -> None:
     """Correcao da equipe: muda so a vigente (e a original, se o pedido ainda nao tinha data)."""
@@ -178,12 +184,17 @@ def corrigir(conn: sqlite3.Connection, codigo_base: str, nova_data: date, motivo
     if not motivo:
         raise ErroData("Informe o motivo da correção.")
     agora = agora or datetime.now()
+    menor, maior = intervalo_aceito(agora.date())
+    if not menor <= nova_data <= maior:
+        raise ErroData(f"Data fora do intervalo aceito (de {menor:%d/%m/%Y} a {maior:%d/%m/%Y}).")
     nova = nova_data.isoformat()
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         linha = _ler(conn, codigo_base)
         if linha is None:
             raise ErroData(f"Pedido {codigo_base} sem data devida registrada.")
+        if conn.execute("SELECT 1 FROM agente_desfechos WHERE codigo_base = ?", (codigo_base,)).fetchone():
+            raise ErroData(f"O pedido {codigo_base} já foi encerrado: a data devida não pode mais ser corrigida.")
         if nova == linha["data_vigente"]:
             return
         campos = {"data_vigente": nova}

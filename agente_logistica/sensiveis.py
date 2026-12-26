@@ -31,7 +31,7 @@ def chave_documento(doc) -> str:
 
 def _validar_tipo(tipo: str) -> None:
     if tipo not in (EMBARCADOR, DESTINATARIO):
-        raise ErroSensivel(f"Tipo de cliente invalido: {tipo}")
+        raise ErroSensivel(f"Tipo de cliente inválido: {tipo}")
 
 
 def _ja_marcado(conn: sqlite3.Connection, tipo: str, chave: str) -> bool:
@@ -52,7 +52,7 @@ def _gravar_marca(conn: sqlite3.Connection, tipo: str, documento, nome: str, mot
     if not motivo:
         raise ErroSensivel("Informe o motivo da marca.")
     if not chave:
-        raise ErroSensivel("Documento do cliente sem numeros.")
+        raise ErroSensivel("Documento do cliente sem números.")
     conn.execute(
         "INSERT INTO clientes_sensiveis (tipo, documento, nome, motivo, marcado_por, marcado_em) "
         "VALUES (?, ?, ?, ?, ?, ?) "
@@ -88,7 +88,7 @@ def sugerir(conn: sqlite3.Connection, tipo: str, documento, nome: str, sinal: st
     """True se criou. Uma por (cliente, sinal): a dispensada nao volta."""
     _validar_tipo(tipo)
     if sinal not in SINAIS:
-        raise ErroSensivel(f"Sinal invalido: {sinal}")
+        raise ErroSensivel(f"Sinal inválido: {sinal}")
     chave = chave_documento(documento)
     # So leitura quando nada muda: roda por pedido a cada 15 min e nao pode travar o banco.
     if not chave or _ja_marcado(conn, tipo, chave) or conn.execute(
@@ -116,7 +116,7 @@ def decidir_sugestao(conn: sqlite3.Connection, id_: int, aceitar: bool, por: str
                 "UPDATE clientes_sensiveis_sugestoes SET status = ?, decidido_por = ?, decidido_em = ? "
                 "WHERE id = ? AND status = 'PENDENTE'",
                 ("ACEITA" if aceitar else "DISPENSADA", por, agora_txt(), id_)).rowcount != 1:
-            raise ErroSensivel("Sugestao nao encontrada ou ja decidida.")
+            raise ErroSensivel("Sugestão não encontrada ou já decidida.")
         if not aceitar:
             return
         s = conn.execute("SELECT * FROM clientes_sensiveis_sugestoes WHERE id = ?", (id_,)).fetchone()

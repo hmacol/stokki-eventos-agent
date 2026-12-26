@@ -84,6 +84,9 @@ class TestConsulta(unittest.TestCase):
         self.assertEqual((primeiro["data_original"], primeiro["retroativa"], primeiro["data_vigente"]),
                          ("2026-11-17", 1, "2026-11-19"))
         self.assertEqual((segundo["data_original"], segundo["retroativa"]), (None, None))
+        self.assertIsNone(primeiro["entrada_em"])
+        self.conn.execute("UPDATE agente_datas_devidas SET entrada_em = '2026-11-12 08:00:00'")
+        self.assertEqual(listar(self.conn)[0]["entrada_em"], "2026-11-12 08:00:00")
 
     def test_filtro_de_situacao_e_so_sensiveis(self):
         self.assertEqual(self._bases({"situacao": "NO_PRAZO"}), ["PS-N1", "PS-N2"])

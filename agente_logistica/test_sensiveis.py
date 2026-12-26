@@ -42,7 +42,7 @@ class TestSensiveis(unittest.TestCase):
             marcar(self.conn, DESTINATARIO, "123", "X", "  ", "hugo")
 
     def test_documento_sem_digitos_e_recusado(self):
-        with self.assertRaises(ErroSensivel):
+        with self.assertRaisesRegex(ErroSensivel, "sem números"):
             marcar(self.conn, DESTINATARIO, "000", "X", "m", "hugo")
 
     def test_desmarcar_guarda_quem_e_some_dos_ativos(self):
@@ -99,7 +99,7 @@ class TestSensiveis(unittest.TestCase):
         sugerir(self.conn, DESTINATARIO, "123", "X", "JANELA", "PS-1")
         i = listar_sugestoes(self.conn)[0]["id"]
         decidir_sugestao(self.conn, i, False, "hugo")
-        with self.assertRaises(ErroSensivel):
+        with self.assertRaisesRegex(ErroSensivel, "Sugestão não encontrada ou já decidida"):
             decidir_sugestao(self.conn, i, True, "quecia")
         self.assertEqual(ativos(self.conn), set())
 
@@ -114,14 +114,14 @@ class TestSensiveis(unittest.TestCase):
         self.assertEqual(len(listar_sugestoes(self.conn)), 1)
 
     def test_tipo_invalido(self):
-        with self.assertRaises(ErroSensivel):
+        with self.assertRaisesRegex(ErroSensivel, "Tipo de cliente inválido"):
             marcar(self.conn, "OUTRO", "123", "X", "m", "hugo")
         with self.assertRaises(ErroSensivel):
             sugerir(self.conn, "OUTRO", "123", "X", "JANELA", "PS-1")
         self.assertFalse(self.conn.in_transaction)
 
     def test_sinal_invalido(self):
-        with self.assertRaises(ErroSensivel):
+        with self.assertRaisesRegex(ErroSensivel, "Sinal inválido"):
             sugerir(self.conn, DESTINATARIO, "123", "X", "OUTRO", "PS-1")
         self.assertEqual(listar_sugestoes(self.conn), [])
 

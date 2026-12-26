@@ -25,7 +25,7 @@ def listar(conn: sqlite3.Connection, filtros: dict | None = None) -> list[dict]:
         onde.append("s.sensivel = 1")
     ordem = " ".join(f"WHEN '{nivel}' THEN {i}" for i, nivel in enumerate(ORDEM_SITUACAO))
     cursor = conn.execute(
-        "SELECT s.*, d.data_original, d.retroativa FROM agente_situacoes s "
+        "SELECT s.*, d.data_original, d.retroativa, d.entrada_em FROM agente_situacoes s "
         "LEFT JOIN agente_datas_devidas d ON d.codigo_base = s.codigo_base "
         f"WHERE {' AND '.join(onde)} "
         f"ORDER BY CASE s.situacao {ordem} END, s.sensivel DESC, s.data_vigente, s.codigo_base", valores)
