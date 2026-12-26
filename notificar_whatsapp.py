@@ -56,7 +56,7 @@ vale clientes.forcar_destino, e sem ele nao manda).
 Assistente do WhatsApp (Hugo, 25/12/2026): mensagens a motorista e embarcador que
 nao sao de uma espera, origem "assistente_whatsapp" com teto proprio
 (assistente_whatsapp.teto_diario). Mesma trava da espera no cliente; os grupos de
-assistente_whatsapp.grupos_piloto recebem no proprio grupo.
+assistente_whatsapp.grupos_piloto recebem no proprio grupo (so com a chave do assistente ligada).
     avisar_assistente
 
 Pedido de pagamento pontual (Hugo, 18/11/2026), grupo FINANCEIRO + LOGÍSTICA:
@@ -1762,12 +1762,13 @@ def grupos_piloto(config: dict) -> set[str]:
 
 def _aplicar_trava_espera(config: dict, grupo_id: str, grupo_nome: str, texto: str) -> tuple[str, str, bool] | None:
     """Trava espera_cliente.forcar_destino_whatsapp -> (destino, texto, piloto); None = nao manda.
-    Grupo listado em grupos_piloto recebe no proprio grupo, mesmo com a trava em numero."""
+    Com assistente_whatsapp.ativo ligada, grupo listado em grupos_piloto recebe no proprio grupo,
+    mesmo com a trava em numero."""
     from nucleo import espera_cliente  # import tardio: evita ciclo
     destino = espera_cliente.destino_whatsapp(config)
     if destino is None or not grupo_id or not gateway_clientes_ok(config):
         return None
-    if not destino or grupo_id in grupos_piloto(config):
+    if not destino or (espera_cliente.assistente_ligado(config) and grupo_id in grupos_piloto(config)):
         return grupo_id, texto, False
     return f"{destino}@c.us", f"[teste → grupo {grupo_nome}]\n{texto}", True
 
@@ -1778,8 +1779,8 @@ def avisar_espera(espera_id: int, etapa: str, grupo_id: str, grupo_nome: str, te
     desligado | modo_teste | enviado | falhou | nao_enviado. Uma mensagem por espera e etapa
     (assinatura espera:<id>:<etapa>). Chave espera_cliente.ativo desligada = desligado, mesmo para
     espera ja aberta. Trava: espera_cliente.forcar_destino_whatsapp (ausente = desligado, numero =
-    piloto com '[teste -> grupo X]' na frente, "" = grupo real; grupo de grupos_piloto = sempre o
-    proprio grupo). Nunca levanta."""
+    piloto com '[teste -> grupo X]' na frente, "" = grupo real; grupo de grupos_piloto, com o
+    assistente ligado, = o proprio grupo). Nunca levanta."""
     try:
         from nucleo import espera_cliente  # import tardio: evita ciclo
         if not chaves_sistema.ligado(config, espera_cliente.CHAVE):

@@ -121,6 +121,14 @@ class Assistente(unittest.TestCase):
             self.assertEqual(d.call_args.args[3], "oi")
             self.assertEqual(d.call_args.args[1], origem)
 
+    def test_grupo_piloto_com_assistente_desligado_segue_a_trava(self):
+        config = _config_assistente("5511900000000", assistente=False, grupos_piloto=["grp@g.us"])
+        with mock.patch.object(nw, "despachar", return_value="enviado") as d:
+            self.assertEqual(_avisar(config), "enviado")
+        self.assertEqual(d.call_args.kwargs["grupo_id"], "5511900000000@c.us")
+        self.assertEqual(d.call_args.args[3], "[teste → grupo Marchef Operacao]\noi")
+        self.assertEqual(d.call_args.args[1], nw.ORIGEM_ESPERA_PILOTO)
+
     def test_grupo_fora_do_piloto_segue_a_trava(self):
         self.assertEqual(nw.grupos_piloto({}), set())
         config = _config_assistente("5511900000000", grupos_piloto=["outro@g.us"])
