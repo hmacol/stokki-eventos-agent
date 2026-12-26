@@ -1,0 +1,70 @@
+# -*- coding: utf-8 -*-
+"""
+agente_logistica/consulta.py
+
+Leituras da tela "Entregas na data": lista de pedidos, contagem por situacao, percentual
+entregue na data e hora da ultima apuracao. So faz SELECT nas tabelas do agente.
+"""
+import sqlite3
+from datetime import date, timedelta
+
+ORDEM_SITUACAO = ("ATRASADO", "EM_RISCO", "NO_PRAZO", "SEM_DATA")
+
+
+def listar(conn: sqlite3.Connection, filtros: dict | None = None) -> list[dict]:
+    """Pedidos abertos; sem o filtro `situacao`, so os ATRASADO e EM_RISCO. Filtro vazio e ignorado."""
+    filtros = filtros or {}
+    situacoes = [filtros["situacao"]] if filtros.get("situacao") else list(ORDEM_SITUACAO[:2])
+    onde = [f"s.situacao IN ({', '.join('?' * len(situacoes))})"]
+    valores = list(situacoes)
+    for filtro, coluna in (("regiao", "s.regiao"), ("data", "s.data_vigente")):
+        if filtros.get(filtro):
+            onde.append(f"{coluna} = ?")
+            valores.append(filtros[filtro])
+    if filtros.get("so_sensiveis"):
+        onde.append("s.sensivel = 1")
+    ordem = " ".join(f"WHEN '{nivel}' THEN {i}" for i, nivel in enumerate(ORDEM_SITUACAO))
+    cursor = conn.execute(
+        "SELECT s.*, d.data_original, d.retroativa FROM agente_situacoes s "
+        "LEFT JOIN agente_datas_devidas d ON d.codigo_base = s.codigo_base "
+        f"WHERE {' AND '.join(onde)} "
+        f"ORDER BY CASE s.situacao {ordem} END, s.sensivel DESC, s.data_vigente, s.codigo_base", valores)
+    itens = [dict(r) for r in cursor]
+    # busca de texto no Python: o LIKE do SQLite so ignora maiuscula sem acento e trata % e _ como curinga
+    for filtro, colunas in (("embarcador", ("embarcador_nome",)),
+                            ("q", ("codigo_base", "codigo_ativo", "destinatario_nome"))):
+        texto = (filtros.get(filtro) or "").casefold()
+        if texto:
+            itens = [i for i in itens if any(texto in (i[c] or "").casefold() for c in colunas)]
+    return itens
+
+
+def contar(conn: sqlite3.Connection) -> dict:
+    contagem = dict.fromkeys(ORDEM_SITUACAO, 0)
+    contagem["sensiveis_em_risco"] = 0
+    for nivel, total, sensiveis in conn.execute(
+            "SELECT situacao, COUNT(*), SUM(sensivel) FROM agente_situacoes GROUP BY situacao"):
+        contagem[nivel] = total
+        if nivel == "EM_RISCO":
+            contagem["sensiveis_em_risco"] = sensiveis
+    return contagem
+
+
+def indicador(conn: sqlite3.Connection, hoje: date) -> dict:
+    """% entregue na data nos pedidos com data original nos 7 dias ate ontem. Ainda aberto conta como falha."""
+    base, na_original, na_vigente = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(f.na_data_original), 0), COALESCE(SUM(f.na_data_vigente), 0) "
+        "FROM agente_datas_devidas d LEFT JOIN agente_desfechos f ON f.codigo_base = d.codigo_base "
+        "WHERE d.data_original BETWEEN ? AND ? AND d.retroativa = 0 "
+        "AND (f.desfecho IS NULL OR f.desfecho NOT IN ('CANCELADO', 'RETIRADO', 'SEM_REGISTRO'))",
+        ((hoje - timedelta(days=7)).isoformat(), (hoje - timedelta(days=1)).isoformat())).fetchone()
+
+    def pct(n: int) -> int | None:
+        return (200 * n + base) // (2 * base) if base else None   # meio arredonda para cima
+
+    return {"base": base, "na_original": na_original, "na_vigente": na_vigente,
+            "pct_original": pct(na_original), "pct_vigente": pct(na_vigente)}
+
+
+def ultima_apuracao(conn: sqlite3.Connection) -> str | None:
+    return conn.execute("SELECT MAX(atualizado_em) FROM agente_situacoes").fetchone()[0]
