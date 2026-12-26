@@ -1694,6 +1694,9 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            retido (selo "Retornando — no carro de {motorista}" no pool) ate
                            a /retornos receber; pool, rascunho e incremento pulam. Chave =
                            service_id (codigo pode ser combinado). Marcar 2x mantem 1 ativo.
+ duplicados_pool.py        Botao "Verificar duplicados" do pool (25/12): mesmo pedido
+                           (original/reentregas) pra aprovacao na tela; nao cancela
+                           sozinho. GET /api/planejamento/duplicados.
  conferir_pool.py          Antes do rascunho (sequência da tarde): pedido do
                            pool já entregue (Stokki Enviado + outro serviço
                            entregue na Vuupt ou Lalamove COMPLETED) é

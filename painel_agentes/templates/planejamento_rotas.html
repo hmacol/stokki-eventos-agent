@@ -1525,6 +1525,12 @@
     align-items: center; justify-content: center;
   }
   .modal-overlay-reagendar.aberto { display: flex; }
+  .modal-reagendar.modal-duplicados { width: 640px; max-width: calc(100vw - 24px); max-height: calc(100vh - 48px); overflow-y: auto; }
+  .modal-duplicados .grupo-duplicado { border: 1px solid var(--borda); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 12.5px; }
+  .modal-duplicados .copia-duplicada { display: grid; grid-template-columns: 20px 130px 1fr auto; gap: 8px; align-items: center; margin-top: 4px; }
+  .modal-duplicados h3 { margin: 10px 0 8px; font-size: 12px; text-transform: uppercase; color: var(--texto-suave); }
+  .modal-duplicados summary { cursor: pointer; font-weight: 600; font-size: 12.5px; margin: 10px 0 8px; }
+  .modal-duplicados .acoes button:disabled { opacity: 0.5; cursor: default; }
   /* Janela "Divulgar em grupos" (24/12): mensagem a esquerda, grupos de motoristas a direita */
   .modal-reagendar.modal-divulgar { width: 880px; max-height: calc(100vh - 48px); overflow-y: auto; }
   .modal-divulgar .divulgar-colunas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
@@ -2447,6 +2453,18 @@
   </div>
 </div>
 
+<div class="modal-overlay-reagendar" id="modal-duplicados">
+  <div class="modal-reagendar modal-duplicados" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-duplicados">
+    <h2 id="titulo-modal-duplicados">Pedidos duplicados no pool</h2>
+    <p class="subtitulo">Mesmo pedido mais de uma vez (original e reentregas). Excluir cancela o pedido na VUUPT; a Stokki não muda.</p>
+    <div id="duplicados-lista"></div>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="botao-fechar-duplicados">Fechar</button>
+      {% if pode_editar %}<button type="button" class="confirmar insucesso" id="botao-excluir-duplicados" disabled>Excluir marcados (0)</button>{% endif %}
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay-reagendar" id="modal-reagendar">
   <div class="modal-reagendar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-reagendar">
     <h2 id="titulo-modal-reagendar">Agendar / reagendar pedido</h2>
@@ -3086,6 +3104,7 @@
       <p><strong>Mapa:</strong> "Não alocados" mostra o pool em vermelho; "Alocados" e "Enviadas" mostram ou escondem as rotas; "Futuros" mostra os agendados pra depois (escondidos por padrão); "Em separação" mostra os que ainda não estão prontos na Stokki (escondidos por padrão). "Selecionar área" laça só o que está aparecendo no mapa: cada clique é um vértice, duplo clique conclui, Esc cancela.</p>
     </div>
     <button id="botao-atualizar-pool" type="button" class="botao" style="width:100%;margin-bottom:10px;">Atualizar (buscar novos pedidos)</button>
+    <button id="botao-verificar-duplicados" type="button" class="botao" style="width:100%;margin-bottom:10px;">Verificar duplicados</button>
     <div class="seletor-visao" id="seletor-visao" role="group" aria-label="Visão do pool">
       Visão:
       <button type="button" class="botao-mini" data-visao="classica" aria-pressed="true">Clássica</button>
@@ -7680,6 +7699,90 @@
     alert(textoResultadoMudarData(resp, r.status === "ENVIADO"));
     location.href = `${location.pathname}?data=${encodeURIComponent(resp.para)}`;
   }
+
+  // "Verificar duplicados" (25/12): lista os pedidos do pool com outra cópia (original/reentrega)
+  // e só exclui o que for marcado. Nada vem marcado.
+  const SITUACAO_DUPLICADO = {
+    ABERTO: "em aberto, fora do pool", EM_ROTA: "em rota", ENTREGUE: "entregue",
+    INSUCESSO: "insucesso", RETIRADA: "para retirada",
+  };
+
+  function grupoDuplicadoHtml(g) {
+    const ref = g.copias.find(c => c.destinatario) || {};
+    const dia = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "";
+    return `<div class="grupo-duplicado">
+      <strong>${escaparHtml(g.base)}</strong> · ${escaparHtml(ref.remetente || "?")} → ${escaparHtml(ref.destinatario || "?")}
+      ${g.copias.map(c => `<label class="copia-duplicada">
+        <span>${c.no_pool && PODE_EDITAR ? `<input type="checkbox" value="${Number(c.service_id)}" data-codigo="${escaparHtml(c.codigo)}">` : ""}</span>
+        <span>${escaparHtml(c.codigo)}</span>
+        <span>${c.no_pool ? "<strong>no pool</strong>" : escaparHtml(SITUACAO_DUPLICADO[c.situacao] || c.situacao)}</span>
+        <span>${c.agendado_para ? "agendado " + dia(c.agendado_para) : ""}</span>
+      </label>`).join("")}
+    </div>`;
+  }
+
+  function marcadosDuplicados() {
+    return Array.from(document.querySelectorAll("#duplicados-lista input:checked"));
+  }
+
+  async function abrirDuplicados(botao) {
+    const original = botao.textContent;
+    botao.disabled = true;
+    botao.textContent = "Verificando...";
+    try {
+      const data = new URLSearchParams(location.search).get("data");
+      const resp = await fetch(`${BASE_PATH}/api/planejamento/duplicados${data ? "?data=" + encodeURIComponent(data) : ""}`);
+      const dados = await resp.json();
+      if (!resp.ok) throw new Error(dados.erro || "Falha ao verificar");
+      const suspeitos = dados.grupos.filter(g => g.suspeito);
+      const normais = dados.grupos.filter(g => !g.suspeito);
+      document.getElementById("duplicados-lista").innerHTML =
+        `<h3>Suspeitos (${suspeitos.length})</h3>` +
+        (suspeitos.map(grupoDuplicadoHtml).join("") || "<p class='subtitulo'>Nenhum duplicado suspeito no pool.</p>") +
+        (normais.length ? `<details><summary>Reentregas normais (${normais.length}): as outras cópias só tiveram insucesso</summary>
+          ${normais.map(grupoDuplicadoHtml).join("")}</details>` : "");
+      atualizarBotaoExcluirDuplicados();
+      document.getElementById("modal-duplicados").classList.add("aberto");
+    } catch (e) {
+      alert(`Falha ao verificar duplicados: ${e.message}`);
+    } finally {
+      botao.disabled = false;
+      botao.textContent = original;
+    }
+  }
+
+  function atualizarBotaoExcluirDuplicados() {
+    const botao = document.getElementById("botao-excluir-duplicados");
+    if (!botao) return;
+    const n = marcadosDuplicados().length;
+    botao.textContent = `Excluir marcados (${n})`;
+    botao.disabled = !n;
+  }
+
+  // mesmo endpoint do ×, um por vez: falha em um não impede os outros
+  async function excluirDuplicados(botao) {
+    const marcados = marcadosDuplicados();
+    const codigos = marcados.map(c => c.dataset.codigo);
+    if (!confirm(`Cancelar ${marcados.length} pedido(s) na VUUPT? Essa ação não pode ser desfeita.\n\n${codigos.join(", ")}`)) return;
+    botao.disabled = true;
+    const falhas = [];
+    for (let i = 0; i < marcados.length; i++) {
+      botao.textContent = `Cancelando ${i + 1}/${marcados.length}...`;
+      try {
+        await postJSON("/api/planejamento/cancelar-pedido", { service_id: Number(marcados[i].value), rascunho_id: null });
+      } catch (e) {
+        falhas.push(`• ${codigos[i]}: ${e.message}`);
+      }
+    }
+    if (falhas.length) alert(`${falhas.length} de ${marcados.length} pedido(s) não puderam ser cancelados:\n${falhas.join("\n")}`);
+    location.reload();
+  }
+
+  document.getElementById("botao-verificar-duplicados").addEventListener("click", e => abrirDuplicados(e.currentTarget));
+  document.getElementById("botao-fechar-duplicados").addEventListener("click",
+    () => document.getElementById("modal-duplicados").classList.remove("aberto"));
+  document.getElementById("duplicados-lista").addEventListener("change", atualizarBotaoExcluirDuplicados);
+  document.getElementById("botao-excluir-duplicados")?.addEventListener("click", e => excluirDuplicados(e.currentTarget));
 
   async function cancelarPedido(serviceId, rascunhoId, botaoOrigem) {
     // rascunhoId é null pro pool; pra parada em rota (rascunho ainda
