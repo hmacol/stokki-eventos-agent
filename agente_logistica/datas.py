@@ -141,8 +141,14 @@ def _eventos(linha: sqlite3.Row, fato: dict, corte: time, agora: datetime) -> tu
 
     if (fato["alteracao_endereco_id"] or 0) > (linha["alteracao_endereco_id"] or 0):
         campos["alteracao_endereco_id"] = fato["alteracao_endereco_id"]
-        if vigente and not data_cliente:   # a data que o cliente escolheu vale tambem no endereco novo
-            trocar(proximo(fato["alteracao_endereco_em"]), "ENDERECO_ALTERADO", CLIENTE)
+        # A data que o cliente escolheu vale tambem no endereco novo, enquanto for ela a vigente.
+        if vigente and vigente != data_cliente:
+            # A regra inteira, como um pedido que entrou no momento da troca: so o proximo dia de rota
+            # antecipava quem ja estava na Grande SP.
+            nova = _calcular({**fato, "entrada_em": fato["alteracao_endereco_em"], "data_cliente": None,
+                              "primeira_gravada": None}, corte).data
+            if nova:   # endereco novo sem data (ex.: area nao atendida): a vigente fica como esta
+                trocar(nova.isoformat(), "ENDERECO_ALTERADO", CLIENTE)
 
     return campos, trocas
 

@@ -160,6 +160,36 @@ class TestDatas(unittest.TestCase):
         l = aplicar_eventos(self.conn, l, f, CORTE, datetime(2026, 11, 10, 10, 5))
         self.assertEqual(l["data_vigente"], "2026-11-11")
 
+    def test_troca_dentro_da_grande_sp_vira_o_3o_dia_util_da_troca(self):   # terca 10/11 -> sexta 13/11
+        l = garantir(self.conn, self.fato(primeira_gravada=date(2026, 11, 10)), CORTE, self.agora)   # vigente 12/11
+        f = self.fato(primeira_gravada=date(2026, 11, 10), alteracao_endereco_id=7,
+                      alteracao_endereco_em=datetime(2026, 11, 10, 10, 0))
+        l = aplicar_eventos(self.conn, l, f, CORTE, datetime(2026, 11, 10, 10, 5))
+        self.assertEqual((l["data_original"], l["data_vigente"]), ("2026-11-12", "2026-11-13"))
+        h = historico(self.conn, "PS-1")
+        self.assertEqual([(x["motivo"], x["causa"], x["de"], x["para"]) for x in h],
+                         [("ENDERECO_ALTERADO", "CLIENTE", "2026-11-12", "2026-11-13")])
+
+    def test_endereco_novo_sem_data_mantem_a_vigente(self):
+        l = garantir(self.conn, self.fato(), CORTE, self.agora)
+        f = self.fato(sem_data_motivo="AREA_NAO_ATENDIDA", alteracao_endereco_id=7,
+                      alteracao_endereco_em=datetime(2026, 11, 10, 10, 0))
+        l = aplicar_eventos(self.conn, l, f, CORTE, datetime(2026, 11, 10, 10, 5))
+        self.assertEqual((l["data_vigente"], l["alteracao_endereco_id"]), ("2026-11-12", 7))
+        self.assertEqual(historico(self.conn, "PS-1"), [])
+
+    def test_endereco_alterado_depois_que_a_vigente_passou_da_data_do_cliente_recalcula(self):
+        cliente = dict(data_cliente=date(2026, 11, 10))
+        l = garantir(self.conn, self.fato(**cliente), CORTE, self.agora)
+        insucesso = dict(insucesso_em=datetime(2026, 11, 10, 11, 0))
+        l = aplicar_eventos(self.conn, l, self.fato(**cliente, **insucesso), CORTE, datetime(2026, 11, 10, 11, 5))
+        self.assertEqual(l["data_vigente"], "2026-11-11")
+        f = self.fato(**cliente, **insucesso, alteracao_endereco_id=7,
+                      alteracao_endereco_em=datetime(2026, 11, 10, 12, 0))
+        l = aplicar_eventos(self.conn, l, f, CORTE, datetime(2026, 11, 10, 12, 5))
+        self.assertEqual(l["data_vigente"], "2026-11-13")
+        self.assertEqual([h["motivo"] for h in historico(self.conn, "PS-1")], ["REENTREGA", "ENDERECO_ALTERADO"])
+
     def test_endereco_alterado_nao_apaga_a_data_do_cliente(self):
         l = garantir(self.conn, self.fato(data_cliente=date(2026, 11, 20)), CORTE, self.agora)
         f = self.fato(data_cliente=date(2026, 11, 20), endereco=CAMPINAS, alteracao_endereco_id=7,
