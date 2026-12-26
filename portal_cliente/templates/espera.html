@@ -49,7 +49,7 @@
 {% for frase in registro %}<div class="ok" role="status">{{ frase }}</div>{% endfor %}
 {% elif confirmar %}
 <form method="post" action="{{ url_for('espera_decidir', token=token) }}">
-  <div class="aviso" role="alert">O retorno da mercadoria gera cobrança de reentrega conforme a tabela vigente.</div>
+  <div class="aviso" role="alert">O motorista será orientado a retornar com a mercadoria. Esta decisão é final.</div>
   <input type="hidden" name="nome" value="{{ nome }}">
   <input type="hidden" name="decisao" value="retornar">
   <input type="hidden" name="confirmo_retorno" value="1">

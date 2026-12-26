@@ -64,7 +64,7 @@ class TokenEspera(unittest.TestCase):
         self.assertEqual(link_espera.VALIDADE_HORAS, 48)
 
 
-AVISO_REENTREGA = "O retorno da mercadoria gera cobrança de reentrega conforme a tabela vigente."
+AVISO_RETORNO = "O motorista será orientado a retornar com a mercadoria. Esta decisão é final."
 CONFIG = {}
 # horarios fixos das fotos em relacao a abertura da espera (nada depende do relogio)
 ANTES, ABERTA_EM, DEPOIS = "2026-12-18 09:00:00", "2026-12-18 10:00:00", "2026-12-18 10:30:00"
@@ -196,12 +196,14 @@ class PaginaEspera(unittest.TestCase):
         self.assertEqual(r.status_code, 303)
         self.assertEqual(self._estado(eid)["decisao"], "RESOLVIDO")
 
-    def test_retornar_pede_confirmacao_com_o_texto_da_reentrega(self):
+    def test_retornar_pede_confirmacao_sem_falar_em_cobranca(self):
         eid = self._espera()
         r = self._decidir(self._cliente(), eid, nome="Maria Souza", decisao="retornar")
         self.assertEqual(r.status_code, 200)
         texto = r.get_data(as_text=True)
-        self.assertIn(AVISO_REENTREGA, texto)
+        self.assertIn(AVISO_RETORNO, texto)
+        self.assertNotIn("cobrança", texto)   # Hugo 25/12: o cliente nao le aviso de cobranca
+        self.assertNotIn("reentrega", texto)
         self.assertIn("Confirmar retorno", texto)
         self.assertIn("Voltar", texto)
         self.assertEqual(self._estado(eid)["estado"], "ABERTA")
