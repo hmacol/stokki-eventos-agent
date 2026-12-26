@@ -4005,6 +4005,27 @@ def pedidos_canhoto_vuupt(checklist_id):
     return send_file(caminho, mimetype="application/pdf")
 
 
+@app.route("/pedidos/canhoto/abrir/<codigo>")
+@requer_auth(niveis=_NIVEIS_LEITURA_CANHOTO)
+def pedidos_canhoto_abrir(codigo):
+    """Link direto pro canhoto do pedido entregue: redireciona pro primeiro que existir (Vuupt, manual,
+    app). So procura no clique, pra nao consultar a Vuupt ao montar a lista."""
+    codigo = codigo.strip().lstrip("#").upper()
+    if not _RE_CODIGO_CANHOTO.fullmatch(codigo):
+        abort(404)
+    from nucleo import banco as nucleo_banco
+    conn = nucleo_banco.conectar()
+    try:
+        itens = acoes_pedidos.comprovantes(
+            codigo, token=_carregar_config().get("vuupt_api", {}).get("token", ""), conn=conn)
+    finally:
+        conn.close()
+    for item in itens:
+        if not item["rotulo"].startswith("Foto do insucesso"):
+            return redirect(item["url"])
+    return f"Nenhum canhoto encontrado para {codigo}.", 404
+
+
 @app.route("/pedidos/canhoto/manual/<codigo>.pdf")
 @requer_auth(niveis=_NIVEIS_LEITURA_CANHOTO)
 def pedidos_canhoto_manual(codigo):

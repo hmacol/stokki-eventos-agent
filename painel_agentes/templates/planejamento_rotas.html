@@ -7714,7 +7714,8 @@
       <strong>${escaparHtml(g.base)}</strong> · ${escaparHtml(ref.remetente || "?")} → ${escaparHtml(ref.destinatario || "?")}
       ${g.copias.map(c => `<label class="copia-duplicada">
         <span>${c.no_pool && PODE_EDITAR ? `<input type="checkbox" value="${Number(c.service_id)}" data-codigo="${escaparHtml(c.codigo)}">` : ""}</span>
-        <span>${escaparHtml(c.codigo)}</span>
+        <span><a href="${BASE_PATH}/consulta/pedido/${encodeURIComponent(c.codigo)}" target="_blank" rel="noopener" title="Abrir a consulta do pedido">${escaparHtml(c.codigo)}</a>
+          ${c.situacao === "ENTREGUE" ? `<br><a href="${BASE_PATH}/pedidos/canhoto/abrir/${encodeURIComponent(c.codigo)}" target="_blank" rel="noopener">ver canhoto</a>` : ""}</span>
         <span>${c.no_pool ? "<strong>no pool</strong>" : escaparHtml(SITUACAO_DUPLICADO[c.situacao] || c.situacao)}${c.motivo && !c.no_pool ? ": " + escaparHtml(c.motivo) : ""}</span>
         <span>${c.agendado_para ? "agendado " + dia(c.agendado_para) : ""}</span>
       </label>`).join("")}
