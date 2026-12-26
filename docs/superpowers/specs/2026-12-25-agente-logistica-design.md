@@ -44,6 +44,33 @@ para isso acontecer é o Hugo.
 | Cliente sensível | Regra da seção 6.4, aprovada. |
 | Como construir | Abordagem C da seção 4. |
 
+### Ajuste do Hugo em 26/12: quem fala é o atendimento
+
+Vale por cima das linhas "Autonomia" e "Conversa" da tabela acima e de tudo
+neste documento que diga que o agente de logística conversa com alguém de
+fora.
+
+- O agente de logística **não conversa com motorista nem com cliente**. Ele
+  só **reporta a necessidade** ao assistente de organização e atendimento
+  (o que precisa ser perguntado ou avisado, a quem, sobre qual pedido, até
+  quando e por quê).
+- **Quem conduz toda a comunicação**, com motoristas e com clientes, é o
+  atendimento.
+- A resposta volta ao agente de logística como fato (data nova, endereço
+  confirmado, motivo da baixa), para ele seguir o caso.
+
+Não muda a etapa 1, que não conversa com ninguém. Muda o desenho das etapas
+2 e 3. A decidir no desenho da etapa 2:
+
+- como a necessidade chega ao atendimento (fila própria, chamado, demanda) e
+  como a resposta volta ligada ao caso;
+- se o pedido de apoio à Quécia e os pedidos às áreas internas (galpão,
+  expedição) também passam pelo assistente de atendimento ou continuam
+  saindo direto do agente de logística;
+- qual é exatamente o "assistente de organização e atendimento": o
+  assistente do atendimento que já existe (`assistente_atendimento/`, chat
+  em `/assistente`) ou um novo.
+
 Leituras de quem escreveu, apresentadas ao Hugo e não contestadas:
 
 - "Central de Atendimento" é a tela `/atendimento` do painel (chamados do
@@ -117,7 +144,7 @@ núcleo + retrato da Stokki + vigia
         |
    [3] IA com ferramentas limitadas
         |-- ler ficha / consultar Stokki           (leitura)
-        |-- conversar na Central + aviso WhatsApp  (sozinho)
+        |-- reportar a necessidade ao atendimento  (sozinho; quem fala é o atendimento, ajuste de 26/12)
         '-- PROPOR alteração                       (fila de aprovação)
                     |
               pessoa aprova -> executor chama a ação que já existe
@@ -132,7 +159,7 @@ Nenhum arquivo dele importa cliente da Vuupt (o teste
 | Etapa | Entrega | Usa IA | Escreve fora das próprias tabelas |
 |---|---|---|---|
 | 1. Enxergar | Data devida, risco, ficha do pedido, cliente sensível, pergunta ao agente | só na pergunta (leitura) | não |
-| 2. Conversar | Casos, diário, conversa na Central com motorista e embarcador (aviso por WhatsApp), pedido de apoio à Quécia pelo WhatsApp | sim | mensagens na Central e no WhatsApp |
+| 2. Conversar | Casos, diário e **reporte das necessidades ao assistente de atendimento**, que conduz a conversa com motorista e cliente (ajuste de 26/12, seção 2); pedido de apoio à Quécia | sim | necessidades entregues ao atendimento |
 | 3. Conferir entrega | Confronta baixa com canhoto, localização e o que o motorista diz; propõe correção | sim | via aprovação |
 | 4. Rotas | Sugere encaixe e revisa rota criada | sim | via aprovação |
 | 5. Aprender | Placar de acerto por tipo de ação, autonomia liberada pelo Hugo, propostas de melhoria | sim | não |
