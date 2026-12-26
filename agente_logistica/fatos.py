@@ -10,13 +10,14 @@ sao gravadas em hora local (o nucleo converte o UTC da Vuupt ao gravar), entao n
 import logging
 import re
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from agente_logistica.data_devida import (
     AGUARDANDO_DATA_CLIENTE, AGUARDANDO_TRANSPORTADORA, AREA_NAO_ATENDIDA, DEDICADO_SEM_DATA, RETIRADA,
     SEM_CADASTRO_NUCLEO,
 )
+from agente_logistica.sensiveis import chave_documento
 from nucleo.prontidao_stokki import EMBARCADORES_ESPERA_NAO_BARRA, STATUS_STOKKI_BARRA_ROTA, codigos_base
 from regras.complexidade_entrega import carregar_ajustes_manuais, dias_efetivos
 from regras.transportadoras import CatalogoTransportadoras
@@ -51,8 +52,9 @@ def coletar(conn: sqlite3.Connection, agora: datetime, *, ajustes_cliente: dict 
         for base in codigos_base(f["codigo"]):
             por_base.setdefault(base, []).append(f)
 
-    dados = _carregar(conn)
-    return [_montar(conn, base, fatos, dados, ajustes_cliente, catalogo) for base, fatos in por_base.items()]
+    dados = _carregar(conn, agora.date())
+    montados = (_montar(conn, base, fatos, dados, ajustes_cliente, catalogo) for base, fatos in por_base.items())
+    return [m for m in montados if m]
 
 
 def _carregar_catalogo(conn: sqlite3.Connection) -> CatalogoTransportadoras | None:
@@ -63,15 +65,35 @@ def _carregar_catalogo(conn: sqlite3.Connection) -> CatalogoTransportadoras | No
         return None
 
 
-def _agrupar_por_base(linhas, coluna: str) -> dict[str, list[sqlite3.Row]]:
-    grupos: dict[str, list[sqlite3.Row]] = {}
+def _agrupar_por_base(linhas, coluna: str) -> dict[str, list]:
+    grupos: dict[str, list] = {}
     for r in linhas:
         for base in codigos_base(r[coluna]):
             grupos.setdefault(base, []).append(r)
     return grupos
 
 
-def _carregar(conn: sqlite3.Connection) -> dict:
+def _insucessos(conn: sqlite3.Connection) -> list[dict]:
+    """Insucessos do mais antigo pro mais novo: paradas e, para a baixa fora de rota (que nao tem parada),
+    a linha de nucleo_servicos. Servico que tem parada INSUCESSO fica de fora: a hora boa e a da parada
+    (em rota operada pelo app, o servico guarda a hora da copia mandada pra Vuupt)."""
+    paradas = _consultar(conn, """
+        SELECT codigo, service_id, completed_at, motivo_texto FROM nucleo_paradas
+        WHERE situacao = 'INSUCESSO' AND completed_at IS NOT NULL ORDER BY id
+    """)
+    com_parada = {p["service_id"] for p in paradas}
+    motivos = {r["vuupt_failed_reason_id"]: r["motivo_texto"] for r in _consultar(
+        conn, "SELECT vuupt_failed_reason_id, motivo_texto FROM motivos_ocorrencia")}
+    lista = [{"codigo": s["codigo"], "em": s["concluido_em"], "motivo": motivos.get(s["failed_reason_id"])}
+             for s in _consultar(conn, """
+                 SELECT vuupt_service_id, codigo, concluido_em, failed_reason_id FROM nucleo_servicos
+                 WHERE status = 'INSUCESSO' AND concluido_em IS NOT NULL
+             """) if s["vuupt_service_id"] not in com_parada]
+    lista += [{"codigo": p["codigo"], "em": p["completed_at"], "motivo": p["motivo_texto"]} for p in paradas]
+    return sorted(lista, key=lambda i: i["em"])   # estavel: no empate fica a parada, que entrou depois
+
+
+def _carregar(conn: sqlite3.Connection, hoje: date) -> dict:
     """Uma consulta por tabela, tudo em dict antes do laco."""
     pedidos = _consultar(conn, """
         SELECT codigo, remetente_nome, remetente_codigo, destinatario_nome, destinatario_codigo, endereco,
@@ -79,13 +101,16 @@ def _carregar(conn: sqlite3.Connection) -> dict:
         FROM nucleo_pedidos
     """)
     # Parada INSUCESSO ou CANCELADA (tirada da rota) nao conta: a tentativa acabou, o pedido precisa de
-    # rota nova. A ultima linha de cada codigo (maior data_rota) e a que vale.
+    # rota nova. Rota de dia passado tambem nao, e data_rota NULL vale como hoje: mesmo criterio de
+    # nucleo/em_rota.rota_segura_o_pedido (o pedido voltou ao pool).
+    # A ultima linha de cada codigo (maior data_rota) e a que vale.
     rotas = {vigia_banco.normalizar(r["codigo"]): r for r in _consultar(conn, """
-        SELECT p.codigo, r.id, r.data_rota, r.agent_id, r.motorista_nome, r.iniciada_em
+        SELECT p.codigo, r.id, COALESCE(r.data_rota, :hoje) AS data_rota, r.agent_id, r.motorista_nome, r.iniciada_em
         FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id
         WHERE r.status != 'CANCELADA' AND p.situacao NOT IN ('INSUCESSO', 'CANCELADA') AND p.codigo IS NOT NULL
-        ORDER BY r.data_rota, r.id
-    """)}
+          AND COALESCE(r.data_rota, :hoje) >= :hoje
+        ORDER BY 3, r.id
+    """, {"hoje": hoje.isoformat()})}
     agendamentos = _consultar(conn, """
         SELECT pedido, status, data_agendada, horario_inicio_agendado FROM agendamentos_pedido
         WHERE status IN ('PENDENTE', 'RESPONDIDO') ORDER BY respondido_em, id
@@ -99,16 +124,15 @@ def _carregar(conn: sqlite3.Connection) -> dict:
     dedicados = _consultar(conn, "SELECT codigo_pedido, service_id FROM pedidos_dedicados WHERE removido_em IS NULL")
     # SELECT *: banco anterior a 26/11 nao tem a coluna codigo
     area = [dict(r) for r in _consultar(conn, "SELECT * FROM pedidos_area_notificada")]
+    # tipo veio por ALTER TABLE (chamado de motorista); sem a coluna, todo chamado e de cliente
+    so_cliente = "AND tipo = 'CLIENTE'" if "tipo" in _colunas(conn, "portal_chamados") else ""
     return {
         "abertos": {r["codigo"]: r for r in _consultar(conn, "SELECT * FROM vigia_stokki_abertos")},
         "vigia": {r["codigo"]: r for r in _consultar(conn, "SELECT * FROM vigia_pedidos")},
         "pedidos": {vigia_banco.normalizar(r["codigo"]): r for r in pedidos},
         "pedidos_da_base": _agrupar_por_base(pedidos, "codigo"),
         "rotas": rotas,
-        "insucessos": _agrupar_por_base(_consultar(conn, """
-            SELECT codigo, completed_at, motivo_texto FROM nucleo_paradas
-            WHERE situacao = 'INSUCESSO' AND completed_at IS NOT NULL ORDER BY completed_at, id
-        """), "codigo"),
+        "insucessos": _agrupar_por_base(_insucessos(conn), "codigo"),
         "respondidos": _agrupar_por_base(
             [r for r in agendamentos if r["status"] == "RESPONDIDO" and _d(r["data_agendada"])], "pedido"),
         "pendentes": {vigia_banco.normalizar(r["pedido"]) for r in agendamentos if r["status"] == "PENDENTE"},
@@ -121,11 +145,11 @@ def _carregar(conn: sqlite3.Connection) -> dict:
         "pausas": _agrupar_por_base(_consultar(
             conn, "SELECT codigo, retomado_em FROM pedidos_pausados_cliente ORDER BY retomado_em"), "codigo"),
         "alteracoes": {r["codigo_base"]: r for r in _consultar(
-            conn, "SELECT id, codigo_base, criado_em FROM alteracoes_entrega_portal WHERE status = 'APLICADA' ORDER BY id")},
-        "chamados": _agrupar_por_base(_consultar(conn, """
-            SELECT pedido_ref, cnpj_embarcador FROM portal_chamados
-            WHERE tipo = 'CLIENTE' AND status != 'RESOLVIDO' ORDER BY id
-        """), "pedido_ref"),
+            conn, "SELECT id, codigo_base, criado_em FROM alteracoes_entrega_portal "
+                  "WHERE status = 'APLICADA' AND endereco_json IS NOT NULL ORDER BY id")},
+        "chamados": _agrupar_por_base(_consultar(
+            conn, f"SELECT pedido_ref, cnpj_embarcador FROM portal_chamados "
+                  f"WHERE status != 'RESOLVIDO' {so_cliente} ORDER BY id"), "pedido_ref"),
     }
 
 
@@ -139,7 +163,7 @@ def _tentativa(codigo: str, base: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _montar(conn, base: str, fatos: list[dict], dados: dict, ajustes_cliente: dict, catalogo) -> dict:
+def _montar(conn, base: str, fatos: list[dict], dados: dict, ajustes_cliente: dict, catalogo) -> dict | None:
     ativo = max(fatos, key=lambda f: (f.get("_criado") or datetime.min, _tentativa(f["codigo"], base)))
     codigo, sid = ativo["codigo"], ativo["service_id"]
     codigos = list(dict.fromkeys(f["codigo"] for f in fatos))
@@ -157,7 +181,11 @@ def _montar(conn, base: str, fatos: list[dict], dados: dict, ajustes_cliente: di
                 for r in dados["pedidos_da_base"].get(base, [])]
     if aberto:
         entradas.append((_dt(aberto["primeira_vez_em"]), "RETRATO_STOKKI"))
-    entrada_em, entrada_fonte = min((e for e in entradas if e[0]), key=lambda e: e[0])
+    entradas = [e for e in entradas if e[0]]
+    if not entradas:   # saiu do retrato da Stokki entre as leituras desta rodada
+        logger.warning(f"{base}: sem registro de entrada, fora desta rodada")
+        return None
+    entrada_em, entrada_fonte = min(entradas, key=lambda e: e[0])
 
     agendado = _d(campo("agendamento_inicio"))
     dedicado = base in dados["dedicados"] or sid in dados["dedicados_id"]
@@ -193,7 +221,10 @@ def _montar(conn, base: str, fatos: list[dict], dados: dict, ajustes_cliente: di
     pausas = dados["pausas"].get(base, [])
     pausado = any(p["retomado_em"] is None for p in pausas)
     alteracao = dados["alteracoes"].get(base)
-    chamado = dados["chamados"].get(base, [None])[-1]
+    # pedido_ref e texto livre: so vale chamado aberto pelo proprio embarcador do pedido
+    embarcador = chave_documento(campo("remetente_codigo"))
+    chamados = [c["cnpj_embarcador"] for c in dados["chamados"].get(base, [])
+                if embarcador and chave_documento(c["cnpj_embarcador"]) == embarcador]
     status_stokki = aberto["status_stokki"] if aberto else None
 
     return {
@@ -217,13 +248,13 @@ def _montar(conn, base: str, fatos: list[dict], dados: dict, ajustes_cliente: di
         "rota_enviada": rota is not None,
         "rota_tem_motorista": bool(rota and (rota["agent_id"] or rota["motorista_nome"])),
         "rota_iniciada": bool(rota and rota["iniciada_em"]),
-        "insucesso_em": _dt(insucesso["completed_at"]) if insucesso else None,
-        "insucesso_motivo": insucesso["motivo_texto"] if insucesso else None,
+        "insucesso_em": _dt(insucesso["em"]) if insucesso else None,
+        "insucesso_motivo": insucesso["motivo"] if insucesso else None,
         "vigia_estado": vigia_estado, "vigia_vencido": bool(vigia and vigia["vencido"]),
         "vigia_motivo": vigia["motivo"] if vigia else None,
         "pausado": pausado,
         "retomado_em": _dt(pausas[-1]["retomado_em"]) if pausas and not pausado else None,
         "alteracao_endereco_id": alteracao["id"] if alteracao else None,
         "alteracao_endereco_em": _dt(alteracao["criado_em"]) if alteracao else None,
-        "chamado_cnpj": (chamado["cnpj_embarcador"] or None) if chamado else None,
+        "chamado_cnpj": chamados[-1] if chamados else None,
     }

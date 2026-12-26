@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -17,6 +18,7 @@ from nucleo import banco as nucleo_banco
 from regras import alteracoes_entrega
 from roteirizacao import registro_dia_fixo
 from vigia import banco as vigia_banco
+from vigia.vigiar import coletar_fatos
 
 AGORA = datetime(2026, 11, 11, 10, 0)   # quarta
 ONTEM, HOJE, AMANHA = "2026-11-10", "2026-11-11", "2026-11-12"
@@ -116,6 +118,12 @@ class TestFatos(unittest.TestCase):
         self.conn.execute("INSERT INTO vigia_pedidos (codigo, estado, motivo, desde, vencido, visto_em) "
                           "VALUES (?, ?, ?, '2026-11-11 05:00:00', ?, '2026-11-11 05:00:00')",
                           (codigo, estado, motivo, vencido))
+
+    def _rascunho(self, data, *service_ids):
+        self.conn.executescript(RASCUNHOS)
+        self.conn.execute("INSERT INTO rascunhos_rota VALUES (1, ?, 'L1', 'Rota A', 'RASCUNHO', '2026-11-11 08:00:00')",
+                          (data,))
+        self.conn.executemany("INSERT INTO rascunhos_parada VALUES (1, ?)", [(i,) for i in service_ids])
 
     def _por_base(self, ajustes=None):
         return {f["codigo_base"]: f for f in fatos.coletar(self.conn, self.agora, ajustes_cliente=ajustes or {},
@@ -256,6 +264,45 @@ class TestFatos(unittest.TestCase):
         self._parada("PS-10", self._rota(ONTEM, motorista=None))
         self.assertEqual(self._rota_do_fato(self._por_base()["PS-10"]), (date(2026, 11, 11), True, True, True))
 
+    def test_rota_de_dia_passado_nao_segura_o_pedido(self):
+        self._parada("PS-10", self._rota(ONTEM, iniciada="2026-11-10 06:00:00"))
+        self.assertEqual(self._rota_do_fato(self._por_base()["PS-10"]), (None, False, False, False))
+
+    def test_rota_de_dia_passado_com_rascunho_novo(self):
+        self._parada("PS-10", self._rota(ONTEM, iniciada="2026-11-10 06:00:00"))
+        self._rascunho(AMANHA, 10)
+        self.assertEqual(self._rota_do_fato(self._por_base()["PS-10"]), (date(2026, 11, 12), False, False, False))
+
+    def _servico(self, sid, codigo, concluido, motivo_id=None):
+        self.conn.execute("INSERT INTO nucleo_servicos (vuupt_service_id, codigo, status, concluido_em, failed_reason_id) "
+                          "VALUES (?, ?, 'INSUCESSO', ?, ?)", (sid, codigo, concluido, motivo_id))
+
+    def test_insucesso_fora_de_rota_vem_do_servico(self):
+        self._servico(1, "PS-1", "2026-11-10 15:00:00", 5431)
+        f = self._por_base()["PS-1"]
+        self.assertEqual((f["insucesso_em"], f["insucesso_motivo"]), (datetime(2026, 11, 10, 15, 0), None))
+        self.conn.execute("CREATE TABLE motivos_ocorrencia (id INTEGER PRIMARY KEY, vuupt_failed_reason_id INTEGER, "
+                          "motivo_texto TEXT)")
+        self.conn.execute("INSERT INTO motivos_ocorrencia VALUES (1, 5431, 'Local fechado')")
+        self.assertEqual(self._por_base()["PS-1"]["insucesso_motivo"], "Local fechado")
+
+    def test_vale_o_insucesso_mais_recente_entre_parada_e_servico(self):
+        self._parada("PS-1", self._rota(ONTEM), "INSUCESSO", "2026-11-10 15:00:00", "Cliente ausente")
+        self._servico(1, "PS-1", "2026-11-09 15:00:00")
+        f = self._por_base()["PS-1"]
+        self.assertEqual((f["insucesso_em"], f["insucesso_motivo"]), (datetime(2026, 11, 10, 15, 0), "Cliente ausente"))
+        self._servico(101, "PS-1-R1", "2026-11-11 08:00:00")
+        f = self._por_base()["PS-1"]
+        self.assertEqual((f["insucesso_em"], f["insucesso_motivo"]), (datetime(2026, 11, 11, 8, 0), None))
+
+    def test_servico_da_propria_parada_nao_troca_a_hora_do_aparelho(self):
+        # rota operada pelo app: a Vuupt recebe a copia minutos depois e grava essa hora no servico
+        self._parada("PS-1", self._rota(ONTEM), "INSUCESSO", "2026-11-10 15:00:00", "Cliente ausente")
+        self.conn.execute("UPDATE nucleo_paradas SET service_id = 1 WHERE codigo = 'PS-1'")
+        self._servico(1, "PS-1", "2026-11-10 15:07:00")
+        f = self._por_base()["PS-1"]
+        self.assertEqual((f["insucesso_em"], f["insucesso_motivo"]), (datetime(2026, 11, 10, 15, 0), "Cliente ausente"))
+
     def test_insucesso_de_hoje_precisa_de_rota_nova(self):
         self._parada("PS-1-R1", self._rota(HOJE, iniciada="2026-11-11 06:00:00"), "INSUCESSO",
                      "2026-11-11 09:30:00", "Cliente ausente")
@@ -273,10 +320,7 @@ class TestFatos(unittest.TestCase):
         self.assertEqual(f["insucesso_em"], datetime(2026, 11, 10, 15, 0))
 
     def test_planejado_para_e_o_menor_entre_rascunho_e_rota(self):
-        self.conn.executescript(RASCUNHOS)
-        self.conn.execute("INSERT INTO rascunhos_rota VALUES (1, ?, 'L1', 'Rota A', 'RASCUNHO', '2026-11-11 08:00:00')",
-                          (HOJE,))
-        self.conn.executemany("INSERT INTO rascunhos_parada VALUES (1, ?)", [(10,), (11,)])
+        self._rascunho(HOJE, 10, 11)
         por_base = self._por_base()
         self.assertEqual(self._rota_do_fato(por_base["PS-10"]), (date(2026, 11, 11), False, False, False))
         self.assertEqual(por_base["PS-11"]["planejado_para"], date(2026, 11, 11))
@@ -305,10 +349,45 @@ class TestFatos(unittest.TestCase):
 
     def test_ultima_alteracao_aplicada(self):
         alteracoes_entrega.garantir_tabela(self.conn)
-        self.conn.executemany("INSERT INTO alteracoes_entrega_portal (criado_em, codigo_base, status) VALUES (?, 'PS-5', ?)", [
+        self.conn.executemany("INSERT INTO alteracoes_entrega_portal (criado_em, codigo_base, status, endereco_json) "
+                              "VALUES (?, 'PS-5', ?, '{}')", [
             ("2026-11-09 10:00:00", "APLICADA"), ("2026-11-10 10:00:00", "APLICADA"), ("2026-11-11 08:00:00", "FALHOU")])
         f = self._por_base()["PS-5"]
         self.assertEqual((f["alteracao_endereco_id"], f["alteracao_endereco_em"]), (2, datetime(2026, 11, 10, 10, 0)))
+
+    def test_alteracao_so_de_data_nao_e_de_endereco(self):
+        alteracoes_entrega.garantir_tabela(self.conn)
+        self.conn.execute("INSERT INTO alteracoes_entrega_portal (criado_em, codigo_base, status) "
+                          "VALUES ('2026-11-10 10:00:00', 'PS-5', 'APLICADA')")
+        f = self._por_base()["PS-5"]
+        self.assertEqual((f["alteracao_endereco_id"], f["alteracao_endereco_em"]), (None, None))
+
+    def test_chamado_so_do_proprio_embarcador(self):
+        self.conn.executescript(CHAMADOS)
+        self._pedido("PS-20", 20, remetente_codigo="1234567000189")
+        self.conn.executemany("INSERT INTO portal_chamados (cnpj_embarcador, pedido_ref, status) VALUES (?, ?, 'ABERTO')", [
+            ("11.222.333/0001-44", "PS-1"), ("99888777000166", "PS-1"),   # o do outro CNPJ e mais novo
+            ("99888777000166", "PS-5"), ("01234567000189", "PS-20"), ("11222333000144", "PS-7")])
+        por_base = self._por_base()
+        self.assertEqual([por_base[b]["chamado_cnpj"] for b in ("PS-1", "PS-5", "PS-20", "PS-7")],
+                         ["11.222.333/0001-44", None, "01234567000189", None])
+
+    def test_chamados_sem_a_coluna_tipo(self):
+        self.conn.executescript(CHAMADOS.replace(", tipo TEXT NOT NULL DEFAULT 'CLIENTE'", ""))
+        self.conn.execute("INSERT INTO portal_chamados (cnpj_embarcador, pedido_ref, status) "
+                          "VALUES ('11222333000144', 'PS-1', 'ABERTO')")
+        self.assertEqual(self._por_base()["PS-1"]["chamado_cnpj"], "11222333000144")
+
+    def test_pedido_que_some_no_meio_da_rodada_e_pulado(self):
+        def coletar_e_apagar(conn, hoje):
+            lista = coletar_fatos(conn, hoje)
+            conn.execute("DELETE FROM vigia_stokki_abertos WHERE codigo = 'PS-7'")
+            return lista
+        with mock.patch.object(fatos, "coletar_fatos", coletar_e_apagar), \
+                self.assertLogs("agente_logistica.fatos", "WARNING"):
+            por_base = self._por_base()
+        self.assertNotIn("PS-7", por_base)
+        self.assertIn("PS-5", por_base)
 
     def test_chamado_aberto_do_cliente(self):
         self.conn.executescript(CHAMADOS)
