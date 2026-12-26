@@ -63,25 +63,28 @@ Config nova (seção `assistente_whatsapp`, lida só com `.get`):
 - Test: `test_integracao_openwa_leitura.py` (raiz, novo)
 
 **Interfaces:**
-- Produces: `integracao_openwa.listar_mensagens(cfg: dict, chat_id: str, desde: datetime, limite: int = 100) -> list[dict] | None` (mensagens **recebidas** do chat com `timestamp >= desde`, mais antigas primeiro; `None` quando o gateway não respondeu; lista crua do gateway, aceita lista pura ou envelope `{"data": [...]}` como `listar_grupos`).
+- Produces:
+  - `integracao_openwa.listar_mensagens(cfg: dict, chat_id: str, desde: datetime, max_paginas: int = 3) -> list[dict] | None`: mensagens **recebidas** (`direction != "outgoing"`) do chat com `timestamp >= desde`, **mais antigas primeiro**, itens crus do gateway. `None` quando o gateway não respondeu (em qualquer página).
+  - `integracao_openwa.telefone_do_lid(cfg: dict, lid: str) -> str | None`: `GET /sessions/{sessao}/contacts/{lid}/phone` → só os dígitos de `phone`; `None` em qualquer falha.
+
+**Sonda já feita em 25/12** (`docs/revisoes/2026-12-25-sonda-leitura-openwa.md`, ler antes de começar). Na v0.23.8: a rota é `GET /sessions/{sessao}/messages` com `chatId`, `limit` (máx. 100) e `offset`; o envelope é `{"messages": [...], "total": N}`; `since`/`direction`/`orderBy` são **ignorados**; a lista vem da mais nova para a mais antiga; `timestamp` em segundos. Por isso `listar_mensagens` pagina (`offset` 0, 100, 200… até `max_paginas`), para quando acha mensagem mais antiga que `desde` ou página incompleta, e filtra data e direção no cliente.
 
 - [ ] **Step 1:** Criar o worktree com a skill `superpowers:using-git-worktrees`: ramo `assistente-whatsapp` a partir de `espera-cliente`. Conferir `git status --short` e `git log --oneline -3`.
 
-- [ ] **Step 2: Sonda (só leitura, na VPS, com o OK do Hugo).** Num grupo de prova indicado por ele, chamar `GET {base_url}/sessions/{sessao}/messages` com `chatId`, `direction=incoming`, `limit=5`, `orderBy=timestamp` e `since=<agora-1h em ms>`, usando a chave que o sistema já tem (lida pelo loader do projeto, nunca impressa). Imprimir **só** o status HTTP, os nomes dos campos do primeiro item e o valor de `type`/`direction`/`timestamp`. Registrar em `docs/revisoes/2026-12-25-sonda-leitura-openwa.md`:
-  - a rota existe na v0.23.8 e a chave atual lê? (403 = precisa liberar a chave: parar e avisar o Hugo)
-  - nomes reais dos campos: id (`waMessageId`), remetente em grupo (`author`), nome (`chatName`), texto (`body`), tipo, e a unidade de `timestamp` e de `since`
-  - o valor de `type` para áudio
-  - se `since`/`direction` não existirem nessa versão: usar `limit` + filtro no cliente (a assinatura de `listar_mensagens` não muda)
+- [ ] **Step 2:** (feito pelo controlador em 25/12) Sonda registrada em `docs/revisoes/2026-12-25-sonda-leitura-openwa.md`. Incluir esse arquivo no commit desta tarefa.
 
 - [ ] **Step 3: Teste que falha** em `test_integracao_openwa_leitura.py` (com `requests.get` trocado por `unittest.mock.patch`):
-  - `test_monta_a_consulta`: URL termina em `/sessions/<sessao>/messages`; params têm `chatId`, `direction="incoming"`, `limit=100`; header `X-API-Key`.
-  - `test_aceita_lista_ou_envelope`: resposta `[...]` e `{"data": [...]}` devolvem a mesma lista.
-  - `test_falha_de_rede_devolve_none`: `requests.RequestException` → `None`, sem levantar.
-  - `test_sem_config_devolve_none`.
+  - `test_monta_a_consulta`: URL termina em `/sessions/<sessao>/messages`; params têm `chatId`, `limit=100`, `offset=0`; header `X-API-Key`.
+  - `test_filtra_recebidas_e_data_e_devolve_da_mais_antiga`: página com `outgoing`, `incoming` antiga e duas `incoming` novas → só as duas novas, em ordem crescente de `timestamp`.
+  - `test_pagina_ate_passar_da_data`: primeira página com 100 mensagens todas novas → pede `offset=100`; segunda página com mensagem mais antiga que `desde` → para.
+  - `test_para_em_max_paginas`.
+  - `test_aceita_envelope_messages_ou_lista`.
+  - `test_falha_de_rede_devolve_none` (também quando falha só na segunda página); `test_sem_config_devolve_none`.
+  - `test_telefone_do_lid`: URL termina em `/contacts/<lid>/phone`; `{"phone": "5511999990000"}` → `"5511999990000"`; 404 ou erro de rede → `None`.
 
 - [ ] **Step 4:** Rodar `py -3.11 -m unittest test_integracao_openwa_leitura` → FAIL (`listar_mensagens` não existe).
 
-- [ ] **Step 5:** Implementar `listar_mensagens` em `integracao_openwa.py`, no padrão de `listar_grupos` (timeout `_TIMEOUT`, nunca levanta), com os parâmetros confirmados na sonda.
+- [ ] **Step 5:** Implementar `listar_mensagens` e `telefone_do_lid` em `integracao_openwa.py`, no padrão de `listar_grupos` (timeout `_TIMEOUT`, nunca levantam).
 
 - [ ] **Step 6:** Rodar de novo → PASS. **Checkpoint.**
 
@@ -94,23 +97,26 @@ Config nova (seção `assistente_whatsapp`, lida só com `.get`):
 - Test: `nucleo/test_ouvidos_whatsapp.py`
 
 **Interfaces:**
-- Consumes: `integracao_openwa.listar_mensagens`; `nucleo.grupos_motoristas._vinculos`, `_chaves_telefone`; `nucleo.atualizacao_motorista.pessoas`; tabela `embarcadores_grupos_whatsapp`; `ec.CHAVE_ASSISTENTE` (Tarefa 3; até lá, a constante `"assistente_whatsapp.ativo"` local).
+- Consumes: `integracao_openwa.listar_mensagens`, `integracao_openwa.telefone_do_lid`; `nucleo.grupos_motoristas._vinculos`, `_chaves_telefone`; `nucleo.atualizacao_motorista.pessoas`; tabela `embarcadores_grupos_whatsapp`; `ec.CHAVE_ASSISTENTE` (Tarefa 3; até lá, a constante `"assistente_whatsapp.ativo"` local).
 - Produces:
   - `JANELA_MAX_MIN = 15`
-  - `garantir_tabelas(conn) -> None`: cria `ouvidos_cursor(grupo_id TEXT PRIMARY KEY, ate TEXT NOT NULL)` e `ouvidos_mensagens(id INTEGER PK AUTOINCREMENT, wa_id TEXT UNIQUE NOT NULL, grupo_id TEXT NOT NULL, papel TEXT NOT NULL, de TEXT, nome TEXT, texto TEXT, quando TEXT NOT NULL, tratamento TEXT, motivo TEXT, espera_id INTEGER, criado_em TEXT NOT NULL)` e `ouvidos_perguntas(grupo_id TEXT PRIMARY KEY, agent_id INTEGER, rota_id INTEGER, paradas TEXT NOT NULL, motivo TEXT NOT NULL, pergunta TEXT, perguntado_em TEXT NOT NULL)`.
-  - `normalizar(bruta: dict, grupo_id: str) -> dict | None` → `{"wa_id": str, "grupo_id": str, "de": str (só dígitos), "nome": str, "texto": str, "tipo": "texto"|"audio"|"outro", "quando": datetime}`; `None` se faltar id ou data.
+  - `garantir_tabelas(conn) -> None`: cria `ouvidos_cursor(grupo_id TEXT PRIMARY KEY, ate TEXT NOT NULL)` e `ouvidos_mensagens(id INTEGER PK AUTOINCREMENT, wa_id TEXT UNIQUE NOT NULL, grupo_id TEXT NOT NULL, papel TEXT NOT NULL, de TEXT, nome TEXT, texto TEXT, quando TEXT NOT NULL, tratamento TEXT, motivo TEXT, espera_id INTEGER, criado_em TEXT NOT NULL)` e `ouvidos_perguntas(grupo_id TEXT PRIMARY KEY, agent_id INTEGER, rota_id INTEGER, paradas TEXT NOT NULL, motivo TEXT NOT NULL, pergunta TEXT, perguntado_em TEXT NOT NULL)` e `ouvidos_contatos(lid TEXT PRIMARY KEY, telefone TEXT NOT NULL, atualizado_em TEXT NOT NULL)`.
+  - `normalizar(bruta: dict, grupo_id: str) -> dict | None` → `{"wa_id": str (de `waMessageId`, senão `id`), "grupo_id": str, "autor": str (o `author` cru), "de": str, "nome": str (de `chatName`), "texto": str (de `body`), "tipo": "texto"|"audio"|"outro", "quando": datetime (de `timestamp` em segundos, `datetime.fromtimestamp`), "citada": str (de `metadata.quotedMessage.body`, senão `""`)}`; `None` se faltar id ou data. `de` sai preenchido só quando `author` termina em `@c.us` (os dígitos); para `@lid` fica `""` até `ler_novas` resolver. `tipo`: `"texto"` se `type == "text"` e há `body`; `"audio"` se `type` ∈ {`voice`, `ptt`, `audio`} ou `mediaMimetype` começa com `audio/`; senão `"outro"`.
+  - `telefone_do_autor(conn, cfg_openwa: dict, autor: str, *, resolver=integracao_openwa.telefone_do_lid) -> str`: dígitos do telefone; para `@lid` usa o cache `ouvidos_contatos` e, se faltar, chama `resolver` e grava; `""` se não resolver (não grava cache de falha).
   - `equipe(config: dict) -> set[str]`: dígitos de `assistente_whatsapp.numeros_equipe`.
   - `eh_da_equipe(de: str, config: dict) -> bool`: compara pelos últimos 10 dígitos.
   - `grupos_de_motoristas(conn, config, agora: datetime) -> list[dict]`: um item por grupo vinculado cujo motorista tem rota de hoje com `status = 'EM_ROTA'` e passa em `ec.fluxo_ligado(config, agent_id)`: `{"grupo_id", "grupo_nome", "agent_id", "rota_id", "telefones": set[str], "motorista": {"cpf","nome","agent_id"}}`.
   - `grupos_de_embarcadores(conn, config, agora) -> list[dict]`: um item por grupo vinculado com acionamento não encerrado, ou encerrado há menos de 30 min: `{"grupo_id", "grupo_nome", "esperas": list[dict]}` (cada espera como `ec.detalhe`).
   - Com `assistente_whatsapp.grupos_piloto` não vazio, as duas funções devolvem só grupos dessa lista.
-  - `ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *, listar=integracao_openwa.listar_mensagens) -> list[dict] | None`: lê desde `max(cursor, agora - 15 min)`, tira as de `wa_id` já em `ouvidos_mensagens`, avança o cursor para a mais nova lida. `None` (cursor parado) se `listar` devolveu `None`.
-  - `ler_janela(cfg_openwa, grupo_id, desde: datetime, *, listar=...) -> list[dict]`: leitura sem cursor nem gravação (contexto para a IA).
+  - `ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *, listar=integracao_openwa.listar_mensagens, resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None`: lê desde `max(cursor, agora - 15 min)`, tira as de `wa_id` já em `ouvidos_mensagens`, preenche `de` com `telefone_do_autor`, avança o cursor para a mais nova lida. `None` (cursor parado) se `listar` devolveu `None`.
+  - `ler_janela(conn, cfg_openwa, grupo_id, desde: datetime, *, listar=..., resolver=...) -> list[dict]`: leitura normalizada e com `de` resolvido, sem cursor nem gravação em `ouvidos_mensagens` (contexto para a IA).
   - `registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "", espera_id: int | None = None, guardar_texto: bool = False) -> None`: `INSERT OR IGNORE`; `texto` só é gravado com `guardar_texto=True`.
   - `ja_tratada(conn, wa_id: str) -> bool`.
 
 - [ ] **Step 1: Testes que falham** (banco temporário com as tabelas mínimas, no molde de `nucleo/test_espera_cliente.py`):
-  - `test_normalizar_campos`: usa os nomes de campo confirmados na sonda; `author` `"5511999990000@c.us"` → `de == "5511999990000"`; timestamp em segundos vira `datetime`; tipo de áudio da sonda → `"audio"`.
+  - `test_normalizar_campos`: item com os campos da sonda; `author` `"5511999990000@c.us"` → `de == "5511999990000"`; `author` `"114662960058427@lid"` → `de == ""` e `autor` preservado; `timestamp` em segundos vira `datetime`; `type == "voice"` → `"audio"`; `mediaMimetype == "audio/ogg"` → `"audio"`; `type == "unknown"` com `body` vazio → `"outro"`; `metadata.quotedMessage.body` → `citada`.
+  - `test_lid_resolvido_uma_vez_e_guardado`: duas mensagens do mesmo `@lid` em rodadas diferentes chamam `resolver` uma vez só; `de` vem com o telefone.
+  - `test_lid_sem_telefone_fica_vazio_e_tenta_de_novo`: `resolver` → `None`; `de == ""`; na rodada seguinte `resolver` é chamado de novo.
   - `test_mesma_mensagem_nao_volta`: `listar` devolve a mesma mensagem em duas rodadas; depois de `registrar`, a segunda `ler_novas` devolve `[]`.
   - `test_janela_maxima_15_min`: sem cursor, `listar` é chamada com `desde == agora - 15 min`; com cursor de 3 dias atrás, idem.
   - `test_cursor_nao_anda_quando_o_gateway_falha`: `listar` → `None`; `ler_novas` → `None`; cursor igual ao de antes.
@@ -309,7 +315,7 @@ Todo `registrar` leva `motivo` em português simples (rejeição sempre com o mo
 
 Regras para as mensagens novas de um grupo de embarcador (`grupo["esperas"]` = acionamentos não encerrados ou encerrados há menos de 30 min):
 1. Remetente da equipe → `"EQUIPE"`, nada acontece.
-2. Só texto. Agrupa os textos novos por remetente e chama o intérprete uma vez por remetente, com as esperas do grupo. `ErroInterprete` → `passar_para_logistica` (título `"📝 *Mensagem do embarcador não interpretada*"`, com o texto) na espera aberta mais antiga, `"FALHA_IA"`.
+2. Só texto. Agrupa os textos novos por remetente e chama o intérprete uma vez por remetente, com as esperas do grupo. Pista da citação: se alguma mensagem do remetente tem `citada` e os códigos de pedido de **exatamente uma** espera do grupo aparecem nesse texto citado, essa é a espera, e ela vence o `espera_id` do intérprete. `ErroInterprete` → `passar_para_logistica` (título `"📝 *Mensagem do embarcador não interpretada*"`, com o texto) na espera aberta mais antiga, `"FALHA_IA"`.
 3. `NAO_E_RESPOSTA` → registra sem texto, nada acontece.
 4. `espera_id is None` com uma única espera em `ABERTA` → é ela. Com mais de uma → `"AMBIGUA"`: `passar_para_logistica` em cada espera aberta, com o texto, e nenhuma é decidida.
 5. Espera `ABERTA`:
@@ -327,6 +333,7 @@ Em todos os casos de 4 a 6 o registro leva `guardar_texto=True` e o `espera_id`.
   - `test_texto_livre_em_motivo_de_espera_vira_outra_e_vai_para_logistica`.
   - `test_dois_abertos_resposta_ambigua_vai_para_logistica` (as duas continuam `ABERTA`).
   - `test_um_aberto_sem_espera_id_decide_o_unico`.
+  - `test_citacao_com_o_codigo_escolhe_a_espera` (dois abertos, resposta citando o aviso do PS-2 → decide só a espera do PS-2).
   - `test_mensagem_da_equipe_nao_decide`.
   - `test_nao_e_resposta_nao_guarda_texto`.
   - `test_depois_da_decisao_vai_para_logistica_e_nao_muda_a_decisao`.
@@ -408,6 +415,7 @@ Não é código. Pré-requisito: o "Espera no cliente" em produção (etapa 1 do
 - [ ] O Hugo (ou a sessão, com o pedido dele) põe no config da VPS a seção `assistente_whatsapp` com `grupos_piloto` = os dois grupos e `numeros_equipe`; reinicia `motorista-api` e `portal-cliente` (o config fica congelado no processo).
 - [ ] Instalar o timer (`deploy-vps`), conferir `systemctl list-timers`, rodar `--modo-teste` como `www-data` e ler a saída.
 - [ ] Ligar a chave em `/liberacoes`. Roteiro de prova, com rota de teste `EM_ROTA`:
+  0. conferir qual `type` o gateway dá para um áudio (a sonda não viu nenhum) e ajustar `normalizar` se não for `voice`/`ptt`/`audio`;
   1. motorista de teste escreve "cliente não quer receber o PS-…" → aviso no grupo de prova em até 2 min, "já acionamos" no grupo do motorista;
   2. "cliente" responde "aguarda 15 min" → confirmação no grupo de prova e orientação no grupo do motorista;
   3. nova espera sem resposta → cobranças aos 7 e 14 (a segunda com a hora de saída) e, aos 21, "siga a rota" com outra parada em aberto;
