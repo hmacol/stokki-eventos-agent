@@ -243,13 +243,13 @@ def _carregar_app():
 class TestRevisao(Base):
     SEM_ZERO, COM_ZERO = "9749452000160", "09749452000160"
 
-    def test_mostra_o_que_o_planejamento_usa_e_grava_na_forma_do_pedido(self):
+    def test_mostra_o_que_o_planejamento_usa_com_a_planilha_sem_o_zero(self):
         self.planilha_linhas([[self.SEM_ZERO, 4, "07:00", "09:00"]])
         self.pedido(self.COM_ZERO)
         item = self.listar()[self.SEM_ZERO]
-        self.assertEqual((2, "00:00", True), (item["nivel"], item["horario_inicio"], item["sem_classificacao"]))
-        self.salvar({"chave": self.SEM_ZERO, "nivel": 4})
-        self.assertEqual(4, ce.nivel_efetivo(self.COM_ZERO, {}, ce.carregar_ajustes_manuais()))
+        self.assertEqual((4, "07:00", False), (item["nivel"], item["horario_inicio"], item["sem_classificacao"]))
+        self.salvar({"chave": self.SEM_ZERO, "nivel": 3})
+        self.assertEqual(3, ce.nivel_efetivo(self.COM_ZERO, {}, ce.carregar_ajustes_manuais()))
 
     def test_ajuste_em_outra_forma_nao_aparece_como_vigente(self):
         ce.definir_ajuste_manual("1234567890", 4, "00:00", "23:59", [0])

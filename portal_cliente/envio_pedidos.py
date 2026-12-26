@@ -1333,9 +1333,10 @@ def _horarios_conhecidos(config: dict | None, documentos: set[str]) -> dict[str,
                 saida[doc] = (aj["horario_atendimento_inicio"], aj["horario_atendimento_fim"])
         caminho = ((config or {}).get("complexidade_entrega") or {}).get("planilha", "")
         if caminho:
-            for doc, (ini, fim) in carregar_horarios(caminho).items():
-                if doc in documentos and doc not in saida:
-                    saida[doc] = (ini, fim)
+            horarios = carregar_horarios(caminho)
+            for doc in documentos:
+                if doc not in saida and doc in horarios:
+                    saida[doc] = horarios[doc]
     except Exception as e:
         logger.warning(f"[envios] horários da roteirização indisponíveis: {e}")
     return saida

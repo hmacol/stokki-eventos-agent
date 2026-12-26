@@ -10,8 +10,9 @@ O mesmo documento aparece com 14 digitos (tabela clientes, CPF completado com
 zeros), 11 (CPF) ou sem o zero a esquerda: a linha da tela e unica pela chave
 sem zeros, e o que se grava vale para todas as formas.
 
-O Planejamento procura pelo documento exato do pedido, entao o valor mostrado e
-o da forma que os pedidos usam (_documento), nunca o de outra forma.
+O valor mostrado e o que o Planejamento usa para o documento dos pedidos
+(_documento): o ajuste so vale para a forma exata; a planilha tolera os zeros
+(complexidade_entrega.PorDocumento).
 """
 import logging
 import re
