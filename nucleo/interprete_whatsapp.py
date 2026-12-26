@@ -21,8 +21,13 @@ TIMEOUT_S = 20.0
 MAX_PERGUNTA = 200
 PERGUNTA_NEUTRA = "O motorista tem uma dúvida sobre este pedido."
 # travas sobre texto normalizado (minusculo, sem acento)
-# a pergunta vai ao grupo do embarcador: assunto proibido, link ou numero longo (telefone, documento, pix)
-_PROIBIDO_NA_PERGUNTA = re.compile(r"\bcobr(?!i)|\bre\W{0,3}entreg|taxa|multa|http|www\.|\d(?:[\s.\-()]*\d){7,}")
+# a pergunta vai ao grupo do embarcador: so passa o que esta na lista de caracteres...
+_PERMITIDO_NA_PERGUNTA = re.compile(r"[A-Za-z0-9áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ ,.?!:;()\-]*")
+# ...e sem assunto proibido, link, dominio ou numero longo (telefone, documento, pix)
+_PROIBIDO_NA_PERGUNTA = re.compile(
+    r"\bcobr(?!i)|\bre\W{0,3}entreg|taxa|multa|http|www"  # (?!i): "cobrir" nao e cobrar
+    r"|[a-z0-9]\.[a-z]{2,}"
+    r"|\d(?:[^a-z0-9]{0,3}\d){7,}")
 # RETORNAR e irreversivel: radical de voltar/retornar/devolver, fora de expressao de outro sentido e sem negacao
 _PEDE_RETORNO = re.compile(r"(volt|retorn|devol)\w*")
 _OUTRO_SENTIDO = re.compile(
@@ -111,14 +116,19 @@ def _normalizado(texto: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c))
 
 
-def _sem_invisiveis(texto: str) -> str:
-    return "".join(c for c in texto if unicodedata.category(c) not in ("Cc", "Cf"))
-
-
 def _pede_retorno(texto: str) -> bool:
     palavras = re.findall(r"\w+", _OUTRO_SENTIDO.sub(" ", _normalizado(texto)))
     return any(_PEDE_RETORNO.match(p) and not _NEGACOES.intersection(palavras[max(0, i - 3):i])
                for i, p in enumerate(palavras))
+
+
+def _pergunta_segura(valor) -> str:
+    if not isinstance(valor, str):
+        return ""
+    texto = re.sub(" {2,}", " ", unicodedata.normalize("NFC", valor).strip())
+    if not _PERMITIDO_NA_PERGUNTA.fullmatch(texto) or _PROIBIDO_NA_PERGUNTA.search(_normalizado(texto)):
+        return PERGUNTA_NEUTRA
+    return texto
 
 
 def _ficha(sistema: str, dados_turno: str, textos: list[str], schema: dict, config: dict, cliente) -> dict:
@@ -151,14 +161,11 @@ def _id_valido(valor, itens: list[dict]) -> int | None:
 def interpretar_motorista(textos: list[str], paradas: list[dict], config: dict, *, cliente=None) -> dict:
     dados = _ficha(_SISTEMA_MOTORISTA, _bloco("paradas", _enxuto(paradas, _CAMPOS_PARADA)),
                    textos, _SCHEMA_MOTORISTA, config, cliente)
-    motivo, pergunta = dados.get("motivo"), dados.get("pergunta")
+    motivo = dados.get("motivo")
     motivo = motivo if isinstance(motivo, str) and motivo in ec.MOTIVOS else "outro"
-    pergunta = pergunta if isinstance(pergunta, str) else ""
-    quebrada = bool(pergunta) and pergunta.splitlines() != [pergunta]  # antes de tirar os controles
-    pergunta = _sem_invisiveis(pergunta)
+    pergunta = _pergunta_segura(dados.get("pergunta"))
     # duvida sem pergunta: o acionar_espera recusa menos de 3 caracteres
-    if (quebrada or _PROIBIDO_NA_PERGUNTA.search(_normalizado(pergunta))
-            or (motivo == "duvida" and len(pergunta.strip()) < 3)):
+    if motivo == "duvida" and len(pergunta) < 3:
         pergunta = PERGUNTA_NEUTRA
     return {
         "ajuda": dados.get("ajuda") is True,

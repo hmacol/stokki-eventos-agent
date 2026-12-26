@@ -3,6 +3,7 @@
 Cliente Anthropic falso: nenhum teste fala com a rede.
 """
 import json
+import unicodedata
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -86,13 +87,30 @@ class TestMotorista(unittest.TestCase):
 
     def test_pergunta_com_link_telefone_ou_quebra_vira_neutra(self):
         for texto in ("Veja http://x.co", "Acesse WWW.exemplo.com", "Ligar 11988887777?", "Ligar (11) 98888-7777?",
-                      "Pix 123.456.789-00?", "Ligar 9888\u200b8777?", "Fechado.\nPague aqui", "Fechado\u2028agora",
-                      "Fechado\r"):
+                      "Pix 123.456.789-00?", "Ligar 9888\u200b8777?", "Fechado.\nPague aqui", "Fechado\u2028agora"):
             self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, repr(texto))
 
-    def test_pergunta_normal_passa_sem_caracteres_invisiveis(self):
-        ficha = self._ficha(_motorista(pergunta="O local\u200b está\x07 fechado às 14:30, NF 1234567?"))
-        self.assertEqual(ficha["pergunta"], "O local está fechado às 14:30, NF 1234567?")
+    def _conferir_neutra(self, textos):
+        for texto in textos:
+            self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, repr(texto))
+
+    def test_pergunta_com_caractere_fora_da_lista_vira_neutra(self):
+        self._conferir_neutra((
+            "Vai ter\tcobrança?", "Vai ter\u200bcobrança?", "co\u034fbrança extra?", "ta\ufe0fxa?",
+            "ligar 98888\u20117777", "ligar 98888/7777", "fale com fulano@empresa",
+            'pode "deixar" na portaria?', "Fechado.\nPode voltar amanhã?", "O local\x07 está fechado?"))
+
+    def test_pergunta_com_dominio_vira_neutra(self):
+        self._conferir_neutra(("veja em site.com.br", "acesse bit.ly agora"))
+
+    def test_pergunta_com_numero_longo_vira_neutra(self):
+        self._conferir_neutra(("11 98888-7777", "(11) 9.8888.7777", "119 888 877 77"))
+
+    def test_pergunta_normal_com_acento_e_pontuacao_passa(self):
+        for texto in ("O destinatário pediu para descarregar na doca 2, pode?",
+                      "Pedido PS-46954: aceitam entrega até 18h?"):
+            for entrada in (texto, unicodedata.normalize("NFD", texto), "  " + texto.replace(" ", "   ") + " "):
+                self.assertEqual(self._ficha(_motorista(pergunta=entrada))["pergunta"], texto, repr(entrada))
 
     def test_duvida_sem_pergunta_ganha_a_neutra(self):
         for texto in ("", "  ?  ", None):
