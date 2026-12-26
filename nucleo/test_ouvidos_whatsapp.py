@@ -1,0 +1,293 @@
+# -*- coding: utf-8 -*-
+"""
+test_ouvidos_whatsapp.py
+
+Ouvidos do assistente de WhatsApp: quais grupos sao lidos, cursor por grupo, mensagem
+normalizada, remetente resolvido e registro do que foi tratado. Gateway sempre injetado
+(nenhuma chamada de rede). SQLite temporario.
+    py -3.11 -m unittest nucleo.test_ouvidos_whatsapp -v
+"""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+_RAIZ = Path(__file__).parent.parent
+sys.path.insert(0, str(_RAIZ))
+
+from nucleo import banco, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
+from nucleo import grupos_motoristas as gm, ouvidos_whatsapp as ov  # noqa: E402
+
+AGORA = datetime(2026, 12, 25, 10, 0, 0)
+CFG = {"base_url": "http://x/api", "api_key": "k", "sessao": "s"}
+CONFIG = {"espera_cliente": {"ativo": True, "forcar_destino_whatsapp": ""}}
+LID = "114662960058427@lid"
+
+
+def _bruta(wa_id="W1", author="5511999990000@c.us", quando=AGORA, **extra):
+    m = {"id": f"int-{wa_id}", "waMessageId": wa_id, "chatId": "g1@g.us", "chatName": "Fulano",
+         "author": author, "from": "g1@g.us", "body": "preciso de ajuda", "type": "text",
+         "direction": "incoming", "timestamp": int(quando.timestamp())}
+    m.update(extra)
+    return m
+
+
+def _listar(*mensagens):
+    chamadas = []
+
+    def f(cfg, chat_id, desde):
+        chamadas.append(desde)
+        return list(mensagens)
+
+    f.chamadas = chamadas
+    return f
+
+
+def _resolver(telefone="5511999990000"):
+    chamadas = []
+
+    def f(cfg, lid):
+        chamadas.append(lid)
+        return telefone
+
+    f.chamadas = chamadas
+    return f
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(banco, "DB_PATH", Path(self._tmp.name) / "t.db")
+        p.start()
+        self.addCleanup(p.stop)
+        env = mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.conn = banco.conectar()
+        self.addCleanup(self.conn.close)
+        ov.garantir_tabelas(self.conn)
+
+    def cursor(self, grupo_id="g1@g.us"):
+        r = self.conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
+        return r["ate"] if r else None
+
+
+class TestNormalizar(unittest.TestCase):
+    def test_normalizar_campos(self):
+        m = ov.normalizar(_bruta(metadata={"quotedMessage": {"id": "x", "body": "o motorista esta ai"}}), "g1@g.us")
+        self.assertEqual(m, {"wa_id": "W1", "grupo_id": "g1@g.us", "autor": "5511999990000@c.us",
+                             "de": "5511999990000", "nome": "Fulano", "texto": "preciso de ajuda",
+                             "tipo": "texto", "quando": AGORA, "citada": "o motorista esta ai"})
+        lid = ov.normalizar(_bruta(author=LID), "g1@g.us")
+        self.assertEqual((lid["de"], lid["autor"], lid["citada"]), ("", LID, ""))
+        self.assertEqual(ov.normalizar(_bruta(type="voice", body=""), "g")["tipo"], "audio")
+        self.assertEqual(ov.normalizar(_bruta(type="unknown", body="", mediaMimetype="audio/ogg"), "g")["tipo"],
+                         "audio")
+        self.assertEqual(ov.normalizar(_bruta(type="unknown", body=""), "g")["tipo"], "outro")
+        self.assertEqual(ov.normalizar(_bruta(waMessageId=None), "g")["wa_id"], "int-W1")
+        self.assertIsNone(ov.normalizar(_bruta(waMessageId=None, id=None), "g"))
+        self.assertIsNone(ov.normalizar(_bruta(timestamp=None), "g"))
+
+
+class TestLeitura(Base):
+    def ler(self, listar, resolver=None, agora=AGORA):
+        return ov.ler_novas(self.conn, CFG, "g1@g.us", agora, listar=listar, resolver=resolver or _resolver())
+
+    def test_lid_resolvido_uma_vez_e_guardado(self):
+        r = _resolver()
+        a = self.ler(_listar(_bruta("W1", author=LID)), r)
+        b = self.ler(_listar(_bruta("W2", author=LID)), r)
+        self.assertEqual([a[0]["de"], b[0]["de"]], ["5511999990000"] * 2)
+        self.assertEqual(r.chamadas, [LID])
+
+    def test_lid_sem_telefone_fica_vazio_e_tenta_de_novo(self):
+        r = _resolver(None)
+        a = self.ler(_listar(_bruta("W1", author=LID)), r)
+        self.ler(_listar(_bruta("W2", author=LID)), r)
+        self.assertEqual(a[0]["de"], "")
+        self.assertEqual(r.chamadas, [LID, LID])
+
+    def test_mesma_mensagem_nao_volta(self):
+        listar = _listar(_bruta("W1"))
+        primeira = self.ler(listar)
+        ov.registrar(self.conn, primeira[0], "MOTORISTA", "NAO_E_AJUDA")
+        self.assertTrue(ov.ja_tratada(self.conn, "W1"))
+        self.assertEqual(self.ler(listar), [])
+
+    def test_item_repetido_entre_paginas_sai_uma_vez(self):
+        listar = _listar(_bruta("W1"), _bruta("W1"))
+        self.assertEqual([m["wa_id"] for m in self.ler(listar)], ["W1"])
+        janela = ov.ler_janela(self.conn, CFG, "g1@g.us", AGORA, listar=listar, resolver=_resolver())
+        self.assertEqual([m["wa_id"] for m in janela], ["W1"])
+
+    def test_janela_maxima_15_min(self):
+        listar = _listar()
+        self.ler(listar)
+        self.conn.execute("INSERT INTO ouvidos_cursor VALUES ('g1@g.us', ?)", (ec._txt(AGORA - timedelta(days=3)),))
+        self.conn.commit()
+        self.ler(listar)
+        self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=15)] * 2)
+
+    def test_cursor_avanca_para_a_mais_nova_lida(self):
+        novas = (_bruta("W1", quando=AGORA - timedelta(minutes=5)), _bruta("W2", quando=AGORA - timedelta(minutes=2)))
+        self.ler(_listar(*novas))
+        self.assertEqual(self.cursor(), "2026-12-25 09:58:00")
+        listar = _listar()
+        self.ler(listar)
+        self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=2)])
+
+    def test_cursor_nao_anda_quando_o_gateway_falha(self):
+        self.ler(_listar(_bruta("W1")))
+        antes = self.cursor()
+        self.assertIsNone(self.ler(lambda cfg, chat_id, desde: None, agora=AGORA + timedelta(minutes=5)))
+        self.assertEqual(self.cursor(), antes)
+
+    def test_ler_janela_nao_grava_cursor_nem_mensagem(self):
+        desde = AGORA - timedelta(hours=1)
+        listar = _listar(_bruta("W1", author=LID))
+        r = ov.ler_janela(self.conn, CFG, "g1@g.us", desde, listar=listar, resolver=_resolver())
+        self.assertEqual((listar.chamadas, r[0]["de"]), ([desde], "5511999990000"))
+        self.assertIsNone(self.cursor())
+        self.assertFalse(ov.ja_tratada(self.conn, "W1"))
+        self.assertEqual(ov.ler_janela(self.conn, CFG, "g1@g.us", desde, listar=lambda *a: None), [])
+
+    def test_registrar_sem_texto_por_padrao(self):
+        msg = ov.normalizar(_bruta("W1"), "g1@g.us")
+        ov.registrar(self.conn, msg, "MOTORISTA", "NAO_E_AJUDA")
+        ov.registrar(self.conn, dict(msg, wa_id="W2"), "EMBARCADOR", "RESPOSTA", "ok", 7, guardar_texto=True)
+        ov.registrar(self.conn, msg, "MOTORISTA", "OUTRO")   # repetida: ignorada
+        linhas = [tuple(r) for r in self.conn.execute(
+            "SELECT wa_id, tratamento, texto, espera_id, quando FROM ouvidos_mensagens ORDER BY id")]
+        self.assertEqual(linhas, [("W1", "NAO_E_AJUDA", None, None, "2026-12-25 10:00:00"),
+                                  ("W2", "RESPOSTA", "preciso de ajuda", 7, "2026-12-25 10:00:00")])
+
+    def test_garantir_tabelas_nao_comita_transacao_alheia(self):
+        self.conn.execute("BEGIN IMMEDIATE")
+        ov.garantir_tabelas(self.conn)
+        self.assertTrue(self.conn.in_transaction)
+        self.conn.rollback()
+
+
+class TestEquipe(unittest.TestCase):
+    def test_eh_da_equipe_ignora_nono_digito_e_ddi(self):
+        config = {"assistente_whatsapp": {"numeros_equipe": ["+55 (11) 99999-0000"]}}
+        self.assertEqual(ov.equipe(config), {"5511999990000"})
+        for numero in ("5511999990000", "11999990000", "1199990000", "551199990000"):
+            self.assertTrue(ov.eh_da_equipe(numero, config), numero)
+        for numero in ("5521999990000", "5511999990001", ""):
+            self.assertFalse(ov.eh_da_equipe(numero, config), numero)
+        self.assertFalse(ov.eh_da_equipe("5511999990000", {}))
+
+
+class TestGruposDeMotoristas(Base):
+    def _motorista(self, nome, agent_id, grupo_id, telefone="(11) 99999-0000", cpf="11111111111"):
+        agora = banco.agora()
+        cur = self.conn.execute(
+            "INSERT INTO bd_motoristas (NOME_MOTORISTA, TELEFONE_MOTORISTA, CPF_MOTORISTA, AGENT_ID_VUUPT, ATIVO, "
+            "criado_em, atualizado_em) VALUES (?,?,?,?,'SIM',?,?)", (nome, telefone, cpf, agent_id, agora, agora))
+        self.conn.execute("INSERT OR IGNORE INTO motoristas (cpf, nome, pin_hash, pin_salt) VALUES (?,?,'h','s')",
+                          (cpf, nome))
+        self.conn.execute("UPDATE motoristas SET agent_id = ? WHERE cpf = ?", (agent_id, cpf))
+        self.conn.commit()
+        if grupo_id:
+            gm.confirmar(self.conn, cur.lastrowid, grupo_id, f"FRESHLOG + {nome}", "nome", "hugo")
+
+    def _rota(self, agent_id, status=banco.ROTA_EM_ROTA, data=AGORA):
+        cur = self.conn.execute("INSERT INTO nucleo_rotas (data_rota, agent_id, status) VALUES (?,?,?)",
+                                (data.date().isoformat(), agent_id, status))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def grupos(self, config=CONFIG):
+        return ov.grupos_de_motoristas(self.conn, config, AGORA)
+
+    def test_so_grupo_de_motorista_em_rota(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self._rota(1, status="PLANEJADA")
+        self._rota(1, data=AGORA - timedelta(days=1))
+        self.assertEqual(self.grupos(), [])
+        rota = self._rota(1)
+        self.assertEqual(self.grupos(), [{
+            "grupo_id": "g1@g.us", "grupo_nome": "FRESHLOG + ANA", "agent_id": 1, "rota_id": rota,
+            "telefones": {"11999990000"}, "motorista": {"cpf": "11111111111", "nome": "ANA", "agent_id": 1}}])
+
+    def test_pessoa_com_dois_agentes_usa_o_que_esta_em_rota(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self._motorista("ANA CARRO 2", 2, None)
+        self.conn.execute("UPDATE motoristas SET agent_id = 2")
+        self.conn.commit()
+        self._rota(2)
+        self.assertEqual([g["agent_id"] for g in self.grupos()], [2])
+
+    def test_sem_cadastro_no_app_ou_fora_do_fluxo_nao_aparece(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self._rota(1)
+        piloto = {"espera_cliente": {"ativo": True, "forcar_destino_whatsapp": "11999990000"}}
+        self.assertEqual(self.grupos(piloto), [])
+        self.conn.execute("UPDATE motoristas SET ativo = 0")
+        self.conn.commit()
+        self.assertEqual(self.grupos(), [])
+
+    def test_grupos_piloto_restringe(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self._motorista("BIA", 2, "g2@g.us", telefone="11888880000", cpf="22222222222")
+        self._rota(1)
+        self._rota(2)
+        self.assertEqual(len(self.grupos()), 2)
+        config = dict(CONFIG, assistente_whatsapp={"grupos_piloto": ["g2@g.us"]})
+        self.assertEqual([g["grupo_id"] for g in self.grupos(config)], ["g2@g.us"])
+
+
+class TestGruposDeEmbarcadores(Base):
+    def setUp(self):
+        super().setUp()
+        ec.garantir_tabelas(self.conn)
+
+    def _espera(self, sender_id, estado="ABERTA", encerrada_ha=None):
+        encerrada = ec._txt(AGORA - timedelta(minutes=encerrada_ha)) if encerrada_ha is not None else None
+        cur = self.conn.execute(
+            "INSERT INTO esperas_cliente (sender_id, motivo, origem, estado, inicio_em, ciclo_em, criado_em, "
+            "atualizado_em, encerrada_em) VALUES (?,'nota','MOTORISTA',?,?,?,?,?,?)",
+            (sender_id, estado, *[ec._txt(AGORA)] * 4, encerrada))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def grupos(self, config=CONFIG):
+        return ov.grupos_de_embarcadores(self.conn, config, AGORA)
+
+    def test_embarcador_so_com_acionamento(self):
+        ge.confirmar(self.conn, 11, "e1@g.us", "Emb A", "hugo")
+        self.assertEqual(self.grupos(), [])
+        aberta = self._espera(11)
+        r = self.grupos()
+        self.assertEqual((r[0]["grupo_id"], r[0]["grupo_nome"]), ("e1@g.us", "Emb A"))
+        self.assertEqual(r[0]["esperas"], [ec.detalhe(self.conn, aberta)])
+        self.conn.execute("DELETE FROM esperas_cliente")
+        self._espera(11, "ENCERRADA", encerrada_ha=31)
+        self.assertEqual(self.grupos(), [])
+        recente = self._espera(11, "ENCERRADA", encerrada_ha=10)
+        self.assertEqual([e["id"] for e in self.grupos()[0]["esperas"]], [recente])
+
+    def test_grupo_economico_junta_as_esperas_dos_remetentes(self):
+        ge.confirmar(self.conn, 11, "e1@g.us", "Grupo", "hugo")
+        ge.confirmar(self.conn, 22, "e1@g.us", "Grupo", "hugo")
+        ids = [self._espera(11), self._espera(22)]
+        r = self.grupos()
+        self.assertEqual(len(r), 1)
+        self.assertEqual([e["id"] for e in r[0]["esperas"]], ids)
+
+    def test_grupos_piloto_restringe(self):
+        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
+        ge.confirmar(self.conn, 22, "e2@g.us", "B", "hugo")
+        self._espera(11)
+        self._espera(22)
+        config = {"assistente_whatsapp": {"grupos_piloto": ["e2@g.us"]}}
+        self.assertEqual([g["grupo_id"] for g in self.grupos(config)], ["e2@g.us"])
+
+
+if __name__ == "__main__":
+    unittest.main()

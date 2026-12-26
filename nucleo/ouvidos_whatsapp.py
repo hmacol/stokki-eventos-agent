@@ -1,0 +1,263 @@
+# -*- coding: utf-8 -*-
+"""
+ouvidos_whatsapp.py
+
+Ouvidos do assistente de WhatsApp (Hugo, 25/12/2026): quais grupos sao lidos, cursor
+por grupo, mensagem do gateway normalizada, telefone de quem mandou e o registro do que
+foi tratado. NAO usa IA e NAO envia nada. So grupo vinculado e lido; o texto da mensagem
+so e gravado quando quem chama pede (guardar_texto). Transacoes curtas; a rede (gateway,
+sempre injetavel) fica fora de transacao.
+
+Config (secao assistente_whatsapp): grupos_piloto (vazio = todos os vinculados) e
+numeros_equipe.
+"""
+import logging
+import re
+import sqlite3
+from datetime import datetime, timedelta
+
+import integracao_openwa
+from nucleo import atualizacao_motorista as atu, banco, espera_cliente as ec
+from nucleo import grupos_embarcadores as ge, grupos_motoristas as gm
+
+logger = logging.getLogger("nucleo.ouvidos_whatsapp")
+
+CHAVE = "assistente_whatsapp.ativo"
+JANELA_MAX_MIN = 15
+_MIN_APOS_ENCERRAR = 30
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS ouvidos_cursor (
+    grupo_id TEXT PRIMARY KEY,
+    ate      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ouvidos_mensagens (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    wa_id      TEXT UNIQUE NOT NULL,
+    grupo_id   TEXT NOT NULL,
+    papel      TEXT NOT NULL,
+    de         TEXT,
+    nome       TEXT,
+    texto      TEXT,
+    quando     TEXT NOT NULL,
+    tratamento TEXT,
+    motivo     TEXT,
+    espera_id  INTEGER,
+    criado_em  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ouvidos_perguntas (
+    grupo_id      TEXT PRIMARY KEY,
+    agent_id      INTEGER,
+    rota_id       INTEGER,
+    paradas       TEXT NOT NULL,
+    motivo        TEXT NOT NULL,
+    pergunta      TEXT,
+    perguntado_em TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ouvidos_contatos (
+    lid           TEXT PRIMARY KEY,
+    telefone      TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL
+)
+"""
+
+
+def garantir_tabelas(conn) -> None:
+    """So comita quando nao ha transacao aberta por quem chamou."""
+    em_transacao = conn.in_transaction
+    for comando in _DDL.split(";"):
+        conn.execute(comando)
+    if not em_transacao:
+        conn.commit()
+
+
+# ── Mensagem e remetente ───────────────────────────────────────────────────────
+
+def _digitos(valor) -> str:
+    return re.sub(r"\D", "", str(valor or ""))
+
+
+def normalizar(bruta: dict, grupo_id: str) -> dict | None:
+    """Item do gateway no formato do assistente; None sem id ou sem data. `de` so sai
+    preenchido para autor '@c.us' (o '@lid' e resolvido na leitura)."""
+    wa_id = bruta.get("waMessageId") or bruta.get("id")
+    segundos = bruta.get("timestamp")
+    if not wa_id or not isinstance(segundos, (int, float)):
+        return None
+    autor = str(bruta.get("author") or "")
+    texto = str(bruta.get("body") or "")
+    if bruta.get("type") == "text" and texto:
+        tipo = "texto"
+    elif (bruta.get("type") in ("voice", "ptt", "audio")
+          or str(bruta.get("mediaMimetype") or "").startswith("audio/")):
+        tipo = "audio"
+    else:
+        tipo = "outro"
+    citada = (bruta.get("metadata") or {}).get("quotedMessage") or {}
+    return {"wa_id": str(wa_id), "grupo_id": grupo_id, "autor": autor,
+            "de": _digitos(autor.split("@")[0]) if autor.endswith("@c.us") else "",
+            "nome": str(bruta.get("chatName") or ""), "texto": texto, "tipo": tipo,
+            "quando": datetime.fromtimestamp(segundos), "citada": str(citada.get("body") or "")}
+
+
+def telefone_do_autor(conn, cfg_openwa: dict, autor: str, *,
+                      resolver=integracao_openwa.telefone_do_lid) -> str:
+    """Digitos do telefone de quem mandou, ou "". '@lid' usa o cache ouvidos_contatos;
+    falha do gateway nao vai pro cache (tenta de novo na proxima)."""
+    autor = str(autor or "")
+    if autor.endswith("@c.us"):
+        return _digitos(autor.split("@")[0])
+    if not autor.endswith("@lid"):
+        return ""
+    garantir_tabelas(conn)
+    guardado = conn.execute("SELECT telefone FROM ouvidos_contatos WHERE lid = ?", (autor,)).fetchone()
+    if guardado:
+        return guardado["telefone"]
+    telefone = _digitos(resolver(cfg_openwa, autor))
+    if telefone:
+        conn.execute("INSERT OR REPLACE INTO ouvidos_contatos (lid, telefone, atualizado_em) VALUES (?,?,?)",
+                     (autor, telefone, banco.agora()))
+        conn.commit()
+    return telefone
+
+
+def _ddd_e_8(numero) -> str:
+    """DDD + 8 ultimos digitos: ignora o DDI 55 e o nono digito."""
+    d = _digitos(numero)
+    if len(d) in (12, 13) and d.startswith("55"):
+        d = d[2:]
+    return d[:2] + d[-8:] if len(d) in (10, 11) else d
+
+
+def _config(config) -> dict:
+    return (config or {}).get("assistente_whatsapp") or {}
+
+
+def equipe(config: dict) -> set[str]:
+    return {d for d in (_digitos(n) for n in _config(config).get("numeros_equipe") or []) if d}
+
+
+def eh_da_equipe(de: str, config: dict) -> bool:
+    alvo = _ddd_e_8(de)
+    return bool(alvo) and alvo in {_ddd_e_8(n) for n in equipe(config)}
+
+
+# ── Grupos que sao lidos ───────────────────────────────────────────────────────
+
+def _no_piloto(config, grupos: list[dict]) -> list[dict]:
+    piloto = {str(g).strip() for g in _config(config).get("grupos_piloto") or []}
+    return [g for g in grupos if not piloto or g["grupo_id"] in piloto]
+
+
+def grupos_de_motoristas(conn, config: dict, agora: datetime) -> list[dict]:
+    """Um item por grupo vinculado cujo motorista esta com rota EM_ROTA hoje, no fluxo da
+    espera no cliente e com cadastro ativo no app."""
+    pessoas = {p["principal_id"]: p for p in atu.pessoas(conn)}
+    saida: dict[str, dict] = {}
+    for pid, vinculo in sorted(gm._vinculos(conn).items()):
+        pessoa = pessoas.get(pid)
+        if not pessoa or not pessoa["agent_ids"]:
+            continue
+        marcas = ",".join("?" * len(pessoa["agent_ids"]))
+        rota = conn.execute(
+            f"SELECT id, agent_id FROM nucleo_rotas WHERE agent_id IN ({marcas}) AND data_rota = ? "
+            "AND status = ? ORDER BY id DESC LIMIT 1",
+            (*pessoa["agent_ids"], agora.date().isoformat(), banco.ROTA_EM_ROTA)).fetchone()
+        if not rota or not ec.fluxo_ligado(config, rota["agent_id"]):
+            continue
+        motorista = conn.execute("SELECT cpf, nome, agent_id FROM motoristas WHERE agent_id = ? AND ativo = 1 "
+                                 "ORDER BY cpf LIMIT 1", (rota["agent_id"],)).fetchone()
+        if not motorista:
+            continue
+        if vinculo["grupo_id"] in saida:
+            logger.warning("Grupo %s vinculado a mais de um motorista em rota: so o primeiro e lido",
+                           vinculo["grupo_id"])
+            continue
+        saida[vinculo["grupo_id"]] = {
+            "grupo_id": vinculo["grupo_id"], "grupo_nome": vinculo["grupo_nome"], "agent_id": rota["agent_id"],
+            "rota_id": rota["id"], "telefones": gm._chaves_telefone(pessoa), "motorista": dict(motorista)}
+    return _no_piloto(config, list(saida.values()))
+
+
+def grupos_de_embarcadores(conn, config: dict, agora: datetime) -> list[dict]:
+    """Um item por grupo vinculado com acionamento nao encerrado ou encerrado ha menos de
+    30 min. Grupo de varios remetentes (grupo economico) junta as esperas de todos."""
+    ge.garantir_tabela(conn)
+    ec.garantir_tabelas(conn)
+    linhas = conn.execute(
+        "SELECT e.id, g.grupo_id, g.grupo_nome FROM esperas_cliente e "
+        "JOIN embarcadores_grupos_whatsapp g ON g.sender_id = e.sender_id "
+        "WHERE e.estado != 'ENCERRADA' OR e.encerrada_em > ? ORDER BY g.grupo_id, e.id",
+        (ec._txt(agora - timedelta(minutes=_MIN_APOS_ENCERRAR)),)).fetchall()
+    saida: dict[str, dict] = {}
+    for r in linhas:
+        grupo = saida.setdefault(r["grupo_id"], {"grupo_id": r["grupo_id"], "grupo_nome": r["grupo_nome"],
+                                                 "esperas": []})
+        grupo["esperas"].append(ec.detalhe(conn, r["id"]))
+    return _no_piloto(config, list(saida.values()))
+
+
+# ── Leitura ────────────────────────────────────────────────────────────────────
+
+def _normalizadas(brutas: list[dict], grupo_id: str) -> list[dict]:
+    """Sem repetidas: o gateway pode devolver o mesmo item em duas paginas."""
+    por_id = {}
+    for bruta in brutas:
+        msg = normalizar(bruta, grupo_id)
+        if msg:
+            por_id.setdefault(msg["wa_id"], msg)
+    return list(por_id.values())
+
+
+def _com_telefone(conn, cfg_openwa: dict, mensagens: list[dict], resolver) -> list[dict]:
+    for msg in mensagens:
+        msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
+    return mensagens
+
+
+def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
+              listar=integracao_openwa.listar_mensagens,
+              resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
+    """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras). None,
+    com o cursor parado, quando o gateway nao respondeu."""
+    garantir_tabelas(conn)
+    desde = agora - timedelta(minutes=JANELA_MAX_MIN)
+    cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
+    if cursor:
+        desde = max(desde, ec._ler(cursor["ate"]) or desde)
+    brutas = listar(cfg_openwa, grupo_id, desde)
+    if brutas is None:
+        return None
+    lidas = _normalizadas(brutas, grupo_id)
+    novas = _com_telefone(conn, cfg_openwa, [m for m in lidas if not ja_tratada(conn, m["wa_id"])], resolver)
+    if lidas:
+        conn.execute("INSERT OR REPLACE INTO ouvidos_cursor (grupo_id, ate) VALUES (?,?)",
+                     (grupo_id, ec._txt(max(m["quando"] for m in lidas))))
+        conn.commit()
+    return novas
+
+
+def ler_janela(conn, cfg_openwa: dict, grupo_id: str, desde: datetime, *,
+               listar=integracao_openwa.listar_mensagens,
+               resolver=integracao_openwa.telefone_do_lid) -> list[dict]:
+    """Contexto para a IA: nao mexe no cursor nem em ouvidos_mensagens. [] se o gateway falhar."""
+    lidas = _normalizadas(listar(cfg_openwa, grupo_id, desde) or [], grupo_id)
+    return _com_telefone(conn, cfg_openwa, lidas, resolver)
+
+
+# ── Registro do que foi tratado ────────────────────────────────────────────────
+
+def registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "",
+              espera_id: int | None = None, guardar_texto: bool = False) -> None:
+    garantir_tabelas(conn)
+    conn.execute(
+        "INSERT OR IGNORE INTO ouvidos_mensagens (wa_id, grupo_id, papel, de, nome, texto, quando, tratamento, "
+        "motivo, espera_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (msg["wa_id"], msg["grupo_id"], papel, msg["de"], msg["nome"], msg["texto"] if guardar_texto else None,
+         ec._txt(msg["quando"]), tratamento, motivo, espera_id, banco.agora()))
+    conn.commit()
+
+
+def ja_tratada(conn, wa_id: str) -> bool:
+    garantir_tabelas(conn)
+    return conn.execute("SELECT 1 FROM ouvidos_mensagens WHERE wa_id = ?", (wa_id,)).fetchone() is not None
