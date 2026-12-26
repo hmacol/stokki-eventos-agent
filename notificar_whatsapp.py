@@ -227,6 +227,7 @@ CARA_DE_ERRO_TECNICO = r"Error|Exception|Traceback|[<>{}\[\]]|0x|\w\.\w+\("
 NOMES_DAS_TAREFAS = {
     "acompanhar-retiradas": "Acompanhamento das retiradas no galpão",
     "aviso-carregamento": "Aviso das rotas que saíram sem carregamento conferido",
+    "assistente-whatsapp": "Leitura dos grupos de WhatsApp pelo assistente",
     "avisar-cliente-sem-resposta": "WhatsApp ao cliente que não respondeu o chamado",
     "backup-gcs": "Cópia de segurança diária dos dados",
     "batimento-pedidos": "Batimento diário dos pedidos",

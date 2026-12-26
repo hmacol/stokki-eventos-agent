@@ -6,18 +6,25 @@ Assistente de WhatsApp (Hugo, 25/12/2026): o que fazer com as mensagens novas de
 de motorista e de um grupo de embarcador. A IA so devolve a ficha
 (nucleo/interprete_whatsapp.py); quem decide sao as regras daqui, e os textos sao fixos. O
 acionamento e o mesmo do botao do app (assistente_motorista.acionar_espera). O cursor de
-leitura e de quem chama: cada mensagem recebida fica registrada em ouvidos_mensagens, o que
-impede tratar duas vezes.
+leitura e de quem chama (rodar): cada mensagem recebida fica registrada em ouvidos_mensagens, o
+que impede tratar duas vezes.
 
 Rede (interprete, janela, avisar, avisar_logistica) sempre fora de transacao. Log sem texto de mensagem e
 sem telefone.
+
+Timer a cada minuto (infra/stokki-assistente-whatsapp.*):
+    venv/bin/python nucleo/assistente_whatsapp.py
+    venv/bin/python nucleo/assistente_whatsapp.py --modo-teste   # so conta as mensagens novas
 """
+import argparse
 import hashlib
 import logging
 import re
 import sys
+import threading
 from collections import Counter
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 _RAIZ = Path(__file__).parent.parent
@@ -25,10 +32,12 @@ sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 
 import chamados as ch  # noqa: E402  (portal_cliente/chamados.py)
+import chaves_sistema  # noqa: E402
 import notificar_whatsapp  # noqa: E402
-from nucleo import assistente_motorista, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
+from nucleo import assistente_motorista, banco, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
 from nucleo import espera_cliente_avisos as av  # noqa: E402
 from nucleo import interprete_whatsapp, ouvidos_whatsapp as ouvidos  # noqa: E402
+from nucleo.espera_cliente_rotina import _esperar_segundo_plano  # noqa: E402
 
 logger = logging.getLogger("nucleo.assistente_whatsapp")
 
@@ -465,3 +474,112 @@ class _TurnoEmbarcador:
                                 self.grupo["grupo_nome"], resposta, self.config)
         logger.info("embarcador, espera %s: aviso apos a decisao: %s", espera["id"], situacao)
         return "APOS_DECISAO", "o acionamento já não estava aberto", espera["id"]
+
+
+# ── Rotina de 1 minuto ─────────────────────────────────────────────────────────
+
+def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = False, conn=None, listar=None,
+          interprete_motorista=None, interprete_embarcador=None, avisar=None, envios=None) -> dict:
+    """Uma rodada em todos os grupos lidos. {"desligado": True}, sem abrir o banco, com uma das
+    chaves desligada ou sem gateway; senao grupos_lidos, mensagens, um campo por tratamento e
+    erros. Os parametros None usam as funcoes de verdade. modo_teste so conta as mensagens novas
+    por papel: nao chama a IA, nao envia, nao registra e nao avanca o cursor."""
+    if not (chaves_sistema.ligado(config, ec.CHAVE) and ec.assistente_ligado(config)
+            and notificar_whatsapp.gateway_clientes_ok(config)):
+        return {"desligado": True}
+    agora = agora or datetime.now()
+    proprio = conn is None
+    if proprio:
+        conn = banco.conectar()
+    leitura = {"listar": listar} if listar else {}
+    motorista = {"interprete": interprete_motorista, "avisar": avisar,
+                 "janela": partial(ouvidos.ler_janela, **leitura) if listar else None}
+    embarcador = {"interprete": interprete_embarcador, "avisar": avisar, "envios": envios}
+    n = Counter(grupos_lidos=0, mensagens=0, erros=0)
+    try:
+        vistos = set()
+        for tipo, grupos_de, tratar, duplos in (
+                ("motorista", ouvidos.grupos_de_motoristas, tratar_motorista, motorista),
+                ("embarcador", ouvidos.grupos_de_embarcadores, tratar_embarcador, embarcador)):
+            try:
+                grupos = grupos_de(conn, config, agora)
+            except Exception as erro:  # noqa: BLE001
+                _falha(conn, n, f"lista de grupos de {tipo}", erro)
+                continue
+            for grupo in grupos:
+                gid = grupo["grupo_id"]
+                if gid in vistos:
+                    n["erros"] += 1
+                    logger.warning("grupo %s: de motorista e de embarcador, tratado so como motorista", gid)
+                    continue
+                vistos.add(gid)
+                try:
+                    novas = ouvidos.ler_novas(conn, config.get("whatsapp_notificacoes") or {}, gid, agora, **leitura)
+                    if novas is None:
+                        n["erros"] += 1
+                        logger.warning("grupo %s: o gateway nao devolveu as mensagens", gid)
+                        continue
+                    n["grupos_lidos"] += 1
+                    n["mensagens"] += len(novas)
+                    if modo_teste:
+                        _contar_por_papel(tipo, grupo, novas, config)
+                        continue
+                    # sem mensagem nova so o motorista com pergunta pendente e tratado: e o que a vence
+                    if not novas and not (tipo == "motorista" and ouvidos.pergunta_pendente(conn, gid)):
+                        continue
+                    n.update(tratar(conn, grupo, novas, config, agora,
+                                    **{k: v for k, v in duplos.items() if v is not None}))
+                    if novas:   # ate a ultima lida: ler_novas pode ter segurado mensagem mais nova
+                        ouvidos.avancar_cursor(conn, gid, novas[-1]["quando"])
+                except Exception as erro:  # noqa: BLE001
+                    _falha(conn, n, f"grupo {gid}", erro)
+        return dict(n)
+    finally:
+        if proprio:
+            conn.close()
+
+
+def _falha(conn, n: Counter, onde: str, erro: Exception) -> None:
+    """Log so com o tipo do erro: a mensagem dele pode repetir texto ou telefone."""
+    n["erros"] += 1
+    logger.warning("%s: falha (%s)", onde, type(erro).__name__)
+    if conn.in_transaction:
+        conn.rollback()
+
+
+def _contar_por_papel(tipo: str, grupo: dict, novas: list[dict], config: dict) -> None:
+    """Modo teste. A saida vai pro journal: sem nome, telefone, id nem texto."""
+    papeis = Counter()
+    for msg in novas:
+        if not msg["de"]:
+            papeis["não identificado"] += 1
+        elif ouvidos.eh_da_equipe(msg["de"], config):
+            papeis["equipe"] += 1
+        elif tipo == "motorista" and ouvidos.eh_do_motorista(msg["de"], grupo):
+            papeis["motorista"] += 1
+        else:
+            papeis["outro"] += 1
+    contagem = ", ".join(f"{p}={papeis[p]}" for p in ("motorista", "equipe", "outro", "não identificado"))
+    print(f"[modo teste] grupo de {tipo}: {len(novas)} novas ({contagem})")
+
+
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Rotina de 1 minuto do assistente do WhatsApp.")
+    parser.add_argument("--modo-teste", action="store_true",
+                        help="so conta as mensagens novas: sem IA, sem envio, sem registro e sem andar o cursor")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s - %(message)s")
+    antes = set(threading.enumerate())
+    resultado = rodar(ch.carregar_config(), modo_teste=args.modo_teste)
+    _esperar_segundo_plano(antes)
+    if resultado.get("desligado"):
+        print("Assistente do WhatsApp desligado (chaves ou gateway): nada a fazer.")
+    else:
+        print("Contagens: " + ", ".join(f"{k}={v}" for k, v in resultado.items()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
