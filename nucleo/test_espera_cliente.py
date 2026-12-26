@@ -337,6 +337,12 @@ class TestRereview(Base):
 
 
 class TestFluxoEPergunta(Base):
+    def test_assistente_desligado_por_padrao(self):
+        self.assertFalse(ec.assistente_ligado({}))
+
+    def test_assistente_ligado_pelo_config(self):
+        self.assertTrue(ec.assistente_ligado({"assistente_whatsapp": {"ativo": True}}))
+
     def test_fluxo_ligado_chave_piloto_e_real(self):
         base = {"espera_cliente": {}}
         self.assertFalse(ec.fluxo_ligado(base, 4242))                      # chave desligada por padrao

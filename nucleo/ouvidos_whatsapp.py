@@ -16,6 +16,7 @@ import re
 from datetime import datetime, timedelta
 
 import integracao_openwa
+import notificar_whatsapp
 from nucleo import atualizacao_motorista as atu, banco, espera_cliente as ec
 from nucleo import grupos_embarcadores as ge, grupos_motoristas as gm
 
@@ -150,7 +151,7 @@ def eh_do_motorista(de: str, grupo: dict) -> bool:
 # ── Grupos que sao lidos ───────────────────────────────────────────────────────
 
 def _no_piloto(config, grupos: list[dict]) -> list[dict]:
-    piloto = {str(g).strip() for g in _config(config).get("grupos_piloto") or []}
+    piloto = notificar_whatsapp.grupos_piloto(config)
     return [g for g in grupos if not piloto or g["grupo_id"] in piloto]
 
 

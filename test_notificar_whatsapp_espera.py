@@ -94,6 +94,85 @@ class Envio(unittest.TestCase):
         self.assertEqual(nw._enviados_hoje(self.conn, AGORA, nw.ORIGEM_ESPERA), 2)
 
 
+def _config_assistente(forcar="", assistente=True, **extra):
+    config = _config(forcar)
+    config["assistente_whatsapp"] = {"ativo": assistente, **extra}
+    return config
+
+
+def _assistente(config, assinatura="parada:9", conn=None, **kw):
+    return nw.avisar_assistente(assinatura, "grp@g.us", "Marchef Operacao", "oi", config,
+                                conn=conn, agora=AGORA, dormir=mock.MagicMock(), **kw)
+
+
+class Assistente(unittest.TestCase):
+    def setUp(self):
+        _sem_tela(self)
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+
+    def test_grupo_piloto_envia_no_proprio_grupo_sem_prefixo(self):
+        config = _config_assistente("5511900000000", grupos_piloto=[" grp@g.us "])
+        self.assertEqual(nw.grupos_piloto(config), {"grp@g.us"})
+        for enviar, origem in ((_avisar, nw.ORIGEM_ESPERA), (_assistente, nw.ORIGEM_ASSISTENTE)):
+            with mock.patch.object(nw, "despachar", return_value="enviado") as d:
+                self.assertEqual(enviar(config), "enviado")
+            self.assertEqual(d.call_args.kwargs["grupo_id"], "grp@g.us")
+            self.assertEqual(d.call_args.args[3], "oi")
+            self.assertEqual(d.call_args.args[1], origem)
+
+    def test_grupo_fora_do_piloto_segue_a_trava(self):
+        self.assertEqual(nw.grupos_piloto({}), set())
+        config = _config_assistente("5511900000000", grupos_piloto=["outro@g.us"])
+        for enviar, origem in ((_avisar, nw.ORIGEM_ESPERA_PILOTO), (_assistente, nw.ORIGEM_ASSISTENTE)):
+            with mock.patch.object(nw, "despachar", return_value="enviado") as d:
+                self.assertEqual(enviar(config), "enviado")
+            self.assertEqual(d.call_args.kwargs["grupo_id"], "5511900000000@c.us")
+            self.assertEqual(d.call_args.args[3], "[teste → grupo Marchef Operacao]\noi")
+            self.assertEqual(d.call_args.args[1], origem)
+        # sem a trava de destino, nem o grupo do piloto recebe
+        config = _config_assistente("ausente", grupos_piloto=["grp@g.us"])
+        config["espera_cliente"] = {"ativo": True}
+        with mock.patch.object(nw, "despachar") as d:
+            self.assertEqual(_avisar(config), "desligado")
+            self.assertEqual(_assistente(config), "desligado")
+        d.assert_not_called()
+
+    def test_avisar_assistente_desligado_sem_a_chave_nova(self):
+        sem_espera = _config_assistente("", grupos_piloto=["grp@g.us"])
+        sem_espera["espera_cliente"]["ativo"] = False
+        for config in (_config(""), _config_assistente(assistente=False, grupos_piloto=["grp@g.us"]), sem_espera):
+            with mock.patch.object(nw, "despachar") as d, \
+                    mock.patch.object(nw.integracao_openwa, "enviar_texto") as env:
+                self.assertEqual(_assistente(config), "desligado")
+            d.assert_not_called()
+            env.assert_not_called()
+
+    def test_avisar_assistente_assinatura(self):
+        config = _config_assistente()
+        with mock.patch.object(nw.integracao_openwa, "enviar_texto", return_value=(True, "m")) as env:
+            self.assertEqual(_assistente(config, conn=self.conn), "enviado")
+            self.assertEqual(_assistente(config, conn=self.conn), "nao_enviado")
+            self.assertEqual(_assistente(config, assinatura="audio:3", conn=self.conn), "enviado")
+        self.assertEqual(env.call_count, 2)
+        self.assertEqual(
+            self.conn.execute("SELECT DISTINCT origem, tipo, assinatura FROM notificacoes_whatsapp "
+                              "WHERE situacao = 'enviado' ORDER BY id").fetchall(),
+            [("assistente_whatsapp", "assistente_whatsapp", "assistente:parada:9"),
+             ("assistente_whatsapp", "assistente_whatsapp", "assistente:audio:3")])
+
+    def test_teto_proprio_da_origem_assistente(self):
+        config = _config_assistente(teto_diario=2)
+        with mock.patch.object(nw.integracao_openwa, "enviar_texto", return_value=(True, "m")):
+            for n, esperado in ((1, "enviado"), (2, "enviado"), (3, "nao_enviado")):
+                self.assertEqual(_assistente(config, assinatura=str(n), conn=self.conn), esperado)
+        self.assertEqual(nw._teto(WA, nw.ORIGEM_ASSISTENTE, _config_assistente()), 150)
+        self.assertEqual(nw._enviados_hoje(self.conn, AGORA, nw.ORIGEM_ASSISTENTE), 2)
+        # nao gasta o balde interno (alertas) nem o das esperas
+        self.assertEqual(nw._enviados_hoje(self.conn, AGORA, "alerta_qualquer"), 0)
+        self.assertEqual(nw._enviados_hoje(self.conn, AGORA, nw.ORIGEM_ESPERA), 0)
+
+
 class Logistica(unittest.TestCase):
     """Final F4: o aviso a logistica (escalada, orientacao OUTRA) passa pelo avisar_espera: mesma trava,
     copia de piloto com o nome do grupo e o mesmo balde de 150/dia (nao o interno de 20)."""

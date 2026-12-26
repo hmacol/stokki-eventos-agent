@@ -53,6 +53,12 @@ cadastro_motorista_link.forcar_destino_whatsapp (vazio = envio real; ausente =
 vale clientes.forcar_destino, e sem ele nao manda).
     avisar_motorista_boas_vindas
 
+Assistente do WhatsApp (Hugo, 25/12/2026): mensagens a motorista e embarcador que
+nao sao de uma espera, origem "assistente_whatsapp" com teto proprio
+(assistente_whatsapp.teto_diario). Mesma trava da espera no cliente; os grupos de
+assistente_whatsapp.grupos_piloto recebem no proprio grupo.
+    avisar_assistente
+
 Pedido de pagamento pontual (Hugo, 18/11/2026), grupo FINANCEIRO + LOGÍSTICA:
 origem "pagamento_pontual" com teto proprio (pagamentos_pontuais.teto_diario).
 Trava e destino ficam em painel_agentes/pagamentos_pontuais.py.
@@ -140,6 +146,9 @@ ORIGEM_ESPERA = "espera_cliente"
 ORIGEM_ESPERA_PILOTO = "espera_cliente_piloto"
 ORIGENS_ESPERA = (ORIGEM_ESPERA, ORIGEM_ESPERA_PILOTO)
 TETO_ESPERA_PADRAO = 150
+# mensagens do assistente do WhatsApp que nao sao de uma espera: teto proprio (assistente_whatsapp.teto_diario)
+ORIGEM_ASSISTENTE = "assistente_whatsapp"
+TETO_ASSISTENTE_PADRAO = 150
 # Avisos de rota/chat ao motorista que usa o app pelo navegador (PWA, iPhone): origem e teto PROPRIOS
 # (rota nova nao pode ficar sem aviso porque a campanha de atualizacao gastou a cota). Trava:
 # avisos_app_motoristas.forcar_destino_whatsapp (ausente = desligado, numero = piloto, "" = real).
@@ -766,7 +775,8 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
         filtro, args = "origem = ?", (ORIGEM_CLIENTE,)
     elif origem == ORIGEM_MOTORISTA:
         filtro, args = "origem = ?", (ORIGEM_MOTORISTA,)
-    elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ESCALA_MOTORISTA) or origem in ORIGENS_AVISO_APP:
+    elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ESCALA_MOTORISTA,
+                                                   ORIGEM_ASSISTENTE) or origem in ORIGENS_AVISO_APP:
         filtro, args = "origem = ?", (origem,)
     elif origem in ORIGENS_ESPERA:
         filtro, args = f"origem IN ({','.join('?' * len(ORIGENS_ESPERA))})", ORIGENS_ESPERA
@@ -774,7 +784,7 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
         filtro, args = f"origem IN ({marcas})", ORIGENS_PILOTO
     else:
         proprias = (ORIGEM_CLIENTE, ORIGEM_MOTORISTA, *ORIGENS_ATUALIZACAO, ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA,
-                    ORIGEM_ESCALA_MOTORISTA, *ORIGENS_AVISO_APP, *ORIGENS_ESPERA)
+                    ORIGEM_ESCALA_MOTORISTA, *ORIGENS_AVISO_APP, *ORIGENS_ESPERA, ORIGEM_ASSISTENTE)
         filtro, args = (f"origem NOT IN ({','.join('?' * len(proprias))}) AND origem NOT IN ({marcas})",
                         (*proprias, *ORIGENS_PILOTO))
     return conn.execute(
@@ -793,6 +803,8 @@ def _teto(cfg: dict, origem: str, config: dict | None = None) -> int:
         return _inteiro((config or {}).get("atualizacao_motoristas") or {}, "teto_diario", TETO_ATUALIZACAO_PADRAO)
     if origem in ORIGENS_ESPERA:
         return _inteiro((config or {}).get("espera_cliente") or {}, "teto_diario", TETO_ESPERA_PADRAO)
+    if origem == ORIGEM_ASSISTENTE:
+        return _inteiro((config or {}).get("assistente_whatsapp") or {}, "teto_diario", TETO_ASSISTENTE_PADRAO)
     if origem == ORIGEM_PAGAMENTO:
         return _inteiro((config or {}).get("pagamentos_pontuais") or {}, "teto_diario", TETO_PAGAMENTO_PADRAO)
     if origem == ORIGEM_ESCALA_MOTORISTA:
@@ -1742,26 +1754,63 @@ def grupo_logistica(config: dict) -> str | None:
     return cfg.get("grupo_logistica_id") or cfg.get("grupo_id") or None
 
 
+def grupos_piloto(config: dict) -> set[str]:
+    """Grupos de assistente_whatsapp.grupos_piloto (vazio ou ausente = nenhum listado)."""
+    lista = ((config or {}).get("assistente_whatsapp") or {}).get("grupos_piloto") or []
+    return {g for g in (str(item).strip() for item in lista) if g}
+
+
+def _aplicar_trava_espera(config: dict, grupo_id: str, grupo_nome: str, texto: str) -> tuple[str, str, bool] | None:
+    """Trava espera_cliente.forcar_destino_whatsapp -> (destino, texto, piloto); None = nao manda.
+    Grupo listado em grupos_piloto recebe no proprio grupo, mesmo com a trava em numero."""
+    from nucleo import espera_cliente  # import tardio: evita ciclo
+    destino = espera_cliente.destino_whatsapp(config)
+    if destino is None or not grupo_id or not gateway_clientes_ok(config):
+        return None
+    if not destino or grupo_id in grupos_piloto(config):
+        return grupo_id, texto, False
+    return f"{destino}@c.us", f"[teste → grupo {grupo_nome}]\n{texto}", True
+
+
 def avisar_espera(espera_id: int, etapa: str, grupo_id: str, grupo_nome: str, texto: str, config: dict,
                   modo_teste: bool = False, **kw) -> str:
     """Manda o aviso/cobranca de espera no grupo (do embarcador ou do motorista). Situacoes:
     desligado | modo_teste | enviado | falhou | nao_enviado. Uma mensagem por espera e etapa
     (assinatura espera:<id>:<etapa>). Chave espera_cliente.ativo desligada = desligado, mesmo para
     espera ja aberta. Trava: espera_cliente.forcar_destino_whatsapp (ausente = desligado, numero =
-    piloto com '[teste -> grupo X]' na frente, "" = grupo real). Nunca levanta."""
+    piloto com '[teste -> grupo X]' na frente, "" = grupo real; grupo de grupos_piloto = sempre o
+    proprio grupo). Nunca levanta."""
     try:
         from nucleo import espera_cliente  # import tardio: evita ciclo
         if not chaves_sistema.ligado(config, espera_cliente.CHAVE):
             return "desligado"
-        destino = espera_cliente.destino_whatsapp(config)
-        if destino is None or not grupo_id or not gateway_clientes_ok(config):
+        envio = _aplicar_trava_espera(config, grupo_id, grupo_nome, texto)
+        if envio is None:
             return "desligado"
-        piloto = bool(destino)
-        if piloto:
-            texto = f"[teste → grupo {grupo_nome}]\n{texto}"
+        destino, texto, piloto = envio
         origem = ORIGEM_ESPERA_PILOTO if piloto else ORIGEM_ESPERA
         return despachar(config, origem, "espera_cliente", texto, f"espera:{espera_id}:{etapa}",
-                         modo_teste=modo_teste, grupo_id=f"{destino}@c.us" if piloto else grupo_id, **kw)
+                         modo_teste=modo_teste, grupo_id=destino, **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
+
+
+def avisar_assistente(assinatura: str, grupo_id: str, grupo_nome: str, texto: str, config: dict,
+                      modo_teste: bool = False, **kw) -> str:
+    """Mensagem do assistente que nao e de uma espera (pergunta da parada, audio, passagem para a
+    logistica). Mesmas situacoes e trava de avisar_espera; exige as chaves espera_cliente.ativo e
+    assistente_whatsapp.ativo. Assinatura assistente:<assinatura>. Nunca levanta."""
+    try:
+        from nucleo import espera_cliente  # import tardio: evita ciclo
+        if not (chaves_sistema.ligado(config, espera_cliente.CHAVE) and espera_cliente.assistente_ligado(config)):
+            return "desligado"
+        envio = _aplicar_trava_espera(config, grupo_id, grupo_nome, texto)
+        if envio is None:
+            return "desligado"
+        destino, texto, _ = envio
+        return despachar(config, ORIGEM_ASSISTENTE, "assistente_whatsapp", texto, f"assistente:{assinatura}",
+                         modo_teste=modo_teste, grupo_id=destino, **kw)
     except Exception as exc:
         logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
         return "falhou"

@@ -93,6 +93,8 @@ _LINHAS = (
      "renomeia de verdade os grupos de WhatsApp dos motoristas"),
     (_G_MOT, "Ajuda por espera no cliente", "espera_cliente.ativo", False,
      "manda WhatsApp e e-mail a embarcadores e motoristas quando o motorista pede ajuda por espera no cliente"),
+    (_G_MOT, "Assistente do WhatsApp (motorista e cliente)", "assistente_whatsapp.ativo", False,
+     "lê os grupos de WhatsApp vinculados e manda mensagens a motoristas e embarcadores"),
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
      "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
     (_G_MOT, "Rota de amanhã só com presença confirmada", "disponibilidade_confirmacao.exigir", False,
@@ -183,6 +185,8 @@ _LINHAS = (
 _DESCRICOES = {
     "espera_cliente.ativo":
         "Motorista que pede ajuda por espera no cliente (nota, pedido não reconhecido, sem agendamento, local fechado, 30 minutos) aciona o embarcador por WhatsApp e link, com cobrança aos 7 e 14 minutos e escalada aos 21. Desligada, vale o chat de ajuda de hoje. Enquanto a trava de destino não for envio real, só os motoristas de agentes_piloto entram.",
+    "assistente_whatsapp.ativo":
+        "Assistente que lê os grupos de WhatsApp vinculados (motoristas e embarcadores), abre o acionamento de espera no cliente pelo texto do motorista, lê a resposta do cliente e aplica a regra dos 21 minutos. Precisa também da chave Ajuda por espera no cliente. Desligada, nada é lido.",
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":
