@@ -54,12 +54,61 @@ class TestClassificar(unittest.TestCase):
         f = self._f(planejado_para=D, rota_enviada=True, rota_tem_motorista=True)
         self.assertEqual(self._c(f, 2026, 11, 12, 10, 0).marco, 4)
 
-    def test_insucesso_no_dia_e_marco_5(self):
-        f = self._f(planejado_para=D, rota_enviada=True, rota_tem_motorista=True, rota_iniciada=True,
-                    insucesso_em=datetime(2026, 11, 12, 11, 0), insucesso_motivo="cliente fechado")
-        s = self._c(f, 2026, 11, 12, 11, 5)
-        self.assertEqual((s.nivel, s.marco), (EM_RISCO, 5))
-        self.assertIn("cliente fechado", s.motivo)
+    def test_insucesso_sem_reentrega_planejada_e_marco_5(self):
+        # a vigente (12/11) ja foi empurrada pelo insucesso; a vespera dela e 11/11
+        ontem, hoje = datetime(2026, 11, 10, 15, 0), datetime(2026, 11, 11, 14, 0)
+        casos = [   # (insucesso, motivo, agora, motivo esperado, falta_ate)
+            (hoje, "cliente fechado", (2026, 11, 11, 14, 12),
+             "insucesso em 11/11: cliente fechado, sem reentrega planejada", datetime(2026, 11, 11, 22, 30)),
+            (hoje, None, (2026, 11, 11, 14, 12),
+             "insucesso em 11/11, sem reentrega planejada", datetime(2026, 11, 11, 22, 30)),
+            (ontem, "cliente fechado", (2026, 11, 11, 9, 0),
+             "insucesso em 10/11: cliente fechado, sem reentrega planejada", datetime(2026, 11, 11, 22, 30)),
+            (ontem, None, (2026, 11, 11, 22, 30),
+             "insucesso em 10/11, sem reentrega planejada", datetime(2026, 11, 12, 5, 30)),
+            (ontem, None, (2026, 11, 12, 11, 0),
+             "insucesso em 10/11, sem reentrega planejada", datetime(2026, 11, 12, 23, 59)),
+        ]
+        for em, motivo, agora, esperado, ate in casos:
+            with self.subTest(em=em, motivo=motivo, agora=agora):
+                s = self._c(self._f(insucesso_em=em, insucesso_motivo=motivo), *agora)
+                self.assertEqual((s.nivel, s.marco, s.motivo, s.falta, s.falta_ate),
+                                 (EM_RISCO, 5, esperado, "entrar em rota de 12/11", ate))
+
+    def test_insucesso_sem_reentrega_vence_a_espera(self):
+        s = self._c(self._f(em_espera=True, insucesso_em=datetime(2026, 11, 10, 15, 0)), 2026, 11, 11, 17, 0)
+        self.assertEqual(s.marco, 5)
+
+    def test_insucesso_com_tentativa_nova_volta_aos_marcos_normais(self):
+        f = self._f(planejado_para=D, insucesso_em=datetime(2026, 11, 10, 15, 0))
+        s = self._c(f, 2026, 11, 11, 23, 0)
+        self.assertEqual((s.nivel, s.falta), (NO_PRAZO, "enviar a rota com motorista"))
+        self.assertEqual(self._c(f, 2026, 11, 12, 5, 30).marco, 3)
+
+    def test_atrasado_diz_o_que_falta_e_o_insucesso(self):
+        em_rota = dict(planejado_para=D, rota_enviada=True, rota_tem_motorista=True, rota_iniciada=True)
+        insucesso = dict(insucesso_em=datetime(2026, 11, 12, 15, 0))
+        depois = date(2026, 11, 16)
+        passou = "data devida 12/11 passou sem entrega"
+        casos = [   # (fatos, motivo, falta), em 13/11
+            ({}, passou, "entrar em rascunho ou rota"),
+            (dict(em_espera=True), passou, "liberar o pedido da espera"),
+            (dict(planejado_para=D), passou, "enviar a rota com motorista"),
+            (em_rota, passou, "entregar o pedido"),
+            (insucesso, f"{passou}; insucesso em 12/11", "entrar em rascunho ou rota"),
+            ({**insucesso, "insucesso_motivo": "cliente fechado"},
+             f"{passou}; insucesso em 12/11: cliente fechado", "entrar em rascunho ou rota"),
+        ]
+        for fatos, motivo, falta in casos:
+            with self.subTest(fatos):
+                s = self._c(self._f(**fatos), 2026, 11, 13, 9, 0)
+                self.assertEqual((s.nivel, s.marco, s.motivo, s.falta, s.falta_ate),
+                                 (ATRASADO, None, motivo, falta, None))
+        s = self._c(self._f(planejado_para=depois), 2026, 11, 11, 9, 0)
+        self.assertEqual((s.motivo, s.falta, s.falta_ate),
+                         ("planejado para 16/11, depois da data devida", "enviar a rota com motorista", None))
+        s = self._c(self._f(planejado_para=depois, **insucesso), 2026, 11, 12, 16, 0)
+        self.assertEqual(s.motivo, "planejado para 16/11, depois da data devida; insucesso em 12/11")
 
     def test_vigia_vencido_sem_marco_perdido_e_risco(self):
         s = self._c(self._f(planejado_para=D, vigia_vencido=True, vigia_motivo="rascunho com erro"),
@@ -90,11 +139,6 @@ class TestClassificar(unittest.TestCase):
         self.assertEqual((s.nivel, s.falta, s.falta_ate),
                          (NO_PRAZO, "entregar o pedido", datetime(2026, 11, 12, 23, 59)))
 
-    def test_insucesso_tem_o_fim_do_dia_como_prazo(self):
-        f = self._f(planejado_para=D, rota_enviada=True, rota_tem_motorista=True, rota_iniciada=True,
-                    insucesso_em=datetime(2026, 11, 12, 11, 0))
-        self.assertEqual(self._c(f, 2026, 11, 12, 11, 5).falta_ate, datetime(2026, 11, 12, 23, 59))
-
     def test_prazo_em_risco_pula_os_que_ja_passaram(self):
         s = self._c(self._f(), 2026, 11, 12, 8, 0)
         self.assertEqual((s.marco, s.falta_ate), (2, datetime(2026, 11, 12, 10, 0)))
@@ -114,10 +158,6 @@ class TestClassificar(unittest.TestCase):
     def test_marco_perdido_vence_o_vigia(self):
         s = self._c(self._f(vigia_vencido=True, vigia_motivo="rascunho com erro"), 2026, 11, 11, 22, 30)
         self.assertEqual(s.marco, 2)
-
-    def test_marco_perdido_vence_o_insucesso(self):
-        f = self._f(planejado_para=D, insucesso_em=datetime(2026, 11, 12, 6, 0))
-        self.assertEqual(self._c(f, 2026, 11, 12, 6, 5).marco, 3)
 
     def test_dois_marcos_perdidos_vale_o_menor(self):
         self.assertEqual(self._c(self._f(), 2026, 11, 12, 10, 0).marco, 2)

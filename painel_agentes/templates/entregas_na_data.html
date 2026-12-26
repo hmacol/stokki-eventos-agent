@@ -124,6 +124,7 @@
         <td class="nq"><b>{{ it.codigo }}</b>{% if it.sensivel %} <span class="estrela" title="Cliente sensível">★</span>{% endif %}</td>
         <td>{{ it.destinatario or 'Destinatário não informado' }}<div class="menorzinho">{{ it.embarcador or '' }}</div></td>
         <td>{% if it.sem_data %}{{ it.motivo }}{% else %}<span class="nq">{{ it.devida }}</span>{% endif %}
+          {% if it.original %}<div class="menorzinho nq">original {{ it.original }}</div>{% endif %}
           {% if it.planejado %}<div class="menorzinho nq">planejado para {{ it.planejado }}</div>{% endif %}
           {% if it.corrigida %}<div class="menorzinho">data corrigida; a situação muda na próxima apuração</div>{% endif %}</td>
         <td>{% if it.sem_data %}—{% else %}{{ it.motivo or '—' }}{% endif %}

@@ -168,6 +168,7 @@ def _linha(item: dict, vigente: str | None) -> dict:
         "destinatario": item["destinatario_nome"], "embarcador": item["embarcador_nome"],
         "sem_data": item["situacao"] == "SEM_DATA" and not corrigida, "corrigida": corrigida,
         "vigente": vigente, "devida": _ddmm(vigente),
+        "original": _ddmm(item["data_original"]) if item["data_original"] != vigente else "",
         "planejado": _ddmm(item["planejado_para"]) if item["planejado_para"] != vigente else "",
         "motivo": _frase(item["motivo"]), "falta": _frase(item["falta"]), "prazo": _prazo(item["falta_ate"]),
         "stokki": SITUACAO_STOKKI_NAO_PRONTA.get(item["status_stokki"], "").lower(),

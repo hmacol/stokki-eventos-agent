@@ -162,6 +162,13 @@ class TestPagina(Base):
             self.assertIn(trecho, r1)
         self.assertIn("até o fim do dia 23/11", self.linha(html, "PS-R2"))
 
+    def test_linha_mostra_a_data_original_quando_difere_da_vigente(self):
+        self.assertNotIn("original", self.linha(self.html(), "PS-R1"))
+        conn = self.conn()
+        conn.execute("UPDATE agente_datas_devidas SET data_original = '2026-11-20' WHERE codigo_base = 'PS-R1'")
+        conn.commit()
+        self.assertIn("22/11 original 20/11", self.linha(self.html(), "PS-R1"))
+
     def test_stokki_desconhecida_aparece_com_a_idade_do_retrato(self):
         self.assertIn("situação na Stokki desconhecida (sem retrato)", self.linha(self.html(), "PS-VIP"))
         quando = (datetime.now() - timedelta(hours=3)).strftime("%d/%m %H:%M")

@@ -176,6 +176,37 @@ class TestApurar(unittest.TestCase):
         s = self._situacao("PS-1")
         self.assertEqual((s["desde"], s["atualizado_em"]), ("2026-11-10 09:00:00", "2026-11-10 09:15:00"))
 
+    def test_insucesso_na_data_fica_em_risco_ate_a_reentrega_entrar_em_rota(self):
+        rota = self._rota("2026-11-12", iniciada="2026-11-12 06:00:00")
+        self._parada("PS-1", rota)
+        self._status("PS-1", "EM_ROTA")
+        apurar.rodar(self.conn, datetime(2026, 11, 12, 13, 57))
+        self.assertEqual((self._situacao("PS-1")["situacao"], self._data("PS-1")["data_vigente"]),
+                         ("NO_PRAZO", "2026-11-12"))
+
+        self._executar("UPDATE nucleo_paradas SET situacao = 'INSUCESSO', completed_at = '2026-11-12 14:00:00', "
+                       "motivo_texto = 'Local fechado' WHERE codigo = 'PS-1'")
+        self._status("PS-1", "INSUCESSO")
+        apurar.rodar(self.conn, datetime(2026, 11, 12, 14, 12))
+        vigente = self._data("PS-1")["data_vigente"]
+        self.assertGreater(vigente, "2026-11-12")
+        s = self._situacao("PS-1")
+        self.assertEqual((s["situacao"], s["marco"], s["data_vigente"], s["motivo"]),
+                         ("EM_RISCO", 5, vigente, "insucesso em 12/11: Local fechado, sem reentrega planejada"))
+        self.assertEqual(s["falta"], f"entrar em rota de {vigente[8:]}/{vigente[5:7]}")
+
+        # dia seguinte, reentrega criada mas ainda sem rota: segue em risco
+        self._pedido("PS-1-R1", 101, criado="2026-11-13 08:00:00")
+        self.conn.commit()
+        apurar.rodar(self.conn, datetime(2026, 11, 13, 9, 12))
+        self.assertEqual((self._situacao("PS-1")["situacao"], self._situacao("PS-1")["marco"]), ("EM_RISCO", 5))
+
+        self._parada("PS-1-R1", self._rota(vigente))
+        self.conn.commit()
+        apurar.rodar(self.conn, datetime(2026, 11, 13, 9, 27))
+        s = self._situacao("PS-1")
+        self.assertEqual((s["situacao"], s["planejado_para"], s["data_vigente"]), ("NO_PRAZO", vigente, vigente))
+
     def test_pausado_vira_sem_data_e_guarda_a_data(self):
         apurar.rodar(self.conn, self.agora)
         self._pausar("PS-1")

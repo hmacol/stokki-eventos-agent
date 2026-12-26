@@ -43,11 +43,6 @@ def classificar(f: Fatos, agora: datetime) -> Situacao:
     d = f.data_vigente
     if d is None:
         return Situacao(SEM_DATA, None, f.sem_data_rotulo or "sem data definida", None, None)
-    if agora.date() > d:
-        return Situacao(ATRASADO, None, f"data devida {d:%d/%m} passou sem entrega", None, None)
-    if f.planejado_para and f.planejado_para > d:
-        return Situacao(ATRASADO, None, f"planejado para {f.planejado_para:%d/%m}, depois da data devida",
-                        None, None)
 
     prazos = {
         1: datetime.combine(dia_util_anterior(d), HORA_MARCO_STOKKI),
@@ -68,18 +63,36 @@ def classificar(f: Fatos, agora: datetime) -> Situacao:
     if not f.rota_iniciada:
         pendentes.append((4, "o motorista iniciar a rota", "rota ainda não iniciada"))
 
+    marco_atual, falta_atual = pendentes[0][:2] if pendentes else (5, "entregar o pedido")
+
+    def proximo_prazo(a_partir_de: int) -> datetime:
+        return next((p for n, p in prazos.items() if n >= a_partir_de and p > agora), prazos[5])
+
+    insucesso = ""
+    if f.insucesso_em:
+        insucesso = f"insucesso em {f.insucesso_em:%d/%m}"
+        if f.insucesso_motivo:
+            insucesso += f": {f.insucesso_motivo}"
+
+    atraso = None
+    if agora.date() > d:
+        atraso = f"data devida {d:%d/%m} passou sem entrega"
+    elif f.planejado_para and f.planejado_para > d:
+        atraso = f"planejado para {f.planejado_para:%d/%m}, depois da data devida"
+    if atraso:
+        return Situacao(ATRASADO, None, f"{atraso}; {insucesso}" if insucesso else atraso, falta_atual, None)
+
+    # O insucesso ja empurrou a data vigente: sem este bloco o pedido voltaria a "no prazo" sem ninguem
+    # ter planejado a nova tentativa.
+    if insucesso and f.planejado_para is None:
+        return Situacao(EM_RISCO, 5, f"{insucesso}, sem reentrega planejada", f"entrar em rota de {d:%d/%m}",
+                        proximo_prazo(2))
+
     for marco, falta, motivo in pendentes:
         if agora >= prazos[marco]:
-            proximo = next((p for n, p in prazos.items() if n > marco and p > agora), prazos[5])
-            return Situacao(EM_RISCO, marco, motivo, falta, proximo)
+            return Situacao(EM_RISCO, marco, motivo, falta, proximo_prazo(marco + 1))
 
-    if f.insucesso_em and f.insucesso_em.date() == d:
-        motivo = "insucesso na entrega"
-        if f.insucesso_motivo:
-            motivo += f": {f.insucesso_motivo}"
-        return Situacao(EM_RISCO, 5, motivo, "tentar a entrega de novo", prazos[5])
-
-    marco, falta = pendentes[0][:2] if pendentes else (5, "entregar o pedido")
     if f.vigia_vencido:
-        return Situacao(EM_RISCO, None, f.vigia_motivo or "pendência apontada pelo vigia", falta, prazos[marco])
-    return Situacao(NO_PRAZO, None, "dentro do prazo", falta, prazos[marco])
+        return Situacao(EM_RISCO, None, f.vigia_motivo or "pendência apontada pelo vigia", falta_atual,
+                        prazos[marco_atual])
+    return Situacao(NO_PRAZO, None, "dentro do prazo", falta_atual, prazos[marco_atual])
