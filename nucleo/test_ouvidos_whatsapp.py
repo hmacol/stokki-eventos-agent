@@ -114,7 +114,7 @@ class TestLeitura(Base):
 
     def test_para_na_mensagem_de_lid_nao_resolvido(self):
         listar = _listar(_bruta("W1", quando=AGORA - timedelta(minutes=3)),
-                         _bruta("W2", author=LID, quando=AGORA - timedelta(minutes=2)),
+                         _bruta("W2", author=LID, quando=AGORA - timedelta(seconds=90)),
                          _bruta("W3", quando=AGORA - timedelta(minutes=1)))
         with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING") as log:
             primeira = self.ler(listar, _resolver(None))
@@ -125,6 +125,24 @@ class TestLeitura(Base):
         ov.registrar(self.conn, primeira[0], "MOTORISTA", "NAO_E_AJUDA")
         ov.avancar_cursor(self.conn, "g1@g.us", primeira[0]["quando"])
         self.assertEqual([m["wa_id"] for m in self.ler(listar)], ["W2", "W3"])
+
+    def _lid_no_meio(self, idade):
+        listar = _listar(_bruta("W1", quando=AGORA - timedelta(minutes=4)),
+                         _bruta("W2", author=LID, quando=AGORA - idade),
+                         _bruta("W3", quando=AGORA - timedelta(minutes=1)))
+        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING") as log:
+            novas = self.ler(listar, _resolver(None))
+        self.assertEqual(len(log.output), 1)
+        for segredo in (LID, "Fulano", "preciso de ajuda", "5511999990000"):
+            self.assertNotIn(segredo, log.output[0])
+        return [(m["wa_id"], m["de"]) for m in novas]
+
+    def test_lid_nao_resolvido_ha_mais_de_2_min_sai_como_desconhecido(self):
+        self.assertEqual(self._lid_no_meio(timedelta(minutes=3)),
+                         [("W1", "5511999990000"), ("W2", ""), ("W3", "5511999990000")])
+
+    def test_lid_nao_resolvido_no_limite(self):
+        self.assertEqual([w for w, _ in self._lid_no_meio(timedelta(minutes=2))], ["W1", "W2", "W3"])
 
     def test_mesma_mensagem_nao_volta(self):
         listar = _listar(_bruta("W1"))

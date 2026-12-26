@@ -23,6 +23,7 @@ logger = logging.getLogger("nucleo.ouvidos_whatsapp")
 
 CHAVE = "assistente_whatsapp.ativo"
 JANELA_MAX_MIN = 15
+MIN_ESPERA_LID = 2
 _MIN_APOS_ENCERRAR = 30
 
 _DDL = """
@@ -221,8 +222,9 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
     """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras), da mais
     antiga pra mais nova. None quando o gateway nao respondeu. NAO avanca o cursor: quem consome
-    chama avancar_cursor depois de tratar e registrar. Para na primeira mensagem cujo '@lid' nao
-    foi resolvido (ela e as seguintes voltam na proxima rodada)."""
+    chama avancar_cursor depois de tratar e registrar. Mensagem cujo '@lid' nao foi resolvido
+    segura a leitura (ela e as seguintes voltam na proxima rodada) so enquanto tem menos de
+    MIN_ESPERA_LID minutos; depois sai com de="" (remetente desconhecido)."""
     garantir_tabelas(conn)
     desde = agora - timedelta(minutes=JANELA_MAX_MIN)
     cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
@@ -237,9 +239,11 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
             continue
         msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
         if not msg["de"] and msg["autor"].endswith("@lid"):
-            logger.warning("Grupo %s: remetente @lid sem telefone; leitura para nele ate a proxima rodada",
-                           grupo_id)
-            break
+            if agora - msg["quando"] < timedelta(minutes=MIN_ESPERA_LID):
+                logger.warning("Grupo %s: remetente @lid sem telefone; leitura para nele ate a proxima rodada",
+                               grupo_id)
+                break
+            logger.warning("Grupo %s: remetente @lid sem telefone; segue como desconhecido", grupo_id)
         novas.append(msg)
     return novas
 
