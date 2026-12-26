@@ -52,7 +52,7 @@ ORGANIZACAO = {
     "Financeiro": ["pedagios", "pagamentos", "relatorio_esporadicos", "compras_tela"],
     "Consultas": ["pedidos_tabela", "consulta", "expedicao_consulta", "fluxo_tela", "historico_tratativas",
                   "adesao_portal", "galpao_3d"],
-    "Cadastros": ["motoristas", "veiculos", "transportadoras", "embarcadores_portal", "clientes_agenda",
+    "Cadastros": ["motoristas", "veiculos", "transportadoras", "embarcadores_portal", "cadastro_clientes", "clientes_agenda",
                   "cadastro_produtos_tela", "operadores", "acessos"],
     "Sistema": ["liberacoes", "notificacoes", "index", "historico"],
 }
@@ -201,7 +201,7 @@ class Menu(_ComBanco):
     def test_cada_tela_do_menu_e_uma_pagina_e_aparece_uma_vez(self):
         rotas = SOLTOS + [r for ls in ORGANIZACAO.values() for r in ls]
         self.assertEqual(len(rotas), len(set(rotas)))
-        self.assertEqual(len(rotas), 46)
+        self.assertEqual(len(rotas), 47)
         with painel_agentes.app.test_request_context():
             for rota in rotas:
                 painel_agentes.url_for(rota)

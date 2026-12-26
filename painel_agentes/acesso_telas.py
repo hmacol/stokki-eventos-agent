@@ -92,6 +92,7 @@ TELAS = [
                                      r"^/encerrar-tudo$"]),
     ("historico", "Execuções", "Sistema", [r"^/historico$", r"^/execucao/"]),
     ("clientes_agenda", "Clientes AGENDA", "Cadastros", [r"^/clientes-agenda$", r"^/api/clientes-agenda/"]),
+    ("cadastro_clientes", "Clientes", "Cadastros", [r"^/cadastros/clientes$", r"^/api/cadastros/clientes(/|$)"]),
     ("transportadoras", "Transportadoras", "Cadastros", [r"^/transportadoras$", r"^/api/transportadoras(/|$)"]),
     ("cadastro_motivos_ocorrencia", "Motivos de ocorrência", "Cadastros", [r"^/cadastros/motivos-ocorrencia$", r"^/api/cadastros/motivos-ocorrencia(/|$)"]),
     ("cadastro_corte_roteirizacao", "Corte da roteirização", "Cadastros", [r"^/cadastros/corte-roteirizacao$", r"^/api/cadastros/corte-roteirizacao(/|$)"]),

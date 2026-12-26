@@ -154,7 +154,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              leitura (só vê). A Torre mostra UMA linha por equipe (vencido sem decisão válida).
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
- Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
+ Nivel/horario/dias dos clientes (25/12) .... painel_agentes/clientes_cadastro.py + templates/cadastro_clientes.html;
+                                             /cadastros/clientes (total, operador, logistica). Revisao em lote; grava
+                                             em ajustes_complexidade_cliente (mesma do botao direito do Planejamento).
+Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
                                              /cadastros/<slug>: motivos-ocorrencia, corte-roteirizacao, checklists-modelo,
                                              tarifas-motorista (so nivel total, area Cadastros do menu). Historico de quem mudou em
                                              cadastros_historico. Cadastro novo = definicao + TELAS + AREAS_MENU.
@@ -2408,7 +2411,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e assinatura em dados/retornos/<id>/ (+GCS best-effort),
                            divergência, alerta no grupo "Alertas" (cria se faltar).
                            Tabelas retornos_descargas, retornos_recebidos,
- cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Campo/Cadastro (dataclasses), salvar/excluir/
+ clientes_cadastro.py       Cadastros > Clientes (25/12): uma linha por documento sem zeros a esquerda (clientes usa 14
+                           digitos ate em CPF; ajustes/nucleo usam 11 ou 14) e grava em todas as formas. So os campos
+                           alterados; reduzir dias realoca os pedidos. Historico em cadastros_historico.
+                           Testes: test_clientes_cadastro.py.
+cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Campo/Cadastro (dataclasses), salvar/excluir/
                            listar/historico validados (obrigatorio, opcoes do CHECK, numero com virgula, JSON, chave repetida),
                            registrar(app, ...) cria pagina + 4 APIs por cadastro. Pagina compartilhada templates/cadastro_tabela.html.
                            corte-roteirizacao: so o valor HH:MM muda (sem criar/excluir). Motivos, checklists e tarifas: sem excluir

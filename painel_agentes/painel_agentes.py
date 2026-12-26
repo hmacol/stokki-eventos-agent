@@ -9585,6 +9585,12 @@ cadastros_tabelas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exi
                             usuario_atual=lambda: session.get("usuario") or session.get("nivel_acesso") or "",
                             cadastros=cadastros_definicoes.CADASTROS)
 
+# Clientes: nivel, horario e dias de varios destinatarios de uma vez (25/12)
+import clientes_cadastro
+clientes_cadastro.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            usuario_atual=_usuario_da_sessao,
+                            caminho_planilha=lambda: _carregar_config().get("complexidade_entrega", {}).get("planilha", ""))
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8070, debug=False)
