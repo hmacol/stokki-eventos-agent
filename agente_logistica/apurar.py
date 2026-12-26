@@ -24,6 +24,7 @@ import chaves_sistema  # noqa: E402
 from agente_logistica import banco, datas, fatos, sensiveis  # noqa: E402
 from agente_logistica.banco import agora_txt  # noqa: E402
 from agente_logistica.data_devida import ROTULOS_SEM_DATA, Pedido, calcular  # noqa: E402
+from agente_logistica.fatos import _tentativa  # noqa: E402
 from agente_logistica.situacao import ATRASADO, EM_RISCO, NO_PRAZO, SEM_DATA, Fatos, Situacao, classificar  # noqa: E402
 from nucleo.prontidao_stokki import codigos_base  # noqa: E402
 from regras.corte_roteirizacao import obter_corte  # noqa: E402
@@ -44,6 +45,9 @@ def rodar(conn: sqlite3.Connection, agora: datetime | None = None, gravar: bool 
     primeira_carga = not guardadas
     sensiveis_ativos = sensiveis.ativos(conn)
     lista = fatos.coletar(conn, agora)
+    evidencias = _evidencias(conn, {f["codigo_base"] for f in lista} | set(anteriores))
+    # Reentrega entregue com a Stokki ainda listando o original: nao e pedido aberto, segue pro fechamento.
+    lista = [f for f in lista if not _terminada(f["codigo_base"], evidencias[f["codigo_base"]])]
     resumo = {"total": len(lista), "por_situacao": {}, "fechados": 0, "retrato_ok": fatos.retrato_ok(conn, agora),
               "novos": 0, "sem_evidencia": 0, "erros": 0}
 
@@ -59,7 +63,6 @@ def rodar(conn: sqlite3.Connection, agora: datetime | None = None, gravar: bool 
             if gravar:
                 sensivel = sensiveis.eh_sensivel(sensiveis_ativos, fato["destinatario_doc"], fato["embarcador_doc"])
                 _gravar_situacao(conn, fato, situacao, vigente, sensivel, anteriores.get(base), agora)
-                _sugerir_sensiveis(conn, fato)
         except Exception:  # noqa: BLE001 - um pedido com problema nao derruba a rodada
             conn.rollback()
             logger.exception(f"{base}: erro ao apurar, fica como estava")
@@ -67,8 +70,15 @@ def rodar(conn: sqlite3.Connection, agora: datetime | None = None, gravar: bool 
             continue
         resumo["novos"] += base not in guardadas
         resumo["por_situacao"][situacao.nivel] = resumo["por_situacao"].get(situacao.nivel, 0) + 1
+        if gravar:
+            try:
+                _sugerir_sensiveis(conn, fato)
+            except Exception:  # noqa: BLE001 - a situacao ja foi gravada e vale
+                conn.rollback()
+                logger.exception(f"{base}: situacao gravada, mas a sugestao de cliente sensivel falhou")
+                resumo["erros"] += 1
 
-    _fechar_ausentes(conn, anteriores, {f["codigo_base"] for f in lista}, agora, gravar, resumo)
+    _fechar_ausentes(conn, anteriores, {f["codigo_base"] for f in lista}, evidencias, agora, gravar, resumo)
     return resumo
 
 
@@ -146,16 +156,15 @@ def _sugerir_sensiveis(conn: sqlite3.Connection, fato: dict) -> None:
 
 # ── fechamento ───────────────────────────────────────────────────────────
 
-def _fechar_ausentes(conn: sqlite3.Connection, anteriores: dict, abertas: set[str], agora: datetime, gravar: bool,
-                     resumo: dict) -> None:
+def _fechar_ausentes(conn: sqlite3.Connection, anteriores: dict, abertas: set[str], evidencias: dict,
+                     agora: datetime, gravar: bool, resumo: dict) -> None:
     ausentes = {b: linha for b, linha in anteriores.items() if b not in abertas}
     if not ausentes:
         return
-    evidencias = _evidencias(conn, set(ausentes))
     na_stokki = {r["codigo"] for r in _consultar(conn, "SELECT codigo FROM vigia_stokki_abertos")}
     for base, linha in ausentes.items():
         try:
-            desfecho, entregue_em = _desfecho(evidencias[base], agora)
+            desfecho, entregue_em = _desfecho(base, evidencias[base], agora)
             if not desfecho and resumo["retrato_ok"] and base not in na_stokki:
                 desfecho = SEM_REGISTRO
             if not desfecho:
@@ -174,8 +183,9 @@ def _evidencias(conn: sqlite3.Connection, bases: set[str]) -> dict[str, dict[str
     """O que o nucleo sabe de cada base: pedidos, paradas entregues e servicos entregues."""
     achados = {b: {"pedidos": [], "paradas": [], "servicos": []} for b in bases}
     for tipo, sql in (
-            ("pedidos", "SELECT codigo, status, atualizado_em_provedor FROM nucleo_pedidos"),
-            ("paradas", "SELECT codigo, completed_at FROM nucleo_paradas WHERE situacao IN ('ENTREGUE', 'PARCIAL')"),
+            ("pedidos", "SELECT codigo, status, criado_em, atualizado_em_provedor FROM nucleo_pedidos"),
+            ("paradas", "SELECT codigo, situacao, completed_at FROM nucleo_paradas "
+                        "WHERE situacao IN ('ENTREGUE', 'PARCIAL')"),
             # so o servico entregue: o que falhou antes, com o mesmo codigo, tem a hora do insucesso
             ("servicos", "SELECT codigo, concluido_em FROM nucleo_servicos WHERE status = 'ENTREGUE'")):
         for r in _consultar(conn, sql):
@@ -185,10 +195,25 @@ def _evidencias(conn: sqlite3.Connection, bases: set[str]) -> dict[str, dict[str
     return achados
 
 
-def _desfecho(evidencia: dict[str, list], agora: datetime) -> tuple[str | None, datetime | None]:
-    """(desfecho, entregue_em) pelo nucleo; (None, None) sem evidencia."""
-    status = {p["status"] for p in evidencia["pedidos"]}
-    if evidencia["paradas"] or "ENTREGUE" in status:
+def _mais_recente(base: str, evidencia: dict[str, list]) -> sqlite3.Row | None:
+    """A linha de nucleo_pedidos da ultima tentativa (maior -R; no empate, a criada por ultimo)."""
+    return max(evidencia["pedidos"], key=lambda p: (_tentativa(p["codigo"], base), p["criado_em"]), default=None)
+
+
+def _terminada(base: str, evidencia: dict[str, list]) -> bool:
+    """A ultima tentativa foi entregue e nenhum codigo da base segue vivo no nucleo?"""
+    ultima = _mais_recente(base, evidencia)
+    if not ultima or any(p["status"] in ("ABERTO", "EM_ROTA") for p in evidencia["pedidos"]):
+        return False
+    numero = _tentativa(ultima["codigo"], base)
+    return ultima["status"] == "ENTREGUE" or any(
+        p["situacao"] == "ENTREGUE" and _tentativa(p["codigo"], base) == numero for p in evidencia["paradas"])
+
+
+def _desfecho(base: str, evidencia: dict[str, list], agora: datetime) -> tuple[str | None, datetime | None]:
+    """(desfecho, entregue_em) pelo nucleo; (None, None) sem evidencia. A entrega vale de qualquer
+    tentativa; cancelamento e retirada, so da mais recente."""
+    if evidencia["paradas"] or any(p["status"] == "ENTREGUE" for p in evidencia["pedidos"]):
         # a hora da parada e a do aparelho; as outras so valem na falta dela
         for horas in ([p["completed_at"] for p in evidencia["paradas"]],
                       [s["concluido_em"] for s in evidencia["servicos"]],
@@ -197,11 +222,8 @@ def _desfecho(evidencia: dict[str, list], agora: datetime) -> tuple[str | None, 
             if validas:
                 return ENTREGUE, max(validas)
         return ENTREGUE, agora
-    if "CANCELADO" in status:
-        return CANCELADO, None
-    if "RETIRADA" in status:
-        return RETIRADO, None
-    return None, None
+    ultima = _mais_recente(base, evidencia)
+    return {"CANCELADO": CANCELADO, "RETIRADA": RETIRADO}.get(ultima["status"] if ultima else None), None
 
 
 def _gravar_desfecho(conn: sqlite3.Connection, linha: sqlite3.Row, desfecho: str, entregue_em: datetime | None,
@@ -255,6 +277,11 @@ def main(argv=None) -> None:
                 f"{resumo['erros']} erro(s). Retrato da Stokki {'em dia' if resumo['retrato_ok'] else 'velho'}.")
     for nivel in (ATRASADO, EM_RISCO, NO_PRAZO, SEM_DATA):
         logger.info(f"  {nivel}: {resumo['por_situacao'].get(nivel, 0)}")
+    if resumo["erros"]:
+        logger.error(f"{resumo['erros']} pedido(s) com erro nesta rodada (detalhes acima).")
+        # >= e nao ==: erro de fechamento conta em `erros`, mas o pedido fechado nao esta no total
+        if resumo["total"] and resumo["erros"] >= resumo["total"]:
+            sys.exit(1)   # a unit falha e o alerta dispara
 
 
 if __name__ == "__main__":

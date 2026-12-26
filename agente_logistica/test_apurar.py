@@ -283,6 +283,53 @@ class TestApurar(unittest.TestCase):
         self.assertIsNone(self._desfecho("PS-1"))
         self.assertEqual(self._situacao("PS-1")["codigo_ativo"], "PS-1-R1")
 
+    def test_reentrega_entregue_fecha_mesmo_com_a_stokki_listando(self):
+        apurar.rodar(self.conn, self.agora)
+        self._reentrega("PS-1")
+        self._entregar("PS-1-R1", "2026-11-12 11:00:00")
+        r = apurar.rodar(self.conn, datetime(2026, 11, 12, 11, 12))
+        d = self._desfecho("PS-1")
+        self.assertEqual((d["desfecho"], d["entregue_em"], d["na_data_original"], d["na_data_vigente"]),
+                         ("ENTREGUE", "2026-11-12 11:00:00", 1, 1))
+        self.assertIsNone(self._situacao("PS-1"))
+        self.assertEqual([h["situacao"] for h in self._hist("PS-1")], ["NO_PRAZO"])
+        self.assertEqual((r["total"], r["fechados"]), (2, 1))
+        r = apurar.rodar(self.conn, datetime(2026, 11, 13, 9, 0))   # a Stokki ainda lista: continua fechada
+        self.assertEqual((r["fechados"], self._situacao("PS-1"), self._desfecho("PS-1")["desfecho"]),
+                         (0, None, "ENTREGUE"))
+
+    def test_base_ja_terminada_na_primeira_visao_e_ignorada(self):
+        self._reentrega("PS-1")
+        self._entregar("PS-1-R1", "2026-11-10 08:30:00")
+        r = apurar.rodar(self.conn, self.agora)
+        self.assertEqual((r["total"], self._data("PS-1"), self._situacao("PS-1"), self._desfecho("PS-1")),
+                         (2, None, None, None))
+
+    def test_parcial_com_resto_reaberto_continua_aberta(self):
+        apurar.rodar(self.conn, self.agora)
+        self._entregar("PS-1", "2026-11-10 10:00:00", "PARCIAL")
+        self._pedido("PS-1-R1", 101, criado="2026-11-10 10:05:00")
+        self.conn.commit()
+        apurar.rodar(self.conn, datetime(2026, 11, 10, 10, 12))
+        self.assertIsNone(self._desfecho("PS-1"))
+        s = self._situacao("PS-1")
+        self.assertEqual((s["codigo_ativo"], s["situacao"]), ("PS-1-R1", "NO_PRAZO"))
+
+    def _fechar_com(self, original, reentrega):
+        apurar.rodar(self.conn, self.agora)
+        self._reentrega("PS-1")
+        self._status("PS-1", original)
+        self._status("PS-1-R1", reentrega)
+        self._apagar_do_retrato("PS-1")
+        apurar.rodar(self.conn, self.agora + timedelta(minutes=15))
+        return self._desfecho("PS-1")["desfecho"]
+
+    def test_reentrega_cancelada_fecha_como_cancelado(self):
+        self.assertEqual(self._fechar_com("INSUCESSO", "CANCELADO"), "CANCELADO")
+
+    def test_original_cancelado_nao_rotula_a_reentrega(self):
+        self.assertEqual(self._fechar_com("CANCELADO", "INSUCESSO"), "SEM_REGISTRO")
+
     # ── cliente sensivel ─────────────────────────────────────────────────
 
     def test_cliente_sensivel_marca_a_linha(self):
@@ -349,6 +396,39 @@ class TestApurar(unittest.TestCase):
         self.assertIsNotNone(self._situacao("PS-1"))
         self.assertIsNone(self._situacao("PS-7"))
         self.assertFalse(self.conn.in_transaction)
+
+    def test_erro_na_sugestao_nao_desfaz_a_situacao(self):
+        self._reentrega("PS-1")
+        with mock.patch.object(sensiveis, "sugerir", side_effect=RuntimeError("bug")), \
+                self.assertLogs("agente_logistica.apurar", "ERROR") as log:
+            r = apurar.rodar(self.conn, self.agora)
+        self.assertEqual((r["erros"], r["por_situacao"], r["novos"]), (1, {"NO_PRAZO": 2, "SEM_DATA": 1}, 3))
+        self.assertEqual(self._situacao("PS-1")["situacao"], "NO_PRAZO")
+        self.assertIn("PS-1", log.output[0])
+        self.assertNotIn("fica como estava", log.output[0])
+
+    def _main_com(self, total, erros):
+        resumo = {"total": total, "por_situacao": {}, "fechados": 0, "retrato_ok": True, "novos": 0,
+                  "sem_evidencia": 0, "erros": erros}
+        with mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "1"}), \
+                mock.patch.object(apurar, "_carregar_config", return_value=None), \
+                mock.patch.object(banco, "conectar"), mock.patch.object(apurar, "rodar", return_value=resumo), \
+                self.assertLogs("agente_logistica.apurar", "INFO") as log:
+            try:
+                apurar.main([])
+                codigo = 0
+            except SystemExit as e:
+                codigo = e.code
+        return codigo, [r.getMessage() for r in log.records if r.levelname == "ERROR"]
+
+    def test_codigo_de_saida(self):
+        self.assertEqual(self._main_com(3, 0), (0, []))
+        self.assertEqual(self._main_com(0, 0), (0, []))
+        codigo, erros = self._main_com(3, 1)
+        self.assertEqual((codigo, len(erros)), (0, 1))
+        self.assertIn("1", erros[0])
+        self.assertEqual(self._main_com(3, 3)[0], 1)
+        self.assertEqual(self._main_com(3, 4)[0], 1)   # todos + um erro de fechamento
 
     def test_chave_desligada_nao_roda(self):
         with mock.patch.dict(os.environ, {"CHAVES_SISTEMA_IGNORAR_TELA": "1"}), \
