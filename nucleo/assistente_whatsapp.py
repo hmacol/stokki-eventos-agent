@@ -3,10 +3,11 @@
 assistente_whatsapp.py
 
 Assistente de WhatsApp (Hugo, 25/12/2026): o que fazer com as mensagens novas de um grupo
-de motorista. A IA so devolve a ficha (nucleo/interprete_whatsapp.py); quem decide sao as
-regras daqui, e os textos sao fixos. O acionamento e o mesmo do botao do app
-(assistente_motorista.acionar_espera). O cursor de leitura e de quem chama: cada mensagem
-recebida fica registrada em ouvidos_mensagens, o que impede tratar duas vezes.
+de motorista e de um grupo de embarcador. A IA so devolve a ficha
+(nucleo/interprete_whatsapp.py); quem decide sao as regras daqui, e os textos sao fixos. O
+acionamento e o mesmo do botao do app (assistente_motorista.acionar_espera). O cursor de
+leitura e de quem chama: cada mensagem recebida fica registrada em ouvidos_mensagens, o que
+impede tratar duas vezes.
 
 Rede (interprete, janela, avisar, avisar_logistica) sempre fora de transacao. Log sem texto de mensagem e
 sem telefone.
@@ -25,6 +26,7 @@ sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 import chamados as ch  # noqa: E402  (portal_cliente/chamados.py)
 import notificar_whatsapp  # noqa: E402
 from nucleo import assistente_motorista, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
+from nucleo import espera_cliente_avisos as av  # noqa: E402
 from nucleo import interprete_whatsapp, ouvidos_whatsapp as ouvidos  # noqa: E402
 
 logger = logging.getLogger("nucleo.assistente_whatsapp")
@@ -36,6 +38,14 @@ MIN_ENTRE_AUDIOS = 60
 TEXTO_AUDIO = "Não consigo ouvir áudio. Escreva aqui ou use Ajuda no app."
 TEXTO_LOGISTICA = "Passei para a logística. Eles falam com você por aqui ou pelo app."
 TEXTO_SEM_PARADA_NO_CHAMADO = "O motorista pediu ajuda pelo WhatsApp e não disse qual pedido."
+TEXTO_PASSEI_LOGISTICA_CLIENTE = "Passei para a logística."
+
+# titulos das mensagens ao grupo da logistica sobre o que o embarcador escreveu
+_TITULO_NAO_INTERPRETADA = "📝 *Mensagem do embarcador não interpretada*"
+_TITULO_APOS_DECISAO = "📝 *Embarcador escreveu depois da decisão*"
+_TITULO_DESCONHECIDO = "📝 *Mensagem de remetente não identificado no grupo do embarcador*"
+_TITULO_AMBIGUA = "📝 *Resposta do embarcador sem dizer qual acionamento*"
+_TITULO_NAO_REGISTRADA = "📝 *Resposta do embarcador não registrada*"
 
 # marca no registro qual audio teve resposta: so ele conta para o intervalo
 _AUDIO_RESPONDIDO = "áudio: pedi para escrever"
@@ -266,3 +276,144 @@ class _Turno:
                                        novo=True)
         self.avisar(f"logistica:{chamado['id']}", TEXTO_LOGISTICA)
         return tratamento, motivo, None
+
+
+# ── Grupo do embarcador ────────────────────────────────────────────────────────
+
+def texto_ja_seguiu(espera: dict) -> str:
+    return (f"O motorista seguiu a rota às {av._hora(espera.get('encerrada_em'))}. "
+            "A logística combina a nova entrega.")
+
+
+def _por(msg: dict) -> str:
+    """Quem respondeu (vai ao grupo do motorista): o nome do WhatsApp, nunca o telefone inteiro."""
+    nome = (msg.get("nome") or "").strip()
+    if nome and not re.search(r"\d(?:\D{0,3}\d){7,}", nome):   # contato sem nome vem como o numero
+        return nome
+    return f"contato final {msg['de'][-4:]}"
+
+
+def _espera_citada(textos: list[dict], esperas: list[dict]) -> dict | None:
+    """A unica espera cujo codigo de pedido aparece no que o remetente citou."""
+    citado = "\n".join(m.get("citada") or "" for m in textos)
+    achadas = [e for e in esperas
+               if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", citado) for c in av._codigos(e))]
+    return achadas[0] if len(achadas) == 1 else None
+
+
+def _mais_recente(esperas: list[dict]) -> dict:
+    return max(esperas, key=lambda e: (e["encerrada_em"] or e["decisao_em"] or e["criado_em"], e["id"]))
+
+
+def tratar_embarcador(conn, grupo: dict, novas: list[dict], config: dict, agora: datetime, *,
+                      interprete=interprete_whatsapp.interpretar_embarcador,
+                      avisar=notificar_whatsapp.avisar_assistente,
+                      envios=None) -> dict:
+    """Mensagens novas de UM grupo de embarcador (item de ouvidos.grupos_de_embarcadores).
+    Devolve {tratamento: quantas}."""
+    t = _TurnoEmbarcador(conn, grupo, config, agora, interprete, avisar, envios)
+    por_remetente: dict[str, list] = {}
+    for msg in sorted(novas, key=lambda m: m["quando"]):
+        if ouvidos.ja_tratada(conn, msg["wa_id"]):
+            continue
+        if ouvidos.eh_da_equipe(msg["de"], config):
+            t.registrar(msg, "EQUIPE", "EQUIPE", "mensagem da equipe")
+        elif not grupo["esperas"]:
+            t.registrar(msg, "EMBARCADOR", "SEM_ESPERA", "o grupo não tem acionamento")
+        elif msg["tipo"] != "texto" or not msg["texto"].strip():
+            t.registrar(msg, "EMBARCADOR", "NAO_TEXTO", "mensagem sem texto")
+        else:
+            por_remetente.setdefault(msg["de"], []).append(msg)
+
+    for de, textos in por_remetente.items():
+        tratamento, motivo, espera_id = t.decidir(textos) if de else t.desconhecido(textos)
+        for msg in textos:   # so guarda o texto do que foi tratado como resposta a um acionamento
+            t.registrar(msg, "EMBARCADOR" if de else "OUTRO", tratamento, motivo, espera_id=espera_id,
+                        guardar_texto=espera_id is not None)
+    return dict(t.contagem)
+
+
+class _TurnoEmbarcador:
+    """Uma rodada de um grupo de embarcador. `textos` sao os de UM remetente, e os metodos de
+    decisao devolvem (tratamento, motivo, espera_id)."""
+
+    def __init__(self, conn, grupo, config, agora, interprete, avisar, envios):
+        self.conn, self.grupo, self.config, self.agora = conn, grupo, config, agora
+        self._interprete, self._avisar, self._envios = interprete, avisar, envios
+        self.contagem = Counter()
+
+    def registrar(self, msg: dict, papel: str, tratamento: str, motivo: str, **kw) -> None:
+        ouvidos.registrar(self.conn, msg, papel, tratamento, motivo, **kw)
+        self.contagem[tratamento] += 1
+        logger.info("embarcador, espera %s: mensagem tratada como %s (%s)", kw.get("espera_id"), tratamento, motivo)
+
+    def esperas(self) -> list[dict]:
+        """Relidas a cada remetente: o anterior pode ter decidido."""
+        return [ec.detalhe(self.conn, e["id"]) for e in self.grupo["esperas"]]
+
+    def logistica(self, espera: dict, titulo: str, textos: list[dict], etapa: str) -> None:
+        texto = "\n".join(m["texto"].strip() for m in textos)
+        quem = f" de {_por(textos[-1])}" if textos[-1]["de"] else ""
+        # o wa_id na etapa: a mesma etapa nao sai duas vezes em 120 min, e a segunda mensagem se perderia
+        av.passar_para_logistica(self.conn, espera, titulo, f"Mensagem{quem}: \"{texto}\"", self.config,
+                                 etapa=f"{etapa}_{textos[-1]['wa_id']}", envios=self._envios)
+
+    def desconhecido(self, textos: list[dict]) -> tuple:
+        """Sem telefone nao da pra saber se e da equipe: nada e decidido."""
+        motivo = "remetente não identificado"
+        aberta = next((e for e in self.esperas() if e["estado"] == "ABERTA"), None)
+        if not aberta:
+            return "REMETENTE_DESCONHECIDO", motivo, None
+        self.logistica(aberta, _TITULO_DESCONHECIDO, textos, "DESCONHECIDO")
+        return "REMETENTE_DESCONHECIDO", motivo, aberta["id"]
+
+    def decidir(self, textos: list[dict]) -> tuple:
+        esperas = self.esperas()
+        abertas = [e for e in esperas if e["estado"] == "ABERTA"]
+        try:
+            ficha = self._interprete([m["texto"] for m in textos], esperas, self.config)
+        except interprete_whatsapp.ErroInterprete as erro:
+            logger.warning("%s", erro)
+            espera = abertas[0] if abertas else _mais_recente(esperas)
+            self.logistica(espera, _TITULO_NAO_INTERPRETADA, textos, "NAO_INTERPRETADA")
+            return "FALHA_IA", "a IA não conseguiu interpretar", espera["id"]
+        if ficha["tipo"] == "NAO_E_RESPOSTA":
+            return "NAO_E_RESPOSTA", "não responde a acionamento", None
+        espera = _espera_citada(textos, esperas) or next((e for e in esperas if e["id"] == ficha["espera_id"]), None)
+        if not espera:
+            if len(abertas) > 1:
+                for aberta in abertas:
+                    self.logistica(aberta, _TITULO_AMBIGUA, textos, "AMBIGUA")
+                return "AMBIGUA", "mais de um acionamento aberto e não deu para saber qual", abertas[0]["id"]
+            espera = abertas[0] if abertas else _mais_recente(esperas)
+        if espera["estado"] != "ABERTA":
+            return self.apos_decisao(espera, textos)
+
+        texto = "\n".join(m["texto"].strip() for m in textos)
+        if espera["motivo"] == "duvida":
+            decisao, texto, tratamento = "RESPOSTA", texto[:500], "RESPOSTA_DUVIDA"
+        elif ficha["tipo"] == "DECISAO":
+            decisao, texto, tratamento = ficha["decisao"], "", "DECISAO"
+        else:
+            decisao, tratamento = "OUTRA", "OUTRA"
+        try:
+            decidida = ec.decidir(self.conn, espera["id"], decisao, _por(textos[-1]), "WHATSAPP", texto=texto,
+                                  agora=self.agora)
+        except ec.ErroEspera as erro:
+            fresca = ec.detalhe(self.conn, espera["id"])
+            if fresca["estado"] != "ABERTA":   # decidida ou encerrada no meio da rodada
+                return self.apos_decisao(fresca, textos)
+            self.logistica(fresca, _TITULO_NAO_REGISTRADA, textos, "NAO_REGISTRADA")
+            return "PARA_LOGISTICA", f"a resposta não foi registrada: {erro}", espera["id"]
+        av.comunicar_decisao(self.conn, decidida, self.config, envios=self._envios)
+        return tratamento, f"decisão {decisao}", espera["id"]
+
+    def apos_decisao(self, espera: dict, textos: list[dict]) -> tuple:
+        """A decisao registrada nao muda."""
+        self.logistica(espera, _TITULO_APOS_DECISAO, textos, "APOS_DECISAO")
+        resposta = (texto_ja_seguiu(espera) if espera["encerrada_motivo"] == "SEGUIU_SEM_RESPOSTA"
+                    else TEXTO_PASSEI_LOGISTICA_CLIENTE)
+        situacao = self._avisar(f"apos:{espera['id']}:{textos[-1]['wa_id']}", self.grupo["grupo_id"],
+                                self.grupo["grupo_nome"], resposta, self.config)
+        logger.info("embarcador, espera %s: aviso apos a decisao: %s", espera["id"], situacao)
+        return "APOS_DECISAO", "o acionamento já não estava aberto", espera["id"]
