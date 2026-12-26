@@ -1204,7 +1204,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                /messages; filtra data/direcao aqui; None = falhou) e
                                telefone_do_lid (contacts/<lid>/phone).
                                Testes: test_integracao_openwa_leitura.py.
- notificar_whatsapp.py        Aviso curto no grupo interno de WhatsApp: falha de
+ notificar_whatsapp.py         Aviso curto no grupo interno de WhatsApp: falha de
                                job, não expedidos, resumo das rotinas (erro ou
                                lista sempre_avisar) e insucessos novos de entrega
                                (um aviso por rodada do expedir_pedidos.py, com
