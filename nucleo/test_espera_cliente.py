@@ -300,6 +300,29 @@ class TestPendencias(Base):
         self.assertEqual(e["chamado_id"], 9)
 
 
+class TestEncerrarSeAberta(Base):
+    QUANDO = AGORA + timedelta(minutes=21)
+
+    def test_aberta_encerra_com_motivo_e_datas(self):
+        e = self.abrir()[0]
+        self.assertIs(ec.encerrar_se_aberta(self.conn, e["id"], "SEGUIU_SEM_RESPOSTA", self.QUANDO), True)
+        f = ec.detalhe(self.conn, e["id"])
+        self.assertEqual((f["estado"], f["encerrada_motivo"]), ("ENCERRADA", "SEGUIU_SEM_RESPOSTA"))
+        self.assertEqual((f["encerrada_em"], f["escalada_em"], f["atualizado_em"]), (ec._txt(self.QUANDO),) * 3)
+        self.assertFalse(self.conn.in_transaction)
+        self.assertIs(ec.encerrar_se_aberta(self.conn, e["id"], "SEGUIU_SEM_RESPOSTA", self.QUANDO), False)
+
+    def test_decidida_ou_aguardando_prazo_nao_muda(self):
+        e = self.abrir()[0]
+        for decisao, estado in (("AGUARDAR_15", "AGUARDANDO_PRAZO"), ("RETORNAR", "DECIDIDA")):
+            self.conn.execute("UPDATE esperas_cliente SET estado = 'ABERTA' WHERE id = ?", (e["id"],))
+            self.conn.commit()
+            antes = ec.decidir(self.conn, e["id"], decisao, "Fulano", "LINK", agora=AGORA)
+            self.assertEqual(antes["estado"], estado)
+            self.assertIs(ec.encerrar_se_aberta(self.conn, e["id"], "SEGUIU_SEM_RESPOSTA", self.QUANDO), False)
+            self.assertEqual(ec.detalhe(self.conn, e["id"]), antes)
+
+
 class TestRereview(Base):
     """Segunda revisao: espera vencida (N2) e encerrar dizendo se encerrou (N7)."""
 

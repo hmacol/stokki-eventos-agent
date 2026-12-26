@@ -563,23 +563,41 @@ def passar_para_logistica(conn, espera: dict, titulo: str, situacao: str, config
 
 
 def seguir_sem_resposta(conn, espera: dict, config: dict, *, agora=None, envios=None) -> None:
-    """Sem resposta e com outras entregas: motorista segue a rota, embarcador e logistica sao
-    avisados e a espera encerra (SEGUIU_SEM_RESPOSTA). Se o aviso ao motorista levantar, nada
-    e marcado e a proxima rodada tenta de novo."""
+    """Sem resposta e com outras entregas: PRIMEIRO encerra a espera (SEGUIU_SEM_RESPOSTA), se ainda
+    ABERTA, e so entao avisa motorista, embarcador e logistica; decisao que chegue depois e
+    recusada. Envio que levanta nao desfaz nem para os outros: a logistica recebe o titulo de falha."""
     agora = agora or datetime.now()
     envios = _env(envios)
     e = _completa(conn, espera)
-    if not _ainda_aberta(conn, e["id"]):   # decidida no meio: quem fala com o motorista e a decisao
-        return
-    _chat(conn, e, texto_motorista_grupo(e, "SEGUIR"))
-    _motorista_grupo(conn, envios, e, "SEGUIR", config)
-    ec.marcar_escalada(conn, e["id"], agora)
-    _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", "SEGUIU", _etapa(e, "SEGUIU"), _grupo_embarcador(conn, e),
-              texto_seguiu_embarcador(e, agora), config)
-    passar_para_logistica(conn, e, "🚨 *Motorista seguiu a rota sem resposta do embarcador*",
-                          "O motorista foi orientado a registrar a não entrega e seguir a rota.", config,
-                          etapa="SEGUIU", envios=envios)
-    ec.encerrar(conn, e["id"], "SEGUIU_SEM_RESPOSTA", agora)
+    if not ec.encerrar_se_aberta(conn, e["id"], "SEGUIU_SEM_RESPOSTA", agora):
+        return   # decidida antes: quem fala com o motorista e a decisao
+    falhas = []
+
+    def tentar(nome, enviar):
+        try:
+            enviar()
+        except Exception as exc:  # noqa: BLE001
+            conn.rollback()   # nada de rede no proximo envio com transacao aberta
+            falhas.append(nome)
+            # so o tipo: a mensagem da excecao pode trazer texto ou telefone
+            logger.error("espera %s: aviso de saida falhou (%s): %s", e["id"], nome, type(exc).__name__)
+
+    def logistica(titulo, situacao, etapa):
+        passar_para_logistica(conn, e, titulo, situacao, config, etapa=etapa, envios=envios)
+
+    tentar("chat do motorista", lambda: _chat(conn, e, texto_motorista_grupo(e, "SEGUIR")))
+    tentar("grupo do motorista", lambda: _motorista_grupo(conn, envios, e, "SEGUIR", config))
+    tentar("grupo do embarcador", lambda: _whatsapp(
+        conn, envios, e, "GRUPO_EMBARCADOR", "SEGUIU", _etapa(e, "SEGUIU"), _grupo_embarcador(conn, e),
+        texto_seguiu_embarcador(e, agora), config))
+    if not falhas:
+        tentar("logistica", lambda: logistica(
+            "🚨 *Motorista seguiu a rota sem resposta do embarcador*",
+            "O motorista foi orientado a registrar a não entrega e seguir a rota.", "SEGUIU"))
+    if falhas:
+        tentar("logistica", lambda: logistica(
+            "🚨 *Motorista seguiu a rota sem resposta, mas um aviso falhou*",
+            f"Falhou: {', '.join(falhas)}. Confirme com quem não recebeu.", "SEGUIU_FALHA"))
 
 
 def comunicar_decisao(conn, espera: dict, config: dict, *, envios=None) -> None:

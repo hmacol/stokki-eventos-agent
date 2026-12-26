@@ -854,7 +854,7 @@ class TestRegra21(Base):
                       agora=AGORA + timedelta(minutes=7 * numero), envios=envios)
         self.assertEqual(self.escalar(ec.detalhe(self.conn, e["id"]))["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
 
-    def test_decidida_durante_a_escalada_nao_manda_seguir(self):
+    def test_decidida_antes_de_seguir_nao_manda_nada(self):
         e = self.cobrada()                # lida antes da decisao
         ec.decidir(self.conn, e["id"], "AGUARDAR_15", "Fulano", "LINK", agora=AGORA + timedelta(minutes=20))
         fim = self.escalar(e)
@@ -862,14 +862,45 @@ class TestRegra21(Base):
         self.assertEqual(self.duplo.chamadas, [])
         self.assertEqual(self.msgs_assistente(), [])
 
-    def test_falha_no_aviso_ao_motorista_nao_encerra(self):
+    def test_decisao_durante_os_envios_e_recusada(self):
         e = self.cobrada()
-        with mock.patch.object(ch, "adicionar_mensagem", side_effect=RuntimeError("banco travado")), \
-                self.assertRaises(RuntimeError):
-            self.escalar(e)
+        recusas = []
+
+        def whatsapp(*args):
+            if args[1] == "MOTORISTA_SEGUIR":
+                try:
+                    ec.decidir(self.conn, e["id"], "AGUARDAR_15", "Fulano", "LINK", agora=self.AOS_21)
+                except ec.ErroEspera as exc:
+                    recusas.append(str(exc))
+            return self.duplo._whatsapp(*args)
+
+        envios = av.Envios(whatsapp=whatsapp, email=self.duplo._email, logistica=self.duplo._logistica)
+        av.escalar(self.conn, e, self.config, agora=self.AOS_21, envios=envios)
+        self.assertEqual(recusas, ["ja decidida"])
         fim = ec.detalhe(self.conn, e["id"])
-        self.assertEqual((fim["estado"], fim["escalada_em"]), ("ABERTA", None))     # a proxima rodada tenta de novo
-        self.assertEqual(self.duplo.chamadas, [])
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"], fim["decisao"]),
+                         ("ENCERRADA", "SEGUIU_SEM_RESPOSTA", None))
+        self.assertEqual([z["etapa"] for z in self.duplo.de("whatsapp")], ["MOTORISTA_SEGUIR", "SEGUIU"])
+
+    def test_falha_no_aviso_ao_motorista_avisa_a_logistica_e_mantem_encerrada(self):
+        e = self.cobrada()
+        with mock.patch.object(av, "_chat", side_effect=RuntimeError("5511999999999")), \
+                self.assertLogs("nucleo.espera_cliente_avisos", level="ERROR") as log:
+            fim = self.escalar(e)
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"]), ("ENCERRADA", "SEGUIU_SEM_RESPOSTA"))
+        self.assertEqual([z["etapa"] for z in self.duplo.de("whatsapp")], ["MOTORISTA_SEGUIR", "SEGUIU"])
+        [aviso] = self.duplo.de("logistica")
+        self.assertTrue(aviso["texto"].startswith(
+            "🚨 *Motorista seguiu a rota sem resposta, mas um aviso falhou*\nFalhou: chat do motorista."),
+            aviso["texto"])
+        self.assertNotIn("5511999999999", "\n".join(log.output))
+
+    def test_falha_tambem_no_aviso_a_logistica_so_loga(self):
+        with mock.patch.object(av, "passar_para_logistica", side_effect=RuntimeError("banco travado")), \
+                self.assertLogs("nucleo.espera_cliente_avisos", level="ERROR"):
+            fim = self.escalar(self.cobrada())
+        self.assertEqual(fim["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
+        self.assertEqual([z["etapa"] for z in self.duplo.de("whatsapp")], ["MOTORISTA_SEGUIR", "SEGUIU"])
 
     def test_duvida_aos_21_vai_para_logistica_sem_seguir(self):
         fim = self.escalar(self.cobrada(motivo="duvida", pergunta="Pode deixar na portaria?"))

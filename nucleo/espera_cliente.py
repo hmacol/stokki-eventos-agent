@@ -359,6 +359,17 @@ def encerrar(conn, espera_id: int, motivo: str, agora: datetime | None = None) -
     return dict(fresca, encerrou=cur.rowcount > 0) if fresca else fresca
 
 
+def encerrar_se_aberta(conn, espera_id: int, motivo: str, agora: datetime) -> bool:
+    """Toma a espera ABERTA num UPDATE so (encerrada e escalada), antes de qualquer envio: quem
+    decidir depois e recusado. False se ja nao estava ABERTA."""
+    garantir_tabelas(conn)
+    cur = conn.execute("UPDATE esperas_cliente SET estado = 'ENCERRADA', encerrada_em = ?, encerrada_motivo = ?, "
+                       "escalada_em = ?, atualizado_em = ? WHERE id = ? AND estado = 'ABERTA'",
+                       (_txt(agora), motivo, _txt(agora), _txt(agora), espera_id))
+    conn.commit()
+    return cur.rowcount > 0
+
+
 def reabrir(conn, espera_id: int, agora: datetime) -> dict:
     garantir_tabelas(conn)
     cur = conn.execute(
