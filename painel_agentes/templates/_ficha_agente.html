@@ -1,0 +1,151 @@
+{# Ficha do agente de logistica no topo de /consulta/pedido (ficha = entregas_na_data.ficha_da_tela). #}
+<style>
+  .ficha { background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; margin: 0 0 18px; overflow: hidden; }
+  .ficha-topo { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; padding: 16px 18px; }
+  .ficha h2 { font-size: 11px; color: var(--texto-suave); font-weight: 700; text-transform: uppercase; margin: 0 0 6px; }
+  .ficha-data { font-size: 24px; font-weight: 700; line-height: 1.2; }
+  .ficha-data.frase { font-size: 15px; }
+  .ficha p { margin: 5px 0 0; font-size: 13px; line-height: 1.45; }
+  .ficha p.suave { font-size: 12px; }
+  .ficha .botao { margin-top: 12px; }
+  .ficha .botao.neutro { background: var(--texto-suave); }
+  html.tema-escuro .ficha .botao.neutro { color: #0B0E14; }
+  .ficha ul { list-style: none; margin: 0; padding: 0; }
+  .ficha li { font-size: 13px; line-height: 1.4; padding: 5px 0; overflow-wrap: anywhere; }
+  .ficha li + li { border-top: 1px solid var(--borda); }
+  .ficha li .suave { display: block; }
+  .ficha-historico, .ficha-secoes { border-top: 1px solid var(--borda); padding: 14px 18px; }
+  .ficha-secoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px 24px; }
+  .ficha .pilula { display: inline-block; padding: 3px 9px; border-radius: 100px; font-size: 12px; font-weight: 700; }
+  .ficha .pilula.ATRASADO { background: var(--erro-bg); color: var(--erro-texto); }
+  .ficha .pilula.EM_RISCO { background: var(--rodando-bg); color: var(--laranja-texto); }
+  .ficha .pilula.NO_PRAZO { background: var(--sucesso-bg); color: var(--acento-texto); }
+  .ficha .pilula.SEM_DATA { background: var(--nunca-bg); color: var(--texto-suave); }
+  .ficha-ok { background: var(--sucesso-bg); color: var(--acento-texto); border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+  dialog#dlg-data { border: 1px solid var(--borda); border-radius: 12px; padding: 20px 22px; max-width: 440px; width: calc(100% - 32px);
+                    background: var(--superficie); color: var(--texto); }
+  dialog#dlg-data::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog#dlg-data h3 { margin: 0 0 4px; font-size: 16px; }
+  dialog#dlg-data .campo { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+  dialog#dlg-data label { font-size: 11px; color: var(--texto-suave); font-weight: 700; text-transform: uppercase; }
+  dialog#dlg-data input, dialog#dlg-data textarea { padding: 7px 10px; border: 1px solid var(--borda); border-radius: 6px; font: inherit;
+                    font-size: 13px; background: var(--fundo); color: var(--texto); box-sizing: border-box; }
+  html.tema-escuro dialog#dlg-data input { color-scheme: dark; }
+  dialog#dlg-data .rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  dialog#dlg-data .rodape .botao { margin: 0; }
+  dialog#dlg-data .botao.neutro { background: var(--texto-suave); }
+  html.tema-escuro dialog#dlg-data .botao.neutro { color: #0B0E14; }
+  #d-msg { color: var(--erro-texto); font-size: 13px; font-weight: 600; }
+</style>
+
+{% set corrigivel = pode_corrigir_data and ficha.data %}
+<div class="ficha-ok" id="ficha-ok" role="status" hidden></div>
+<section class="ficha" aria-label="Ficha do pedido">
+  {% if not ficha.apurado %}
+  <div class="ficha-topo"><p>Este pedido ainda não foi apurado.</p></div>
+  {% else %}
+  <div class="ficha-topo">
+    {% if ficha.data %}
+    <div>
+      <h2>Data devida</h2>
+      {% if ficha.data.sem_data %}<div class="ficha-data frase">{{ ficha.data.sem_data }}</div>
+      {% else %}<div class="ficha-data">{{ ficha.data.vigente }}</div>{% endif %}
+      {% if ficha.data.original %}<p>Data original: {{ ficha.data.original }}</p>{% endif %}
+      {% if ficha.data.explicacao %}<p class="suave">{% if ficha.data.original %}Sobre a data original: {% endif %}{{ ficha.data.explicacao }}</p>{% endif %}
+      {% if ficha.data.atendimento %}<p class="suave">Atendimento: {{ ficha.data.atendimento }}</p>{% endif %}
+      {% if ficha.data.retroativa %}<p class="suave">Calculada depois: o pedido já estava aberto quando o acompanhamento começou.</p>{% endif %}
+      {% if corrigivel %}<button type="button" class="botao" data-corrigir="{{ ficha.codigo }}" data-vigente="{{ ficha.data.vigente_iso }}">Corrigir data devida</button>{% endif %}
+    </div>
+    {% endif %}
+    {% if ficha.situacao %}
+    {% set s = ficha.situacao %}
+    <div>
+      <h2>Situação</h2>
+      <span class="pilula {{ s.nivel }}">{{ s.rotulo }}</span>
+      {% if s.motivo and s.motivo != (ficha.data.sem_data if ficha.data else '') %}<p>{{ s.motivo }}</p>{% endif %}
+      {% if s.falta %}<p><b>Falta:</b> {{ s.falta }}{% if s.prazo %}, {{ s.prazo }}{% endif %}</p>{% endif %}
+      {% if s.planejado %}<p class="suave">Planejado para {{ s.planejado }}</p>{% endif %}
+      {% if s.corrigida %}<p class="suave">A data foi corrigida; a situação muda na próxima apuração.</p>{% endif %}
+    </div>
+    {% elif ficha.desfecho %}
+    <div>
+      <h2>Como terminou</h2>
+      <div class="ficha-data frase">{{ ficha.desfecho.rotulo }}{% if ficha.desfecho.quando %} em {{ ficha.desfecho.quando }}{% endif %}</div>
+      {% if ficha.desfecho.na_data %}<p>{{ ficha.desfecho.na_data[:1]|upper }}{{ ficha.desfecho.na_data[1:] }}</p>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% if ficha.data and ficha.data.historico %}
+  <div class="ficha-historico">
+    <h2>Mudanças da data devida</h2>
+    <ul>
+      {% for h in ficha.data.historico %}
+      <li>{{ h.motivo }}: {{ h.troca }}
+        <span class="suave">{{ h.quando }}{% if h.por %} · {{ h.por }}{% endif %}{% if h.observacao %} · {{ h.observacao }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% endif %}
+  <div class="ficha-secoes">
+    {% for titulo, linhas in ficha.secoes %}
+    <div>
+      <h2>{{ titulo }}</h2>
+      <ul>{% for texto, detalhe in linhas %}<li>{{ texto }}{% if detalhe %}<span class="suave">{{ detalhe }}</span>{% endif %}</li>{% endfor %}</ul>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+{% if corrigivel %}
+<dialog id="dlg-data" aria-labelledby="dlg-titulo">
+  <form id="form-data">
+    <h3 id="dlg-titulo">Corrigir data devida</h3>
+    <div class="suave" id="dlg-sub"></div>
+    <div class="campo"><label for="d-data">Nova data</label><input type="date" id="d-data" required></div>
+    <div class="campo"><label for="d-motivo">Motivo</label>
+      <textarea id="d-motivo" rows="3" required placeholder="Ex.: cliente pediu para receber na quinta"></textarea></div>
+    <div id="d-msg" role="alert"></div>
+    <div class="rodape"><button type="button" class="botao neutro" id="d-cancelar">Cancelar</button>
+      <button type="submit" class="botao">Salvar data</button></div>
+  </form>
+</dialog>
+<script>
+(function () {
+  // Mesmo dialogo e mesma API da tela Entregas na data (entregas_na_data.html).
+  const CHAVE = 'ficha_agente_ok';
+  const campo = id => document.getElementById(id);
+  const guardado = sessionStorage.getItem(CHAVE);
+  if (guardado) { sessionStorage.removeItem(CHAVE); campo('ficha-ok').textContent = guardado; campo('ficha-ok').hidden = false; }
+
+  const dlg = campo('dlg-data');
+  const abrir = document.querySelector('[data-corrigir]');
+  const codigo = abrir.dataset.corrigir;
+  abrir.addEventListener('click', () => {
+    const v = abrir.dataset.vigente;
+    campo('dlg-sub').textContent = codigo + ' · ' + (v ? 'data devida atual: ' + v.slice(8, 10) + '/' + v.slice(5, 7) : 'sem data devida');
+    campo('d-data').value = v;
+    campo('d-motivo').value = '';
+    campo('d-msg').textContent = '';
+    dlg.showModal();
+  });
+  campo('d-cancelar').addEventListener('click', () => dlg.close());
+  campo('form-data').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = campo('d-msg'), botao = e.submitter;
+    msg.textContent = '';
+    botao.disabled = true;
+    try {
+      const r = await fetch(BASE_PATH + '/api/entregas-na-data/data-devida/' + encodeURIComponent(codigo), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: campo('d-data').value, motivo: campo('d-motivo').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.mudou !== false) { sessionStorage.setItem(CHAVE, 'Data devida de ' + codigo + ' corrigida.'); location.reload(); return; }
+      msg.textContent = r.ok ? j.mensagem : (j.erro || (r.status === 403
+        ? 'Seu usuário não tem permissão para fazer isso.' : 'Não consegui gravar agora. Tente de novo em instantes.'));
+    } catch (err) { msg.textContent = 'Falha de rede. Tente de novo.'; }
+    botao.disabled = false;
+  });
+})();
+</script>
+{% endif %}

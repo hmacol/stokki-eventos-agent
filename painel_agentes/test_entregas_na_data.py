@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Tela "Entregas na data" (agente de logistica): lista de risco, correcao da data e clientes sensiveis.
+Tela "Entregas na data" (agente de logistica): lista de risco, correcao da data, clientes
+sensiveis e a ficha do pedido em /consulta/pedido.
 
     py -3.11 -m unittest test_entregas_na_data   (de dentro de painel_agentes/)
 """
@@ -44,7 +45,10 @@ import acesso_telas  # noqa: E402
 import contadores_menu  # noqa: E402
 import entregas_na_data  # noqa: E402
 import menu_fixadas  # noqa: E402
+import retornos  # noqa: E402
 from agente_logistica import banco, datas, sensiveis  # noqa: E402
+from nucleo import banco as nucleo_banco  # noqa: E402
+from vigia import banco as vigia_banco  # noqa: E402
 
 TELA = "/entregas-na-data"
 API = "/api/entregas-na-data"
@@ -304,6 +308,110 @@ class TestSensiveis(Base):
     def test_post_de_outra_origem_e_barrado(self):
         for caminho in ("/sensiveis", "/sensiveis/1/desmarcar", "/sugestoes/1", "/data-devida/PS-R1"):
             self.assertEqual(self.post(API + caminho, "total", {}, origem="http://outro").status_code, 403)
+
+
+class TestFicha(Base):
+    """A ficha no topo de /consulta/pedido. Codigos PS-<numero>: "PS-R1" e lido como a reentrega 1 de "PS"."""
+    URL = "/consulta/pedido/PS-501"
+
+    def setUp(self):
+        super().setUp()
+        for alvo in (nucleo_banco, retornos):
+            p = mock.patch.object(alvo, "DB_PATH", self.db)
+            p.start()
+            self.addCleanup(p.stop)
+        self._situacao("PS-501", "EM_RISCO", "2026-11-22", motivo="sem rota para 22/11", status_stokki="Separating",
+                       falta="entrar em rascunho ou rota", falta_ate="2026-11-21 22:30:00")
+        self._situacao("PS-502", "SEM_DATA", None, motivo="Área não atendida")
+        conn = nucleo_banco.conectar(self.db)
+        for codigo in ("PS-501", "PS-503"):   # PS-502 o nucleo nao tem; PS-503 o agente ainda nao viu
+            conn.execute("INSERT INTO nucleo_pedidos (codigo, status, destinatario_nome) VALUES (?, 'ABERTO', 'Padaria')",
+                         (codigo,))
+        conn.commit()
+        conn.close()
+
+    def texto(self, caminho=URL, nivel="logistica"):
+        """Texto visivel da pagina."""
+        html = re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", self.html(caminho, nivel), flags=re.S)
+        return " ".join(html_lib.unescape(html).split())
+
+    def test_consulta_do_pedido_mostra_a_data_devida(self):
+        html = self.get(self.URL, "logistica").get_data(as_text=True)
+        self.assertIn("Data devida", html)
+        self.assertIn("Corrigir data devida", html)
+        self.assertIn('data-corrigir="PS-501" data-vigente="2026-11-22"', html)
+        texto = self.texto()
+        for trecho in ("22/11", "Em risco", "Sem rota para 22/11", "Entrar em rascunho ou rota", "até 22:30 de 21/11"):
+            self.assertIn(trecho, texto)
+
+    def test_leitura_ve_a_ficha_sem_o_botao(self):
+        for nivel in ("leitura", "atendimento"):
+            html = self.get(self.URL, nivel).get_data(as_text=True)
+            self.assertIn("Data devida", html)
+            self.assertNotIn("Corrigir data devida", html)
+
+    def test_ficha_com_erro_nao_derruba_a_consulta(self):
+        with mock.patch("agente_logistica.ficha.montar", side_effect=RuntimeError("x")), \
+                self.assertLogs("painel_agentes_app", "ERROR"):
+            r = self.get(self.URL, "logistica")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("Data devida", r.get_data(as_text=True))
+
+    def test_pedido_ainda_nao_apurado(self):
+        texto = self.texto("/consulta/pedido/PS-503")
+        self.assertIn("Este pedido ainda não foi apurado.", texto)
+        self.assertNotIn("Corrigir data devida", texto)
+
+    def test_pedido_que_o_nucleo_nao_tem_abre_so_com_a_ficha(self):
+        texto = self.texto("/consulta/pedido/PS-502")
+        self.assertIn("Área não atendida", texto)
+        self.assertNotIn("passagem(ns)", texto)
+        self.assertEqual(self.get("/consulta/pedido/PS-999999", "logistica").status_code, 404)
+
+    def test_correcao_aparece_no_historico_com_quem_e_por_que(self):
+        r = self.post(API + "/data-devida/PS-501", "logistica", {"data": "2026-11-25", "motivo": "<b>pediu</b>"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("<b>pediu</b>", self.html(self.URL))
+        texto = self.texto()
+        for trecho in ("25/11", "de 22/11 para 25/11", "Corrigida pela equipe", "maria", "<b>pediu</b>",
+                       "muda na próxima apuração"):
+            self.assertIn(trecho, texto)
+
+    def test_sem_data_corrigida_a_mao_mostra_a_data_e_nao_o_motivo(self):
+        self.post(API + "/data-devida/PS-502", "logistica", {"data": "2026-11-25", "motivo": "combinado"})
+        f = entregas_na_data.ficha_da_tela("PS-502")
+        self.assertEqual((f["data"]["vigente"], f["data"]["sem_data"]), ("25/11", ""))
+
+    def test_blocos_em_frases_sem_sigla_interna(self):
+        conn = self.conn()
+        vigia_banco.garantir_esquema(conn)
+        conn.execute("INSERT INTO vigia_stokki_abertos (codigo, status_stokki, primeira_vez_em, ultima_vez_em) "
+                     "VALUES ('PS-501', 'On hold', 'x', 'x')")
+        conn.execute("INSERT INTO vigia_pedidos (codigo, estado, desde, vence_em, vencido, visto_em) VALUES "
+                     "('PS-501', 'NO_POOL', '2026-11-19 09:00:00', '2026-11-20 18:00:00', 1, 'x')")
+        conn.execute("CREATE TABLE portal_chamados (id INTEGER PRIMARY KEY, assunto TEXT, pedido_ref TEXT, status TEXT, "
+                     "criado_em TEXT)")
+        conn.execute("INSERT INTO portal_chamados VALUES (7, 'Cadê?', '#PS-501', 'NA_FILA', '2026-11-19 10:00:00')")
+        conn.execute("CREATE TABLE tratativas_pedido (id INTEGER PRIMARY KEY, pedido_code TEXT, evento TEXT, "
+                     "motivo_texto TEXT, texto TEXT, motorista_nome TEXT, criado_em TEXT)")
+        conn.execute("INSERT INTO tratativas_pedido VALUES (1, 'PS-501', 'REENVIO_AUTOMATICO', 'Fechado', NULL, NULL, "
+                     "'2026-11-19 10:00:00')")
+        conn.execute("INSERT INTO tratativas_pedido VALUES (2, 'PS-501', 'EVENTO_NOVO', NULL, NULL, NULL, '')")
+        conn.commit()
+        texto = self.texto()
+        for trecho in ("Em espera", "No pool sem rota", "prazo vencido em 20/11 18:00", "Cadê?", "Na fila",
+                       "Reenvio automático", "Evento novo"):
+            self.assertIn(trecho, texto)
+        for sigla in ("EM_RISCO", "NO_POOL", "NA_FILA", "On hold", "REENVIO_AUTOMATICO", "None"):
+            self.assertNotIn(sigla, texto)
+
+    def test_fora_do_retrato_nao_e_apresentado_como_em_espera(self):
+        conn = self.conn()
+        conn.execute("UPDATE agente_datas_devidas SET em_espera_desde = '2026-11-19 10:00:00'")
+        conn.commit()
+        texto = self.texto()
+        self.assertIn("Situação na Stokki desconhecida", texto)
+        self.assertNotIn("Em espera", texto)
 
 
 class TestContador(Base):

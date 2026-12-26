@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Tela "Entregas na data": pedidos em risco de perder a data devida (agente de logistica, etapa 1).
 
-Camada fina sobre agente_logistica (consulta, datas, sensiveis); quem calcula e a apuracao de 15 min.
+Camada fina sobre agente_logistica (consulta, datas, sensiveis, ficha); quem calcula e a apuracao de 15 min.
+A ficha do topo de /consulta/pedido/<codigo> tambem sai daqui (ficha_da_tela, templates/_ficha_agente.html).
 Rotas por `registrar(app, ...)`, chamado no fim de painel_agentes.py:
   GET  /entregas-na-data                                 (aba, situacao, embarcador, regiao, data, so_sensiveis, q)
   POST /api/entregas-na-data/data-devida/<codigo_base>   ({"data": "AAAA-MM-DD", "motivo": "..."})
@@ -23,9 +24,14 @@ for _p in (_RAIZ, _AQUI):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from agente_logistica import banco, consulta, datas, sensiveis  # noqa: E402
+from agente_logistica import banco, consulta, datas, ficha, sensiveis  # noqa: E402
+from atendimento_chamados import ch as chamados  # noqa: E402  (portal_cliente/chamados.py)
+from nucleo import tabela_pedidos  # noqa: E402
 from nucleo.banco import abrir  # noqa: E402
 from nucleo.prontidao_stokki import SITUACAO_STOKKI_NAO_PRONTA, carregar_retrato_stokki  # noqa: E402
+from vigia import banco as vigia_banco  # noqa: E402
+from vigia import regras as vigia_regras  # noqa: E402
+from vigia.vigiar import _d, _dt  # noqa: E402
 
 logger = logging.getLogger("painel.entregas_na_data")
 
@@ -38,6 +44,30 @@ SITUACOES = (("ATRASADO", "Atrasado", "Atrasados"), ("EM_RISCO", "Em risco", "Em
              ("NO_PRAZO", "No prazo", "No prazo"), ("SEM_DATA", "Sem data", "Sem data"))
 _ROTULO = {s: rotulo for s, rotulo, _ in SITUACOES}
 TIPOS = ((sensiveis.DESTINATARIO, "Destinatário"), (sensiveis.EMBARCADOR, "Embarcador"))
+
+# ── frases da ficha do pedido ─────────────────────────────────────────────────
+ATENDIMENTOS = {"GRANDE_SP": "Grande SP", "DIA_FIXO": "região com dia fixo", "REDESPACHO": "redespacho em região com dia fixo",
+                "RETIRADA": "retirada no galpão", "SEM_ENDERECO": "sem endereço cadastrado"}
+MUDANCAS = {"CLIENTE_INFORMOU": "Cliente informou a data", "CORRECAO_MANUAL": "Corrigida pela equipe",
+            "REENTREGA": "Nova tentativa depois de insucesso", "LIBERADO_ESPERA": "Liberado da espera",
+            "RETOMADA_PAUSA": "Retomado depois da pausa do cliente", "ENDERECO_ALTERADO": "Endereço alterado"}
+CAUSAS = {"CLIENTE": "por causa do cliente", "OPERACAO": "por causa da operação", "DESTINATARIO": "por causa do destinatário"}
+DESFECHOS = {"ENTREGUE": "Entregue", "CANCELADO": "Cancelado", "RETIRADO": "Retirado no galpão",
+             "SEM_REGISTRO": "Saiu da Stokki sem registro de entrega"}
+STOKKI = {**SITUACAO_STOKKI_NAO_PRONTA, "Waiting for Carrier": "Aguardando transportadora"}
+RASCUNHOS = {"RASCUNHO": "em rascunho", "OFERTADA": "oferecida aos motoristas", "ERRO_ENVIO": "com erro no envio"}
+ORIGENS = {"AUTOMATICO": "pelo sistema", "DIA_FIXO": "pelo dia fixo da região", "EQUIPE": "pela equipe"}
+MARCAS = {"dedicado": "Dedicado: transporte à parte", "segurado": "Segurado para juntar com o volume do dia seguinte",
+          "area_nao_atendida": "Área não atendida", "pausado": "Pausado a pedido do cliente"}
+TRATATIVAS = {
+    "INSUCESSO_DETECTADO": "Insucesso na entrega", "REENVIO_AUTOMATICO": "Reenvio automático",
+    "REENVIO_AGENDADO": "Reenvio agendado", "REENVIO_MANUAL": "Reenvio manual", "REENVIO_NA_FILA": "Reenvio na fila",
+    "AVISO_ENVIADO": "Aviso enviado ao embarcador", "RESPOSTA_RECEBIDA": "Resposta recebida",
+    "EXCECAO_TRATADA": "Marcado como tratado na Torre", "EXCECAO_DESTRATADA": "Tratativa desfeita na Torre",
+    "PEDIDO_PARADO_ENCAMINHADO_OPERACAO": "Pedido parado encaminhado à operação",
+    "DEVOLVIDO_AO_POOL": "Devolvido para nova roteirização", "ENTREGUE_MANUAL": "Entregue (marcado à mão)",
+    "INSUCESSO_MANUAL": "Insucesso (marcado à mão)", "VIGIA_DECISAO": "Decisão no Vigia",
+    "VIGIA_DECISAO_DESFEITA": "Decisão no Vigia desfeita"}
 
 
 class _Recusa(ValueError):
@@ -163,6 +193,122 @@ def _dados_sensiveis(conn: sqlite3.Connection) -> dict:
     return {"marcados": [cliente(r, "marcado_em") for r in sensiveis.listar(conn)],
             "sugestoes": [{**cliente(r, "criado_em"), "sinal": _frase(sensiveis.ROTULOS.get(r["sinal"], r["sinal"]))}
                           for r in sensiveis.listar_sugestoes(conn)]}
+
+
+# ── ficha do pedido (/consulta/pedido) ────────────────────────────────────────
+
+def ficha_da_tela(codigo: str) -> dict | None:
+    """agente_logistica.ficha em frases, pronta pro _ficha_agente.html; None se ninguem conhece o pedido."""
+    conn = abrir(caminho_banco())
+    conn.row_factory = sqlite3.Row
+    try:
+        f = ficha.montar(codigo, conn)
+    finally:
+        conn.close()
+    if not f:
+        return None
+    d, s = f["data_devida"], f["situacao"]
+    return {
+        "codigo": f["codigo_base"], "apurado": bool(d or s or f["desfecho"]),
+        "cliente": _juntar(s["destinatario_nome"], s["embarcador_nome"]) if s else "",
+        "data": _ficha_data(d) if d else None,
+        "situacao": {
+            "nivel": s["situacao"], "rotulo": _ROTULO[s["situacao"]], "motivo": _frase(s["motivo"]),
+            "falta": _frase(s["falta"]), "prazo": _prazo(s["falta_ate"]), "planejado": _ddmm(s["planejado_para"]),
+            "corrigida": bool(d and d["vigente"] != s["data_vigente"]),
+        } if s else None,
+        "desfecho": _ficha_desfecho(f["desfecho"]) if f["desfecho"] else None,
+        "secoes": [(titulo, linhas) for titulo, linhas in _ficha_secoes(f, datetime.now()) if linhas],
+    }
+
+
+def _juntar(*partes) -> str:
+    return " · ".join(str(p) for p in partes if p)
+
+
+def _quando(texto: str | None) -> str:
+    momento = _dt(texto)
+    return f"{momento:%d/%m %H:%M}" if momento else ""
+
+
+def _ficha_data(d: dict) -> dict:
+    return {
+        "vigente_iso": d["vigente"] or "", "vigente": _ddmm(d["vigente"]),
+        "original": _ddmm(d["original"]) if d["original"] != d["vigente"] else "",
+        "sem_data": "" if d["vigente"] else _frase(d["sem_data_motivo"]) or "Sem data definida",
+        # sem data na primeira visao: a explicacao guardada fala do motivo antigo, nao da data de agora
+        "explicacao": d["explicacao"] if d["fonte"] != "SEM_DATA" else "",
+        "atendimento": _frase(ATENDIMENTOS.get(d["tipo_atendimento"])), "retroativa": d["retroativa"],
+        "historico": [{
+            "quando": _quando(h["em"]),
+            "troca": f"de {_ddmm(h['de'])} para {_ddmm(h['para'])}" if h["de"] else f"definida para {_ddmm(h['para'])}",
+            "motivo": _juntar(MUDANCAS.get(h["motivo"], "Data alterada"), CAUSAS.get(h["causa"])),
+            "por": h["por"], "observacao": h["observacao"],
+        } for h in reversed(d["historico"])],
+    }
+
+
+def _ficha_desfecho(x: dict) -> dict:
+    na_data = ""
+    if x["na_data_vigente"] is not None:
+        na_data = "na data devida" if x["na_data_vigente"] else "depois da data devida"
+        if x["na_data_vigente"] and x["na_data_original"] == 0:
+            na_data += ", contando a mudança de data"
+    return {"rotulo": DESFECHOS.get(x["desfecho"], "Encerrado"), "quando": _quando(x["entregue_em"]), "na_data": na_data}
+
+
+def _ficha_secoes(f: dict, agora: datetime) -> list[tuple[str, list[tuple[str, str]]]]:
+    """[(titulo, [(texto, detalhe)])]; secao sem linha nao aparece."""
+    st, v, ped = f["stokki"], f["vigia"], f["agendamento"]["pedido_de_data"]
+    retrato = _dt(st["retrato_em"])
+    if not st["desconhecida"]:
+        situacao_stokki = STOKKI.get(st["status"], st["status"] or "Aberto")
+    else:   # fora do retrato e "nao sei"; so o pedido encerrado saiu mesmo da lista
+        situacao_stokki = "Fora da lista de abertos" if f["desfecho"] else "Situação na Stokki desconhecida"
+    secoes = [("Stokki", [(situacao_stokki, f"retrato de {_idade(retrato, agora)}" if retrato else "sem retrato")])]
+
+    linhas = []
+    if v:
+        prazo = _quando(v["vence_em"])
+        linhas.append((vigia_regras.ROTULOS.get(v["estado"], "Em acompanhamento"), _juntar(
+            v["motivo"], f"desde {_quando(v['desde'])}",
+            prazo and (f"prazo vencido em {prazo}" if v["vencido"] else f"prazo até {prazo}"))))
+        if v["decisao"]:
+            x = v["decisao"]
+            linhas.append((f"Decisão: {vigia_banco.OPCOES_DECISAO.get(x['decisao'], 'registrada')}",
+                           _juntar(x["observacao"], f"até {_ddmm(x['ate'])}", x["por"])))
+    secoes.append(("Vigia", linhas))
+
+    linhas = []
+    if ped:
+        data = _d(ped["data_agendada"])
+        texto = {"PENDENTE": "Esperando o embarcador informar a data", "IGNORADO": "Pedido de data ignorado"}.get(
+            ped["status"], f"Embarcador marcou {data:%d/%m}" if data else "Embarcador respondeu")
+        horas = " às ".join(h for h in (ped.get("horario_inicio_agendado"), ped.get("horario_fim_agendado")) if h)
+        linhas.append((texto, _juntar(horas, _quando(ped["respondido_em"] or ped["solicitado_em"]))))
+    linhas += [(f"{_ddmm(o['data'])} marcado {ORIGENS.get(o['origem'], 'por outra origem')}", _quando(o["gravado_em"]))
+               for o in f["agendamento"]["origens"]]
+    secoes.append(("Agendamento", linhas))
+
+    r = f["rascunho"]
+    secoes.append(("Planejamento", [(r["nome"], f"{RASCUNHOS[r['status']]}, para {_ddmm(r['data_alvo'])}")] if r else []))
+    secoes.append(("Transportadora", [(f["transportadora"], "")] if f["transportadora"] else []))
+    secoes.append(("Marcas", [(MARCAS[m], "") for m, ligada in f["marcas"].items() if ligada]
+                   + ([("Canhoto enviado pelo painel", "")] if f["canhoto_manual"] else [])))
+    secoes.append(("Cliente sensível", [
+        (f"★ {rotulo}: {c['nome'] or 'sem nome'}", _juntar(c["motivo"], f"marcado por {c['marcado_por']}"))
+        for rotulo, c in (("Destinatário", f["sensivel"]["destinatario"]), ("Embarcador", f["sensivel"]["embarcador"])) if c]))
+    secoes.append(("Tentativas", [
+        (_juntar(_ddmm(t["data"]), tabela_pedidos.formatar("status", t["situacao"])),
+         _juntar(t["codigo"], t["motivo"], t["rota"], t["motorista"])) for t in f["tentativas"]]))
+    secoes.append(("Chamados", [
+        (c["assunto"] or "Sem assunto",
+         _juntar(f"nº {c['id']}", chamados.ROTULOS_STATUS.get(c["status"], "em andamento"), _quando(c["criado_em"])))
+        for c in f["chamados"]]))
+    secoes.append(("Tratativas", [
+        (TRATATIVAS.get(t["evento"], t["evento"].replace("_", " ").capitalize()),
+         _juntar(_quando(t["criado_em"]), t["motivo_texto"], t["texto"], t["motorista_nome"])) for t in f["tratativas"]]))
+    return secoes
 
 
 # ── corpo dos POSTs ───────────────────────────────────────────────────────────

@@ -6222,8 +6222,16 @@ def consulta_rota(rota_id):
 def consulta_pedido(codigo):
     from nucleo import consulta as nucleo_consulta
     detalhe = nucleo_consulta.detalhar_pedido(codigo)
+    # Ficha do agente de logistica (data devida, situacao...); leitura nunca derruba a consulta.
+    try:
+        ficha = _entregas_na_data_web.ficha_da_tela(codigo)
+    except Exception:
+        logging.getLogger(__name__).exception("Consulta: falha ao montar a ficha de %s", codigo)
+        ficha = None
     if not detalhe:
-        abort(404)
+        if not ficha:
+            abort(404)
+        detalhe = {"codigo": ficha["codigo"], "pedido": None, "paradas": [], "so_ficha": True}   # so a Stokki conhece
     nf_pedido.anotar_nf([detalhe], "codigo", "nf")
     # Retorno conferido no galpão (tela /retornos); leitura nunca derruba a consulta.
     try:
@@ -6235,7 +6243,8 @@ def consulta_pedido(codigo):
     except Exception:
         logging.getLogger(__name__).exception("Consulta: falha ao ler retornos de %s", codigo)
         no_galpao = []
-    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao)
+    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao, ficha=ficha,
+                           pode_corrigir_data=g.nivel_acesso in _entregas_na_data_web.NIVEIS_DATA)
 
 
 # ── Pedidos: tabela de todos, estilo Serviços da Vuupt (Hugo, 09/11) ─────────
