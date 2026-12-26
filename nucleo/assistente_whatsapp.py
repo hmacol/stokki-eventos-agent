@@ -12,6 +12,7 @@ impede tratar duas vezes.
 Rede (interprete, janela, avisar, avisar_logistica) sempre fora de transacao. Log sem texto de mensagem e
 sem telefone.
 """
+import hashlib
 import logging
 import re
 import sys
@@ -46,6 +47,7 @@ _TITULO_APOS_DECISAO = "📝 *Embarcador escreveu depois da decisão*"
 _TITULO_DESCONHECIDO = "📝 *Mensagem de remetente não identificado no grupo do embarcador*"
 _TITULO_AMBIGUA = "📝 *Resposta do embarcador sem dizer qual acionamento*"
 _TITULO_NAO_REGISTRADA = "📝 *Resposta do embarcador não registrada*"
+_TITULO_AVISO_FALHOU = "🚨 *Decisão do embarcador registrada, mas o aviso falhou*"
 
 # marca no registro qual audio teve resposta: so ele conta para o intervalo
 _AUDIO_RESPONDIDO = "áudio: pedi para escrever"
@@ -293,12 +295,22 @@ def _por(msg: dict) -> str:
     return f"contato final {msg['de'][-4:]}"
 
 
-def _espera_citada(textos: list[dict], esperas: list[dict]) -> dict | None:
-    """A unica espera cujo codigo de pedido aparece no que o remetente citou."""
-    citado = "\n".join(m.get("citada") or "" for m in textos)
-    achadas = [e for e in esperas
-               if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", citado) for c in av._codigos(e))]
-    return achadas[0] if len(achadas) == 1 else None
+def _esperas_citadas(textos: list[dict], esperas: list[dict]) -> list[dict]:
+    """Esperas apontadas pelas citacoes do lote. Uma citacao so aponta quando nela aparece o
+    codigo de pedido de exatamente uma espera."""
+    apontadas = {}
+    for msg in textos:
+        citado = msg.get("citada") or ""
+        achadas = [e for e in esperas
+                   if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", citado) for c in av._codigos(e))]
+        if len(achadas) == 1:
+            apontadas[achadas[0]["id"]] = achadas[0]
+    return list(apontadas.values())
+
+
+def _inicio(espera: dict) -> datetime:
+    """Comeco do ciclo atual: mensagem escrita antes disso nao responde a esta espera."""
+    return ec._ler(espera["ciclo_em"] or espera["criado_em"])
 
 
 def _mais_recente(esperas: list[dict]) -> dict:
@@ -313,6 +325,7 @@ def tratar_embarcador(conn, grupo: dict, novas: list[dict], config: dict, agora:
     Devolve {tratamento: quantas}."""
     t = _TurnoEmbarcador(conn, grupo, config, agora, interprete, avisar, envios)
     por_remetente: dict[str, list] = {}
+    primeiro_inicio = min((_inicio(e) for e in grupo["esperas"]), default=None)
     for msg in sorted(novas, key=lambda m: m["quando"]):
         if ouvidos.ja_tratada(conn, msg["wa_id"]):
             continue
@@ -322,6 +335,9 @@ def tratar_embarcador(conn, grupo: dict, novas: list[dict], config: dict, agora:
             t.registrar(msg, "EMBARCADOR", "SEM_ESPERA", "o grupo não tem acionamento")
         elif msg["tipo"] != "texto" or not msg["texto"].strip():
             t.registrar(msg, "EMBARCADOR", "NAO_TEXTO", "mensagem sem texto")
+        elif msg["quando"] < primeiro_inicio:
+            t.registrar(msg, "EMBARCADOR" if msg["de"] else "OUTRO", "ANTERIOR_AO_ACIONAMENTO",
+                        "escrita antes de abrir o acionamento")
         else:
             por_remetente.setdefault(msg["de"], []).append(msg)
 
@@ -354,9 +370,11 @@ class _TurnoEmbarcador:
     def logistica(self, espera: dict, titulo: str, textos: list[dict], etapa: str) -> None:
         texto = "\n".join(m["texto"].strip() for m in textos)
         quem = f" de {_por(textos[-1])}" if textos[-1]["de"] else ""
-        # o wa_id na etapa: a mesma etapa nao sai duas vezes em 120 min, e a segunda mensagem se perderia
+        # marca da mensagem na etapa: a mesma etapa nao sai duas vezes em 120 min, e a segunda se perderia.
+        # Em hash porque o wa_id pode trazer telefone
+        marca = hashlib.sha1(textos[-1]["wa_id"].encode()).hexdigest()[:10]
         av.passar_para_logistica(self.conn, espera, titulo, f"Mensagem{quem}: \"{texto}\"", self.config,
-                                 etapa=f"{etapa}_{textos[-1]['wa_id']}", envios=self._envios)
+                                 etapa=f"{etapa}_{marca}", envios=self._envios)
 
     def desconhecido(self, textos: list[dict]) -> tuple:
         """Sem telefone nao da pra saber se e da equipe: nada e decidido."""
@@ -379,13 +397,20 @@ class _TurnoEmbarcador:
             return "FALHA_IA", "a IA não conseguiu interpretar", espera["id"]
         if ficha["tipo"] == "NAO_E_RESPOSTA":
             return "NAO_E_RESPOSTA", "não responde a acionamento", None
-        espera = _espera_citada(textos, esperas) or next((e for e in esperas if e["id"] == ficha["espera_id"]), None)
+        citadas = _esperas_citadas(textos, esperas)
+        if len(citadas) > 1:
+            return self.ambigua(esperas, textos, "as citações apontam para acionamentos diferentes")
+        espera = next((e for e in esperas if e["id"] == ficha["espera_id"]), None)
+        if citadas:
+            if espera and espera["id"] != citadas[0]["id"]:
+                return self.ambigua(esperas, textos, "a citação e a IA apontam para acionamentos diferentes")
+            espera = citadas[0]
         if not espera:
             if len(abertas) > 1:
-                for aberta in abertas:
-                    self.logistica(aberta, _TITULO_AMBIGUA, textos, "AMBIGUA")
-                return "AMBIGUA", "mais de um acionamento aberto e não deu para saber qual", abertas[0]["id"]
+                return self.ambigua(esperas, textos, "mais de um acionamento aberto e não deu para saber qual")
             espera = abertas[0] if abertas else _mais_recente(esperas)
+        if min(m["quando"] for m in textos) < _inicio(espera):
+            return self.ambigua(esperas, textos, "há mensagem escrita antes de abrir o acionamento escolhido")
         if espera["estado"] != "ABERTA":
             return self.apos_decisao(espera, textos)
 
@@ -405,8 +430,31 @@ class _TurnoEmbarcador:
                 return self.apos_decisao(fresca, textos)
             self.logistica(fresca, _TITULO_NAO_REGISTRADA, textos, "NAO_REGISTRADA")
             return "PARA_LOGISTICA", f"a resposta não foi registrada: {erro}", espera["id"]
-        av.comunicar_decisao(self.conn, decidida, self.config, envios=self._envios)
+        try:
+            av.comunicar_decisao(self.conn, decidida, self.config, envios=self._envios)
+        except Exception as erro:  # noqa: BLE001 -- a decisao ja esta gravada: registra e chama a logistica
+            self.aviso_falhou(decidida, textos, erro)
+            return tratamento, "decidiu, mas a comunicação falhou", espera["id"]
         return tratamento, f"decisão {decisao}", espera["id"]
+
+    def aviso_falhou(self, espera: dict, textos: list[dict], erro: Exception) -> None:
+        """Nunca levanta. Log so com o tipo do erro: a mensagem dele pode repetir o texto."""
+        logger.warning("embarcador, espera %s: comunicacao da decisao falhou (%s)", espera["id"],
+                       type(erro).__name__)
+        try:
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            self.logistica(espera, _TITULO_AVISO_FALHOU, textos, "AVISO_FALHOU")
+        except Exception as outro:  # noqa: BLE001
+            logger.warning("embarcador, espera %s: aviso a logistica falhou (%s)", espera["id"],
+                           type(outro).__name__)
+
+    def ambigua(self, esperas: list[dict], textos: list[dict], motivo: str) -> tuple:
+        """Nada e decidido: a logistica recebe em cada espera aberta (sem aberta, na mais recente)."""
+        alvos = [e for e in esperas if e["estado"] == "ABERTA"] or [_mais_recente(esperas)]
+        for alvo in alvos:
+            self.logistica(alvo, _TITULO_AMBIGUA, textos, "AMBIGUA")
+        return "AMBIGUA", motivo, alvos[0]["id"]
 
     def apos_decisao(self, espera: dict, textos: list[dict]) -> tuple:
         """A decisao registrada nao muda."""

@@ -7,10 +7,12 @@ temporaria de test_espera_cliente_avisos; decidir e comunicar_decisao sao os de 
 interprete, avisar e envios sao duplos. Nenhuma rede.
     py -3.11 -m unittest nucleo.test_assistente_whatsapp_embarcador -v
 """
+import hashlib
 import sys
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
@@ -136,9 +138,62 @@ class TestDecisao(Base):
 
     def test_citacao_com_o_codigo_escolhe_a_espera(self):
         a, b = self.duas_abertas()
-        self.ficha = dict(self.ficha, espera_id=a["id"])   # a citacao vence o interprete
-        self.tratar(self.msg(citada="🚚 *Motorista aguardando no destinatário*\nPedido PS-200"))
+        for espera_id in (None, b["id"]):
+            self.ficha = dict(self.ficha, espera_id=espera_id)
+            self.tratar(self.msg(citada="🚚 *Motorista aguardando no destinatário*\nPedido PS-200"))
         self.assertEqual([self.espera(a)["estado"], self.espera(b)["estado"]], ["ABERTA", "AGUARDANDO_PRAZO"])
+
+    def test_citacao_e_interprete_divergem_vai_para_logistica(self):
+        a, b = self.duas_abertas()
+        self.ficha = dict(self.ficha, espera_id=a["id"])
+        self.assertEqual(self.tratar(self.msg(citada="Pedido PS-200")), {"AMBIGUA": 1})
+        self.assertEqual([self.espera(a)["estado"], self.espera(b)["estado"]], ["ABERTA", "ABERTA"])
+        self.assertEqual([c["espera_id"] for c in self.duplo.de("logistica")], [a["id"], b["id"]])
+
+    def test_citacoes_de_esperas_diferentes_no_mesmo_lote_vai_para_logistica(self):
+        a, b = self.duas_abertas()
+        lote = (self.msg("esse pode voltar", citada="Pedido PS-200"), self.msg("e esse espera", citada="Pedido PS-100"))
+        self.assertEqual(self.tratar(*lote), {"AMBIGUA": 2})
+        self.assertEqual([self.espera(a)["estado"], self.espera(b)["estado"]], ["ABERTA", "ABERTA"])
+        self.assertEqual(len(self.duplo.de("logistica")), 2)
+
+    def test_citacao_de_codigo_que_e_prefixo_de_outro(self):
+        esperas = [{"id": 1, "codigos": "PS-20"}, {"id": 2, "codigos": "PS-200"}]
+        for citada, ids in (("Pedido PS-200", [2]), ("Pedido PS-20 · NF 1", [1]), ("Pedido PS-2000", [])):
+            self.assertEqual([e["id"] for e in aw._esperas_citadas([{"citada": citada}], esperas)], ids, citada)
+
+    def test_resposta_da_duvida_e_cortada_em_500(self):
+        e = self.aberta(motivo="duvida", pergunta="Pode deixar na portaria?")
+        self.assertEqual(self.tratar(self.msg("a" * 600)), {"RESPOSTA_DUVIDA": 1})
+        self.assertEqual(self.espera(e)["decisao_texto"], "a" * 500)
+
+
+class TestAnterior(Base):
+    def test_mensagem_anterior_ao_acionamento_nao_decide(self):
+        e = self.aberta()
+        self.ficha = dict(self.ficha, decisao="RETORNAR")
+        self.assertEqual(self.tratar(self.msg("pode voltar", minutos=-5)), {"ANTERIOR_AO_ACIONAMENTO": 1})
+        self.assertEqual((self.interpretados, self.espera(e)["estado"]), ([], "ABERTA"))
+        [r] = self.registros()
+        self.assertEqual((r["texto"], r["espera_id"]), (None, None))
+        self.assertEqual((self.duplo.chamadas, self.avisos), ([], []))
+
+    def test_lote_com_mensagem_antes_e_depois_so_a_de_depois_vai_ao_interprete(self):
+        e = self.aberta()
+        lote = (self.msg("pode voltar", minutos=-5), self.msg(minutos=0))
+        self.assertEqual(self.tratar(*lote), {"ANTERIOR_AO_ACIONAMENTO": 1, "DECISAO": 1})
+        self.assertEqual([t for t, _ in self.interpretados], [["pode aguardar 15 min"]])
+        self.assertEqual(self.espera(e)["estado"], "AGUARDANDO_PRAZO")
+
+    def test_espera_mais_nova_que_a_mensagem_e_ambigua(self):
+        ge.confirmar(self.conn, 22, GRUPO_EMB, "Grupo EMB A", "hugo")
+        a = self.aberta("PS-100")
+        b = self.com_canal(ec.abrir(self.conn, self.chamado, self.parada("PS-200"), "nota", "MOTORISTA",
+                                    AGORA + timedelta(minutes=2))[0])
+        self.ficha = dict(self.ficha, espera_id=b["id"])
+        self.assertEqual(self.tratar(self.msg(minutos=1)), {"AMBIGUA": 1})
+        self.assertEqual([self.espera(a)["estado"], self.espera(b)["estado"]], ["ABERTA", "ABERTA"])
+        self.assertEqual(len(self.duplo.de("logistica")), 2)
 
     def test_nao_e_resposta_nao_guarda_texto(self):
         e = self.aberta()
@@ -164,7 +219,33 @@ class TestDepois(Base):
         [r] = self.registros()
         self.assertEqual((r["texto"], r["espera_id"]), ("esperem, vão receber", e["id"]))
         self.tratar(self.msg("alô?"))   # a segunda nao pode cair na janela de repeticao da logistica
-        self.assertEqual(len({c["etapa"] for c in self.duplo.de("logistica")}), 2)
+        etapas = [c["etapa"] for c in self.duplo.de("logistica")]
+        self.assertEqual(etapas, [f"LOGISTICA_APOS_DECISAO_{hashlib.sha1(w).hexdigest()[:10]}" for w in (b"W1", b"W2")])
+
+    def test_sem_espera_aberta_usa_a_mais_recente(self):
+        a, b = self.duas_abertas()
+        ec.encerrar(self.conn, b["id"], "BAIXA", AGORA)
+        ec.decidir(self.conn, a["id"], "RETORNAR", "x", "PAINEL", agora=AGORA + timedelta(minutes=1))
+        self.assertEqual(self.tratar(self.msg()), {"APOS_DECISAO": 1})
+        self.assertEqual([c["espera_id"] for c in self.duplo.de("logistica")], [a["id"]])
+
+    def test_falha_ao_comunicar_a_decisao_vai_para_logistica(self):
+        e = self.aberta()
+        with mock.patch.object(aw.av, "comunicar_decisao", side_effect=RuntimeError("segredo")), \
+                self.assertLogs("nucleo.assistente_whatsapp", "INFO") as logs:
+            m = self.msg()
+            self.assertEqual(self.tratar(m), {"DECISAO": 1})
+        self.assertNotIn("segredo", "\n".join(logs.output))
+        self.assertNotIn("aguardar", "\n".join(logs.output))
+        self.assertEqual(self.espera(e)["decisao"], "AGUARDAR_15")
+        [r] = self.registros()
+        self.assertEqual((r["tratamento"], r["motivo"], r["espera_id"]),
+                         ("DECISAO", "decidiu, mas a comunicação falhou", e["id"]))
+        [log] = self.duplo.de("logistica")
+        self.assertIn("Decisão do embarcador registrada, mas o aviso falhou", log["texto"])
+        self.assertIn("pode aguardar 15 min", log["texto"])
+        self.assertEqual(self.tratar(m), {})
+        self.assertEqual(self.avisos, [])
 
     def test_depois_de_seguir_responde_que_o_motorista_seguiu(self):
         e = self.aberta()
