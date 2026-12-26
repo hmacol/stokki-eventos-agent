@@ -8,7 +8,8 @@ espera_cliente.py e os envios em espera_cliente_avisos.py. A cada rodada:
      seguranca do envio em segundo plano; 5 e nao 1 porque a segunda tentativa, com a primeira
      ainda enviando, cairia em e-mail e escalada falsos);
   2. uma acao por espera, na ordem de espera_cliente.pendencias: encerrar, reabrir, escalar
-     (21 min), cobrar 2 (14) e cobrar 1 (7);
+     (21 min; com o assistente ligado o motorista pode ser mandado seguir a rota), cobrar 2 (14)
+     e cobrar 1 (7);
   3. pergunta aos 30 min de chegada (ate 60), uma vez por local, ao motorista que esta no fluxo;
   4. resolve, sem avisar ninguem, o chamado da pergunta sem resposta cujo local saiu de aberto.
 Cada espera tem o seu try/except: erro numa nao para as outras. O main espera (ate 2 min) os

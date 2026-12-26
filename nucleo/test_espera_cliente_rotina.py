@@ -21,7 +21,8 @@ _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 
-from nucleo import banco, espera_cliente as ec, espera_cliente_rotina as rot  # noqa: E402
+from nucleo import banco, espera_cliente as ec, espera_cliente_avisos as av  # noqa: E402
+from nucleo import espera_cliente_rotina as rot  # noqa: E402
 from nucleo.test_espera_cliente_avisos import AGENT, Base, _parada  # noqa: E402
 
 T = datetime(2026, 12, 18, 10, 0, 0)   # data fixa: a rota do teste e posta nesta data (nada depende do relogio)
@@ -468,6 +469,48 @@ class TestPergunta30PorLocal(RotinaBase):
         self.assertEqual(r["perguntas_encerradas"], 1)
         self.assertEqual(self._status(chamado_id), rot.ch.STATUS_COM_ASSISTENTE)
         self.assertIn(str(chamado_id), saida.getvalue())
+
+
+class TestRegra21NaRotina(RotinaBase):
+    def setUp(self):
+        super().setUp()
+        self.config["assistente_whatsapp"] = {"ativo": True}
+
+    def avisada(self):
+        e = self.abrir_em(canal=None)
+        av.avisar_inicio(self.conn, e, self.config, agora=T, envios=self.duplo.envios())
+        return e
+
+    def textos_embarcador(self):
+        return [c["texto"] for c in self.duplo.de("whatsapp") if c["etapa"].startswith("COBRANCA")]
+
+    def test_cobranca_2_leva_o_aviso_de_saida_quando_vai_seguir(self):
+        self.avisada()
+        self.rodar(7)
+        self.rodar(14)
+        um, dois = self.textos_embarcador()
+        self.assertNotIn("segue a rota", um)
+        self.assertIn("\nSem resposta até 10:21, o motorista segue a rota.", dois)
+
+    def test_cobranca_2_sem_aviso_com_a_chave_nova_desligada(self):
+        del self.config["assistente_whatsapp"]
+        self.avisada()
+        self.rodar(7)
+        self.rodar(14)
+        self.assertEqual(len(self.textos_embarcador()), 2)
+        self.assertNotIn("segue a rota", " ".join(self.textos_embarcador()))
+
+    def test_rotina_aos_21_aplica_a_regra(self):
+        e = self.avisada()
+        self.rodar(7)
+        self.rodar(14)
+        r = self.rodar(21)
+        self.assertEqual((r["escaladas"], r["erros"]), (1, 0))
+        self.assertEqual(self.estado(e["id"])["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
+        antes = len(self.duplo.chamadas)
+        r = self.rodar(22)
+        self.assertEqual((r["escaladas"], r["encerradas"]), (0, 0))
+        self.assertEqual(len(self.duplo.chamadas), antes)
 
 
 if __name__ == "__main__":

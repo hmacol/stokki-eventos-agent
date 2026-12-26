@@ -4,7 +4,8 @@ espera_cliente_avisos.py
 
 Textos e envios da espera do motorista no cliente (Hugo, 18/12/2026): aviso no grupo do
 embarcador com o link de decisao (e-mail quando nao ha grupo ou o WhatsApp nao saiu),
-cobranca, escalada para a logistica, decisao, reabertura, encerramento e a pergunta dos
+cobranca, escalada para a logistica (ou, com o assistente, o motorista segue a rota), decisao,
+reabertura, encerramento e a pergunta dos
 30 minutos. O estado fica em nucleo/espera_cliente.py; aqui so se fala.
 
 Regras:
@@ -19,7 +20,7 @@ import html
 import logging
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -47,6 +48,8 @@ TEXTO_FOTO_NOTA ="Se puder, mande a foto da nota pelo botão da câmera."
 TEXTO_COBRANCA_CHAT = "Cobramos o embarcador de novo às {hora}. Aguarde mais um instante."
 TEXTO_ESCALADA = "O embarcador ainda não respondeu. A logística vai ligar para o cliente. Aguarde mais um instante."
 TEXTO_ESCALADA_DUVIDA = "O embarcador ainda não respondeu. A logística vai te orientar."
+TEXTO_SEGUIR_MOTORISTA = ("Sem resposta do embarcador em 21 min sobre {pedidos}. "
+                          "Registre a não entrega no app e siga a rota.")
 ASSINATURA = "\n\n_Assistente Fresh Log_"   # so nos grupos e com assistente_whatsapp.ativo
 URL_BASE_PADRAO = "https://app.freshhub.com.br/cliente"
 
@@ -192,6 +195,12 @@ def texto_encerramento_embarcador(espera: dict) -> str:
     return f"{inicio} · {_linha_pedidos(espera)} ({espera.get('destinatario_nome') or ''})"
 
 
+def texto_seguiu_embarcador(espera: dict, agora: datetime) -> str:
+    return (f"O motorista seguiu a rota às {agora.strftime('%H:%M')}, sem resposta. "
+            f"A logística combina a nova entrega. {_linha_pedidos(espera)} "
+            f"({espera.get('destinatario_nome') or ''})")
+
+
 def texto_confirmacao_embarcador(espera: dict) -> str:
     """Retorno no grupo do embarcador quando a decisao veio por WhatsApp."""
     decisao, pedidos = espera.get("decisao"), _o_pedido(espera)
@@ -211,7 +220,9 @@ def _texto_escalada(espera: dict) -> str:
 
 
 def texto_motorista_grupo(espera: dict, etapa: str) -> str:
-    """etapa AVISO | ESCALADA | DECISAO."""
+    """etapa AVISO | ESCALADA | DECISAO | SEGUIR."""
+    if etapa == "SEGUIR":
+        return TEXTO_SEGUIR_MOTORISTA.format(pedidos=_o_pedido(espera))
     if etapa == "DECISAO":
         return texto_decisao_motorista(espera)
     if etapa == "ESCALADA":
@@ -497,8 +508,11 @@ def cobrar(conn, espera: dict, numero: int, config: dict, *, agora=None, envios=
     envios = _env(envios)
     e = _completa(conn, espera)
     etapa = f"COBRANCA_{numero}"
+    saida = ""
+    if numero == 2 and ec.assistente_ligado(config) and ec.vai_seguir(conn, e):
+        saida = (ec._ler(e["ciclo_em"]) + timedelta(minutes=ec.MIN_ESCALADA)).strftime("%H:%M")
     situacao = _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", etapa, _etapa(e, etapa), _grupo_embarcador(conn, e),
-                         texto_cobranca_embarcador(e, link_da_espera(e["id"], config), agora), config)
+                         texto_cobranca_embarcador(e, link_da_espera(e["id"], config), agora, saida), config)
     ec.marcar_cobranca(conn, e["id"], numero)
     # o motorista nunca le "cobramos" sem que algo tenha saido, nem depois da decisao
     if situacao == "enviado" and _ainda_aberta(conn, e["id"]):
@@ -515,8 +529,11 @@ def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisa
         situacao = "Embarcador sem grupo de WhatsApp: avisado só por e-mail."
     else:
         situacao = "O aviso ao embarcador não saiu (sem grupo e sem e-mail)."
-    _logistica(conn, envios, e, "ESCALADA",
-               _texto_logistica(e, config, agora, "🚨 *Ligar para o cliente: motorista aguardando*", situacao), config)
+    titulo = "🚨 *Ligar para o cliente: motorista aguardando*"
+    if e.get("motivo") == "duvida":
+        titulo = "❓ *Dúvida do motorista sem resposta do embarcador*"
+        situacao += f"\nPergunta: \"{e.get('pergunta') or ''}\""
+    _logistica(conn, envios, e, "ESCALADA", _texto_logistica(e, config, agora, titulo, situacao), config)
     if canal == "GRUPO" and e.get("motivo") != "duvida":   # o aviso foi so pelo grupo: agora tambem por e-mail
         assunto = f"Motorista aguardando no destinatário, sem resposta: {', '.join(_codigos(e))}"
         intro = "O motorista da Fresh Log continua aguardando no destinatário e ainda não recebemos a sua orientação."
@@ -528,7 +545,11 @@ def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisa
 
 def escalar(conn, espera: dict, config: dict, *, agora=None, envios=None) -> None:
     """Embarcador sem resposta: fila da logistica, grupo da logistica, e-mail ao embarcador
-    (se o aviso foi so pelo grupo) e aviso ao motorista no chat e no grupo dele."""
+    (se o aviso foi so pelo grupo) e aviso ao motorista no chat e no grupo dele. Com o
+    assistente ligado e a regra dos 21 min em SEGUIR, o motorista segue a rota."""
+    if ec.assistente_ligado(config) and ec.regra_21(conn, espera) == "SEGUIR":
+        seguir_sem_resposta(conn, espera, config, agora=agora, envios=envios)
+        return
     _escalar(conn, _completa(conn, espera), config, agora or datetime.now(), _env(envios), avisar_motorista=True)
 
 
@@ -539,6 +560,26 @@ def passar_para_logistica(conn, espera: dict, titulo: str, situacao: str, config
     _entrar_na_fila(conn, e, etapa, config)
     _logistica(conn, _env(envios), e, etapa,
                _texto_logistica(e, config, datetime.now(), titulo, situacao), config)
+
+
+def seguir_sem_resposta(conn, espera: dict, config: dict, *, agora=None, envios=None) -> None:
+    """Sem resposta e com outras entregas: motorista segue a rota, embarcador e logistica sao
+    avisados e a espera encerra (SEGUIU_SEM_RESPOSTA). Se o aviso ao motorista levantar, nada
+    e marcado e a proxima rodada tenta de novo."""
+    agora = agora or datetime.now()
+    envios = _env(envios)
+    e = _completa(conn, espera)
+    if not _ainda_aberta(conn, e["id"]):   # decidida no meio: quem fala com o motorista e a decisao
+        return
+    _chat(conn, e, texto_motorista_grupo(e, "SEGUIR"))
+    _motorista_grupo(conn, envios, e, "SEGUIR", config)
+    ec.marcar_escalada(conn, e["id"], agora)
+    _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", "SEGUIU", _etapa(e, "SEGUIU"), _grupo_embarcador(conn, e),
+              texto_seguiu_embarcador(e, agora), config)
+    passar_para_logistica(conn, e, "🚨 *Motorista seguiu a rota sem resposta do embarcador*",
+                          "O motorista foi orientado a registrar a não entrega e seguir a rota.", config,
+                          etapa="SEGUIU", envios=envios)
+    ec.encerrar(conn, e["id"], "SEGUIU_SEM_RESPOSTA", agora)
 
 
 def comunicar_decisao(conn, espera: dict, config: dict, *, envios=None) -> None:

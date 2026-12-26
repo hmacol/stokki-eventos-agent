@@ -651,14 +651,15 @@ class TestAssistenteTextos(Base):
         # funcao de texto nova ao embarcador obriga a entrar aqui
         self.assertEqual({n for n in dir(av) if n.startswith("texto_") and n.endswith("_embarcador")},
                          {"texto_aviso_embarcador", "texto_cobranca_embarcador", "texto_reabertura_embarcador",
-                          "texto_encerramento_embarcador", "texto_confirmacao_embarcador"})
+                          "texto_encerramento_embarcador", "texto_confirmacao_embarcador",
+                          "texto_seguiu_embarcador"})
         textos = []
         for motivo in ec.MOTIVOS:
             for chegada in (0, 1):
                 e = dict(base, motivo=motivo, tem_chegada=chegada)
                 textos += [av.texto_aviso_embarcador(e, link, AGORA), av.texto_cobranca_embarcador(e, link, AGORA),
                            av.texto_cobranca_embarcador(e, link, AGORA, "10:21"),
-                           av.texto_reabertura_embarcador(e, link)]
+                           av.texto_reabertura_embarcador(e, link), av.texto_seguiu_embarcador(e, AGORA)]
         for fim in ("BAIXA", "REAGENDADA", "CANCELADA", "CHAMADO_RESOLVIDO"):
             for situacao in ("ENTREGUE", "INSUCESSO"):
                 textos.append(av.texto_encerramento_embarcador(
@@ -771,6 +772,123 @@ class TestAssistenteTextos(Base):
         self.assertEqual((log["espera_id"], log["etapa"]), (e["id"], "LOGISTICA_AMBIGUA"))
         self.assertTrue(log["texto"].startswith("📝 *Titulo*\nSituacao tal\nMotorista: João da Silva"), log["texto"])
         self.assertEqual(self.duplo.de("whatsapp") + self.duplo.de("email"), [])
+
+
+class TestRegra21(Base):
+    """Aos 21 min sem resposta, com o assistente ligado (Hugo, 25/12)."""
+
+    AOS_21 = AGORA + timedelta(minutes=21)
+    SEGUIR = ("Sem resposta do embarcador em 21 min sobre os pedidos PS-100, PS-101. "
+              "Registre a não entrega no app e siga a rota.")
+
+    def setUp(self):
+        super().setUp()
+        self.config["assistente_whatsapp"] = {"ativo": True}
+
+    def cobrada(self, codigo="PS-100", motivo="nota", canal="GRUPO", pergunta=""):
+        """Espera avisada e cobrada duas vezes no grupo do embarcador."""
+        e = ec.abrir(self.conn, self.chamado, self.parada(codigo), motivo, "MOTORISTA", AGORA, pergunta=pergunta)[0]
+        e = self.com_canal(e, canal)
+        for etapa in ("AVISO", "COBRANCA_1", "COBRANCA_2"):
+            ec.registrar_envio(self.conn, e["id"], "GRUPO_EMBARCADOR", etapa, "enviado")
+        self.conn.execute("UPDATE esperas_cliente_envios SET quando = ?", (ec._txt(AGORA + timedelta(minutes=1)),))
+        self.conn.commit()
+        return ec.detalhe(self.conn, e["id"])
+
+    def escalar(self, e):
+        av.escalar(self.conn, e, self.config, agora=self.AOS_21, envios=self.duplo.envios())
+        return ec.detalhe(self.conn, e["id"])
+
+    def assert_aguardar(self, fim):
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"]), ("ABERTA", None))
+        self.assertTrue(fim["escalada_em"])
+        self.assertEqual(self.msgs_assistente()[-1]["texto"], av.TEXTO_ESCALADA)
+        self.assertNotIn("siga a rota", " ".join(c["texto"] for c in self.duplo.chamadas))
+
+    def test_escalar_com_outras_paradas_manda_seguir_e_encerra(self):
+        self.assertEqual(av.TEXTO_SEGUIR_MOTORISTA, "Sem resposta do embarcador em 21 min sobre {pedidos}. "
+                                                    "Registre a não entrega no app e siga a rota.")
+        fim = self.escalar(self.cobrada())
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"]), ("ENCERRADA", "SEGUIU_SEM_RESPOSTA"))
+        self.assertEqual(fim["escalada_em"], "2026-12-18 10:21:00")
+        self.assertEqual(self.msgs_assistente()[-1]["texto"], self.SEGUIR)
+        self.assertEqual(self.msgs_assistente()[-1]["opcoes"], [av.OPCAO_ATENDENTE])
+        # ordem: motorista, embarcador, logistica
+        self.assertEqual([(c["tipo"], c["etapa"]) for c in self.duplo.chamadas],
+                         [("whatsapp", "MOTORISTA_SEGUIR"), ("whatsapp", "SEGUIU"), ("logistica", "LOGISTICA_SEGUIU")])
+        mot, emb = self.duplo.de("whatsapp")
+        self.assertEqual((mot["grupo_id"], mot["texto"]), (GRUPO_MOT, self.SEGUIR + av.ASSINATURA))
+        self.assertEqual((emb["grupo_id"], emb["texto"]), (GRUPO_EMB,
+                         "O motorista seguiu a rota às 10:21, sem resposta. A logística combina a nova entrega. "
+                         "Pedidos PS-100 · NF 4567, PS-101 (MERCADO BOM PRECO)" + av.ASSINATURA))
+        [log] = self.duplo.de("logistica")
+        self.assertTrue(log["texto"].startswith("🚨 *Motorista seguiu a rota sem resposta do embarcador*\n"),
+                        log["texto"])
+        self.assertEqual(self.status_chamado(), ch.STATUS_AGUARDANDO_FL)
+        self.assertFalse(any(c["transacao"] for c in self.duplo.chamadas))
+
+    def test_escalar_ultima_parada_mantem_aguardar(self):
+        e = self.cobrada()
+        self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE' WHERE id = ?", (self.ids["PS-200"],))
+        self.conn.commit()
+        self.assert_aguardar(self.escalar(e))
+
+    def test_escalar_sem_grupo_do_embarcador_mantem_aguardar(self):
+        self.assert_aguardar(self.escalar(self.cobrada("PS-200", canal="EMAIL")))
+
+    def test_escalar_com_a_chave_nova_desligada_e_o_de_18_12(self):
+        del self.config["assistente_whatsapp"]
+        self.assert_aguardar(self.escalar(self.cobrada()))
+        self.assertEqual([(z["etapa"], z["grupo_id"]) for z in self.duplo.de("whatsapp")],
+                         [("MOTORISTA_ESCALADA", GRUPO_MOT)])
+        self.assertIn(av.TEXTO_ESCALADA, self.duplo.de("whatsapp")[0]["texto"])
+        self.assertEqual(self.duplo.de("email")[0]["destinos"], ["a@emb.com"])
+        self.assertIn("ligar para o cliente", self.duplo.de("logistica")[0]["texto"].lower())
+
+    def test_escalar_acionamento_aberto_pelo_app_tambem_segue(self):
+        e = self.abrir("PS-100")          # origem MOTORISTA: aberto pela lista de ajuda do app
+        envios = self.duplo.envios()
+        av.avisar_inicio(self.conn, e, self.config, agora=AGORA, envios=envios)
+        for numero in (1, 2):
+            av.cobrar(self.conn, ec.detalhe(self.conn, e["id"]), numero, self.config,
+                      agora=AGORA + timedelta(minutes=7 * numero), envios=envios)
+        self.assertEqual(self.escalar(ec.detalhe(self.conn, e["id"]))["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
+
+    def test_decidida_durante_a_escalada_nao_manda_seguir(self):
+        e = self.cobrada()                # lida antes da decisao
+        ec.decidir(self.conn, e["id"], "AGUARDAR_15", "Fulano", "LINK", agora=AGORA + timedelta(minutes=20))
+        fim = self.escalar(e)
+        self.assertEqual((fim["estado"], fim["escalada_em"]), ("AGUARDANDO_PRAZO", None))
+        self.assertEqual(self.duplo.chamadas, [])
+        self.assertEqual(self.msgs_assistente(), [])
+
+    def test_falha_no_aviso_ao_motorista_nao_encerra(self):
+        e = self.cobrada()
+        with mock.patch.object(ch, "adicionar_mensagem", side_effect=RuntimeError("banco travado")), \
+                self.assertRaises(RuntimeError):
+            self.escalar(e)
+        fim = ec.detalhe(self.conn, e["id"])
+        self.assertEqual((fim["estado"], fim["escalada_em"]), ("ABERTA", None))     # a proxima rodada tenta de novo
+        self.assertEqual(self.duplo.chamadas, [])
+
+    def test_duvida_aos_21_vai_para_logistica_sem_seguir(self):
+        fim = self.escalar(self.cobrada(motivo="duvida", pergunta="Pode deixar na portaria?"))
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"]), ("ABERTA", None))
+        self.assertEqual(self.msgs_assistente()[-1]["texto"], av.TEXTO_ESCALADA_DUVIDA)
+        self.assertNotIn("siga a rota", " ".join(c["texto"] for c in self.duplo.chamadas))
+
+    def test_duvida_escalada_leva_a_pergunta_para_a_logistica(self):
+        self.escalar(self.cobrada(motivo="duvida", pergunta="Pode deixar na portaria?"))
+        texto = self.duplo.de("logistica")[0]["texto"]
+        self.assertTrue(texto.startswith("❓ *Dúvida do motorista sem resposta do embarcador*\n"), texto)
+        self.assertIn('\nPergunta: "Pode deixar na portaria?"\n', texto)
+        self.assertNotIn("ligar para o cliente", texto.lower())
+
+    def test_texto_de_seguir_nao_diz_que_o_embarcador_autorizou(self):
+        e = self.cobrada()
+        for texto in (av.TEXTO_SEGUIR_MOTORISTA, av.texto_seguiu_embarcador(e, self.AOS_21)):
+            for proibido in ("autoriz", "cobran", "reentrega"):
+                self.assertNotIn(proibido, texto.lower())
 
 
 class TestPergunta30(Base):
