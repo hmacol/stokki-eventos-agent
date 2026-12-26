@@ -553,5 +553,5 @@ def _pode_seguir(conn, espera: dict, cobrancas: tuple) -> bool:
     locais = {chave_local(conn, p) for p in da_rota if p["id"] in da_espera}
     if None in locais:   # sem destinatario ou endereco nao da pra dizer que a outra parada e em outro local
         return False
-    return any(p["id"] not in da_espera and parada_em_aberto(p) and chave_local(conn, p) not in locais
+    return any(p["id"] not in da_espera and parada_em_aberto(p) and chave_local(conn, p) not in locais | {None}
                for p in da_rota)

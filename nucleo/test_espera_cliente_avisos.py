@@ -937,6 +937,16 @@ class TestRegra21(Base):
         self.duplo = Duplo(self.conn)
         self.assertEqual(self.escalar(self.cobrada())["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
 
+    def test_grupo_fora_da_lista_de_piloto_nao_e_lido_nem_segue(self):
+        self.config["espera_cliente"]["forcar_destino_whatsapp"] = ""
+        self.config["assistente_whatsapp"]["grupos_piloto"] = ["outro@g.us"]
+        e = self.cobrada()
+        duplo = Duplo(self.conn)
+        av.cobrar(self.conn, e, 2, self.config, agora=AGORA + timedelta(minutes=14), envios=duplo.envios())
+        self.assertNotIn("segue a rota", duplo.de("whatsapp")[0]["texto"])
+        self.assert_aguardar(self.escalar(e))
+        self.assertEqual(self.lidos, [])
+
     def test_cobranca_2_so_promete_a_saida_com_envio_real(self):
         for trava, promete in (("5511900000000", False), ("", True)):
             self.config["espera_cliente"]["forcar_destino_whatsapp"] = trava

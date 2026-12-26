@@ -338,10 +338,15 @@ def _grupo_embarcador(conn, espera: dict) -> dict | None:
 
 
 def _envio_real_ao_embarcador(conn, espera: dict, config: dict) -> bool:
-    """False sem grupo ou quando o aviso vai pro numero de teste: o cliente nao foi avisado de verdade."""
+    """False sem grupo, quando o aviso vai pro numero de teste (o cliente nao foi avisado de verdade)
+    ou quando ha grupos_piloto e o grupo esta fora da lista (o assistente nao le esse grupo)."""
     import notificar_whatsapp   # import tardio, como em envios_padrao
     grupo = _grupo_embarcador(conn, espera)
-    return bool(grupo) and notificar_whatsapp.envio_real_no_grupo(config, grupo["grupo_id"])
+    if not grupo:
+        return False
+    piloto = notificar_whatsapp.grupos_piloto(config)
+    return ((not piloto or grupo["grupo_id"] in piloto)
+            and notificar_whatsapp.envio_real_no_grupo(config, grupo["grupo_id"]))
 
 
 def _email_embarcador(conn, envios: Envios, espera: dict, etapa: str, assunto: str, intro: str, link: str,
