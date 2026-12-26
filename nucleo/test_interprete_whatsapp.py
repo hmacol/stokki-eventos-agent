@@ -69,6 +69,31 @@ class TestMotorista(unittest.TestCase):
             self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, texto)
         self.assertIn("reentrega", iw._PROMPT_MOTORISTA)
 
+    def test_pergunta_com_re_entrega_e_variantes_vira_neutra(self):
+        for texto in ("Precisa de re-entrega?", "Faz re entrega?", "Vai reentregar?", "Quem vai cobrar?",
+                      "Tem taxa de descarga?", "Vai gerar multa?", "Vai ter co\u200bbrança?"):
+            self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, repr(texto))
+
+    def test_cobr_so_no_inicio_da_palavra(self):
+        for texto in ("Dá para descobrir o ramal?", "Precisa cobrir a carga?"):
+            self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], texto, texto)
+        for texto in ("Quem vai cobrar?", "Tem cobrança?", "Já cobrei?"):
+            self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, texto)
+
+    def test_re_entrega_com_separador_nao_ascii(self):
+        for texto in ("Faz re\u2011entrega?", "Faz re\u2010entrega?", "Faz re/entrega?"):
+            self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, repr(texto))
+
+    def test_pergunta_com_link_telefone_ou_quebra_vira_neutra(self):
+        for texto in ("Veja http://x.co", "Acesse WWW.exemplo.com", "Ligar 11988887777?", "Ligar (11) 98888-7777?",
+                      "Pix 123.456.789-00?", "Ligar 9888\u200b8777?", "Fechado.\nPague aqui", "Fechado\u2028agora",
+                      "Fechado\r"):
+            self.assertEqual(self._ficha(_motorista(pergunta=texto))["pergunta"], iw.PERGUNTA_NEUTRA, repr(texto))
+
+    def test_pergunta_normal_passa_sem_caracteres_invisiveis(self):
+        ficha = self._ficha(_motorista(pergunta="O local\u200b está\x07 fechado às 14:30, NF 1234567?"))
+        self.assertEqual(ficha["pergunta"], "O local está fechado às 14:30, NF 1234567?")
+
     def test_duvida_sem_pergunta_ganha_a_neutra(self):
         for texto in ("", "  ?  ", None):
             ficha = self._ficha(_motorista(motivo="duvida", pergunta=texto))
@@ -126,6 +151,25 @@ class TestEmbarcador(unittest.TestCase):
         for texto in ("pode voltar com a mercadoria", "Pode DEVOLVER", "retorno autorizado"):
             ficha = iw.interpretar_embarcador(["oi", texto], ESPERAS, {}, cliente=ClienteFalso(_embarcador()))
             self.assertEqual((ficha["tipo"], ficha["decisao"]), ("DECISAO", "RETORNAR"), texto)
+
+    def _conferir_retorno(self, textos, esperado):
+        for texto in textos:
+            ficha = iw.interpretar_embarcador([texto], ESPERAS, {}, cliente=ClienteFalso(_embarcador()))
+            self.assertEqual((ficha["tipo"], ficha["decisao"]), esperado, texto)
+
+    def test_retornar_com_negacao_vira_texto(self):
+        self._conferir_retorno(("não volta não", "nao pode devolver", "nunca mandei retornar",
+                                "jamais devolva", "nem pensar em voltar"), ("TEXTO", None))
+
+    def test_retornar_com_expressao_de_outro_sentido_vira_texto(self):
+        self._conferir_retorno(("já te dou um retorno", "aguardo seu retorno", "vão receber por volta das 15h",
+                                "já volto", "tem fila em volta", "Te retorno logo"), ("TEXTO", None))
+
+    def test_retornar_com_negacao_depois_ou_outra_mensagem_vale(self):
+        self._conferir_retorno(("pode retornar, não vamos receber hoje",
+                                "já te dou um retorno... pode devolver"), ("DECISAO", "RETORNAR"))
+        ficha = iw.interpretar_embarcador(["não", "pode voltar"], ESPERAS, {}, cliente=ClienteFalso(_embarcador()))
+        self.assertEqual(ficha["decisao"], "RETORNAR")
 
     def test_outras_decisoes_nao_tem_trava(self):
         ficha = iw.interpretar_embarcador(["ok"], ESPERAS, {},

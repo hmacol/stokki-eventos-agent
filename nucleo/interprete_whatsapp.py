@@ -21,8 +21,14 @@ TIMEOUT_S = 20.0
 MAX_PERGUNTA = 200
 PERGUNTA_NEUTRA = "O motorista tem uma dúvida sobre este pedido."
 # travas sobre texto normalizado (minusculo, sem acento)
-_PROIBIDO_NA_PERGUNTA = re.compile(r"cobran|reentrega")  # a pergunta vai ao grupo do embarcador
-_PEDE_RETORNO = re.compile(r"\b(volt|retorn|devol)\w*")  # RETORNAR e irreversivel
+# a pergunta vai ao grupo do embarcador: assunto proibido, link ou numero longo (telefone, documento, pix)
+_PROIBIDO_NA_PERGUNTA = re.compile(r"\bcobr(?!i)|\bre\W{0,3}entreg|taxa|multa|http|www\.|\d(?:[\s.\-()]*\d){7,}")
+# RETORNAR e irreversivel: radical de voltar/retornar/devolver, fora de expressao de outro sentido e sem negacao
+_PEDE_RETORNO = re.compile(r"(volt|retorn|devol)\w*")
+_OUTRO_SENTIDO = re.compile(
+    r"\b(por\s+volta|em\s+volta|ja\s+volto|volto\s+ja|volto\s+logo|te\s+retorno|retorno\s+ja|retorno\s+logo"
+    r"|(dou|dar|darei|aguardo|aguardando)\s+((um|o|seu|meu|te)\s+)?retorno)\b")
+_NEGACOES = {"nao", "nunca", "nem", "jamais"}
 
 TIPOS = ("DECISAO", "TEXTO", "NAO_E_RESPOSTA")
 DECISOES_EMBARCADOR = ("RESOLVIDO", "AGUARDAR_15", "AGUARDAR_30", "RETORNAR")
@@ -105,6 +111,16 @@ def _normalizado(texto: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c))
 
 
+def _sem_invisiveis(texto: str) -> str:
+    return "".join(c for c in texto if unicodedata.category(c) not in ("Cc", "Cf"))
+
+
+def _pede_retorno(texto: str) -> bool:
+    palavras = re.findall(r"\w+", _OUTRO_SENTIDO.sub(" ", _normalizado(texto)))
+    return any(_PEDE_RETORNO.match(p) and not _NEGACOES.intersection(palavras[max(0, i - 3):i])
+               for i, p in enumerate(palavras))
+
+
 def _ficha(sistema: str, dados_turno: str, textos: list[str], schema: dict, config: dict, cliente) -> dict:
     modelo = (config.get("assistente_whatsapp") or {}).get("modelo") or MODELO_PADRAO
     try:
@@ -138,8 +154,11 @@ def interpretar_motorista(textos: list[str], paradas: list[dict], config: dict, 
     motivo, pergunta = dados.get("motivo"), dados.get("pergunta")
     motivo = motivo if isinstance(motivo, str) and motivo in ec.MOTIVOS else "outro"
     pergunta = pergunta if isinstance(pergunta, str) else ""
+    quebrada = bool(pergunta) and pergunta.splitlines() != [pergunta]  # antes de tirar os controles
+    pergunta = _sem_invisiveis(pergunta)
     # duvida sem pergunta: o acionar_espera recusa menos de 3 caracteres
-    if _PROIBIDO_NA_PERGUNTA.search(_normalizado(pergunta)) or (motivo == "duvida" and len(pergunta.strip()) < 3):
+    if (quebrada or _PROIBIDO_NA_PERGUNTA.search(_normalizado(pergunta))
+            or (motivo == "duvida" and len(pergunta.strip()) < 3)):
         pergunta = PERGUNTA_NEUTRA
     return {
         "ajuda": dados.get("ajuda") is True,
@@ -156,8 +175,7 @@ def interpretar_embarcador(textos: list[str], esperas: list[dict], config: dict,
     decisao = None
     if tipo == "DECISAO":
         decisao = dados.get("decisao")
-        sem_pedido_de_volta = (decisao == "RETORNAR"
-                               and not any(_PEDE_RETORNO.search(_normalizado(t)) for t in textos))
+        sem_pedido_de_volta = decisao == "RETORNAR" and not any(_pede_retorno(t) for t in textos)
         if decisao not in DECISOES_EMBARCADOR or sem_pedido_de_volta:
             tipo, decisao = "TEXTO", None
     return {"espera_id": _id_valido(dados.get("espera_id"), esperas), "tipo": tipo, "decisao": decisao}
