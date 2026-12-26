@@ -123,7 +123,9 @@ def _eventos(linha: sqlite3.Row, fato: dict, corte: time, agora: datetime) -> tu
         if vigente:
             trocar(max(vigente, proximo(fato["insucesso_em"])), "REENTREGA", None, fato["insucesso_motivo"])
 
-    if fato["em_espera"] and not linha["em_espera_desde"]:
+    if fato["stokki_desconhecida"]:
+        pass   # fora do retrato da Stokki e "nao sei", nao "liberado": a espera fica como estava
+    elif fato["em_espera"] and not linha["em_espera_desde"]:
         campos["em_espera_desde"] = agora_txt(agora)
     elif not fato["em_espera"] and linha["em_espera_desde"]:
         campos["em_espera_desde"] = None

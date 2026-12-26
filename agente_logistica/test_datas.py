@@ -133,6 +133,18 @@ class TestDatas(unittest.TestCase):
         self.assertEqual((l["data_vigente"], l["em_espera_desde"]), ("2026-11-12", None))
         self.assertEqual(historico(self.conn, "PS-1"), [])
 
+    def test_fora_do_retrato_da_stokki_nao_conta_como_liberado(self):
+        l = garantir(self.conn, self.fato(), CORTE, self.agora)   # vigente 12/11
+        l = aplicar_eventos(self.conn, l, self.fato(em_espera=True), CORTE, datetime(2026, 11, 10, 9, 0))
+        sumiu = self.fato(em_espera=False, stokki_desconhecida=True)
+        l = aplicar_eventos(self.conn, l, sumiu, CORTE, datetime(2026, 11, 16, 9, 0))
+        self.assertEqual((l["data_vigente"], l["em_espera_desde"]), ("2026-11-12", "2026-11-10 09:00:00"))
+        self.assertEqual(historico(self.conn, "PS-1"), [])
+        # voltou ao retrato fora da espera: agora sim foi liberado
+        l = aplicar_eventos(self.conn, l, self.fato(), CORTE, datetime(2026, 11, 16, 9, 15))
+        self.assertEqual((l["data_vigente"], l["em_espera_desde"]), ("2026-11-17", None))
+        self.assertEqual([h["motivo"] for h in historico(self.conn, "PS-1")], ["LIBERADO_ESPERA"])
+
     def test_pausa_e_retomada(self):
         l = garantir(self.conn, self.fato(), CORTE, self.agora)
         l = aplicar_eventos(self.conn, l, self.fato(pausado=True), CORTE, self.agora)
