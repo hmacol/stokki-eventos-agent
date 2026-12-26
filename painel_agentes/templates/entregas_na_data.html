@@ -91,9 +91,9 @@
   {% endfor %}
 </div>
 <p class="indicador">Entregues na data, últimos 7 dias:
-  {% if indicador.pct_original is none %}sem pedidos na janela{% else %}
-  <b>{{ indicador.pct_original }}%</b> na data original · <b>{{ indicador.pct_vigente }}%</b> contando as mudanças de data
-  ({{ indicador.base }} pedido{{ 's' if indicador.base != 1 }}){% endif %}</p>
+  {% if not indicador.base and not indicador.base_vigente %}sem pedidos na janela{% else %}
+  {% if indicador.base %}<b>{{ indicador.pct_original }}%</b> na data original ({{ indicador.base }} pedido{{ 's' if indicador.base != 1 }}){% else %}sem pedidos na janela pela data original{% endif %}
+  · {% if indicador.base_vigente %}<b>{{ indicador.pct_vigente }}%</b> contando as mudanças de data ({{ indicador.base_vigente }} pedido{{ 's' if indicador.base_vigente != 1 }}){% else %}sem pedidos na janela contando as mudanças de data{% endif %}{% endif %}</p>
 
 <form class="filtros" method="get" action="{{ url_for('entregas_na_data') }}">
   {% if filtros.situacao %}<input type="hidden" name="situacao" value="{{ filtros.situacao }}">{% endif %}

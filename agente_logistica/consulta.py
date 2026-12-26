@@ -51,19 +51,23 @@ def contar(conn: sqlite3.Connection) -> dict:
 
 
 def indicador(conn: sqlite3.Connection, hoje: date) -> dict:
-    """% entregue na data nos pedidos com data original nos 7 dias ate ontem. Ainda aberto conta como falha."""
-    base, na_original, na_vigente = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(f.na_data_original), 0), COALESCE(SUM(f.na_data_vigente), 0) "
-        "FROM agente_datas_devidas d LEFT JOIN agente_desfechos f ON f.codigo_base = d.codigo_base "
-        "WHERE d.data_original BETWEEN ? AND ? AND d.retroativa = 0 "
-        "AND (f.desfecho IS NULL OR f.desfecho NOT IN ('CANCELADO', 'RETIRADO', 'SEM_REGISTRO'))",
-        ((hoje - timedelta(days=7)).isoformat(), (hoje - timedelta(days=1)).isoformat())).fetchone()
+    """% entregue na data nos 7 dias ate ontem. Cada percentual tem a sua base: os pedidos com aquela data
+    (original ou vigente) na janela. Ainda aberto conta como falha."""
+    def contas(data: str) -> tuple[int, int]:
+        return conn.execute(
+            f"SELECT COUNT(*), COALESCE(SUM(f.na_{data}), 0) "
+            "FROM agente_datas_devidas d LEFT JOIN agente_desfechos f ON f.codigo_base = d.codigo_base "
+            f"WHERE d.{data} BETWEEN ? AND ? AND d.retroativa = 0 "
+            "AND (f.desfecho IS NULL OR f.desfecho NOT IN ('CANCELADO', 'RETIRADO', 'SEM_REGISTRO'))",
+            ((hoje - timedelta(days=7)).isoformat(), (hoje - timedelta(days=1)).isoformat())).fetchone()
 
-    def pct(n: int) -> int | None:
+    def pct(n: int, base: int) -> int | None:
         return (200 * n + base) // (2 * base) if base else None   # meio arredonda para cima
 
-    return {"base": base, "na_original": na_original, "na_vigente": na_vigente,
-            "pct_original": pct(na_original), "pct_vigente": pct(na_vigente)}
+    base, na_original = contas("data_original")
+    base_vigente, na_vigente = contas("data_vigente")
+    return {"base": base, "base_vigente": base_vigente, "na_original": na_original, "na_vigente": na_vigente,
+            "pct_original": pct(na_original, base), "pct_vigente": pct(na_vigente, base_vigente)}
 
 
 def ultima_apuracao(conn: sqlite3.Connection) -> str | None:

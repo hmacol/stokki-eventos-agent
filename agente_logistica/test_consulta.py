@@ -59,12 +59,12 @@ class TestConsulta(unittest.TestCase):
                 (base, ativo or base, situacao, vigente, sensivel, embarcador, destinatario, regiao,
                  atualizado, atualizado))
 
-    def _devida(self, base, original, retroativa=0):
+    def _devida(self, base, original, retroativa=0, vigente=None):
         with self.conn:
             self.conn.execute(
                 "INSERT INTO agente_datas_devidas (codigo_base, data_original, data_vigente, fonte, retroativa, "
                 "criado_em, atualizado_em) VALUES (?, ?, ?, 'CLIENTE', ?, ?, ?)",
-                (base, original, original, retroativa, "2026-11-01 00:00:00", "2026-11-01 00:00:00"))
+                (base, original, vigente or original, retroativa, "2026-11-01 00:00:00", "2026-11-01 00:00:00"))
 
     def _desfecho(self, base, desfecho, na_original, na_vigente):
         with self.conn:
@@ -117,11 +117,30 @@ class TestConsulta(unittest.TestCase):
         # na janela: 2 entregues na data, 1 entregue atrasado na original e em dia na vigente, 1 ainda aberto;
         # ficam fora cancelado, retirado, sem registro, retroativo, 8 dias atras, hoje e sem data
         self.assertEqual(indicador(self.conn, date(2026, 11, 20)),
-                         {"base": 4, "na_original": 2, "na_vigente": 3, "pct_original": 50, "pct_vigente": 75})
+                         {"base": 4, "base_vigente": 4, "na_original": 2, "na_vigente": 3,
+                          "pct_original": 50, "pct_vigente": 75})
+
+    def test_indicador_remarcado_para_o_futuro_nao_entra_na_base_da_vigente(self):
+        self._devida("PS-FUTURO", "2026-11-17", vigente="2026-11-30")
+        r = indicador(self.conn, date(2026, 11, 20))
+        self.assertEqual((r["base"], r["na_original"], r["pct_original"]), (5, 2, 40))
+        self.assertEqual((r["base_vigente"], r["na_vigente"], r["pct_vigente"]), (4, 3, 75))
+
+    def test_indicador_remarcado_e_entregue_na_vigente(self):
+        # acerto na vigente e falha na original; o segundo so tem a vigente dentro da janela
+        for base, original in (("PS-REMARCADO", "2026-11-14"), ("PS-ANTIGO", "2026-11-05")):
+            self._devida(base, original, vigente="2026-11-18")
+            self._desfecho(base, "ENTREGUE", 0, 1)
+        self._devida("PS-CANC2", "2026-11-05", vigente="2026-11-18")
+        self._desfecho("PS-CANC2", "CANCELADO", None, None)
+        r = indicador(self.conn, date(2026, 11, 20))
+        self.assertEqual((r["base"], r["na_original"], r["pct_original"]), (5, 2, 40))
+        self.assertEqual((r["base_vigente"], r["na_vigente"], r["pct_vigente"]), (6, 5, 83))
 
     def test_indicador_sem_base(self):
         self.assertEqual(indicador(self.conn, date(2027, 6, 1)),
-                         {"base": 0, "na_original": 0, "na_vigente": 0, "pct_original": None, "pct_vigente": None})
+                         {"base": 0, "base_vigente": 0, "na_original": 0, "na_vigente": 0,
+                          "pct_original": None, "pct_vigente": None})
 
     def test_ultima_apuracao(self):
         self.assertEqual(ultima_apuracao(self.conn), "2026-11-20 10:15:00")

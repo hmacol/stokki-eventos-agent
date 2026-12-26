@@ -42,7 +42,8 @@ def rodar(conn: sqlite3.Connection, agora: datetime | None = None, gravar: bool 
     corte = obter_corte(conn.execute("PRAGMA database_list").fetchone()[2])
     guardadas = {r["codigo_base"]: r for r in conn.execute("SELECT * FROM agente_datas_devidas")}
     anteriores = {r["codigo_base"]: r for r in conn.execute("SELECT * FROM agente_situacoes")}
-    primeira_carga = not guardadas
+    # Retroativo = ja estava aberto quando o acompanhamento comecou, mesmo que so apareca numa rodada depois.
+    inicio = _dt(min((r["criado_em"] for r in guardadas.values()), default=None))
     sensiveis_ativos = sensiveis.ativos(conn)
     lista = fatos.coletar(conn, agora)
     evidencias = _evidencias(conn, {f["codigo_base"] for f in lista} | set(anteriores))
@@ -55,7 +56,9 @@ def rodar(conn: sqlite3.Connection, agora: datetime | None = None, gravar: bool 
         base = fato["codigo_base"]
         try:
             if gravar:   # cada chamada faz o proprio commit: nenhuma transacao pode estar aberta aqui
-                linha = datas.garantir(conn, fato, corte, agora, retroativa=primeira_carga)
+                entrada = fato["entrada_em"]
+                retroativa = inicio is None or bool(entrada and entrada < inicio)
+                linha = datas.garantir(conn, fato, corte, agora, retroativa=retroativa)
                 vigente = _d(datas.aplicar_eventos(conn, linha, fato, corte, agora)["data_vigente"])
             else:
                 vigente = _data_sem_gravar(guardadas.get(base), fato, corte)

@@ -134,6 +134,23 @@ class TestApurar(unittest.TestCase):
         self.assertEqual(self._data("PS-50")["retroativa"], 0)
         self.assertEqual(r["novos"], 1)
 
+    def test_pedido_antigo_que_so_aparece_na_segunda_rodada_e_retroativo(self):
+        original = datas.garantir
+
+        def falha(conn, fato, *a, **k):   # ex.: banco travado na 1a rodada
+            if fato["codigo_base"] == "PS-2":
+                raise RuntimeError("banco travado")
+            return original(conn, fato, *a, **k)
+
+        with mock.patch.object(datas, "garantir", side_effect=falha), \
+                self.assertLogs("agente_logistica.apurar", "ERROR"):
+            apurar.rodar(self.conn, self.agora)
+        self.assertIsNone(self._data("PS-2"))
+        self._novo_pedido("PS-50")
+        apurar.rodar(self.conn, self.agora + timedelta(minutes=15))
+        self.assertEqual({c: self._data(c)["retroativa"] for c in ("PS-1", "PS-2", "PS-7", "PS-50")},
+                         {"PS-1": 1, "PS-2": 1, "PS-7": 1, "PS-50": 0})
+
     def test_grava_os_dados_do_pedido_e_a_regiao(self):
         self._pedido("PS-20", 20, criado="2026-11-09 10:00:00", endereco=None)
         self.conn.commit()

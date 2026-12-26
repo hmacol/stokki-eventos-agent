@@ -212,6 +212,14 @@ class TestPagina(Base):
         html = self.html()
         self.assertIn("50%", html)
         self.assertIn("100%", html)
+        conn.execute("UPDATE agente_datas_devidas SET data_original = '2020-01-02' WHERE codigo_base = 'PS-E2'")
+        conn.commit()
+        texto = " ".join(re.sub(r"<[^>]+>", "", self.html()).split())
+        self.assertIn("100% na data original (1 pedido) · 100% contando as mudanças de data (2 pedidos)", texto)
+        conn.execute("UPDATE agente_datas_devidas SET data_original = '2020-01-02' WHERE codigo_base = 'PS-E1'")
+        conn.commit()
+        texto = " ".join(re.sub(r"<[^>]+>", "", self.html()).split())
+        self.assertIn("sem pedidos na janela pela data original · 100% contando as mudanças de data (2 pedidos)", texto)
 
     def test_botoes_so_para_quem_pode(self):
         self.assertIn('data-corrigir="', self.html(nivel="logistica"))
