@@ -69,6 +69,7 @@ class Base(unittest.TestCase):
                       "telefones": {"1199990000"}, "motorista": {"cpf": CPF, "nome": "João", "agent_id": AGENT}}
         self.ficha = {"ajuda": True, "parada_id": self.p1, "motivo": "fechado", "pergunta": ""}
         self.interpretados, self.avisos, self.acionados, self.historico = [], [], [], []
+        self.logistica = []
         self._n = 0
 
     # duplos -------------------------------------------------------------------
@@ -92,6 +93,10 @@ class Base(unittest.TestCase):
         self.acionados.append(dict(kw, chamado=chamado, parada_id=parada["id"], motivo=motivo))
         return am.acionar_espera(conn, chamado, motorista, parada, motivo, config, **kw)
 
+    def _avisar_logistica(self, conn, chamado, config, novo=False):
+        self.assertFalse(conn.in_transaction)
+        self.logistica.append((chamado["id"], chamado["status"], novo))
+
     # ajudantes ----------------------------------------------------------------
     def msg(self, texto="o cliente está fechado", de=TELEFONE, tipo="texto", quando=AGORA):
         self._n += 1
@@ -103,7 +108,7 @@ class Base(unittest.TestCase):
     def tratar(self, *novas, agora=AGORA, **kw):
         return aw.tratar_motorista(self.conn, self.grupo, list(novas), CONFIG, agora, **{
             "interprete": self._interprete, "avisar": self._avisar, "janela": self._janela,
-            "acionar": self._acionar, **kw})
+            "acionar": self._acionar, "avisar_logistica": self._avisar_logistica, **kw})
 
     def registros(self):
         return [dict(r) for r in self.conn.execute("SELECT * FROM ouvidos_mensagens ORDER BY id")]
@@ -209,6 +214,13 @@ class TestAcionamento(Base):
         self.assertEqual(self.tratar(self.msg("agora"), janela=lambda *a: None), {"ABRIU": 1})
         self.assertEqual(self.interpretados[0][0], ["agora"])
 
+    def test_tres_rodadas_o_chamado_criado_tem_as_tres_mensagens(self):
+        for minuto, texto, ajuda in ((0, "cheguei", False), (1, "toquei a campainha", False), (2, "fechado", True)):
+            self.ficha = dict(self.ficha, ajuda=ajuda)
+            quando = AGORA + timedelta(minutes=minuto)
+            self.tratar(self.msg(texto, quando=quando), agora=quando)
+        self.assertEqual(self.falas(self.chamados()[0]["id"]), ["cheguei\ntoquei a campainha\nfechado"])
+
     def test_reutiliza_chamado_aberto_da_parada(self):
         c = ch.criar_chamado(self.conn, {"tipo": ch.TIPO_MOTORISTA, "cpf": CPF, "nome": "João", "agent_id": AGENT},
                              origem="chat", status=ch.STATUS_COM_ASSISTENTE)
@@ -265,6 +277,45 @@ class TestLogistica(Base):
         self.assertEqual(self.avisos[0][2], aw.TEXTO_LOGISTICA)
 
 
+class TestAvisoALogistica(Base):
+    def setUp(self):
+        super().setUp()
+        self.ficha = dict(self.ficha, motivo="produto")
+
+    def test_passo_8_avisa_a_logistica_uma_vez_por_chamado(self):
+        self.tratar(self.msg("caixa avariada"))
+        self.tratar(self.msg("duas caixas"))
+        c = self.chamados()[0]["id"]
+        self.assertEqual(self.logistica, [(c, ch.STATUS_AGUARDANDO_FL, True)])
+
+    def test_com_atendente_online_nao_manda_email(self):
+        ch.gravar_status_atendente(self.conn, "hugo", "Hugo", "ONLINE")
+        dentro = {"dentro": True, "motivo": None, "volta_em": ""}
+        with mock.patch.object(ch, "situacao_horario", return_value=dentro):
+            self.tratar(self.msg("caixa avariada"))
+        self.assertEqual(self.chamados()[0]["status"], ch.STATUS_NA_FILA)
+        self.assertEqual(self.logistica, [])
+
+    def test_aviso_padrao_e_o_email_do_chat_do_app(self):
+        fundo = []
+        with mock.patch.object(ch, "em_segundo_plano", lambda fn, *a, **k: fundo.append((fn, a, k))):
+            aw.tratar_motorista(self.conn, self.grupo, [self.msg("caixa avariada")], CONFIG, AGORA,
+                                interprete=self._interprete, avisar=self._avisar, janela=self._janela)
+        [(fn, (chamado, mensagem, config), extra)] = fundo
+        self.assertEqual((fn, chamado["id"], mensagem["texto"], config, extra),
+                         (ch.email_para_atendimento, self.chamados()[0]["id"], "caixa avariada", CONFIG,
+                          {"novo": True}))
+
+    def test_motivo_que_nao_aciona_sem_parada_vai_direto_para_logistica(self):
+        self.ficha = dict(self.ficha, parada_id=None)
+        self.assertEqual(self.tratar(self.msg("pneu furou")), {"PARA_LOGISTICA": 1})
+        c = self.chamados()[0]
+        self.assertIsNone(c["parada_id"])
+        self.assertEqual(self.falas(c["id"]), ["pneu furou"])
+        self.assertIsNone(ov.pergunta_pendente(self.conn, GRUPO))
+        self.assertEqual([a for a, _, _ in self.avisos], [f"logistica:{c['id']}"])
+
+
 class TestQualParada(Base):
     def setUp(self):
         super().setUp()
@@ -287,6 +338,7 @@ class TestQualParada(Base):
         self.assertEqual((a["parada_id"], a["motivo"], a["pergunta"]), (self.p2, "duvida", "Pode deixar na portaria?"))
         self.assertEqual(len(self.interpretados), 1)
         self.assertIsNone(ov.pergunta_pendente(self.conn, GRUPO))
+        self.assertEqual(self.falas(self.chamados()[0]["id"]), ["o cliente está fechado\n 2."])
 
     def test_numero_fora_da_lista_passa_pelo_interprete_sem_perguntar_de_novo(self):
         self.tratar(self.msg())
@@ -306,10 +358,20 @@ class TestQualParada(Base):
         self.assertEqual(self.tratar(agora=AGORA + timedelta(minutes=6)), {"PARA_LOGISTICA": 1})
         c = self.chamados()[0]
         self.assertEqual((c["status"], c["parada_id"]), (ch.STATUS_AGUARDANDO_FL, None))
-        self.assertIn("não disse qual pedido", ch.mensagens(self.conn, c["id"])[0]["texto"])
+        self.assertEqual(self.falas(c["id"]), ["o cliente está fechado"])
+        self.assertTrue(any("não disse qual pedido" in m["texto"] for m in ch.mensagens(self.conn, c["id"])))
         self.assertEqual(self.avisos[-1][2], aw.TEXTO_LOGISTICA)
         self.assertIsNone(ov.pergunta_pendente(self.conn, GRUPO))
         self.assertEqual(self.tratar(agora=AGORA + timedelta(minutes=7)), {})
+
+    def test_pergunta_de_outra_rota_e_apagada_e_ignorada(self):
+        ov.guardar_pergunta(self.conn, GRUPO, AGENT, self.grupo["rota_id"] + 1, [self.p2, self.p1], "fechado", "",
+                            AGORA - timedelta(minutes=30))
+        self.ficha = dict(self.ficha, ajuda=False)
+        self.assertEqual(self.tratar(), {})
+        self.assertIsNone(ov.pergunta_pendente(self.conn, GRUPO))
+        self.assertEqual(self.tratar(self.msg("1")), {"NAO_E_AJUDA": 1})
+        self.assertEqual((self.acionados, self.chamados(), self.avisos), ([], [], []))
 
     def test_resposta_dentro_do_prazo_lida_depois_ainda_vale(self):
         self.tratar(self.msg())
@@ -329,6 +391,16 @@ class TestAudio(Base):
         audio(61)   # o ultimo RESPONDIDO foi ha 61 min, mesmo com outros audios no meio
         self.assertEqual([a for a, _, _ in self.avisos], [f"audio:{GRUPO}:2026122510", f"audio:{GRUPO}:2026122511"])
         self.assertEqual(self.interpretados, [])
+
+    def test_audio_sem_resposta_enviada_tenta_de_novo_no_proximo(self):
+        for n, situacao in enumerate(("falhou", "desligado", "nao_enviado", "enviado", "enviado")):
+            def avisar(*a, situacao=situacao):
+                self._avisar(*a)
+                return situacao
+
+            quando = AGORA + timedelta(minutes=n)
+            self.tratar(self.msg(tipo="audio", quando=quando), agora=quando, avisar=avisar)
+        self.assertEqual(len(self.avisos), 4)   # o quinto ja tem resposta enviada ha menos de 1 hora
 
 
 if __name__ == "__main__":
