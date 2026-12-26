@@ -152,6 +152,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              (tabela vigia_decisoes; POST /api/vigia/decisao e .../desfazer; histórico em
                                              tratativas VIGIA_DECISAO). Abre pra total, operador, logistica, atendimento (agem) e
                                              leitura (só vê). A Torre mostra UMA linha por equipe (vencido sem decisão válida).
+ Entregas na data (agente de logística) .... agente_logistica/ (etapa 1 "Enxergar": data devida e situação de cada pedido;
+                                             pacote na seção 14) + tela /entregas-na-data + ficha em
+                                             /consulta/pedido/<código>. Spec em
+                                             docs/superpowers/specs/2026-12-25-agente-logistica-design.md e plano em
+                                             docs/superpowers/plans/2026-12-25-agente-logistica-etapa1-enxergar.md.
+                                             Construído no ramo agente-logistica, SEM push e SEM deploy: timer não
+                                             instalado na VPS e a rotina nunca rodou em dado real.
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
  Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
@@ -891,6 +898,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              confirmada até 07h do próximo dia útil -> grupo
                                                              Alertas do /atendimento, 1x por retorno; feriado pula)
  xx:10/25/40/55              vigia-pedidos                   python -m vigia.vigiar (só lê o banco)
+ xx:12/27/42/57              agente-apurar                   python -m agente_logistica.apurar (só lê o banco e
+                                                             grava nas tabelas do agente; chave
+                                                             agente_logistica.apurar, padrão ligada; UNIT NOVA:
+                                                             infra/stokki-agente-apurar.*, ainda NÃO instalada
+                                                             na VPS — só no deploy, a pedido do Hugo)
  a cada 1 min                galpao3d-coletar                python -m galpao3d.coletar (Galpão 3D: Stokki só se a
                                                              trava estiver livre e sem fila, 40 shows/rodada max;
                                                              Vuupt rotas de hoje; dia útil 03:50-18:30 todo min,
@@ -1500,8 +1512,11 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                             pipeline._lancado_em_da_linha); sem hora ou data antiga, cai no inicio da rodada.
                             No pool do /planejamento (planejamento_rotas.html, badgesPedidoHtml) o card leva o selo HOJE (verde)
                             ou AGENDADO p/ DD/MM (laranja), mesmas cores da legenda do filtro; dentro de rota nao muda.
-                            Data automatica + dia fixo da regiao + dias do cliente: pipeline.ajustar_dia_fixo_e_dias_do_cliente
+                            Data automatica + dia fixo da regiao + dias do cliente: regras/data_entrega.ajustar_dia_fixo_e_dias_do_cliente
                             repete os dois ate servirem aos dois (ate 14 dias depois do dia da regiao; senao vale o da regiao, com aviso no log).
+ data_entrega.py            Regra pura da data de entrega, saida do pipeline.py para ser usada sem importar o pipeline:
+                            ajustar_dia_fixo_e_dias_do_cliente e proximo_dia_de_rota (corte + dia fixo + dias do
+                            cliente; usado por agente_logistica/). Teste: test_data_entrega.py.
  feriados.py                Calendário de feriados (nacionais, Carnaval, Corpus
                             Christi, 09/07, 25/01; móveis pela Páscoa) e as
                             funções de dia útil usadas por rota do dia, dia
@@ -2475,6 +2490,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (+GCS best-effort), tabela demandas_anexos; criar_de_sistema pro
                            Encaminhar de Pedidos Parados (origem pedidos_parados, não duplica).
  contadores_menu.py        Badges do menu lateral ('demandas' é por usuário).
+ entregas_na_data.py       Tela "Entregas na data" (agente de logística): camada fina sobre agente_logistica
+                           (consulta, datas, sensiveis, ficha); quem calcula é a apuração de 15 min. Rotas por
+                           registrar(app, ...): GET /entregas-na-data e POSTs /api/entregas-na-data/... (corrigir
+                           data devida: total/operador/logistica; marcar, desmarcar e decidir sugestão de cliente
+                           sensível: também atendimento; leitura só vê). Menu da área Entregas com contador
+                           (atrasados + em risco) e tela em acesso_telas.TELAS. Também monta a ficha do topo de
+                           /consulta/pedido/<código> (ficha_da_tela, templates/_ficha_agente.html).
+                           Testes: test_entregas_na_data.py.
  menu_fixadas.py           Telas fixadas no menu por login (15/12): tabela
                            painel_menu_fixadas (usuario, rota) no dados.db; a estrela de
                            cada bloco chama POST /api/menu/fixar (caminho comum em
@@ -2519,6 +2542,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
    /vigia                     vigia_pedidos.html (lista do vigia, só leitura;
                               aba ?aba=fechamento = _vigia_fechamento.html,
                               batimento com botão Tratar)
+   /entregas-na-data          entregas_na_data.html (pedidos em risco de perder a data
+                              devida, percentual entregue na data; aba ?aba=sensiveis =
+                              clientes sensíveis e sugestões; ver: total, operador,
+                              logistica, atendimento, leitura)
    /clientes-agenda           clientes_agenda.html (só nível total: autoriza
                               AGENDA na BD_CLIENTES; alimentada por
                               marcar_clientes_agenda.py)
@@ -2583,6 +2610,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               /registros-hoje, /registro/apagar, /pedidos-parados/foto/<id>
    /historico-tratativas      historico_tratativas.html
    /consulta (+/rota, /pedido) consulta*.html
+                              (a ficha do pedido leva no topo _ficha_agente.html: data devida,
+                              situação, Stokki, vigia, chamados, tratativas; abre também o
+                              pedido que o núcleo não tem)
    /pedidos (+/exportar.csv)  pedidos_tabela.html (todos os pedidos em tabela, estilo
                               Serviços da Vuupt; lê só o núcleo; colunas visíveis no localStorage;
                               uma linha por pedido, tentativas no selo "N tentativas";
@@ -3165,6 +3195,21 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    consulta.py leitura pra Torre (uma exceção "Vigia" por equipe) e tela /vigia: listar (aba Todos os abertos),
                lista_acao (aba Não entregues, inclui ENTREGUE_NAO_EXPEDIDO do batimento), decidir/desfazer.
 
+ agente_logistica/         Agente de logística, etapa 1 "Enxergar": data devida e situação de cada pedido aberto.
+                           Uma linha por pedido-base (a reentrega -R1 cai na do original). Não chama
+                           Stokki/Vuupt e não envia nada.
+   apurar.py     rotina de 15 min (python -m agente_logistica.apurar; --resumo só calcula, não grava):
+                 garante a data devida, aplica os eventos, grava a situação e fecha com desfecho quem saiu.
+   fatos.py      lê núcleo, vigia, retrato da Stokki e portal e devolve um dict por pedido-base.
+   data_devida.py regra pura (data do cliente, dia fixo da região, 3º dia útil na Grande SP ou sem data).
+   datas.py      grava a data (a original nunca muda), eventos que mudam a vigente e correção manual.
+   situacao.py   regra pura: NO_PRAZO, EM_RISCO (perdeu um marco de horário), ATRASADO ou SEM_DATA.
+   sensiveis.py  marca de cliente sensível (embarcador ou destinatário) e sugestões.
+   consulta.py   leituras da tela Entregas na data (lista, contagem, % na data).
+   ficha.py      tudo o que o sistema sabe de um pedido, para /consulta/pedido (só SELECT).
+   banco.py      tabelas (seção 15).
+   test_*.py     testes.
+
  infra/                    Units e timers systemd, sequencia_*.sh,
                            Caddyfile-motorista.
 
@@ -3287,6 +3332,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              painel_agentes/torre_controle.py (fila tratada, rota
                              encerrada na torre, pedido fechado como entregue pelo painel)
    vigia_*                   vigia/banco.py (stokki_abertos, pedidos, historico, listagens, decisoes = o "Tratar" com data)
+   agente_datas_devidas, agente_datas_historico, agente_situacoes,
+   agente_situacoes_historico, agente_desfechos,
+   clientes_sensiveis, clientes_sensiveis_sugestoes
+                             agente_logistica/banco.py (criadas em conectar())
    geocache                  geocodificacao.py
    trajeto_cache             painel_agentes/trajeto_painel.py (assinatura dos pontos -> desenho + km)
    stokki_sessao_uso         stokki/sessao_uso.py

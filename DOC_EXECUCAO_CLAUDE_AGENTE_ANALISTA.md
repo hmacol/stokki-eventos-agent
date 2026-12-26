@@ -1,5 +1,9 @@
 # Agente Analista de Logística
 
+> Nota de 25/12/2026: passa a existir a marca de **cliente sensível** (não havia critério por cliente).
+> A conversa deixa de ser só template com a IA na triagem (etapa 2, ainda não construída; quem conduz está na spec nova).
+> Ver a spec nova: `docs/superpowers/specs/2026-12-25-agente-logistica-design.md`.
+
 Especificação de 04/10/2026, a partir do questionário respondido pelo Hugo
 nesse dia. Registra o que o sistema já faz, as decisões tomadas e o que o
 agente precisa fazer a mais.
