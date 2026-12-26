@@ -42,7 +42,7 @@ class Situacao:
 def classificar(f: Fatos, agora: datetime) -> Situacao:
     d = f.data_vigente
     if d is None:
-        return Situacao(SEM_DATA, None, f.sem_data_rotulo, None, None)
+        return Situacao(SEM_DATA, None, f.sem_data_rotulo or "sem data definida", None, None)
     if agora.date() > d:
         return Situacao(ATRASADO, None, f"data devida {d:%d/%m} passou sem entrega", None, None)
     if f.planejado_para and f.planejado_para > d:
@@ -54,6 +54,7 @@ def classificar(f: Fatos, agora: datetime) -> Situacao:
         2: datetime.combine(d - timedelta(days=1), HORA_MARCO_PLANEJADO),
         3: datetime.combine(d, HORA_MARCO_ROTA),
         4: datetime.combine(d, HORA_MARCO_INICIO),
+        5: datetime.combine(d, time(23, 59)),   # entrega: fim do dia (so informa o prazo)
     }
     pendentes = []   # (marco, o que falta, motivo se o prazo passar), na ordem dos marcos
     if f.em_espera:
@@ -69,15 +70,16 @@ def classificar(f: Fatos, agora: datetime) -> Situacao:
 
     for marco, falta, motivo in pendentes:
         if agora >= prazos[marco]:
-            return Situacao(EM_RISCO, marco, motivo, falta, prazos.get(marco + 1))
+            proximo = next((p for n, p in prazos.items() if n > marco and p > agora), prazos[5])
+            return Situacao(EM_RISCO, marco, motivo, falta, proximo)
 
     if f.insucesso_em and f.insucesso_em.date() == d:
         motivo = "insucesso na entrega"
         if f.insucesso_motivo:
             motivo += f": {f.insucesso_motivo}"
-        return Situacao(EM_RISCO, 5, motivo, "tentar a entrega de novo", None)
+        return Situacao(EM_RISCO, 5, motivo, "tentar a entrega de novo", prazos[5])
 
-    marco, falta = (pendentes[0][0], pendentes[0][1]) if pendentes else (None, None)
+    marco, falta = pendentes[0][:2] if pendentes else (5, "entregar o pedido")
     if f.vigia_vencido:
-        return Situacao(EM_RISCO, None, f.vigia_motivo, falta, prazos.get(marco))
-    return Situacao(NO_PRAZO, None, "dentro do prazo", falta, prazos.get(marco))
+        return Situacao(EM_RISCO, None, f.vigia_motivo or "pendência apontada pelo vigia", falta, prazos[marco])
+    return Situacao(NO_PRAZO, None, "dentro do prazo", falta, prazos[marco])

@@ -80,6 +80,48 @@ class TestClassificar(unittest.TestCase):
         self.assertEqual(s.falta_ate, datetime(2026, 11, 12, 5, 30))
         self.assertTrue(s.falta)
 
+    def test_marco_4_tem_o_fim_do_dia_como_prazo(self):
+        f = self._f(planejado_para=D, rota_enviada=True, rota_tem_motorista=True)
+        self.assertEqual(self._c(f, 2026, 11, 12, 10, 0).falta_ate, datetime(2026, 11, 12, 23, 59))
+
+    def test_tudo_cumprido_falta_entregar_ate_o_fim_do_dia(self):
+        f = self._f(planejado_para=D, rota_enviada=True, rota_tem_motorista=True, rota_iniciada=True)
+        s = self._c(f, 2026, 11, 12, 15, 0)
+        self.assertEqual((s.nivel, s.falta, s.falta_ate),
+                         (NO_PRAZO, "entregar o pedido", datetime(2026, 11, 12, 23, 59)))
+
+    def test_insucesso_tem_o_fim_do_dia_como_prazo(self):
+        f = self._f(planejado_para=D, rota_enviada=True, rota_tem_motorista=True, rota_iniciada=True,
+                    insucesso_em=datetime(2026, 11, 12, 11, 0))
+        self.assertEqual(self._c(f, 2026, 11, 12, 11, 5).falta_ate, datetime(2026, 11, 12, 23, 59))
+
+    def test_prazo_em_risco_pula_os_que_ja_passaram(self):
+        s = self._c(self._f(), 2026, 11, 12, 8, 0)
+        self.assertEqual((s.marco, s.falta_ate), (2, datetime(2026, 11, 12, 10, 0)))
+
+    def test_prazo_em_risco_na_vespera_e_o_da_rota(self):
+        s = self._c(self._f(), 2026, 11, 11, 22, 30)
+        self.assertEqual((s.marco, s.falta_ate), (2, datetime(2026, 11, 12, 5, 30)))
+
+    def test_sem_data_sem_rotulo_tem_motivo(self):
+        s = self._c(self._f(data_vigente=None), 2026, 11, 10, 9, 0)
+        self.assertEqual(s.motivo, "sem data definida")
+
+    def test_vigia_sem_motivo_tem_motivo(self):
+        s = self._c(self._f(planejado_para=D, vigia_vencido=True), 2026, 11, 10, 9, 0)
+        self.assertEqual(s.motivo, "pendência apontada pelo vigia")
+
+    def test_marco_perdido_vence_o_vigia(self):
+        s = self._c(self._f(vigia_vencido=True, vigia_motivo="rascunho com erro"), 2026, 11, 11, 22, 30)
+        self.assertEqual(s.marco, 2)
+
+    def test_marco_perdido_vence_o_insucesso(self):
+        f = self._f(planejado_para=D, insucesso_em=datetime(2026, 11, 12, 6, 0))
+        self.assertEqual(self._c(f, 2026, 11, 12, 6, 5).marco, 3)
+
+    def test_dois_marcos_perdidos_vale_o_menor(self):
+        self.assertEqual(self._c(self._f(), 2026, 11, 12, 10, 0).marco, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
