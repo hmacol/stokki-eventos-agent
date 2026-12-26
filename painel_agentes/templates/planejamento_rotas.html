@@ -7715,7 +7715,7 @@
       ${g.copias.map(c => `<label class="copia-duplicada">
         <span>${c.no_pool && PODE_EDITAR ? `<input type="checkbox" value="${Number(c.service_id)}" data-codigo="${escaparHtml(c.codigo)}">` : ""}</span>
         <span>${escaparHtml(c.codigo)}</span>
-        <span>${c.no_pool ? "<strong>no pool</strong>" : escaparHtml(SITUACAO_DUPLICADO[c.situacao] || c.situacao)}</span>
+        <span>${c.no_pool ? "<strong>no pool</strong>" : escaparHtml(SITUACAO_DUPLICADO[c.situacao] || c.situacao)}${c.motivo && !c.no_pool ? ": " + escaparHtml(c.motivo) : ""}</span>
         <span>${c.agendado_para ? "agendado " + dia(c.agendado_para) : ""}</span>
       </label>`).join("")}
     </div>`;
@@ -7739,7 +7739,7 @@
       document.getElementById("duplicados-lista").innerHTML =
         `<h3>Suspeitos (${suspeitos.length})</h3>` +
         (suspeitos.map(grupoDuplicadoHtml).join("") || "<p class='subtitulo'>Nenhum duplicado suspeito no pool.</p>") +
-        (normais.length ? `<details><summary>Reentregas normais (${normais.length}): as outras cópias só tiveram insucesso</summary>
+        (normais.length ? `<details><summary>Reentregas normais (${normais.length}): as outras cópias só tiveram insucesso depois de coletadas</summary>
           ${normais.map(grupoDuplicadoHtml).join("")}</details>` : "");
       atualizarBotaoExcluirDuplicados();
       document.getElementById("modal-duplicados").classList.add("aberto");

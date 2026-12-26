@@ -6,13 +6,42 @@ Mesmo pedido mais de uma vez (original e reentregas -R1, -R2) com alguma copia
 no pool. So classifica: nao cancela nada.
 
 Reentrega depois de insucesso e o fluxo normal. SUSPEITO e quando outra copia
-do mesmo pedido ainda vale: entregue, em rota, para retirada ou tambem no pool.
+do mesmo pedido ainda vale (entregue, em rota, para retirada ou tambem no pool)
+ou quando o insucesso foi "Nao coletado" (Hugo, 25/12).
 """
+import unicodedata
+
+from insucesso_entrega.motivos_falha import texto_do_motivo
 from nucleo import em_rota
 from nucleo.normalizacao import normalizar_codigo
 from roteirizacao.conferir_pool import codigo_base
 
 _VALE = {"ABERTO", "EM_ROTA", "ENTREGUE", "RETIRADA"}
+
+
+def _nao_coletado(motivo) -> bool:
+    """Prefixo: pega tambem "Nao Coletado - Nao Coube" e "- Nao Encontrado"."""
+    sem_acento = unicodedata.normalize("NFKD", motivo or "").encode("ascii", "ignore").decode()
+    return sem_acento.lower().startswith("nao coletado")
+
+
+def _anotar_motivos(conn, copias: list[dict]) -> None:
+    """Poe `motivo` nas copias com insucesso: o texto da baixa na parada, senao
+    o do failed_reason_id do servico."""
+    falhas = {c["service_id"]: c for c in copias if c["situacao"] == "INSUCESSO"}
+    if not falhas:
+        return
+    marcas = ",".join("?" * len(falhas))
+    motivos: dict[int, str] = {}
+    for tabela, coluna_id, texto in (("nucleo_servicos", "vuupt_service_id", "NULL"),
+                                     ("nucleo_paradas", "service_id", "motivo_texto")):
+        for sid, rid, escrito in conn.execute(
+                f"SELECT {coluna_id}, failed_reason_id, {texto} FROM {tabela} "
+                f"WHERE {coluna_id} IN ({marcas}) ORDER BY rowid", list(falhas)):
+            if escrito or rid is not None:
+                motivos[sid] = escrito or texto_do_motivo(rid)
+    for sid, c in falhas.items():
+        c["motivo"] = motivos.get(sid) or texto_do_motivo(None)
 
 
 def verificar(conn, pool: list[dict]) -> list[dict]:
@@ -46,7 +75,9 @@ def verificar(conn, pool: list[dict]) -> list[dict]:
     for p in pool:   # o que o nucleo ainda nao espelhou
         juntar(p.get("codigo"), p["service_id"], "ABERTO", remetente=p.get("remetente_nome"),
                destinatario=p.get("destinatario_nome"), agendado_para=p.get("agendado_para"))
-    return agrupar(list(por_servico.values()), ids_no_pool)
+    copias = list(por_servico.values())
+    _anotar_motivos(conn, copias)
+    return agrupar(copias, ids_no_pool)
 
 
 def agrupar(copias: list[dict], ids_no_pool: set[int]) -> list[dict]:
@@ -64,7 +95,8 @@ def agrupar(copias: list[dict], ids_no_pool: set[int]) -> list[dict]:
         no_pool = [c for c in lista if c["no_pool"]]
         if len(lista) < 2 or not no_pool:
             continue
-        suspeito = len(no_pool) > 1 or any(not c["no_pool"] and c["situacao"] in _VALE for c in lista)
+        suspeito = len(no_pool) > 1 or any(
+            not c["no_pool"] and (c["situacao"] in _VALE or _nao_coletado(c.get("motivo"))) for c in lista)
         grupos.append({"base": base, "suspeito": suspeito,
                        "copias": sorted(lista, key=lambda c: (c["codigo"].lstrip("#"), c["service_id"]))})
     return sorted(grupos, key=lambda g: (not g["suspeito"], g["base"]))

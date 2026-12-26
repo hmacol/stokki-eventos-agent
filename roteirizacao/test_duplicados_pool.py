@@ -44,6 +44,22 @@ class AgruparTest(unittest.TestCase):
 
 
 class VerificarTest(unittest.TestCase):
+    def test_motivo_do_insucesso_e_nao_coletado_vira_suspeito(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        conn = banco.conectar(Path(tmp.name) / "dados.db")
+        self.addCleanup(conn.close)
+        conn.executemany("INSERT INTO nucleo_pedidos (codigo, vuupt_service_id, status) VALUES (?, ?, ?)",
+                         [("PS-10000", 1, "INSUCESSO"), ("PS-10000-R1", 2, "ABERTO"),
+                          ("PS-20000", 3, "INSUCESSO"), ("PS-20000-R1", 4, "ABERTO")])
+        conn.executemany("INSERT INTO nucleo_servicos (vuupt_service_id, codigo, status, failed_reason_id) "
+                         "VALUES (?, ?, 'INSUCESSO', ?)", [(1, "PS-10000", 5744), (3, "PS-20000", 5452)])
+        grupos = verificar(conn, [{"service_id": 2, "codigo": "#PS-10000-R1"},
+                                  {"service_id": 4, "codigo": "#PS-20000-R1"}])
+        self.assertEqual([(g["base"], g["suspeito"], g["copias"][0]["motivo"]) for g in grupos],
+                         [("PS-10000", True, "Não coletado"),
+                          ("PS-20000", False, "Fora do horário de recebimento")])
+
     def test_le_as_copias_do_nucleo(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
