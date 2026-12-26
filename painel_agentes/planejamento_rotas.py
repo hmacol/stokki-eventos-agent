@@ -83,6 +83,8 @@ from executor import buscar_ultima_execucao, progresso_execucao
 
 import rascunhos_rota
 from nucleo.pool import eh_sem_servico, fonte_pool, listar_pool_not_assigned
+from nucleo import banco as nucleo_banco
+from roteirizacao import duplicados_pool
 
 logger = logging.getLogger(__name__)
 
@@ -2306,6 +2308,16 @@ def limpar_disponibilidade_dia(agent_id: int, data_alvo: date) -> dict:
     padrão semanal (DIAS_DISPONIVEIS)."""
     removido = limpar_ajuste(agent_id, data_alvo)
     return {"removido": removido}
+
+
+def verificar_duplicados(data_alvo: date) -> list[dict]:
+    """Botao "Verificar duplicados" do pool: so le. A exclusao e o cancelar_pedido."""
+    pool = buscar_pool_e_agendados(data_alvo)["pool"]
+    conn = nucleo_banco.conectar()
+    try:
+        return duplicados_pool.verificar(conn, pool)
+    finally:
+        conn.close()
 
 
 def cancelar_pedido(service_id: int, rascunho_id: int | None = None, usuario: str = "") -> dict:

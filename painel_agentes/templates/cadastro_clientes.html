@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block titulo %}Clientes{% endblock %}
+
+{% block estilo_extra %}
+<style>
+  main { max-width: 1280px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitulo { color: var(--texto-suave); font-size: 13px; margin: 0 0 14px; }
+  .barra { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; }
+  .barra input, .barra select, td input, td select { padding: 6px 8px; border: 1px solid var(--borda); border-radius: 6px; font-size: 13px; font-family: inherit; }
+  #busca { min-width: 260px; }
+  #lote { background: var(--superficie); border-radius: 10px; padding: 10px 14px; }
+  #lote[hidden] { display: none; }
+  .tabela-wrap { overflow-x: auto; background: var(--superficie); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; min-width: 900px; }
+  th, td { text-align: left; padding: 7px 10px; font-size: 13px; border-bottom: 1px solid var(--borda); }
+  th { color: var(--texto-suave); font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.4px; }
+  tr.alterada td { background: rgba(234, 179, 8, .16); }
+  .doc { color: var(--texto-suave); white-space: nowrap; }
+  .dias { display: flex; gap: 2px; }
+  .dias button { width: 24px; height: 26px; padding: 0; border: 1px solid var(--borda); border-radius: 4px; background: transparent; color: var(--texto-suave); font-size: 11px; cursor: pointer; }
+  .dias button[aria-pressed=true] { background: var(--primaria); border-color: var(--primaria); color: #fff; }
+  .erro-linha { color: var(--erro); font-size: 12px; }
+  .btn { padding: 8px 14px; border: none; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; background: var(--primaria); }
+  .btn.sec { background: transparent; color: var(--primaria); border: 1px solid var(--borda); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  #salvar { margin-left: auto; }
+  #mensagem { font-size: 13px; margin: 0 0 10px; white-space: pre-line; }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<h1>Clientes</h1>
+<p class="subtitulo">Nível de dificuldade, horário de atendimento e dias em que cada cliente recebe. O que for salvo aqui vale para o Planejamento e as rodadas.</p>
+
+<div class="barra">
+  <input type="search" id="busca" placeholder="Buscar por nome ou CNPJ/CPF">
+  <label>Nível <select id="f-nivel"><option value="">todos</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+  <label><input type="checkbox" id="f-sem"> sem classificação</label>
+  <label><input type="checkbox" id="f-abertos"> com pedido em aberto</label>
+  <span id="contagem" class="doc"></span>
+  <button type="button" class="btn" id="salvar" disabled>Salvar</button>
+</div>
+
+<div class="barra" id="lote" hidden>
+  <b id="marcados"></b>
+  <label>Nível <select id="l-nivel"><option value="">manter</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+  <label>Das <input type="time" id="l-inicio"></label>
+  <label>até <input type="time" id="l-fim"></label>
+  <span>Dias</span><span class="dias" id="l-dias"></span>
+  <button type="button" class="btn" id="aplicar">Aplicar aos marcados</button>
+  <button type="button" class="btn sec" id="desmarcar">Desmarcar</button>
+</div>
+
+<p id="mensagem" role="status"></p>
+
+<div class="tabela-wrap">
+  <table>
+    <thead><tr>
+      <th><input type="checkbox" id="todas" aria-label="Marcar as linhas à vista"></th>
+      <th>Cliente</th><th>CNPJ/CPF</th><th>Nível</th><th>Atendimento</th><th>Dias</th><th>Pedidos</th>
+    </tr></thead>
+    <tbody id="corpo"><tr><td colspan="7">Carregando…</td></tr></tbody>
+  </table>
+</div>
+<p><button type="button" class="btn sec" id="mais" hidden>Mostrar mais</button></p>
+
+<script>
+const URLS = {{ urls|tojson }};
+const NOMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
+const CAMPOS = ["nivel", "horario_inicio", "horario_fim", "dias"];
+const POR_PAGINA = 100, BLOCO = 25;
+const el = id => document.getElementById(id);
+let itens = [], visiveis = [], limite = POR_PAGINA, salvando = false;
+const alteradas = new Map();   // chave -> valores novos (todos os 4 campos)
+const marcadas = new Set(), erros = new Map();
+const repetir = new Set();       // dias gravados cuja realocacao falhou: reenviar
+
+const semAcento = s => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const valores = item => alteradas.get(item.chave) || item;
+
+function formatarDoc(d) {
+  return d.length === 11 ? d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")
+                         : d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, "$1.$2.$3/$4-$5");
+}
+
+function mudar(item, campos) {
+  const novo = {};
+  CAMPOS.forEach(c => novo[c] = c in campos ? campos[c] : valores(item)[c]);
+  if (CAMPOS.every(c => igual(novo[c], item[c])) && !repetir.has(item.chave)) alteradas.delete(item.chave);
+  else alteradas.set(item.chave, novo);
+  erros.delete(item.chave);
+}
+
+function botoesDias(caixa, dias, aoMudar) {
+  caixa.textContent = "";
+  NOMES.forEach((nome, d) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = nome[0];
+    b.title = nome;
+    b.setAttribute("aria-label", nome);
+    b.setAttribute("aria-pressed", dias.includes(d));
+    b.onclick = () => aoMudar(dias.includes(d) ? dias.filter(x => x !== d) : [...dias, d].sort());
+    caixa.appendChild(b);
+  });
+}
+
+function novo(tag, props, pai) {
+  const e = Object.assign(document.createElement(tag), props);
+  if (pai) pai.appendChild(e);
+  return e;
+}
+
+function linha(item) {
+  const v = valores(item), tr = novo("tr", { className: alteradas.has(item.chave) ? "alterada" : "" });
+  const refazer = () => { tr.replaceWith(linha(item)); atualizarBarra(); };
+  const marca = novo("input", { type: "checkbox", checked: marcadas.has(item.chave) }, novo("td", {}, tr));
+  marca.setAttribute("aria-label", "Marcar " + item.nome);
+  marca.onchange = () => { marca.checked ? marcadas.add(item.chave) : marcadas.delete(item.chave); atualizarBarra(); };
+  const nome = novo("td", { textContent: item.nome || "(sem nome)" }, tr);
+  if (erros.has(item.chave)) novo("div", { className: "erro-linha", textContent: erros.get(item.chave) }, nome);
+  novo("td", { className: "doc", textContent: formatarDoc(item.documento) }, tr);
+  const nivel = novo("select", {}, novo("td", {}, tr));
+  [1, 2, 3, 4].forEach(n => novo("option", { value: n, textContent: n }, nivel));
+  nivel.value = v.nivel;
+  nivel.onchange = () => { mudar(item, { nivel: Number(nivel.value) }); refazer(); };
+  const horas = novo("td", { className: "doc" }, tr);
+  ["horario_inicio", "horario_fim"].forEach((campo, i) => {
+    if (i) horas.append(" – ");
+    const h = novo("input", { type: "time", value: v[campo] }, horas);
+    // sem redesenhar a linha: o cursor continua no campo enquanto a hora e digitada
+    h.onchange = () => { mudar(item, { [campo]: h.value }); tr.className = alteradas.has(item.chave) ? "alterada" : ""; atualizarBarra(); };
+  });
+  botoesDias(novo("span", { className: "dias" }, novo("td", {}, tr)), v.dias, dias => { mudar(item, { dias }); refazer(); });
+  novo("td", { textContent: item.pedidos + (item.abertos ? ` (${item.abertos} em aberto)` : "") }, tr);
+  return tr;
+}
+
+function atualizarBarra() {
+  el("salvar").disabled = salvando || !alteradas.size;
+  el("salvar").textContent = alteradas.size ? `Salvar ${alteradas.size} ${alteradas.size === 1 ? "alteração" : "alterações"}` : "Salvar";
+  el("lote").hidden = !marcadas.size;
+  const fora = marcadas.size - visiveis.filter(i => marcadas.has(i.chave)).length;
+  el("marcados").textContent = `${marcadas.size} ${marcadas.size === 1 ? "marcado" : "marcados"}` +
+    (fora ? ` (${fora} fora do filtro)` : "");
+  const aVista = visiveis.slice(0, limite);
+  el("todas").checked = !!aVista.length && aVista.every(i => marcadas.has(i.chave));
+}
+
+function pintar() {
+  const q = semAcento(el("busca").value.trim()), digitos = /^[\d.\-\/\s]+$/.test(q) ? q.replace(/\D/g, "") : "";
+  const nivel = Number(el("f-nivel").value);
+  visiveis = itens.filter(i =>
+    (!q || (digitos ? i.documento.includes(digitos) : semAcento(i.nome).includes(q))) &&
+    (!nivel || i.nivel === nivel) &&
+    (!el("f-sem").checked || i.sem_classificacao) &&
+    (!el("f-abertos").checked || i.abertos));
+  const corpo = el("corpo");
+  corpo.textContent = "";
+  visiveis.slice(0, limite).forEach(i => corpo.appendChild(linha(i)));
+  if (!visiveis.length) novo("td", { colSpan: 7, textContent: "Nenhum cliente com esse filtro." }, novo("tr", {}, corpo));
+  el("contagem").textContent = `${visiveis.length} de ${itens.length} clientes`;
+  el("mais").hidden = visiveis.length <= limite;
+  atualizarBarra();
+}
+
+async function carregar() {
+  const r = await fetch(URLS.lista, { credentials: "same-origin" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { el("corpo").textContent = ""; el("mensagem").textContent = j.erro || "Falha ao carregar a lista."; return; }
+  itens = j.itens;
+  pintar();
+}
+
+let diasLote = [];
+function pintarDiasLote() { botoesDias(el("l-dias"), diasLote, d => { diasLote = d; pintarDiasLote(); }); }
+
+el("aplicar").onclick = () => {
+  const campos = {};
+  if (el("l-nivel").value) campos.nivel = Number(el("l-nivel").value);
+  if (el("l-inicio").value) campos.horario_inicio = el("l-inicio").value;
+  if (el("l-fim").value) campos.horario_fim = el("l-fim").value;
+  if (diasLote.length) campos.dias = diasLote;
+  if (!Object.keys(campos).length) { el("mensagem").textContent = "Escolha na barra o que aplicar."; return; }
+  itens.filter(i => marcadas.has(i.chave)).forEach(i => mudar(i, campos));
+  el("mensagem").textContent = "Aplicado. Falta clicar em Salvar.";
+  pintar();
+};
+
+el("salvar").onclick = async () => {
+  const porChave = new Map(itens.map(i => [i.chave, i]));
+  const lista = [...alteradas].map(([chave, v]) => {
+    const item = porChave.get(chave), a = { chave };
+    CAMPOS.forEach(c => { if (!igual(v[c], item[c]) || (c === "dias" && repetir.has(chave))) a[c] = v[c]; });
+    return a;
+  });
+  const fecham = lista.filter(a => a.dias && a.dias.length < 7).length;
+  if (fecham && !confirm(`${fecham} cliente(s) com dia fechado. Os pedidos deles que caírem nesses dias saem das rotas. Salvar?`)) return;
+  salvando = true;
+  const travar = v => [document.querySelector(".tabela-wrap"), el("lote")].forEach(e => e.inert = v);
+  travar(true);
+  atualizarBarra();
+  let salvos = 0, realocados = 0;
+  const avisos = [];
+  try {
+    for (let n = 0; n < lista.length; n += BLOCO) {
+      el("mensagem").textContent = `Salvando ${n} de ${lista.length}…`;
+      const r = await fetch(URLS.salvar, { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ alteracoes: lista.slice(n, n + BLOCO) }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.erro || `o servidor respondeu ${r.status}`);
+      j.salvos.forEach(chave => {
+        Object.assign(porChave.get(chave), j.valores[chave]);
+        porChave.get(chave).sem_classificacao = false;
+        alteradas.delete(chave);
+        erros.delete(chave);
+        repetir.delete(chave);
+        salvos++;
+      });
+      j.erros.forEach(e => erros.set(e.chave, e.erro));
+      j.avisos.forEach(a => {
+        avisos.push(`${a.nome}: ${a.aviso}`);
+        if (a.repetir) { repetir.add(a.chave); alteradas.set(a.chave, { ...j.valores[a.chave] }); }
+      });
+      realocados += j.realocados;
+    }
+    el("mensagem").textContent = [`${salvos} cliente(s) salvo(s).`,
+      realocados ? `${realocados} pedido(s) reagendado(s).` : "",
+      erros.size ? `${erros.size} não salvo(s): o motivo está na linha.` : "", ...avisos].filter(Boolean).join("\n");
+  } catch (e) {
+    el("mensagem").textContent = `${salvos} salvo(s). Parou: ${e.message}. O que falta continua marcado em amarelo.`;
+  }
+  salvando = false;
+  travar(false);
+  pintar();
+};
+
+["busca", "f-nivel", "f-sem", "f-abertos"].forEach(id => el(id).addEventListener("input", () => { limite = POR_PAGINA; pintar(); }));
+el("todas").onchange = () => { visiveis.slice(0, limite).forEach(i => el("todas").checked ? marcadas.add(i.chave) : marcadas.delete(i.chave)); pintar(); };
+el("desmarcar").onclick = () => { marcadas.clear(); pintar(); };
+el("mais").onclick = () => { limite += POR_PAGINA; pintar(); };
+window.addEventListener("beforeunload", e => { if (alteradas.size) e.preventDefault(); });
+
+pintarDiasLote();
+carregar();
+</script>
+{% endblock %}

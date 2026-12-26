@@ -162,7 +162,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              (spec 6.5) e a aba "Perguntar ao agente" (spec 6.6) NÃO foram construídos.
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
- Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
+ Nivel/horario/dias dos clientes (25/12) .... painel_agentes/clientes_cadastro.py + templates/cadastro_clientes.html;
+                                             /cadastros/clientes (total, operador, logistica). Revisao em lote; grava
+                                             em ajustes_complexidade_cliente (mesma do botao direito do Planejamento).
+Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
                                              /cadastros/<slug>: motivos-ocorrencia, corte-roteirizacao, checklists-modelo,
                                              tarifas-motorista (so nivel total, area Cadastros do menu). Historico de quem mudou em
                                              cadastros_historico. Cadastro novo = definicao + TELAS + AREAS_MENU.
@@ -1710,6 +1713,9 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            retido (selo "Retornando — no carro de {motorista}" no pool) ate
                            a /retornos receber; pool, rascunho e incremento pulam. Chave =
                            service_id (codigo pode ser combinado). Marcar 2x mantem 1 ativo.
+ duplicados_pool.py        Botao "Verificar duplicados" do pool (25/12): mesmo pedido
+                           (original/reentregas) pra aprovacao na tela; nao cancela
+                           sozinho. GET /api/planejamento/duplicados.
  conferir_pool.py          Antes do rascunho (sequência da tarde): pedido do
                            pool já entregue (Stokki Enviado + outro serviço
                            entregue na Vuupt ou Lalamove COMPLETED) é
@@ -2421,7 +2427,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e assinatura em dados/retornos/<id>/ (+GCS best-effort),
                            divergência, alerta no grupo "Alertas" (cria se faltar).
                            Tabelas retornos_descargas, retornos_recebidos,
- cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Campo/Cadastro (dataclasses), salvar/excluir/
+ clientes_cadastro.py       Cadastros > Clientes (25/12): uma linha por documento sem zeros a esquerda (clientes usa 14
+                           digitos ate em CPF; ajustes/nucleo usam 11 ou 14) e grava em todas as formas. So os campos
+                           alterados; reduzir dias realoca os pedidos. Historico em cadastros_historico.
+                           Testes: test_clientes_cadastro.py.
+cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Campo/Cadastro (dataclasses), salvar/excluir/
                            listar/historico validados (obrigatorio, opcoes do CHECK, numero com virgula, JSON, chave repetida),
                            registrar(app, ...) cria pagina + 4 APIs por cadastro. Pagina compartilhada templates/cadastro_tabela.html.
                            corte-roteirizacao: so o valor HH:MM muda (sem criar/excluir). Motivos, checklists e tarifas: sem excluir

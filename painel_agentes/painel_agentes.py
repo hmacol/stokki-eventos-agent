@@ -79,7 +79,7 @@ from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
     buscar_dados_planejamento, buscar_pool_e_agendados, sincronizar_pool_agora, gerar_romaneio_pdf,
     carregar_documentos_do_rascunho, roteirizar_selecionados, incrementar_rascunhos_com_selecionados,
-    alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, avisar_escala_motoristas, avisar_escala_motoristas, cancelar_pedido, reagendar_pedido,
+    alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, avisar_escala_motoristas, avisar_escala_motoristas, cancelar_pedido, verificar_duplicados, reagendar_pedido,
     reagendar_pedidos, checar_reagendamento_dia_fixo, editar_endereco_pedido, editar_endereco_pedidos,
     editar_nivel_horario_pedido, dias_atendimento_pedido, editar_transportadora_pedidos, listar_transportadoras_terceiros,
     marcar_dedicados, remover_dedicados,
@@ -4005,6 +4005,27 @@ def pedidos_canhoto_vuupt(checklist_id):
     return send_file(caminho, mimetype="application/pdf")
 
 
+@app.route("/pedidos/canhoto/abrir/<codigo>")
+@requer_auth(niveis=_NIVEIS_LEITURA_CANHOTO)
+def pedidos_canhoto_abrir(codigo):
+    """Link direto pro canhoto do pedido entregue: redireciona pro primeiro que existir (Vuupt, manual,
+    app). So procura no clique, pra nao consultar a Vuupt ao montar a lista."""
+    codigo = codigo.strip().lstrip("#").upper()
+    if not _RE_CODIGO_CANHOTO.fullmatch(codigo):
+        abort(404)
+    from nucleo import banco as nucleo_banco
+    conn = nucleo_banco.conectar()
+    try:
+        itens = acoes_pedidos.comprovantes(
+            codigo, token=_carregar_config().get("vuupt_api", {}).get("token", ""), conn=conn)
+    finally:
+        conn.close()
+    for item in itens:
+        if not item["rotulo"].startswith("Foto do insucesso"):
+            return redirect(item["url"])
+    return f"Nenhum canhoto encontrado para {codigo}.", 404
+
+
 @app.route("/pedidos/canhoto/manual/<codigo>.pdf")
 @requer_auth(niveis=_NIVEIS_LEITURA_CANHOTO)
 def pedidos_canhoto_manual(codigo):
@@ -4058,6 +4079,17 @@ def api_torre_notificar_ocorrencia():
     if not resultado.get("ok"):
         return jsonify({"erro": resultado.get("erro", "Falha ao notificar.")}), 400
     return jsonify(resultado)
+
+
+@app.route("/api/planejamento/duplicados")
+@requer_auth(niveis=("total", "operador", "logistica", "leitura", "atendimento"))
+def api_duplicados_pool():
+    """Pedidos do pool com outra copia (original/reentrega), pra janela de aprovacao."""
+    try:
+        return jsonify({"grupos": verificar_duplicados(_parse_data_param())})
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao verificar duplicados do pool")
+        return jsonify({"erro": str(e)}), 500
 
 
 @app.route("/api/planejamento/pool")
@@ -9565,6 +9597,12 @@ import cadastros_definicoes
 cadastros_tabelas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                             usuario_atual=lambda: session.get("usuario") or session.get("nivel_acesso") or "",
                             cadastros=cadastros_definicoes.CADASTROS)
+
+# Clientes: nivel, horario e dias de varios destinatarios de uma vez (25/12)
+import clientes_cadastro
+clientes_cadastro.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            usuario_atual=_usuario_da_sessao,
+                            caminho_planilha=lambda: _carregar_config().get("complexidade_entrega", {}).get("planilha", ""))
 
 
 if __name__ == "__main__":
