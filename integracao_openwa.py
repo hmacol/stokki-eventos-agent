@@ -18,6 +18,7 @@ config.yaml (nao versionado):
         sessao: "..."                           # id (UUID) da sessao no gateway
 """
 import logging
+from datetime import datetime
 
 import requests
 
@@ -92,6 +93,58 @@ def listar_grupos(cfg: dict) -> list[dict] | None:
     if isinstance(dados, dict):
         dados = dados.get("data")
     return dados if isinstance(dados, list) else None
+
+
+def listar_mensagens(cfg: dict, chat_id: str, desde: datetime,
+                     max_paginas: int = 3) -> list[dict] | None:
+    """GET /sessions/{sessao}/messages: mensagens recebidas do chat a partir
+    de `desde` (hora local), da mais antiga pra mais nova, como o gateway
+    manda. A v0.23.8 ignora since/direction/orderBy e devolve da mais nova
+    pra mais antiga: pagina por offset e filtra aqui. None quando qualquer
+    pagina falha (nunca devolve lista pela metade)."""
+    if not configurado(cfg) or not chat_id:
+        return None
+    url = f"{cfg['base_url'].rstrip('/')}/sessions/{cfg['sessao']}/messages"
+    corte = desde.timestamp()
+    recebidas = []
+    for pagina in range(max_paginas):
+        try:
+            resp = requests.get(url, params={"chatId": chat_id, "limit": 100, "offset": pagina * 100},
+                                headers={"X-API-Key": cfg["api_key"]}, timeout=_TIMEOUT)
+            resp.raise_for_status()
+            dados = resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning(f"Falha ao listar mensagens no OpenWA: {exc}")
+            return None
+        if isinstance(dados, dict):
+            dados = dados.get("messages")
+        if not isinstance(dados, list):
+            return None
+        com_hora = [m for m in dados if isinstance(m.get("timestamp"), (int, float))]
+        recebidas += [m for m in com_hora
+                      if m["timestamp"] >= corte and m.get("direction") != "outgoing"]
+        if len(dados) < 100 or any(m["timestamp"] < corte for m in com_hora):
+            break
+    return sorted(recebidas, key=lambda m: m["timestamp"])
+
+
+def telefone_do_lid(cfg: dict, lid: str) -> str | None:
+    """GET /sessions/{sessao}/contacts/{lid}/phone: telefone (so digitos) de
+    um remetente de grupo, que vem como '<numero>@lid'. None em qualquer
+    falha."""
+    if not configurado(cfg) or not lid:
+        return None
+    url = f"{cfg['base_url'].rstrip('/')}/sessions/{cfg['sessao']}/contacts/{lid}/phone"
+    try:
+        resp = requests.get(url, headers={"X-API-Key": cfg["api_key"]}, timeout=_TIMEOUT)
+        resp.raise_for_status()
+        dados = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning(f"Falha ao converter @lid no OpenWA: {exc}")
+        return None
+    if not isinstance(dados, dict):
+        return None
+    return "".join(c for c in str(dados.get("phone") or "") if c.isdigit()) or None
 
 
 def grupo(cfg: dict, grupo_id: str) -> dict | None:

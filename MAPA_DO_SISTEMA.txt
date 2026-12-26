@@ -1200,7 +1200,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                gateway fora), grupo (GET /groups/{id}: name, locked,
                                participants) e renomear_grupo (PUT /groups/{id}/subject; falha
                                volta "sem_permissao" 403 ou "incerto" 503). Nunca levantam.
- notificar_whatsapp.py         Aviso curto no grupo interno de WhatsApp: falha de
+                               Leitura (25/12, assistente WhatsApp): listar_mensagens (GET
+                               /messages; filtra data/direcao aqui; None = falhou) e
+                               telefone_do_lid (contacts/<lid>/phone).
+                               Testes: test_integracao_openwa_leitura.py.
+ notificar_whatsapp.py        Aviso curto no grupo interno de WhatsApp: falha de
                                job, não expedidos, resumo das rotinas (erro ou
                                lista sempre_avisar) e insucessos novos de entrega
                                (um aviso por rodada do expedir_pedidos.py, com
