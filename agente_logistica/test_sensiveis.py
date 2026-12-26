@@ -81,6 +81,50 @@ class TestSensiveis(unittest.TestCase):
         marcar(self.conn, DESTINATARIO, "123", "X", "m", "hugo")
         self.assertFalse(sugerir(self.conn, DESTINATARIO, "123", "X", "JANELA", "PS-1"))
 
+    def test_aceitar_sem_motivo_nao_troca_marca_existente(self):
+        sugerir(self.conn, DESTINATARIO, "123", "X", "CHAMADO", "PS-1")
+        marcar(self.conn, DESTINATARIO, "123", "X", "reclamou de atraso", "quecia")
+        decidir_sugestao(self.conn, listar_sugestoes(self.conn)[0]["id"], True, "hugo")
+        self.assertEqual(listar_sugestoes(self.conn), [])
+        linha = listar(self.conn)[0]
+        self.assertEqual((linha["motivo"], linha["marcado_por"]), ("reclamou de atraso", "quecia"))
+
+    def test_aceitar_com_motivo_troca_marca_existente(self):
+        sugerir(self.conn, DESTINATARIO, "123", "X", "CHAMADO", "PS-1")
+        marcar(self.conn, DESTINATARIO, "123", "X", "reclamou de atraso", "quecia")
+        decidir_sugestao(self.conn, listar_sugestoes(self.conn)[0]["id"], True, "hugo", "dois chamados")
+        self.assertEqual(listar(self.conn)[0]["motivo"], "dois chamados")
+
+    def test_decidir_duas_vezes_e_recusado(self):
+        sugerir(self.conn, DESTINATARIO, "123", "X", "JANELA", "PS-1")
+        i = listar_sugestoes(self.conn)[0]["id"]
+        decidir_sugestao(self.conn, i, False, "hugo")
+        with self.assertRaises(ErroSensivel):
+            decidir_sugestao(self.conn, i, True, "quecia")
+        self.assertEqual(ativos(self.conn), set())
+
+    def test_falha_ao_marcar_desfaz_a_decisao(self):
+        # tipo invalido gravado direto (a tabela de sugestoes nao tem CHECK)
+        self.conn.execute("INSERT INTO clientes_sensiveis_sugestoes (tipo, documento, sinal, criado_em) "
+                          "VALUES ('OUTRO', '123', 'JANELA', '2026-01-01 00:00:00')")
+        self.conn.commit()
+        with self.assertRaises(ErroSensivel):
+            decidir_sugestao(self.conn, listar_sugestoes(self.conn)[0]["id"], True, "hugo")
+        self.assertFalse(self.conn.in_transaction)
+        self.assertEqual(len(listar_sugestoes(self.conn)), 1)
+
+    def test_tipo_invalido(self):
+        with self.assertRaises(ErroSensivel):
+            marcar(self.conn, "OUTRO", "123", "X", "m", "hugo")
+        with self.assertRaises(ErroSensivel):
+            sugerir(self.conn, "OUTRO", "123", "X", "JANELA", "PS-1")
+        self.assertFalse(self.conn.in_transaction)
+
+    def test_sinal_invalido(self):
+        with self.assertRaises(ErroSensivel):
+            sugerir(self.conn, DESTINATARIO, "123", "X", "OUTRO", "PS-1")
+        self.assertEqual(listar_sugestoes(self.conn), [])
+
 
 if __name__ == "__main__":
     unittest.main()

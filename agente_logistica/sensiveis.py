@@ -29,7 +29,24 @@ def chave_documento(doc) -> str:
     return re.sub(r"\D", "", str(doc or "")).lstrip("0")
 
 
+def _validar_tipo(tipo: str) -> None:
+    if tipo not in (EMBARCADOR, DESTINATARIO):
+        raise ErroSensivel(f"Tipo de cliente invalido: {tipo}")
+
+
+def _ja_marcado(conn: sqlite3.Connection, tipo: str, chave: str) -> bool:
+    return conn.execute("SELECT 1 FROM clientes_sensiveis WHERE tipo = ? AND documento = ? AND ativo = 1",
+                        (tipo, chave)).fetchone() is not None
+
+
 def marcar(conn: sqlite3.Connection, tipo: str, documento, nome: str, motivo: str, por: str) -> int:
+    with conn:
+        return _gravar_marca(conn, tipo, documento, nome, motivo, por)
+
+
+def _gravar_marca(conn: sqlite3.Connection, tipo: str, documento, nome: str, motivo: str, por: str) -> int:
+    """A escrita de `marcar`, sem commit (quem chama controla a transacao)."""
+    _validar_tipo(tipo)
     chave = chave_documento(documento)
     motivo = (motivo or "").strip()
     if not motivo:
@@ -43,10 +60,8 @@ def marcar(conn: sqlite3.Connection, tipo: str, documento, nome: str, motivo: st
         "ativo = 1, marcado_por = excluded.marcado_por, marcado_em = excluded.marcado_em, "
         "desmarcado_por = NULL, desmarcado_em = NULL",
         (tipo, chave, nome, motivo, por, agora_txt()))
-    id_ = conn.execute("SELECT id FROM clientes_sensiveis WHERE tipo = ? AND documento = ?",
-                       (tipo, chave)).fetchone()[0]
-    conn.commit()
-    return id_
+    return conn.execute("SELECT id FROM clientes_sensiveis WHERE tipo = ? AND documento = ?",
+                        (tipo, chave)).fetchone()[0]
 
 
 def desmarcar(conn: sqlite3.Connection, id_: int, por: str) -> None:
@@ -71,8 +86,14 @@ def eh_sensivel(ativos_: set, destinatario_doc, embarcador_doc) -> bool:
 
 def sugerir(conn: sqlite3.Connection, tipo: str, documento, nome: str, sinal: str, codigo: str) -> bool:
     """True se criou. Uma por (cliente, sinal): a dispensada nao volta."""
+    _validar_tipo(tipo)
+    if sinal not in SINAIS:
+        raise ErroSensivel(f"Sinal invalido: {sinal}")
     chave = chave_documento(documento)
-    if not chave or (tipo, chave) in ativos(conn):
+    # So leitura quando nada muda: roda por pedido a cada 15 min e nao pode travar o banco.
+    if not chave or _ja_marcado(conn, tipo, chave) or conn.execute(
+            "SELECT 1 FROM clientes_sensiveis_sugestoes WHERE tipo = ? AND documento = ? AND sinal = ?",
+            (tipo, chave, sinal)).fetchone():
         return False
     criou = conn.execute(
         "INSERT INTO clientes_sensiveis_sugestoes (tipo, documento, nome, sinal, codigo, criado_em) "
@@ -89,12 +110,17 @@ def listar_sugestoes(conn: sqlite3.Connection) -> list[dict]:
 
 def decidir_sugestao(conn: sqlite3.Connection, id_: int, aceitar: bool, por: str,
                      motivo: str = "") -> None:
-    s = conn.execute("SELECT * FROM clientes_sensiveis_sugestoes WHERE id = ? AND status = 'PENDENTE'",
-                     (id_,)).fetchone()
-    if s is None:
-        raise ErroSensivel("Sugestao nao encontrada ou ja decidida.")
-    if aceitar:
-        marcar(conn, s["tipo"], s["documento"], s["nome"], (motivo or "").strip() or ROTULOS[s["sinal"]], por)
-    conn.execute("UPDATE clientes_sensiveis_sugestoes SET status = ?, decidido_por = ?, decidido_em = ? "
-                 "WHERE id = ?", ("ACEITA" if aceitar else "DISPENSADA", por, agora_txt(), id_))
-    conn.commit()
+    with conn:  # um commit para as duas escritas; erro desfaz tudo
+        # Reivindica a linha antes de marcar: duas pessoas nao decidem a mesma sugestao.
+        if conn.execute(
+                "UPDATE clientes_sensiveis_sugestoes SET status = ?, decidido_por = ?, decidido_em = ? "
+                "WHERE id = ? AND status = 'PENDENTE'",
+                ("ACEITA" if aceitar else "DISPENSADA", por, agora_txt(), id_)).rowcount != 1:
+            raise ErroSensivel("Sugestao nao encontrada ou ja decidida.")
+        if not aceitar:
+            return
+        s = conn.execute("SELECT * FROM clientes_sensiveis_sugestoes WHERE id = ?", (id_,)).fetchone()
+        motivo = (motivo or "").strip()
+        # Sem motivo novo, nao troca o que uma pessoa escreveu na marca ja ativa.
+        if motivo or not _ja_marcado(conn, s["tipo"], s["documento"]):
+            _gravar_marca(conn, s["tipo"], s["documento"], s["nome"], motivo or ROTULOS[s["sinal"]], por)
