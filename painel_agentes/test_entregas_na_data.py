@@ -1,0 +1,322 @@
+# -*- coding: utf-8 -*-
+"""
+Tela "Entregas na data" (agente de logistica): lista de risco, correcao da data e clientes sensiveis.
+
+    py -3.11 -m unittest test_entregas_na_data   (de dentro de painel_agentes/)
+"""
+import builtins
+import html as html_lib
+import importlib.util
+import io
+import re
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+_AQUI = Path(__file__).parent
+_RAIZ = _AQUI.parent
+for _p in (_RAIZ, _AQUI):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+CONFIG = {"painel_agentes": {"usuario": "u", "senha": "s"}}
+_CONFIG_FALSO = "painel_agentes:\n  usuario: u\n  senha: s\n  secret_key: chave-de-teste\n"
+_open_real = builtins.open
+
+
+def _open_sem_config(arq, *a, **kw):
+    # O worktree nao tem config.yaml (segredo): o painel so precisa dele pra subir.
+    if Path(str(arq)).name == "config.yaml" and not Path(str(arq)).exists():
+        return io.StringIO(_CONFIG_FALSO)
+    return _open_real(arq, *a, **kw)
+
+
+_spec = importlib.util.spec_from_file_location("painel_agentes_app", _AQUI / "painel_agentes.py")
+painel_agentes = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = painel_agentes
+with mock.patch.object(builtins, "open", _open_sem_config):
+    _spec.loader.exec_module(painel_agentes)
+
+import acesso_telas  # noqa: E402
+import contadores_menu  # noqa: E402
+import entregas_na_data  # noqa: E402
+import menu_fixadas  # noqa: E402
+from agente_logistica import banco, datas, sensiveis  # noqa: E402
+
+TELA = "/entregas-na-data"
+API = "/api/entregas-na-data"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self._tmp.cleanup)
+        self.db = Path(self._tmp.name) / "dados.db"
+        for p in (mock.patch.object(entregas_na_data, "caminho_banco", return_value=self.db),
+                  mock.patch.object(menu_fixadas, "DB_PATH", self.db),
+                  mock.patch.object(acesso_telas, "DB_PATH", self.db),
+                  mock.patch.object(painel_agentes, "_carregar_config", return_value=CONFIG)):
+            p.start()
+            self.addCleanup(p.stop)
+        painel_agentes.app.config["TESTING"] = True
+        self._semear()
+
+    def _semear(self):
+        self._situacao("PS-N1", "NO_PRAZO", "2026-11-21")
+        self._situacao("PS-R1", "EM_RISCO", "2026-11-22", motivo="sem rota para 22/11", planejado_para="2026-11-21",
+                       falta="entrar em rascunho ou rota", falta_ate="2026-11-21 22:30:00",
+                       status_stokki="Separating")
+        self._situacao("PS-R2", "EM_RISCO", "2026-11-23", regiao="Santos", embarcador_nome="Emb Bravo",
+                       falta="entregar o pedido", falta_ate="2026-11-23 23:59:00")
+        self._situacao("PS-VIP", "EM_RISCO", "2026-11-25", sensivel=1, status_stokki=None)
+        self._situacao("PS-A", "ATRASADO", "2026-11-19", motivo="data devida 19/11 passou sem entrega",
+                       destinatario_nome="<script>alert(1)</script>")
+        self._situacao("PS-S", "SEM_DATA", None, motivo="Aguardando o cliente informar a data")
+        conn = self.conn()
+        sensiveis.sugerir(conn, sensiveis.DESTINATARIO, "11222333000144", "Mercado Sugerido", "CHAMADO", "PS-R1")
+        self.sug_id = sensiveis.listar_sugestoes(conn)[0]["id"]
+
+    def _situacao(self, base, situacao, vigente, **extra):
+        campos = {"codigo_base": base, "codigo_ativo": base, "situacao": situacao, "data_vigente": vigente,
+                  "motivo": "motivo", "embarcador_nome": "Emb Alfa", "destinatario_nome": "Padaria",
+                  "regiao": "Grande SP", "status_stokki": "Waiting for Carrier",
+                  "desde": "2026-11-20 10:00:00", "atualizado_em": "2026-11-20 10:00:00", **extra}
+        conn = self.conn()
+        conn.execute(f"INSERT INTO agente_situacoes ({', '.join(campos)}) VALUES ({', '.join('?' for _ in campos)})",
+                     tuple(campos.values()))
+        conn.execute("INSERT INTO agente_datas_devidas (codigo_base, data_original, data_vigente, fonte, criado_em, "
+                     "atualizado_em) VALUES (?, ?, ?, ?, '2026-11-01 00:00:00', '2026-11-01 00:00:00')",
+                     (base, vigente, vigente, "CLIENTE" if vigente else "SEM_DATA"))
+        conn.commit()
+
+    def _limpar(self):
+        conn = self.conn()
+        conn.execute("DELETE FROM agente_situacoes")
+        conn.commit()
+
+    def conn(self):
+        c = banco.conectar(self.db)
+        self.addCleanup(c.close)
+        return c
+
+    def cliente(self, nivel):
+        cl = painel_agentes.app.test_client()
+        with cl.session_transaction() as s:
+            s["nivel_acesso"] = nivel
+            s["usuario"] = "maria"
+        return cl
+
+    def get(self, caminho, nivel="total"):
+        return self.cliente(nivel).get(caminho)
+
+    def html(self, caminho=TELA, nivel="total"):
+        r = self.get(caminho, nivel)
+        self.assertEqual(r.status_code, 200)
+        return r.get_data(as_text=True)
+
+    def post(self, caminho, nivel, corpo, origem="http://localhost"):
+        return self.cliente(nivel).post(caminho, json=corpo, headers={"Origin": origem})
+
+    @staticmethod
+    def linha(html, codigo):
+        """Texto visivel da linha do pedido na tabela."""
+        corpo = re.search(rf'<tr data-pedido="{codigo}".*?</tr>', html, re.S).group(0)
+        return " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", corpo)).split())
+
+    @staticmethod
+    def pedidos(html):
+        return re.findall(r'<tr data-pedido="([^"]+)"', html)
+
+
+class TestPagina(Base):
+    def test_pagina_abre_para_quem_ve(self):
+        for nivel in ("total", "operador", "logistica", "atendimento", "leitura"):
+            for aba in ("", "?aba=sensiveis"):
+                self.assertEqual(self.get(TELA + aba, nivel).status_code, 200)
+
+    def test_galpao_nao_ve(self):
+        self.assertIn(self.get(TELA, "galpao").status_code, (302, 403))
+
+    def test_lista_mostra_atrasado_antes_e_estrela_do_sensivel(self):
+        html = self.html(nivel="logistica")
+        self.assertEqual(self.pedidos(html), ["PS-A", "PS-VIP", "PS-R1", "PS-R2"])
+        self.assertIn("★", self.linha(html, "PS-VIP"))
+        self.assertNotIn("★", self.linha(html, "PS-R1"))
+
+    def test_vazio_tem_mensagem(self):
+        self._limpar()
+        self.assertIn("Nenhum pedido atrasado ou em risco", self.html())
+
+    def test_linha_mostra_prazo_planejado_e_situacao_na_stokki(self):
+        html = self.html()
+        r1 = self.linha(html, "PS-R1")
+        for trecho in ("Em risco", "22/11", "planejado para 21/11", "Sem rota para 22/11", "em separação",
+                       "Entrar em rascunho ou rota", "até 22:30 de 21/11"):
+            self.assertIn(trecho, r1)
+        self.assertIn("até o fim do dia 23/11", self.linha(html, "PS-R2"))
+
+    def test_stokki_desconhecida_aparece_com_a_idade_do_retrato(self):
+        self.assertIn("situação na Stokki desconhecida (sem retrato)", self.linha(self.html(), "PS-VIP"))
+        quando = (datetime.now() - timedelta(hours=3)).strftime("%d/%m %H:%M")
+        with mock.patch.object(entregas_na_data, "carregar_retrato_stokki", return_value=({}, quando)):
+            html = self.html()
+        self.assertIn("situação na Stokki desconhecida (retrato de há 3 h)", self.linha(html, "PS-VIP"))
+        self.assertNotIn("desconhecida", self.linha(html, "PS-R1"))
+
+    def test_sem_data_mostra_o_motivo_no_lugar_da_data(self):
+        html = self.html(TELA + "?situacao=SEM_DATA")
+        self.assertEqual(self.pedidos(html), ["PS-S"])
+        self.assertEqual(self.linha(html, "PS-S").count("Aguardando o cliente informar a data"), 1)
+
+    def test_filtros(self):
+        casos = {"?situacao=NO_PRAZO": ["PS-N1"], "?regiao=Santos": ["PS-R2"], "?embarcador=bravo": ["PS-R2"],
+                 "?data=2026-11-22": ["PS-R1"], "?q=ps-vip": ["PS-VIP"], "?so_sensiveis=1": ["PS-VIP"],
+                 "?so_sensiveis=0": ["PS-A", "PS-VIP", "PS-R1", "PS-R2"],
+                 "?situacao=INVENTADA": ["PS-A", "PS-VIP", "PS-R1", "PS-R2"]}
+        for query, esperado in casos.items():
+            with self.subTest(query):
+                self.assertEqual(self.pedidos(self.html(TELA + query)), esperado)
+
+    def test_sigla_interna_nao_aparece_e_dado_sai_escapado(self):
+        html = self.html()
+        texto = re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", html, flags=re.S)
+        for sigla in ("EM_RISCO", "NO_PRAZO", "SEM_DATA", "Separating"):
+            self.assertNotIn(sigla, texto)
+        self.assertNotIn("<script>alert(1)", html)
+        self.assertIn("&lt;script&gt;alert(1)", html)
+
+    def test_indicador(self):
+        self.assertIn("sem pedidos na janela", self.html())
+        ontem = (date.today() - timedelta(days=1)).isoformat()
+        conn = self.conn()
+        for base, na_data in (("PS-E1", 1), ("PS-E2", 0)):
+            conn.execute("INSERT INTO agente_datas_devidas (codigo_base, data_original, data_vigente, fonte, criado_em, "
+                         "atualizado_em) VALUES (?, ?, ?, 'CLIENTE', '', '')", (base, ontem, ontem))
+            conn.execute("INSERT INTO agente_desfechos (codigo_base, desfecho, na_data_original, na_data_vigente, "
+                         "fechado_em) VALUES (?, 'ENTREGUE', ?, 1, '')", (base, na_data))
+        conn.commit()
+        html = self.html()
+        self.assertIn("50%", html)
+        self.assertIn("100%", html)
+
+    def test_botoes_so_para_quem_pode(self):
+        self.assertIn('data-corrigir="', self.html(nivel="logistica"))
+        for nivel in ("atendimento", "leitura"):
+            self.assertNotIn('data-corrigir="', self.html(nivel=nivel))
+        self.assertIn('id="form-marcar"', self.html(TELA + "?aba=sensiveis", "atendimento"))
+        leitura = self.html(TELA + "?aba=sensiveis", "leitura")
+        self.assertIn("Mercado Sugerido", leitura)
+        self.assertNotIn('id="form-marcar"', leitura)
+        self.assertNotIn('data-decidir="', leitura)
+
+
+class TestCorrigirData(Base):
+    URL = API + "/data-devida/PS-R1"
+
+    def test_corrigir_data_grava_quem_e_o_motivo(self):
+        r = self.post(self.URL, "logistica", {"data": "2026-11-25", "motivo": "cliente pediu"})
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True, "mudou": True}))
+        h = datas.historico(self.conn(), "PS-R1")[0]
+        self.assertEqual((h["motivo"], h["para"], h["observacao"], h["por"]),
+                         ("CORRECAO_MANUAL", "2026-11-25", "cliente pediu", "maria"))
+        # a situacao so e refeita na proxima apuracao, mas a data nova ja aparece
+        linha = self.linha(self.html(), "PS-R1")
+        self.assertIn("25/11", linha)
+        self.assertIn("situação muda na próxima apuração", linha)
+
+    def test_mesma_data_avisa_que_nada_mudou(self):
+        r = self.post(self.URL, "logistica", {"data": "2026-11-22", "motivo": "x"})
+        self.assertEqual((r.status_code, r.get_json()), (200, {
+            "ok": True, "mudou": False, "mensagem": "A data devida ja era essa; nada mudou."}))
+        self.assertEqual(datas.historico(self.conn(), "PS-R1"), [])
+
+    def test_corrigir_sem_motivo_da_400(self):
+        r = self.post(self.URL, "logistica", {"data": "2026-11-25", "motivo": ""})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("motivo", r.get_json()["erro"])
+
+    def test_entrada_invalida_da_400_com_o_motivo(self):
+        for corpo in ({"data": "2026-02-30", "motivo": "x"}, {"data": "25/11/2026", "motivo": "x"}, {"motivo": "x"},
+                      {"data": 5, "motivo": "x"}, {"data": "2026-11-25", "motivo": 5}, [], None):
+            with self.subTest(corpo):
+                r = self.post(self.URL, "logistica", corpo)
+                self.assertEqual(r.status_code, 400)
+                self.assertTrue(r.get_json()["erro"])
+        r = self.cliente("logistica").post(self.URL, data="{quebrado", headers={"Origin": "http://localhost"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.post(API + "/data-devida/PS-NAOTEM", "logistica",
+                                   {"data": "2026-11-25", "motivo": "x"}).status_code, 400)
+        self.assertEqual(datas.historico(self.conn(), "PS-R1"), [])
+
+    def test_atendimento_e_leitura_nao_corrigem_data(self):
+        for nivel in ("atendimento", "leitura"):
+            self.assertIn(self.post(self.URL, nivel, {"data": "2026-11-25", "motivo": "x"}).status_code, (302, 403))
+        self.assertEqual(datas.historico(self.conn(), "PS-R1"), [])
+
+
+class TestSensiveis(Base):
+    MARCA = {"tipo": "DESTINATARIO", "documento": "123", "nome": "X", "motivo": "m"}
+
+    def test_leitura_nao_mexe_em_sensivel(self):
+        for caminho, corpo in (("/sensiveis", self.MARCA), ("/sensiveis/1/desmarcar", {}),
+                               (f"/sugestoes/{self.sug_id}", {"aceitar": True})):
+            self.assertIn(self.post(API + caminho, "leitura", corpo).status_code, (302, 403))
+        self.assertEqual(sensiveis.listar(self.conn()), [])
+
+    def test_marcar_e_desmarcar(self):
+        self.assertEqual(self.post(API + "/sensiveis", "atendimento", self.MARCA).status_code, 200)
+        marca = sensiveis.listar(self.conn())[0]
+        self.assertEqual((marca["nome"], marca["motivo"], marca["marcado_por"]), ("X", "m", "maria"))
+        self.assertIn(f'data-desmarcar="{marca["id"]}"', self.html(TELA + "?aba=sensiveis"))
+        url = f"{API}/sensiveis/{marca['id']}/desmarcar"
+        self.assertEqual(self.post(url, "atendimento", {}).status_code, 200)
+        self.assertEqual(sensiveis.listar(self.conn()), [])
+        r = self.post(url, "atendimento", {})
+        self.assertEqual(r.status_code, 404)
+        self.assertTrue(r.get_json()["erro"])
+
+    def test_marca_invalida_da_400_com_o_motivo(self):
+        for troca in ({"tipo": "OUTRO"}, {"documento": "abc"}, {"motivo": " "}, {"nome": {}}, {"tipo": []}):
+            with self.subTest(troca):
+                r = self.post(API + "/sensiveis", "total", {**self.MARCA, **troca})
+                self.assertEqual(r.status_code, 400)
+                self.assertTrue(r.get_json()["erro"])
+        self.assertEqual(self.post(API + "/sensiveis", "total", None).status_code, 400)
+
+    def test_dispensar_e_nao_decide_duas_vezes(self):
+        url = f"{API}/sugestoes/{self.sug_id}"
+        self.assertEqual(self.post(url, "atendimento", {"aceitar": "false"}).status_code, 400)
+        self.assertEqual(self.post(url, "atendimento", {"aceitar": False}).status_code, 200)
+        self.assertEqual(sensiveis.listar(self.conn()), [])
+        r = self.post(url, "atendimento", {"aceitar": True})
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(r.get_json()["erro"])
+
+    def test_aceitar_marca_o_cliente(self):
+        r = self.post(f"{API}/sugestoes/{self.sug_id}", "atendimento", {"aceitar": True, "motivo": ""})
+        self.assertEqual(r.status_code, 200)
+        marca = sensiveis.listar(self.conn())[0]
+        self.assertEqual((marca["nome"], marca["motivo"]), ("Mercado Sugerido", "abriu chamado"))
+
+    def test_post_de_outra_origem_e_barrado(self):
+        for caminho in ("/sensiveis", "/sensiveis/1/desmarcar", "/sugestoes/1", "/data-devida/PS-R1"):
+            self.assertEqual(self.post(API + caminho, "total", {}, origem="http://outro").status_code, 403)
+
+
+class TestContador(Base):
+    def test_contador_do_menu(self):
+        self.assertEqual(contadores_menu._contar_entregas_na_data(), {"qtd": 4, "criticas": 2})
+        niveis = contadores_menu.NIVEIS_POR_CONTADOR["entregas_na_data"]
+        self.assertEqual(niveis, entregas_na_data.NIVEIS_VER)
+
+    def test_banco_sem_as_tabelas_conta_zero(self):
+        with mock.patch.object(entregas_na_data, "caminho_banco", return_value=Path(self._tmp.name) / "vazio.db"), \
+                self.assertLogs("painel.entregas_na_data", "WARNING"):
+            self.assertEqual(contadores_menu._contar_entregas_na_data(), {"qtd": 0, "criticas": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()

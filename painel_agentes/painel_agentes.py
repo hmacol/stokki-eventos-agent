@@ -9546,6 +9546,10 @@ import cadastro_produtos
 cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                             niveis=_NIVEIS_WMS_ADMIN)
 
+# ── Entregas na data: pedidos em risco de perder a data devida (agente de logistica) ─
+import entregas_na_data as _entregas_na_data_web
+_entregas_na_data_web.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem)
+
 # ── Cadastros por tela (20/12): tabelas que antes eram preenchidas direto no banco ─
 import cadastros_tabelas
 import cadastros_definicoes
