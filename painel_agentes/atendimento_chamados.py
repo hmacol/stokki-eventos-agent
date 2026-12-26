@@ -131,6 +131,7 @@ ROTULOS_DECISAO = {
     "AGUARDAR_30": "Aguardar mais 30 min",
     "RETORNAR": "Pode retornar com a mercadoria",
     "OUTRA": "Outra orientação",
+    "RESPOSTA": "Resposta do embarcador",   # so o assistente do WhatsApp grava; fora do select da logistica
 }
 ROTULOS_CANAL = {"GRUPO": "Grupo de WhatsApp", "EMAIL": "E-mail", "NENHUM": "Aviso não saiu"}
 ROTULOS_ESTADO_ESPERA = {"ABERTA": "Aguardando o embarcador", "AGUARDANDO_PRAZO": "Prazo dado pelo embarcador",
@@ -287,7 +288,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem, carregar_config):
                 "contagens": ch.contagens_fila(conn, _usuario()),
                 "horario_logistica": ch.texto_horario(config, ch.PERFIL_LOGISTICA),
                 "areas": ch.AREAS, "areas_motorista": ch.AREAS_MOTORISTA, "status_rotulos": ch.ROTULOS_STATUS,
-                "decisoes_espera": ROTULOS_DECISAO,
+                "decisoes_espera": {k: v for k, v in ROTULOS_DECISAO.items() if k != "RESPOSTA"},
                 "chamado_inicial": request.args.get("chamado", type=int),
                 "url_portal": ch.url_base(config),
                 "respostas_rapidas": ch.cfg_chamados(config).get("respostas_rapidas") or [

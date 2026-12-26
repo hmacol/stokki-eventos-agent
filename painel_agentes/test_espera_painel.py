@@ -255,6 +255,18 @@ class TestDecisaoPeloPainel(Base):
         self.assertFalse(e["decisao_texto"])
         self.assertFalse(self.conn.execute("SELECT texto FROM esperas_cliente_decisoes").fetchone()[0])
 
+    def test_resposta_do_assistente_tem_rotulo_e_nao_vira_opcao_do_select(self):
+        eid = self.espera_id
+        self.conn.execute("UPDATE esperas_cliente SET motivo = 'duvida' WHERE id = ?", (eid,))
+        self.conn.commit()
+        ec.decidir(self.conn, eid, "RESPOSTA", "Maria Souza", "WHATSAPP", texto="Pode sim")
+        e = self._contexto()["esperas"][0]
+        self.assertEqual((e["decisao_rotulo"], e["decisao_texto"]), ("Resposta do embarcador", "Pode sim"))
+        for caminho in ("/atendimento", "/atendimento/mobile"):
+            html = self.cliente().get(caminho).get_data(as_text=True)
+            self.assertNotIn("Resposta do embarcador", html, caminho)
+            self.assertNotIn('"RESPOSTA"', html, caminho)
+
     def test_espera_expirada_mostra_encerrada_sem_decisao(self):
         # rereview N2: rotulo do card
         ec.encerrar(self.conn, self.espera_id, "EXPIRADA")

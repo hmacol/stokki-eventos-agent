@@ -37,12 +37,15 @@ _DECISAO_FORM = {"resolvido": "RESOLVIDO", "aguardar_15": "AGUARDAR_15", "aguard
                  "retornar": "RETORNAR", "outra": "OUTRA"}
 _ROTULO_DECISAO = {"RESOLVIDO": "Já resolvi com o destinatário, vão receber agora",
                    "AGUARDAR_15": "Aguardar mais 15 min", "AGUARDAR_30": "Aguardar mais 30 min",
-                   "RETORNAR": "Pode retornar com a mercadoria", "OUTRA": "Outra orientação"}
+                   "RETORNAR": "Pode retornar com a mercadoria", "OUTRA": "Outra orientação",
+                   "RESPOSTA": "Resposta do embarcador"}
 _ENCERRADA = {"BAIXA": "Esta espera foi encerrada: a entrega já foi registrada.",
               "CANCELADA": "Esta espera foi encerrada: o pedido ou a rota foi cancelado.",
               "REAGENDADA": "Esta espera foi encerrada: a entrega foi reagendada.",
               "CHAMADO_RESOLVIDO": "Esta espera foi encerrada: a situação foi resolvida.",
-              "EXPIRADA": "Esta espera foi encerrada sem decisão."}
+              "EXPIRADA": "Esta espera foi encerrada sem decisão.",
+              "RESPONDIDA": "A dúvida do motorista foi respondida.",
+              "SEGUIU_SEM_RESPOSTA": "O motorista seguiu a rota. A logística combina a nova entrega."}
 _ERRO_TEXTO_OUTRO_BOTAO = ("Você escreveu uma orientação e tocou em outro botão. Para enviar o texto, toque em "
                            "“Enviar outra orientação”. Para usar o outro botão, apague o texto.")
 _EXT_IMAGEM = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
@@ -116,7 +119,7 @@ def registrar(app, *, config: dict, secret: str, db_path=None, comunicar=None) -
         frases = []
         if e["decisao"]:
             rotulo = _ROTULO_DECISAO.get(e["decisao"], e["decisao"])
-            if e["decisao"] == "OUTRA" and e["decisao_texto"]:
+            if e["decisao"] in ("OUTRA", "RESPOSTA") and e["decisao_texto"]:
                 rotulo = f"{rotulo} ({e['decisao_texto']})"
             frases.append(f"Decisão de {e['decisao_por']} em {_quando(e['decisao_em'])}: {rotulo}.")
         if e["estado"] == "AGUARDANDO_PRAZO" and e["prazo_ate"]:

@@ -607,6 +607,172 @@ class TestReaberturaEFalhas(Base):
         self.assertTrue(all("gateway caiu" in linha for linha in log.output))
 
 
+class TestAssistenteTextos(Base):
+    """Textos e comunicacao do assistente do WhatsApp (Hugo, 25/12)."""
+
+    PERGUNTA = "Pode deixar na portaria?"
+
+    def duvida(self):
+        return ec.abrir(self.conn, self.chamado, self.parada("PS-100"), "duvida", "MOTORISTA", AGORA,
+                        pergunta=self.PERGUNTA)[0]
+
+    def decidida(self, e, decisao, via="WHATSAPP", texto=""):
+        return ec.decidir(self.conn, e["id"], decisao, "Fulano", via, texto=texto,
+                          agora=AGORA + timedelta(minutes=10))
+
+    def ligar(self):
+        self.config["assistente_whatsapp"] = {"ativo": True}
+
+    def test_aviso_de_duvida_sem_link_com_a_pergunta(self):
+        texto = av.texto_aviso_embarcador(self.duvida(), "https://x/espera/t", AGORA)
+        self.assertEqual(texto, "❓ *Dúvida do motorista sobre o pedido*\nPedidos PS-100 · NF 4567, PS-101\n"
+                                "Destinatário: MERCADO BOM PRECO\n\n\"Pode deixar na portaria?\"\n\n"
+                                "Responda aqui no grupo.")
+
+    def test_cobranca_2_avisa_a_hora_da_saida(self):
+        d = self.duvida()
+        base = ("⏰ *Ainda sem resposta à dúvida do motorista*\nPedidos PS-100 · NF 4567, PS-101\n\n"
+                "\"Pode deixar na portaria?\"\n\nResponda aqui no grupo.")
+        saida = "\nSem resposta até 10:21, o motorista segue a rota."
+        self.assertEqual(av.texto_cobranca_embarcador(d, "https://x/espera/t", AGORA), base)
+        self.assertEqual(av.texto_cobranca_embarcador(d, "https://x/espera/t", AGORA, "10:21"), base + saida)
+        nota = dict(d, motivo="nota")
+        sem = av.texto_cobranca_embarcador(nota, "https://x/espera/t", AGORA)
+        self.assertEqual(av.texto_cobranca_embarcador(nota, "https://x/espera/t", AGORA, "10:21"), sem + saida)
+
+    def test_cobranca_sem_aviso_quando_nao_vai_seguir(self):
+        e = self.com_canal(self.abrir("PS-100"))
+        av.cobrar(self.conn, e, 1, self.config, agora=AGORA + timedelta(minutes=7), envios=self.duplo.envios())
+        [zap] = self.duplo.de("whatsapp")
+        self.assertNotIn("segue a rota", zap["texto"])
+
+    def test_nenhum_texto_ao_embarcador_fala_em_cobranca(self):
+        link, base = "https://x/espera/t", self.duvida()
+        # funcao de texto nova ao embarcador obriga a entrar aqui
+        self.assertEqual({n for n in dir(av) if n.startswith("texto_") and n.endswith("_embarcador")},
+                         {"texto_aviso_embarcador", "texto_cobranca_embarcador", "texto_reabertura_embarcador",
+                          "texto_encerramento_embarcador", "texto_confirmacao_embarcador"})
+        textos = []
+        for motivo in ec.MOTIVOS:
+            for chegada in (0, 1):
+                e = dict(base, motivo=motivo, tem_chegada=chegada)
+                textos += [av.texto_aviso_embarcador(e, link, AGORA), av.texto_cobranca_embarcador(e, link, AGORA),
+                           av.texto_cobranca_embarcador(e, link, AGORA, "10:21"),
+                           av.texto_reabertura_embarcador(e, link)]
+        for fim in ("BAIXA", "REAGENDADA", "CANCELADA", "CHAMADO_RESOLVIDO"):
+            for situacao in ("ENTREGUE", "INSUCESSO"):
+                textos.append(av.texto_encerramento_embarcador(
+                    dict(base, encerrada_motivo=fim, baixa_situacao=situacao)))
+        textos.append(av.texto_encerramento_embarcador(
+            dict(base, encerrada_motivo="BAIXA", baixa_por_codigo=[("PS-100", "entregue")])))
+        for decisao in ec.DECISOES:
+            textos.append(av.texto_confirmacao_embarcador(dict(base, decisao=decisao)))
+        for t in textos:
+            self.assertNotIn("cobrança", t.lower())
+            self.assertNotIn("reentrega", t.lower())
+
+    def test_texto_de_confirmacao_de_cada_decisao(self):
+        base, pedidos = self.duvida(), "os pedidos PS-100, PS-101"
+        for decisao, esperado in (
+                ("RESOLVIDO", f"Entendi: resolvido com o destinatário, vão receber {pedidos}. Avisei o motorista."),
+                ("AGUARDAR_15", f"Entendi: aguardar mais 15 min ({pedidos}). Avisei o motorista."),
+                ("AGUARDAR_30", f"Entendi: aguardar mais 30 min ({pedidos}). Avisei o motorista."),
+                ("RETORNAR", f"Entendi: retorno da mercadoria ({pedidos}). Avisei o motorista."),
+                ("RESPOSTA", f"Repassei ao motorista a resposta sobre {pedidos}."),
+                ("OUTRA", f"Passei a orientação sobre {pedidos} para a logística.")):
+            self.assertEqual(av.texto_confirmacao_embarcador(dict(base, decisao=decisao)), esperado)
+
+    def test_decisao_pelo_painel_fala_logistica_e_nao_embarcador(self):
+        e = dict(self.duvida(), decisao_por="maria", decisao_em="2026-12-18 10:10:00", decisao_via="PAINEL")
+        quem, pedidos = "(maria, 10:10)", "os pedidos PS-100, PS-101"
+        for decisao, esperado in (
+                ("RETORNAR", f"Orientação da logística {quem}: retorno dos pedidos PS-100, PS-101. "
+                             "Registre a não entrega no app e siga a rota."),
+                ("RESOLVIDO", f"Orientação da logística {quem}: vão receber agora {pedidos}. "
+                              "Aguarde mais um instante no local."),
+                ("AGUARDAR_15", f"Orientação da logística {quem}: aguarde mais 15 min no local ({pedidos})."),
+                ("AGUARDAR_30", f"Orientação da logística {quem}: aguarde mais 30 min no local ({pedidos}).")):
+            self.assertEqual(av.texto_decisao_motorista(dict(e, decisao=decisao)), esperado)
+        um = dict(e, codigos="PS-100", decisao="RETORNAR")
+        self.assertIn("retorno do pedido PS-100.", av.texto_decisao_motorista(um))
+
+    def test_resposta_vai_entre_aspas_com_o_nome(self):
+        d = self.decidida(self.duvida(), "RESPOSTA", texto="Pode sim")
+        self.assertEqual(av.texto_decisao_motorista(d),
+                         'Resposta do embarcador (Fulano) sobre os pedidos PS-100, PS-101: "Pode sim"')
+
+    def test_decisao_via_whatsapp_confirma_no_grupo(self):
+        d = self.decidida(self.com_canal(self.abrir("PS-100")), "AGUARDAR_15")
+        av.comunicar_decisao(self.conn, d, self.config, envios=self.duplo.envios())
+        zaps = self.duplo.de("whatsapp")
+        self.assertEqual([(z["etapa"], z["grupo_id"]) for z in zaps],
+                         [("MOTORISTA_DECISAO", GRUPO_MOT), ("CONFIRMACAO", GRUPO_EMB)])
+        self.assertEqual(zaps[1]["texto"], av.texto_confirmacao_embarcador(d))
+        ultimo = self.envios_gravados(d["id"])[-1]
+        self.assertEqual((ultimo["destino"], ultimo["etapa"]), ("GRUPO_EMBARCADOR", "CONFIRMACAO"))
+
+    def test_decisao_via_link_nao_confirma_no_grupo(self):
+        d = self.decidida(self.com_canal(self.abrir("PS-100")), "AGUARDAR_15", via="LINK")
+        av.comunicar_decisao(self.conn, d, self.config, envios=self.duplo.envios())
+        self.assertEqual([z["etapa"] for z in self.duplo.de("whatsapp")], ["MOTORISTA_DECISAO"])
+
+    def test_resposta_encerra_respondida_sem_linha_de_encerramento(self):
+        d = self.decidida(self.com_canal(self.duvida()), "RESPOSTA", texto="Pode sim")
+        av.comunicar_decisao(self.conn, d, self.config, envios=self.duplo.envios())
+        fim = ec.detalhe(self.conn, d["id"])
+        self.assertEqual((fim["estado"], fim["encerrada_motivo"]), ("ENCERRADA", "RESPONDIDA"))
+        self.assertEqual([z["etapa"] for z in self.duplo.de("whatsapp")], ["MOTORISTA_DECISAO", "CONFIRMACAO"])
+        self.assertIn('"Pode sim"', self.msgs_assistente()[-1]["texto"])
+        for motivo in ("RESPONDIDA", "SEGUIU_SEM_RESPOSTA"):
+            duplo = Duplo(self.conn)
+            av.comunicar_encerramento(self.conn, dict(fim, encerrada_motivo=motivo), self.config,
+                                      envios=duplo.envios())
+            self.assertEqual(duplo.chamadas, [], motivo)
+
+    def test_assinatura_so_com_a_chave_nova(self):
+        self.assertEqual(av.ASSINATURA, "\n\n_Assistente Fresh Log_")
+        e = self.abrir("PS-100")
+        link = av.link_da_espera(e["id"], self.config)
+        for ligada in (False, True):
+            if ligada:
+                self.ligar()
+            self.conn.execute("DELETE FROM esperas_cliente_envios")
+            self.conn.commit()
+            duplo = Duplo(self.conn)
+            with mock.patch.object(av, "link_da_espera", return_value=link):
+                av.avisar_inicio(self.conn, e, self.config, agora=AGORA, envios=duplo.envios())
+            completa = dict(e, motorista_nome="João da Silva", embarcador_curto="Emb A")
+            fim = av.ASSINATURA if ligada else ""
+            self.assertEqual([z["texto"] for z in duplo.de("whatsapp")],
+                             [av.texto_aviso_embarcador(completa, link, AGORA) + fim,
+                              av.texto_motorista_grupo(completa, "AVISO") + fim])
+        # logistica nao leva assinatura
+        duplo = Duplo(self.conn)
+        av.escalar(self.conn, self.com_canal(e), self.config, agora=AGORA, envios=duplo.envios())
+        self.assertNotIn("Assistente Fresh Log", duplo.de("logistica")[0]["texto"])
+
+    def test_duvida_escalada_sem_email_e_com_texto_proprio(self):
+        e = self.com_canal(self.duvida())
+        av.escalar(self.conn, e, self.config, agora=AGORA + timedelta(minutes=21), envios=self.duplo.envios())
+        texto = "O embarcador ainda não respondeu. A logística vai te orientar."
+        self.assertEqual(av.TEXTO_ESCALADA_DUVIDA, texto)
+        self.assertEqual(self.duplo.de("email"), [])
+        self.assertEqual(len(self.duplo.de("logistica")), 1)
+        self.assertEqual(self.msgs_assistente()[-1]["texto"], texto)
+        [zap] = self.duplo.de("whatsapp")
+        self.assertTrue(zap["texto"].endswith(texto), zap["texto"])
+
+    def test_passar_para_logistica_poe_na_fila_e_avisa_o_grupo(self):
+        e = self.com_canal(self.abrir("PS-100"))
+        av.passar_para_logistica(self.conn, e, "📝 *Titulo*", "Situacao tal", self.config, etapa="AMBIGUA",
+                                 envios=self.duplo.envios())
+        self.assertEqual(self.status_chamado(), ch.STATUS_AGUARDANDO_FL)
+        [log] = self.duplo.de("logistica")
+        self.assertEqual((log["espera_id"], log["etapa"]), (e["id"], "LOGISTICA_AMBIGUA"))
+        self.assertTrue(log["texto"].startswith("📝 *Titulo*\nSituacao tal\nMotorista: João da Silva"), log["texto"])
+        self.assertEqual(self.duplo.de("whatsapp") + self.duplo.de("email"), [])
+
+
 class TestPergunta30(Base):
     def motorista(self):
         return {"cpf": CPF, "nome": "joão da silva", "agent_id": AGENT}

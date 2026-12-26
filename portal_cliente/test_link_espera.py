@@ -483,6 +483,19 @@ class PaginaEspera(unittest.TestCase):
         self.assertIn("Esta espera foi encerrada: a situação foi resolvida.", pagina)
         self.assertNotIn("Fresh Log já resolveu", pagina)
 
+    def test_resposta_do_assistente_aparece_com_o_texto_e_o_motivo_do_fim(self):
+        eid = self._espera(motivo="duvida")
+        ec.decidir(self.conn, eid, "RESPOSTA", "Maria Souza", "WHATSAPP", texto="Pode sim")
+        ec.encerrar(self.conn, eid, "RESPONDIDA")
+        c = self._cliente()
+        pagina = c.get(self._url(eid)).get_data(as_text=True)
+        self.assertIn("Resposta do embarcador (Pode sim).", pagina)
+        self.assertIn("A dúvida do motorista foi respondida.", pagina)
+        outra = self._espera()
+        ec.encerrar(self.conn, outra, "SEGUIU_SEM_RESPOSTA")
+        self.assertIn("O motorista seguiu a rota. A logística combina a nova entrega.",
+                      c.get(self._url(outra)).get_data(as_text=True))
+
     def test_token_invalido_404_em_todas_as_rotas(self):
         c = self._cliente()
         for r in (c.get("/espera/lixo"), c.post("/espera/lixo/decidir", data={}), c.get("/espera/lixo/foto/a.jpg")):

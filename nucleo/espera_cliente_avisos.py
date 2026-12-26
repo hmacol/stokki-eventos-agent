@@ -46,6 +46,8 @@ TEXTO_LOGISTICA_TAMBEM = "A logística também já foi avisada e vai falar com o
 TEXTO_FOTO_NOTA ="Se puder, mande a foto da nota pelo botão da câmera."
 TEXTO_COBRANCA_CHAT = "Cobramos o embarcador de novo às {hora}. Aguarde mais um instante."
 TEXTO_ESCALADA = "O embarcador ainda não respondeu. A logística vai ligar para o cliente. Aguarde mais um instante."
+TEXTO_ESCALADA_DUVIDA = "O embarcador ainda não respondeu. A logística vai te orientar."
+ASSINATURA = "\n\n_Assistente Fresh Log_"   # so nos grupos e com assistente_whatsapp.ativo
 URL_BASE_PADRAO = "https://app.freshhub.com.br/cliente"
 
 _MOTIVOS_FOTO = ("vazio_nota", "nota")
@@ -137,7 +139,11 @@ def _etapa(espera: dict, base: str) -> str:
 
 def texto_aviso_embarcador(espera: dict, link: str, agora: datetime) -> str:
     """Sem chegada registrada nao diz "No local desde". `agora` fica na assinatura do plano
-    (o aviso mostra a hora da chegada, nao o tempo decorrido)."""
+    (o aviso mostra a hora da chegada, nao o tempo decorrido). Duvida do motorista nao leva link."""
+    if espera.get("motivo") == "duvida":
+        return (f"❓ *Dúvida do motorista sobre o pedido*\n{_linha_pedidos(espera)}\n"
+                f"Destinatário: {espera.get('destinatario_nome') or ''}\n\n\"{espera.get('pergunta') or ''}\"\n\n"
+                "Responda aqui no grupo.")
     linhas =["🚚 *Motorista aguardando no destinatário*", _linha_pedidos(espera),
               f"Destinatário: {espera.get('destinatario_nome') or ''}", f"Motivo: {_rotulo_motivo(espera)}"]
     if espera.get("tem_chegada"):
@@ -145,13 +151,18 @@ def texto_aviso_embarcador(espera: dict, link: str, agora: datetime) -> str:
     return "\n".join(linhas) + f"\n\nDiga o que o motorista deve fazer: {link}"
 
 
-def texto_cobranca_embarcador(espera: dict, link: str, agora: datetime) -> str:
-    """Sem chegada registrada nao diz "no local" (conta do toque do motorista)."""
+def texto_cobranca_embarcador(espera: dict, link: str, agora: datetime, avisa_saida_as: str = "") -> str:
+    """Sem chegada registrada nao diz "no local" (conta do toque do motorista). `avisa_saida_as`
+    ("HH:MM") avisa a hora em que o motorista segue a rota."""
+    saida = f"\nSem resposta até {avisa_saida_as}, o motorista segue a rota." if avisa_saida_as else ""
+    if espera.get("motivo") == "duvida":
+        return (f"⏰ *Ainda sem resposta à dúvida do motorista*\n{_linha_pedidos(espera)}\n\n"
+                f"\"{espera.get('pergunta') or ''}\"\n\nResponda aqui no grupo.{saida}")
     tempo = (f"há {_minutos(espera, agora)} min no local" if espera.get("tem_chegada")
              else f"aguardando há {_minutos(espera, agora)} min")
     return (f"⏰ *Ainda sem resposta · motorista {tempo}*\n"
             f"{_linha_pedidos(espera)}\nDestinatário: {espera.get('destinatario_nome') or ''}\n\n"
-            f"Diga o que o motorista deve fazer: {link}")
+            f"Diga o que o motorista deve fazer: {link}{saida}")
 
 
 def texto_reabertura_embarcador(espera: dict, link: str) -> str:
@@ -181,12 +192,30 @@ def texto_encerramento_embarcador(espera: dict) -> str:
     return f"{inicio} · {_linha_pedidos(espera)} ({espera.get('destinatario_nome') or ''})"
 
 
+def texto_confirmacao_embarcador(espera: dict) -> str:
+    """Retorno no grupo do embarcador quando a decisao veio por WhatsApp."""
+    decisao, pedidos = espera.get("decisao"), _o_pedido(espera)
+    if decisao == "RESOLVIDO":
+        return f"Entendi: resolvido com o destinatário, vão receber {pedidos}. Avisei o motorista."
+    if decisao in ("AGUARDAR_15", "AGUARDAR_30"):
+        return f"Entendi: aguardar mais {decisao.rsplit('_', 1)[1]} min ({pedidos}). Avisei o motorista."
+    if decisao == "RETORNAR":
+        return f"Entendi: retorno da mercadoria ({pedidos}). Avisei o motorista."
+    if decisao == "RESPOSTA":
+        return f"Repassei ao motorista a resposta sobre {pedidos}."
+    return f"Passei a orientação sobre {pedidos} para a logística."
+
+
+def _texto_escalada(espera: dict) -> str:
+    return TEXTO_ESCALADA_DUVIDA if espera.get("motivo") == "duvida" else TEXTO_ESCALADA
+
+
 def texto_motorista_grupo(espera: dict, etapa: str) -> str:
     """etapa AVISO | ESCALADA | DECISAO."""
     if etapa == "DECISAO":
         return texto_decisao_motorista(espera)
     if etapa == "ESCALADA":
-        return f"{_linha_pedidos(espera)} ({espera.get('destinatario_nome') or ''}). {TEXTO_ESCALADA}"
+        return f"{_linha_pedidos(espera)} ({espera.get('destinatario_nome') or ''}). {_texto_escalada(espera)}"
     nome = _primeiro_nome(espera)
     acionamos = f"{nome}, já acionamos" if nome else "Já acionamos"
     return (f"{acionamos} o embarcador sobre {_o_pedido(espera)} ({espera.get('destinatario_nome') or ''}). "
@@ -196,6 +225,17 @@ def texto_motorista_grupo(espera: dict, etapa: str) -> str:
 def texto_decisao_motorista(espera: dict) -> str:
     """Sempre cita os pedidos. OUTRA nunca leva o texto do embarcador."""
     decisao, quem, pedidos = espera.get("decisao"), _quem(espera), _o_pedido(espera)
+    if decisao == "RESPOSTA":
+        return (f"Resposta do embarcador ({espera.get('decisao_por') or 'embarcador'}) sobre {pedidos}: "
+                f"\"{espera.get('decisao_texto') or ''}\"")
+    if espera.get("decisao_via") == "PAINEL":   # quem decidiu foi a logistica, nao o embarcador
+        orientacao = f"Orientação da logística {quem}:"
+        if decisao == "RETORNAR":   # "d" + "o pedido" / "os pedidos"
+            return f"{orientacao} retorno d{pedidos}. Registre a não entrega no app e siga a rota."
+        if decisao == "RESOLVIDO":
+            return f"{orientacao} vão receber agora {pedidos}. Aguarde mais um instante no local."
+        if decisao in ("AGUARDAR_15", "AGUARDAR_30"):
+            return f"{orientacao} aguarde mais {decisao.rsplit('_', 1)[1]} min no local ({pedidos})."
     if decisao == "RETORNAR":
         return (f"Retorno autorizado pelo embarcador {quem} para {pedidos}. "
                 "Registre a não entrega no app e siga a rota.")
@@ -266,6 +306,8 @@ def _whatsapp(conn, envios: Envios, espera: dict, destino: str, etapa_registro: 
     if not grupo:
         _registrar(conn, espera["id"], destino, etapa_registro, "sem_grupo", "Sem grupo de WhatsApp vinculado.")
         return "sem_grupo"
+    if destino in ("GRUPO_EMBARCADOR", "GRUPO_MOTORISTA") and ec.assistente_ligado(config):
+        texto += ASSINATURA
     try:
         situacao = envios.whatsapp(espera["id"], etapa_envio, grupo["grupo_id"], grupo.get("grupo_nome") or "",
                                    texto, config)
@@ -351,6 +393,15 @@ def _fila(conn, espera: dict, config: dict) -> None:
     msg = (do_motorista or msgs or [None])[-1]
     if msg:
         ch.em_segundo_plano(ch.email_para_atendimento, c, msg, config, novo=True)
+
+
+def _entrar_na_fila(conn, espera: dict, etapa: str, config: dict) -> None:
+    """_fila que nunca levanta: falha na fila nao pode calar a logistica nem o motorista."""
+    try:
+        _fila(conn, espera, config)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("espera %s: chamado nao entrou na fila da logistica", espera["id"])
+        _registrar(conn, espera["id"], "FILA_LOGISTICA", etapa, "falhou", f"O chamado não entrou na fila: {exc}")
 
 
 def _ainda_aberta(conn, espera_id: int) -> bool:
@@ -456,11 +507,7 @@ def cobrar(conn, espera: dict, numero: int, config: dict, *, agora=None, envios=
 
 def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisar_motorista: bool) -> None:
     ec.marcar_escalada(conn, e["id"], agora)
-    try:   # a escalada ja esta marcada: falha na fila nao pode calar a logistica nem o motorista
-        _fila(conn, e, config)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("espera %s: chamado nao entrou na fila da logistica", e["id"])
-        _registrar(conn, e["id"], "FILA_LOGISTICA", "ESCALADA", "falhou", f"O chamado não entrou na fila: {exc}")
+    _entrar_na_fila(conn, e, "ESCALADA", config)   # a escalada ja esta marcada
     canal = e.get("canal")
     if canal == "GRUPO":
         situacao = "O embarcador não respondeu no grupo."
@@ -470,12 +517,12 @@ def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisa
         situacao = "O aviso ao embarcador não saiu (sem grupo e sem e-mail)."
     _logistica(conn, envios, e, "ESCALADA",
                _texto_logistica(e, config, agora, "🚨 *Ligar para o cliente: motorista aguardando*", situacao), config)
-    if canal == "GRUPO":   # o aviso foi so pelo grupo: agora tambem por e-mail
+    if canal == "GRUPO" and e.get("motivo") != "duvida":   # o aviso foi so pelo grupo: agora tambem por e-mail
         assunto = f"Motorista aguardando no destinatário, sem resposta: {', '.join(_codigos(e))}"
         intro = "O motorista da Fresh Log continua aguardando no destinatário e ainda não recebemos a sua orientação."
         _email_embarcador(conn, envios, e, "ESCALADA", assunto, intro, link_da_espera(e["id"], config), config)
     if avisar_motorista and _ainda_aberta(conn, e["id"]):   # decidida durante os envios: nada de "aguarde"
-        _chat(conn, e, TEXTO_ESCALADA)
+        _chat(conn, e, _texto_escalada(e))
         _motorista_grupo(conn, envios, e, "ESCALADA", config)
 
 
@@ -485,9 +532,19 @@ def escalar(conn, espera: dict, config: dict, *, agora=None, envios=None) -> Non
     _escalar(conn, _completa(conn, espera), config, agora or datetime.now(), _env(envios), avisar_motorista=True)
 
 
+def passar_para_logistica(conn, espera: dict, titulo: str, situacao: str, config: dict, *, etapa: str,
+                          envios=None) -> None:
+    """Chamado na fila e aviso no grupo da logistica."""
+    e = _completa(conn, espera)
+    _entrar_na_fila(conn, e, etapa, config)
+    _logistica(conn, _env(envios), e, etapa,
+               _texto_logistica(e, config, datetime.now(), titulo, situacao), config)
+
+
 def comunicar_decisao(conn, espera: dict, config: dict, *, envios=None) -> None:
     """Orientacao ao motorista no chat e no grupo. OUTRA: o texto do embarcador vai so para a
-    logistica (grupo dela) e o chamado entra na fila."""
+    logistica (grupo dela) e o chamado entra na fila. Decisao por WhatsApp e confirmada no grupo
+    do embarcador; RESPOSTA encerra a espera (RESPONDIDA)."""
     envios = _env(envios)
     fresca = ec.detalhe(conn, espera["id"])
     if fresca and fresca["estado"] != "ENCERRADA":
@@ -510,6 +567,11 @@ def comunicar_decisao(conn, espera: dict, config: dict, *, envios=None) -> None:
         _logistica(conn, envios, e, "DECISAO_OUTRA",
                    _texto_logistica(e, config, agora, "📝 *Orientação do embarcador para o motorista*", situacao),
                    config)
+    if e.get("decisao_via") == "WHATSAPP":
+        _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", "CONFIRMACAO", _etapa(e, "CONFIRMACAO"),
+                  _grupo_embarcador(conn, e), texto_confirmacao_embarcador(e), config)
+    if e["decisao"] == "RESPOSTA":
+        ec.encerrar(conn, e["id"], "RESPONDIDA")
 
 
 def comunicar_reabertura(conn, espera: dict, config: dict, *, envios=None) -> None:
@@ -528,8 +590,10 @@ def comunicar_reabertura(conn, espera: dict, config: dict, *, envios=None) -> No
 
 def comunicar_encerramento(conn, espera: dict, config: dict, *, envios=None) -> None:
     """Uma linha no grupo do embarcador. Nada se o canal nunca foi GRUPO. EXPIRADA (12 h ou rota
-    concluida) encerra calada: nada a ninguem."""
-    if espera.get("canal") != "GRUPO" or espera.get("encerrada_motivo") == "EXPIRADA":
+    concluida) encerra calada: nada a ninguem. RESPONDIDA e SEGUIU_SEM_RESPOSTA tambem: as
+    mensagens proprias ja sairam."""
+    if espera.get("canal") != "GRUPO" or espera.get("encerrada_motivo") in (
+            "EXPIRADA", "RESPONDIDA", "SEGUIU_SEM_RESPOSTA"):
         return
     envios = _env(envios)
     e = dict(espera)
