@@ -16,6 +16,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs
 
 _AQUI = Path(__file__).parent
 _RAIZ = _AQUI.parent
@@ -62,7 +63,9 @@ class Base(unittest.TestCase):
         for p in (mock.patch.object(entregas_na_data, "caminho_banco", return_value=self.db),
                   mock.patch.object(menu_fixadas, "DB_PATH", self.db),
                   mock.patch.object(acesso_telas, "DB_PATH", self.db),
-                  mock.patch.object(painel_agentes, "_carregar_config", return_value=CONFIG)):
+                  mock.patch.object(painel_agentes, "_carregar_config", return_value=CONFIG),
+                  # "hoje" da correcao: a data aceita tem intervalo e o teste nao pode vencer
+                  mock.patch.object(datas, "datetime", mock.Mock(now=lambda: datetime(2026, 11, 20, 12, 0)))):
             p.start()
             self.addCleanup(p.stop)
         painel_agentes.app.config["TESTING"] = True
@@ -181,6 +184,37 @@ class TestPagina(Base):
         html = self.html(TELA + "?situacao=SEM_DATA")
         self.assertEqual(self.pedidos(html), ["PS-S"])
         self.assertEqual(self.linha(html, "PS-S").count("Aguardando o cliente informar a data"), 1)
+        self.assertNotIn("aberto há", self.linha(html, "PS-S"))   # sem entrada guardada
+
+    def test_sem_data_mostra_a_idade_do_pedido(self):
+        conn = self.conn()
+        conn.execute("UPDATE agente_datas_devidas SET entrada_em = ?",
+                     ((datetime.now() - timedelta(days=3, hours=1)).strftime(banco.FMT),))
+        conn.commit()
+        self.assertIn("aberto há 3 dias", self.linha(self.html(TELA + "?situacao=SEM_DATA"), "PS-S"))
+        self.assertNotIn("aberto há", self.linha(self.html(), "PS-R1"))
+
+    def test_retroativo_tem_rotulo(self):
+        conn = self.conn()
+        conn.execute("UPDATE agente_datas_devidas SET retroativa = 1 WHERE codigo_base = 'PS-A'")
+        conn.commit()
+        html = self.html()
+        self.assertIn("anterior ao acompanhamento", self.linha(html, "PS-A"))
+        self.assertNotIn("anterior ao acompanhamento", self.linha(html, "PS-R1"))
+
+    def test_link_do_vigia_abre_filtrado_no_pedido(self):
+        conn = self.conn()
+        conn.execute("UPDATE agente_situacoes SET codigo_ativo = 'PS-7-R1, PS-8' WHERE codigo_base = 'PS-R1'")
+        conn.commit()
+        linha = re.search(r'<tr data-pedido="PS-R1".*?</tr>', self.html(), re.S).group(0)
+        link = html_lib.unescape(re.search(r'href="([^"]*)">ver no Vigia', linha).group(1))
+        caminho, _, query = link.partition("?")
+        self.assertEqual((caminho, parse_qs(query)), ("/vigia", {"aba": ["abertos"], "busca": ["PS-7-R1, PS-8"]}))
+
+    def test_campos_de_data_tem_limites(self):
+        html = self.html()
+        self.assertRegex(html, r'<input type="date" id="f-data"[^>]* min="2020-01-01"')
+        self.assertRegex(html, r'<input type="date" id="d-data"[^>]* min="2026-09-21" max="2027-11-20"')
 
     def test_filtros(self):
         casos = {"?situacao=NO_PRAZO": ["PS-N1"], "?regiao=Santos": ["PS-R2"], "?embarcador=bravo": ["PS-R2"],
@@ -249,7 +283,25 @@ class TestCorrigirData(Base):
     def test_mesma_data_avisa_que_nada_mudou(self):
         r = self.post(self.URL, "logistica", {"data": "2026-11-22", "motivo": "x"})
         self.assertEqual((r.status_code, r.get_json()), (200, {
-            "ok": True, "mudou": False, "mensagem": "A data devida ja era essa; nada mudou."}))
+            "ok": True, "mudou": False, "mensagem": "A data devida já era essa; nada mudou."}))
+        self.assertEqual(datas.historico(self.conn(), "PS-R1"), [])
+
+    def test_data_implausivel_e_recusada(self):
+        r = self.post(self.URL, "logistica", {"data": "0026-11-25", "motivo": "x"})
+        self.assertEqual((r.status_code, r.get_json()["erro"]),
+                         (400, "Data fora do intervalo aceito (de 21/09/2026 a 20/11/2027)."))
+        self.assertEqual(datas.historico(self.conn(), "PS-R1"), [])
+        self.assertIn("22/11", self.linha(self.html(), "PS-R1"))
+
+    def test_pedido_encerrado_nao_e_corrigido(self):
+        conn = self.conn()
+        conn.execute("INSERT INTO agente_desfechos (codigo_base, desfecho, fechado_em) "
+                     "VALUES ('PS-R1', 'ENTREGUE', '2026-11-20 14:30:00')")
+        conn.commit()
+        for data in ("2026-11-25", "2026-11-22"):   # data nova e a mesma data
+            r = self.post(self.URL, "logistica", {"data": data, "motivo": "x"})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("já foi encerrado", r.get_json()["erro"])
         self.assertEqual(datas.historico(self.conn(), "PS-R1"), [])
 
     def test_corrigir_sem_motivo_da_400(self):
@@ -355,6 +407,7 @@ class TestFicha(Base):
         self.assertIn("Data devida", html)
         self.assertIn("Corrigir data devida", html)
         self.assertIn('data-corrigir="PS-501" data-vigente="2026-11-22"', html)
+        self.assertRegex(html, r'<input type="date" id="d-data"[^>]* min="2026-09-21" max="2027-11-20"')
         texto = self.texto()
         for trecho in ("22/11", "Em risco", "Sem rota para 22/11", "Entrar em rascunho ou rota", "até 22:30 de 21/11"):
             self.assertIn(trecho, texto)

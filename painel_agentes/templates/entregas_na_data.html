@@ -106,7 +106,7 @@
     <select id="f-reg" name="regiao"><option value="">Todas</option>
       {% for r in regioes %}<option value="{{ r }}"{% if r == filtros.regiao %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></div>
   <div class="campo"><label for="f-data">Data devida</label>
-    <input type="date" id="f-data" name="data" value="{{ filtros.data }}"></div>
+    <input type="date" id="f-data" name="data" value="{{ filtros.data }}" min="2020-01-01"></div>
   <label class="check"><input type="checkbox" name="so_sensiveis" value="1"{% if filtros.so_sensiveis %} checked{% endif %}> Só sensíveis</label>
   <button type="submit" class="botao">Filtrar</button>
   {% if filtros.values() | select | list %}<a class="botao neutro" href="{{ url_for('entregas_na_data') }}">Limpar</a>{% endif %}
@@ -121,9 +121,10 @@
     {% for it in itens %}
       <tr data-pedido="{{ it.codigo_base }}">
         <td><span class="pilula {{ it.situacao }}">{{ it.rotulo }}</span></td>
-        <td class="nq"><b>{{ it.codigo }}</b>{% if it.sensivel %} <span class="estrela" title="Cliente sensível">★</span>{% endif %}</td>
+        <td class="nq"><b>{{ it.codigo }}</b>{% if it.sensivel %} <span class="estrela" title="Cliente sensível">★</span>{% endif %}
+          {% if it.retroativa %}<div class="menorzinho">anterior ao acompanhamento</div>{% endif %}</td>
         <td>{{ it.destinatario or 'Destinatário não informado' }}<div class="menorzinho">{{ it.embarcador or '' }}</div></td>
-        <td>{% if it.sem_data %}{{ it.motivo }}{% else %}<span class="nq">{{ it.devida }}</span>{% endif %}
+        <td>{% if it.sem_data %}{{ it.motivo }}{% if it.idade %}<div class="menorzinho nq">aberto {{ it.idade }}</div>{% endif %}{% else %}<span class="nq">{{ it.devida }}</span>{% endif %}
           {% if it.original %}<div class="menorzinho nq">original {{ it.original }}</div>{% endif %}
           {% if it.planejado %}<div class="menorzinho nq">planejado para {{ it.planejado }}</div>{% endif %}
           {% if it.corrigida %}<div class="menorzinho">data corrigida; a situação muda na próxima apuração</div>{% endif %}</td>
@@ -133,7 +134,7 @@
         <td>{{ it.falta or '—' }}{% if it.prazo %}<div class="menorzinho">{{ it.prazo }}</div>{% endif %}</td>
         <td><div class="acoes-linha">
           <a href="{{ url_for('consulta_pedido', codigo=it.codigo, base=it.codigo_base) }}">ficha</a>
-          <a href="{{ url_for('vigia_pedidos') }}">ver no Vigia</a>
+          <a href="{{ url_for('vigia_pedidos', aba='abertos', busca=it.codigo) }}">ver no Vigia</a>
           {% if pode_data %}<button type="button" class="link" data-corrigir="{{ it.codigo_base }}" data-vigente="{{ it.vigente or '' }}">corrigir data</button>{% endif %}
         </div></td>
       </tr>
@@ -150,7 +151,7 @@
   <form id="form-data">
     <h3 id="dlg-titulo">Corrigir data devida</h3>
     <div class="menorzinho" id="dlg-sub"></div>
-    <div class="campo"><label for="d-data">Nova data</label><input type="date" id="d-data" required></div>
+    <div class="campo"><label for="d-data">Nova data</label><input type="date" id="d-data" required min="{{ data_min }}" max="{{ data_max }}"></div>
     <div class="campo"><label for="d-motivo">Motivo</label>
       <textarea id="d-motivo" rows="3" required placeholder="Ex.: cliente pediu para receber na quinta"></textarea></div>
     <div class="msg-erro" id="d-msg" role="alert"></div>

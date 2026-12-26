@@ -158,7 +158,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              docs/superpowers/specs/2026-12-25-agente-logistica-design.md e plano em
                                              docs/superpowers/plans/2026-12-25-agente-logistica-etapa1-enxergar.md.
                                              Construído no ramo agente-logistica, SEM push e SEM deploy: timer não
-                                             instalado na VPS e a rotina nunca rodou em dado real.
+                                             instalado na VPS e a rotina nunca rodou em dado real. O tour guiado
+                                             (spec 6.5) e a aba "Perguntar ao agente" (spec 6.6) NÃO foram construídos.
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
  Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)

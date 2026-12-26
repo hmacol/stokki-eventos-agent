@@ -105,7 +105,7 @@
   <form id="form-data">
     <h3 id="dlg-titulo">Corrigir data devida</h3>
     <div class="suave" id="dlg-sub"></div>
-    <div class="campo"><label for="d-data">Nova data</label><input type="date" id="d-data" required></div>
+    <div class="campo"><label for="d-data">Nova data</label><input type="date" id="d-data" required min="{{ ficha.data_min }}" max="{{ ficha.data_max }}"></div>
     <div class="campo"><label for="d-motivo">Motivo</label>
       <textarea id="d-motivo" rows="3" required placeholder="Ex.: cliente pediu para receber na quinta"></textarea></div>
     <div id="d-msg" role="alert"></div>

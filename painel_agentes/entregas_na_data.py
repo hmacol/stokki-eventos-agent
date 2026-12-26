@@ -159,14 +159,22 @@ def _documento(doc: str) -> str:
     return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
 
 
-def _linha(item: dict, vigente: str | None) -> dict:
+def _limites_da_correcao() -> dict:
+    """min e max do campo de data da correcao (a recusa de verdade e a de datas.corrigir)."""
+    menor, maior = datas.intervalo_aceito()
+    return {"data_min": menor.isoformat(), "data_max": maior.isoformat()}
+
+
+def _linha(item: dict, vigente: str | None, agora: datetime) -> dict:
     """Um pedido pronto pra tela. `vigente` = data que vale agora; a do item e a da ultima apuracao."""
     corrigida = vigente != item["data_vigente"]
+    entrada = _momento(item["entrada_em"])
     return {
         "codigo_base": item["codigo_base"], "codigo": item["codigo_ativo"] or item["codigo_base"],
         "situacao": item["situacao"], "rotulo": _ROTULO[item["situacao"]], "sensivel": item["sensivel"],
         "destinatario": item["destinatario_nome"], "embarcador": item["embarcador_nome"],
         "sem_data": item["situacao"] == "SEM_DATA" and not corrigida, "corrigida": corrigida,
+        "idade": _idade(entrada, agora) if entrada else "", "retroativa": item["retroativa"],
         "vigente": vigente, "devida": _ddmm(vigente),
         "original": _ddmm(item["data_original"]) if item["data_original"] != vigente else "",
         "planejado": _ddmm(item["planejado_para"]) if item["planejado_para"] != vigente else "",
@@ -186,7 +194,7 @@ def _filtros(args) -> dict:
     return f
 
 
-def _dados_pedidos(conn: sqlite3.Connection, filtros: dict) -> dict:
+def _dados_pedidos(conn: sqlite3.Connection, filtros: dict, agora: datetime) -> dict:
     vigentes = {r[0]: r[1] for r in conn.execute(
         "SELECT s.codigo_base, d.data_vigente FROM agente_situacoes s "
         "JOIN agente_datas_devidas d ON d.codigo_base = s.codigo_base")}
@@ -195,7 +203,7 @@ def _dados_pedidos(conn: sqlite3.Connection, filtros: dict) -> dict:
         return [r[0] for r in conn.execute(
             f"SELECT DISTINCT {coluna} FROM agente_situacoes WHERE {coluna} != '' ORDER BY {coluna}")]
 
-    return {"itens": [_linha(i, vigentes.get(i["codigo_base"], i["data_vigente"]))
+    return {"itens": [_linha(i, vigentes.get(i["codigo_base"], i["data_vigente"]), agora)
                       for i in consulta.listar(conn, filtros)],
             "regioes": distintos("regiao"), "embarcadores": distintos("embarcador_nome")}
 
@@ -243,7 +251,7 @@ def ficha_da_tela(codigo: str, base: str = "", *, nivel: str, telas) -> dict | N
         "data": _isolado(None, _ficha_data, d) if d else None,
         "situacao": _isolado(None, _ficha_situacao, s, d) if s else None,
         "desfecho": _isolado(None, _ficha_desfecho, x) if x else None,
-        "secoes": _ficha_secoes(f, datetime.now()),
+        "secoes": _ficha_secoes(f, datetime.now()), **_limites_da_correcao(),
     }
 
 
@@ -438,7 +446,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
         agora = datetime.now()
         conn = conectar()
         try:
-            dados = _dados_sensiveis(conn) if aba == "sensiveis" else _dados_pedidos(conn, filtros)
+            dados = _dados_sensiveis(conn) if aba == "sensiveis" else _dados_pedidos(conn, filtros, agora)
             contagem = consulta.contar(conn)
             indicador = consulta.indicador(conn, agora.date())
             apurado = _momento(consulta.ultima_apuracao(conn))
@@ -450,7 +458,8 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
             situacoes=SITUACOES, tipos=TIPOS,
             apurado=apurado, apurado_idade=_idade(apurado, agora) if apurado else "",
             retrato=retrato, retrato_idade=_idade(retrato, agora) if retrato else "",
-            pode_data=g.nivel_acesso in NIVEIS_DATA, pode_sensivel=g.nivel_acesso in NIVEIS_SENSIVEL, **dados)
+            pode_data=g.nivel_acesso in NIVEIS_DATA, pode_sensivel=g.nivel_acesso in NIVEIS_SENSIVEL,
+            **_limites_da_correcao(), **dados)
 
     @app.route("/api/entregas-na-data/data-devida/<codigo_base>", methods=["POST"])
     @requer_auth(niveis=NIVEIS_DATA)
@@ -460,9 +469,9 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
             nova, motivo = _data(corpo), _texto(corpo, "motivo", "motivo")
             atual = conn.execute("SELECT data_vigente FROM agente_datas_devidas WHERE codigo_base = ?",
                                  (codigo_base,)).fetchone()
-            if atual and atual["data_vigente"] == nova.isoformat():   # datas.corrigir nao gravaria nem avisaria
-                return {"mudou": False, "mensagem": "A data devida ja era essa; nada mudou."}
             datas.corrigir(conn, codigo_base, nova, motivo, _por())
+            if atual and atual["data_vigente"] == nova.isoformat():   # datas.corrigir nao grava nem avisa
+                return {"mudou": False, "mensagem": "A data devida já era essa; nada mudou."}
             return {"mudou": True}
         return _gravar(acao)
 
