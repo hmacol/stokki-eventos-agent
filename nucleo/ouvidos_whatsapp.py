@@ -13,7 +13,6 @@ numeros_equipe.
 """
 import logging
 import re
-import sqlite3
 from datetime import datetime, timedelta
 
 import integracao_openwa
@@ -103,7 +102,8 @@ def normalizar(bruta: dict, grupo_id: str) -> dict | None:
 def telefone_do_autor(conn, cfg_openwa: dict, autor: str, *,
                       resolver=integracao_openwa.telefone_do_lid) -> str:
     """Digitos do telefone de quem mandou, ou "". '@lid' usa o cache ouvidos_contatos;
-    falha do gateway nao vai pro cache (tenta de novo na proxima)."""
+    falha do gateway nao vai pro cache (tenta de novo na proxima).
+    Comita; nao chamar com transacao aberta."""
     autor = str(autor or "")
     if autor.endswith("@c.us"):
         return _digitos(autor.split("@")[0])
@@ -142,6 +142,11 @@ def eh_da_equipe(de: str, config: dict) -> bool:
     return bool(alvo) and alvo in {_ddd_e_8(n) for n in equipe(config)}
 
 
+def eh_do_motorista(de: str, grupo: dict) -> bool:
+    """`grupo` e um item de grupos_de_motoristas (telefones ja em DDD + 8 digitos)."""
+    return bool(de) and _ddd_e_8(de) in grupo["telefones"]
+
+
 # ── Grupos que sao lidos ───────────────────────────────────────────────────────
 
 def _no_piloto(config, grupos: list[dict]) -> list[dict]:
@@ -175,13 +180,15 @@ def grupos_de_motoristas(conn, config: dict, agora: datetime) -> list[dict]:
             continue
         saida[vinculo["grupo_id"]] = {
             "grupo_id": vinculo["grupo_id"], "grupo_nome": vinculo["grupo_nome"], "agent_id": rota["agent_id"],
-            "rota_id": rota["id"], "telefones": gm._chaves_telefone(pessoa), "motorista": dict(motorista)}
+            "rota_id": rota["id"], "telefones": {_ddd_e_8(t) for t in gm._chaves_telefone(pessoa)},
+            "motorista": dict(motorista)}
     return _no_piloto(config, list(saida.values()))
 
 
 def grupos_de_embarcadores(conn, config: dict, agora: datetime) -> list[dict]:
     """Um item por grupo vinculado com acionamento nao encerrado ou encerrado ha menos de
-    30 min. Grupo de varios remetentes (grupo economico) junta as esperas de todos."""
+    30 min. Grupo de varios remetentes (grupo economico) junta as esperas de todos.
+    Comita; nao chamar com transacao aberta."""
     ge.garantir_tabela(conn)
     ec.garantir_tabelas(conn)
     linhas = conn.execute(
@@ -209,17 +216,13 @@ def _normalizadas(brutas: list[dict], grupo_id: str) -> list[dict]:
     return list(por_id.values())
 
 
-def _com_telefone(conn, cfg_openwa: dict, mensagens: list[dict], resolver) -> list[dict]:
-    for msg in mensagens:
-        msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
-    return mensagens
-
-
 def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               listar=integracao_openwa.listar_mensagens,
               resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
-    """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras). None,
-    com o cursor parado, quando o gateway nao respondeu."""
+    """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras), da mais
+    antiga pra mais nova. None quando o gateway nao respondeu. NAO avanca o cursor: quem consome
+    chama avancar_cursor depois de tratar e registrar. Para na primeira mensagem cujo '@lid' nao
+    foi resolvido (ela e as seguintes voltam na proxima rodada)."""
     garantir_tabelas(conn)
     desde = agora - timedelta(minutes=JANELA_MAX_MIN)
     cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
@@ -228,27 +231,46 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
     brutas = listar(cfg_openwa, grupo_id, desde)
     if brutas is None:
         return None
-    lidas = _normalizadas(brutas, grupo_id)
-    novas = _com_telefone(conn, cfg_openwa, [m for m in lidas if not ja_tratada(conn, m["wa_id"])], resolver)
-    if lidas:
-        conn.execute("INSERT OR REPLACE INTO ouvidos_cursor (grupo_id, ate) VALUES (?,?)",
-                     (grupo_id, ec._txt(max(m["quando"] for m in lidas))))
-        conn.commit()
+    novas = []
+    for msg in _normalizadas(brutas, grupo_id):
+        if ja_tratada(conn, msg["wa_id"]):
+            continue
+        msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
+        if not msg["de"] and msg["autor"].endswith("@lid"):
+            logger.warning("Grupo %s: remetente @lid sem telefone; leitura para nele ate a proxima rodada",
+                           grupo_id)
+            break
+        novas.append(msg)
     return novas
+
+
+def avancar_cursor(conn, grupo_id: str, ate: datetime) -> None:
+    """Leva o cursor do grupo ate `ate`, nunca pra tras. Comita; nao chamar com transacao aberta."""
+    garantir_tabelas(conn)
+    conn.execute("INSERT INTO ouvidos_cursor (grupo_id, ate) VALUES (?,?) "
+                 "ON CONFLICT(grupo_id) DO UPDATE SET ate = MAX(ate, excluded.ate)", (grupo_id, ec._txt(ate)))
+    conn.commit()
 
 
 def ler_janela(conn, cfg_openwa: dict, grupo_id: str, desde: datetime, *,
                listar=integracao_openwa.listar_mensagens,
-               resolver=integracao_openwa.telefone_do_lid) -> list[dict]:
-    """Contexto para a IA: nao mexe no cursor nem em ouvidos_mensagens. [] se o gateway falhar."""
-    lidas = _normalizadas(listar(cfg_openwa, grupo_id, desde) or [], grupo_id)
-    return _com_telefone(conn, cfg_openwa, lidas, resolver)
+               resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
+    """Contexto para a IA: nao mexe no cursor nem em ouvidos_mensagens. None quando o gateway
+    nao respondeu."""
+    brutas = listar(cfg_openwa, grupo_id, desde)
+    if brutas is None:
+        return None
+    lidas = _normalizadas(brutas, grupo_id)
+    for msg in lidas:
+        msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
+    return lidas
 
 
 # ── Registro do que foi tratado ────────────────────────────────────────────────
 
 def registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "",
               espera_id: int | None = None, guardar_texto: bool = False) -> None:
+    """Comita; nao chamar com transacao aberta."""
     garantir_tabelas(conn)
     conn.execute(
         "INSERT OR IGNORE INTO ouvidos_mensagens (wa_id, grupo_id, papel, de, nome, texto, quando, tratamento, "

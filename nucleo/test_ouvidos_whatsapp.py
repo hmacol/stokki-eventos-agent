@@ -104,12 +104,27 @@ class TestLeitura(Base):
         self.assertEqual([a[0]["de"], b[0]["de"]], ["5511999990000"] * 2)
         self.assertEqual(r.chamadas, [LID])
 
-    def test_lid_sem_telefone_fica_vazio_e_tenta_de_novo(self):
+    def test_lid_sem_telefone_nao_sai_e_tenta_de_novo(self):
         r = _resolver(None)
-        a = self.ler(_listar(_bruta("W1", author=LID)), r)
-        self.ler(_listar(_bruta("W2", author=LID)), r)
-        self.assertEqual(a[0]["de"], "")
+        listar = _listar(_bruta("W1", author=LID))
+        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING"):
+            self.assertEqual(self.ler(listar, r), [])
+            self.assertEqual(self.ler(listar, r), [])
         self.assertEqual(r.chamadas, [LID, LID])
+
+    def test_para_na_mensagem_de_lid_nao_resolvido(self):
+        listar = _listar(_bruta("W1", quando=AGORA - timedelta(minutes=3)),
+                         _bruta("W2", author=LID, quando=AGORA - timedelta(minutes=2)),
+                         _bruta("W3", quando=AGORA - timedelta(minutes=1)))
+        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING") as log:
+            primeira = self.ler(listar, _resolver(None))
+        self.assertEqual([m["wa_id"] for m in primeira], ["W1"])
+        self.assertEqual(len(log.output), 1)
+        for segredo in (LID, "Fulano", "preciso de ajuda", "5511999990000"):
+            self.assertNotIn(segredo, log.output[0])
+        ov.registrar(self.conn, primeira[0], "MOTORISTA", "NAO_E_AJUDA")
+        ov.avancar_cursor(self.conn, "g1@g.us", primeira[0]["quando"])
+        self.assertEqual([m["wa_id"] for m in self.ler(listar)], ["W2", "W3"])
 
     def test_mesma_mensagem_nao_volta(self):
         listar = _listar(_bruta("W1"))
@@ -132,19 +147,29 @@ class TestLeitura(Base):
         self.ler(listar)
         self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=15)] * 2)
 
-    def test_cursor_avanca_para_a_mais_nova_lida(self):
-        novas = (_bruta("W1", quando=AGORA - timedelta(minutes=5)), _bruta("W2", quando=AGORA - timedelta(minutes=2)))
-        self.ler(_listar(*novas))
+    def test_ler_novas_nao_avanca_o_cursor(self):
+        novas = self.ler(_listar(_bruta("W1", quando=AGORA - timedelta(minutes=2))))
+        self.assertEqual(len(novas), 1)
+        self.assertIsNone(self.cursor())
+        ov.avancar_cursor(self.conn, "g1@g.us", AGORA - timedelta(minutes=2))
         self.assertEqual(self.cursor(), "2026-12-25 09:58:00")
         listar = _listar()
         self.ler(listar)
         self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=2)])
 
+    def test_avancar_cursor_nao_volta(self):
+        ov.avancar_cursor(self.conn, "g1@g.us", AGORA)
+        ov.avancar_cursor(self.conn, "g1@g.us", AGORA - timedelta(minutes=5))
+        self.assertEqual(self.cursor(), "2026-12-25 10:00:00")
+
     def test_cursor_nao_anda_quando_o_gateway_falha(self):
-        self.ler(_listar(_bruta("W1")))
-        antes = self.cursor()
+        ov.avancar_cursor(self.conn, "g1@g.us", AGORA)
         self.assertIsNone(self.ler(lambda cfg, chat_id, desde: None, agora=AGORA + timedelta(minutes=5)))
-        self.assertEqual(self.cursor(), antes)
+        self.assertEqual(self.cursor(), "2026-12-25 10:00:00")
+
+    def test_ler_janela_none_na_falha_do_gateway(self):
+        self.assertIsNone(ov.ler_janela(self.conn, CFG, "g1@g.us", AGORA, listar=lambda *a: None))
+        self.assertEqual(ov.ler_janela(self.conn, CFG, "g1@g.us", AGORA, listar=_listar()), [])
 
     def test_ler_janela_nao_grava_cursor_nem_mensagem(self):
         desde = AGORA - timedelta(hours=1)
@@ -153,7 +178,6 @@ class TestLeitura(Base):
         self.assertEqual((listar.chamadas, r[0]["de"]), ([desde], "5511999990000"))
         self.assertIsNone(self.cursor())
         self.assertFalse(ov.ja_tratada(self.conn, "W1"))
-        self.assertEqual(ov.ler_janela(self.conn, CFG, "g1@g.us", desde, listar=lambda *a: None), [])
 
     def test_registrar_sem_texto_por_padrao(self):
         msg = ov.normalizar(_bruta("W1"), "g1@g.us")
@@ -205,6 +229,15 @@ class TestGruposDeMotoristas(Base):
     def grupos(self, config=CONFIG):
         return ov.grupos_de_motoristas(self.conn, config, AGORA)
 
+    def test_eh_do_motorista_casa_com_ddi_e_sem_nono_digito(self):
+        self._motorista("ANA", 1, "g1@g.us", telefone="(31) 98888-7777")
+        self._rota(1)
+        grupo = self.grupos()[0]
+        for de in ("5531988887777", "553188887777"):
+            self.assertTrue(ov.eh_do_motorista(de, grupo), de)
+        for de in ("5531988887778", "5511988887777", ""):
+            self.assertFalse(ov.eh_do_motorista(de, grupo), de)
+
     def test_so_grupo_de_motorista_em_rota(self):
         self._motorista("ANA", 1, "g1@g.us")
         self._rota(1, status="PLANEJADA")
@@ -213,7 +246,7 @@ class TestGruposDeMotoristas(Base):
         rota = self._rota(1)
         self.assertEqual(self.grupos(), [{
             "grupo_id": "g1@g.us", "grupo_nome": "FRESHLOG + ANA", "agent_id": 1, "rota_id": rota,
-            "telefones": {"11999990000"}, "motorista": {"cpf": "11111111111", "nome": "ANA", "agent_id": 1}}])
+            "telefones": {"1199990000"}, "motorista": {"cpf": "11111111111", "nome": "ANA", "agent_id": 1}}])
 
     def test_pessoa_com_dois_agentes_usa_o_que_esta_em_rota(self):
         self._motorista("ANA", 1, "g1@g.us")
