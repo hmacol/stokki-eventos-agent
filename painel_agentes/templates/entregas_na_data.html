@@ -131,7 +131,7 @@
           {% elif it.stokki %}<div class="menorzinho">na Stokki: {{ it.stokki }}</div>{% endif %}</td>
         <td>{{ it.falta or '—' }}{% if it.prazo %}<div class="menorzinho">{{ it.prazo }}</div>{% endif %}</td>
         <td><div class="acoes-linha">
-          <a href="{{ url_for('consulta_pedido', codigo=it.codigo) }}">ficha</a>
+          <a href="{{ url_for('consulta_pedido', codigo=it.codigo, base=it.codigo_base) }}">ficha</a>
           <a href="{{ url_for('vigia_pedidos') }}">ver no Vigia</a>
           {% if pode_data %}<button type="button" class="link" data-corrigir="{{ it.codigo_base }}" data-vigente="{{ it.vigente or '' }}">corrigir data</button>{% endif %}
         </div></td>

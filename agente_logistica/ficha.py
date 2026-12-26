@@ -9,7 +9,6 @@ Cada bloco e lido isolado: tabela ausente conta como vazia, e erro num bloco vir
 com log, sem derrubar os outros.
 """
 import logging
-import re
 import sqlite3
 from datetime import date
 
@@ -17,66 +16,73 @@ from agente_logistica import banco, datas
 from agente_logistica.data_devida import ROTULOS_SEM_DATA
 from agente_logistica.sensiveis import DESTINATARIO, EMBARCADOR, chave_documento
 from nucleo import banco as nucleo_banco
-from nucleo import tabela_pedidos
-from nucleo.normalizacao import normalizar_codigo
 from nucleo.prontidao_stokki import codigos_base
 from vigia.vigiar import _consultar
 
 logger = logging.getLogger(__name__)
 
 MAX_TRATATIVAS = 20
+BLOCOS = ("data_devida", "situacao", "desfecho", "stokki", "vigia", "agendamento", "rascunho", "tentativas", "chamados",
+          "tratativas", "canhoto_manual", "marcas", "transportadora", "sensivel")
 
 
-def montar(codigo: str, conn: sqlite3.Connection | None = None) -> dict | None:
+def montar(codigo: str, conn: sqlite3.Connection | None = None, blocos=None) -> dict | None:
     """A ficha do pedido, ou None se ele nao existe em lugar nenhum. Aceita '#PS-1' e a reentrega
-    'PS-1-R1'; no codigo combinado ('PS-1, PS-2') vale o primeiro. `conn` precisa de row_factory=Row."""
+    'PS-1-R1'; no codigo combinado ('PS-1, PS-2') vale o primeiro. `conn` precisa de row_factory=Row.
+    `blocos` (nomes de BLOCOS) limita o que e lido: o que fica de fora nem e consultado, sai com o valor
+    vazio e nao conta para dizer se o pedido existe."""
     base = next(iter(codigos_base(codigo)), "")
     if not base:
         return None
+    blocos = BLOCOS if blocos is None else blocos
     if conn is None:
         conn = nucleo_banco.abrir(banco.DB_PATH)
         conn.row_factory = sqlite3.Row
         try:
-            return _montar(conn, base)
+            return _montar(conn, base, blocos)
         finally:
             conn.close()
-    return _montar(conn, base)
+    return _montar(conn, base, blocos)
 
 
-def _montar(conn: sqlite3.Connection, base: str) -> dict | None:
-    def bloco(vazio, ler, *args):
+def _montar(conn: sqlite3.Connection, base: str, blocos) -> dict | None:
+    def ler(vazio, leitor, *args):
         try:
-            return ler(conn, base, *args)
+            return leitor(conn, base, *args)
         except Exception:  # noqa: BLE001 - um bloco com problema nao derruba a ficha
-            logger.exception(f"{base}: falha ao ler {ler.__name__}, segue sem esse bloco")
+            logger.exception(f"{base}: falha em {leitor.__name__}, segue sem esse bloco")
             return vazio
 
-    pedidos = bloco([], _pedidos)
+    def bloco(nome, vazio, leitor, *args):
+        return ler(vazio, leitor, *args) if nome in blocos else vazio
+
+    pedidos = ler([], _pedidos)
     # O pedido sem servico na Vuupt aparece nos outros modulos pelo id sintetico -id_pool.
     ids = {i for p in pedidos for i in (p["vuupt_service_id"], -(p.get("id_pool") or 0)) if i}
-    situacao = bloco(None, _situacao)
+    situacao = bloco("situacao", None, _situacao)
     ficha = {
         "codigo_base": base,
-        "data_devida": bloco(None, _data_devida, situacao),
+        "data_devida": bloco("data_devida", None, _data_devida, situacao),
         "situacao": situacao,
-        "desfecho": bloco(None, _desfecho),
-        "stokki": bloco({"status": None, "retrato_em": None, "desconhecida": True}, _stokki),
-        "vigia": bloco(None, _vigia, situacao),
-        "agendamento": bloco({"pedido_de_data": None, "origens": []}, _agendamento),
-        "rascunho": bloco(None, _rascunho, ids),
-        "tentativas": bloco([], _tentativas, pedidos),
-        "chamados": bloco([], _chamados),
-        "tratativas": bloco([], _tratativas),
-        "canhoto_manual": bloco(False, _canhoto_manual),
-        "marcas": bloco(dict.fromkeys(("dedicado", "segurado", "area_nao_atendida", "pausado"), False), _marcas, ids),
-        "transportadora": bloco(None, _transportadora),
-        "sensivel": bloco({"destinatario": None, "embarcador": None}, _sensivel, situacao, pedidos),
+        "desfecho": bloco("desfecho", None, _desfecho),
+        "stokki": bloco("stokki", {"status": None, "retrato_em": None, "desconhecida": True}, _stokki),
+        "vigia": bloco("vigia", None, _vigia, situacao),
+        "agendamento": bloco("agendamento", {"pedido_de_data": None, "origens": []}, _agendamento),
+        "rascunho": bloco("rascunho", None, _rascunho, ids),
+        "tentativas": bloco("tentativas", [], _tentativas, pedidos),
+        "chamados": bloco("chamados", [], _chamados),
+        "tratativas": bloco("tratativas", [], _tratativas),
+        "canhoto_manual": bloco("canhoto_manual", False, _canhoto_manual),
+        "marcas": bloco("marcas", dict.fromkeys(("dedicado", "segurado", "area_nao_atendida", "pausado"), False),
+                        _marcas, ids),
+        "transportadora": bloco("transportadora", None, _transportadora),
+        "sensivel": bloco("sensivel", {"destinatario": None, "embarcador": None}, _sensivel, situacao, pedidos),
     }
     existe = (pedidos or not ficha["stokki"]["desconhecida"] or any(ficha["agendamento"].values())
               or any(ficha["marcas"].values())
               or any(ficha[b] for b in ("data_devida", "situacao", "desfecho", "vigia", "rascunho", "chamados",
                                         "tratativas", "canhoto_manual", "transportadora"))
-              or bloco([], _paradas))   # pedido antigo: so a parada, sem linha em nucleo_pedidos
+              or ler([], _paradas))   # pedido antigo: so a parada, sem linha em nucleo_pedidos
     return ficha if existe else None
 
 
@@ -103,13 +109,26 @@ def _paradas(conn, base) -> list[dict]:
 
 
 def _tentativas(conn, base, pedidos) -> list[dict]:
-    # A chave de tabela_pedidos e o codigo inteiro ate o -R<n>: no combinado, 'PS-1, PS-2'.
-    chaves = [(p["sender_id"], re.split(r"-R\d", normalizar_codigo(p["codigo"]))[0]) for p in pedidos]
-    if not chaves:
-        return []
-    listas = tabela_pedidos.tentativas(chaves, conn).values()
-    return sorted((t for lista in listas for t in lista if base in codigos_base(t["codigo"])),
-                  key=lambda t: t["data"] or "")
+    """O mesmo historico de tabela_pedidos.tentativas, lido so para este pedido (la a consulta remonta a
+    tabela inteira): as paradas que terminaram, mais o estado atual de cada servico aberto, em rota ou fechado."""
+    paradas = [dict(r) for r in _consultar(conn, """
+        SELECT r.data_rota AS data, p.codigo, p.situacao, p.motivo_texto AS motivo, r.nome AS rota, r.id AS rota_id,
+               r.motorista_nome AS motorista, p.completed_at AS conclusao
+        FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id
+        WHERE p.codigo LIKE ? ORDER BY r.data_rota, p.id
+    """, (f"%{base}%",)) if base in codigos_base(r["codigo"])]
+    ultima = {p["codigo"]: p for p in paradas}
+    lista = [p for p in paradas if p["situacao"] in ("ENTREGUE", "PARCIAL", "INSUCESSO")]
+    for s in pedidos:
+        if s["status"] not in ("ABERTO", "EM_ROTA", "CANCELADO", "RETIRADA"):
+            continue
+        parada = ultima.get(s["codigo"], {})
+        rota = parada if s["status"] == "EM_ROTA" else {}
+        data = parada.get("data") or (s["agendamento_inicio"] or s["criado_em_provedor"] or s["criado_em"] or "")[:10]
+        lista.append({"data": data, "codigo": s["codigo"], "situacao": s["status"], "motivo": None,
+                      "rota": rota.get("rota"), "rota_id": rota.get("rota_id"), "motorista": rota.get("motorista"),
+                      "conclusao": None})
+    return sorted(lista, key=lambda t: t["data"] or "")
 
 
 # ── agente ────────────────────────────────────────────────────────────────
@@ -200,7 +219,8 @@ def _rascunho(conn, base, ids) -> dict | None:
 # ── atendimento e marcas ──────────────────────────────────────────────────
 
 def _chamados(conn, base) -> list[dict]:
-    return [{c: r[c] for c in ("id", "assunto", "status", "criado_em")}
+    # tipo (CLIENTE | MOTORISTA) veio por ALTER TABLE: banco antigo nao tem
+    return [{c: r.get(c) for c in ("id", "assunto", "status", "criado_em", "tipo")}
             for r in _da_base(conn, base, "portal_chamados", "pedido_ref", "ORDER BY id DESC")]
 
 

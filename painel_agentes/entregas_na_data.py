@@ -24,11 +24,13 @@ for _p in (_RAIZ, _AQUI):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import acesso_telas  # noqa: E402
 from agente_logistica import banco, consulta, datas, ficha, sensiveis  # noqa: E402
+from atendimento_chamados import NIVEIS as NIVEIS_ATENDIMENTO  # noqa: E402
 from atendimento_chamados import ch as chamados  # noqa: E402  (portal_cliente/chamados.py)
 from nucleo import tabela_pedidos  # noqa: E402
 from nucleo.banco import abrir  # noqa: E402
-from nucleo.prontidao_stokki import SITUACAO_STOKKI_NAO_PRONTA, carregar_retrato_stokki  # noqa: E402
+from nucleo.prontidao_stokki import SITUACAO_STOKKI_NAO_PRONTA, carregar_retrato_stokki, codigos_base  # noqa: E402
 from vigia import banco as vigia_banco  # noqa: E402
 from vigia import regras as vigia_regras  # noqa: E402
 from vigia.vigiar import _d, _dt  # noqa: E402
@@ -44,6 +46,20 @@ SITUACOES = (("ATRASADO", "Atrasado", "Atrasados"), ("EM_RISCO", "Em risco", "Em
              ("NO_PRAZO", "No prazo", "No prazo"), ("SEM_DATA", "Sem data", "Sem data"))
 _ROTULO = {s: rotulo for s, rotulo, _ in SITUACOES}
 TIPOS = ((sensiveis.DESTINATARIO, "Destinatário"), (sensiveis.EMBARCADOR, "Embarcador"))
+
+# De que tela e cada bloco da ficha em /consulta/pedido: so ve quem abre a tela de origem.
+# (tela em acesso_telas.TELAS, caminho, niveis da rota, blocos de agente_logistica.ficha.BLOCOS); os niveis sao
+# os do requer_auth da tela, e o teste confere que continuam iguais.
+_NIVEIS_CONSULTA = ("total", "operador", "logistica", "leitura", "atendimento")
+BLOCOS_POR_TELA = (
+    ("consulta", "/consulta", _NIVEIS_CONSULTA,
+     ("stokki", "agendamento", "tentativas", "canhoto_manual", "marcas", "transportadora")),
+    ("entregas_na_data", "/entregas-na-data", NIVEIS_VER, ("data_devida", "situacao", "desfecho", "sensivel")),
+    ("vigia_pedidos", "/vigia", _NIVEIS_CONSULTA, ("vigia",)),
+    ("planejamento", "/planejamento", _NIVEIS_CONSULTA, ("rascunho",)),
+    ("historico_tratativas", "/historico-tratativas", _NIVEIS_CONSULTA, ("tratativas",)),
+    ("atendimento", "/atendimento", NIVEIS_ATENDIMENTO, ("chamados",)),
+)
 
 # ── frases da ficha do pedido ─────────────────────────────────────────────────
 ATENDIMENTOS = {"GRANDE_SP": "Grande SP", "DIA_FIXO": "região com dia fixo", "REDESPACHO": "redespacho em região com dia fixo",
@@ -197,29 +213,46 @@ def _dados_sensiveis(conn: sqlite3.Connection) -> dict:
 
 # ── ficha do pedido (/consulta/pedido) ────────────────────────────────────────
 
-def ficha_da_tela(codigo: str) -> dict | None:
-    """agente_logistica.ficha em frases, pronta pro _ficha_agente.html; None se ninguem conhece o pedido."""
+def _tela_liberada(caminho: str, niveis: tuple, nivel: str, telas) -> bool:
+    """Quem ve abre essa tela? Pela lista do acesso personalizado, ou pelo nivel de quem nao tem lista
+    (o personalizado chega com nivel "total", entao a lista vem antes)."""
+    return nivel in niveis if telas is None else acesso_telas.caminho_liberado(caminho, telas)
+
+
+def ficha_da_tela(codigo: str, base: str = "", *, nivel: str, telas) -> dict | None:
+    """agente_logistica.ficha em frases, pronta pro _ficha_agente.html; None se ninguem conhece o pedido.
+    `base` escolhe o pedido num codigo combinado. `nivel` e `telas` sao os de quem ve (g.nivel_acesso,
+    g.telas_liberadas): bloco de tela que a pessoa nao abre nem e lido."""
+    abre = {tela for tela, caminho, niveis, _ in BLOCOS_POR_TELA if _tela_liberada(caminho, niveis, nivel, telas)}
+    if base in codigos_base(codigo):
+        codigo = base
     conn = abrir(caminho_banco())
     conn.row_factory = sqlite3.Row
     try:
-        f = ficha.montar(codigo, conn)
+        f = ficha.montar(codigo, conn, {b for tela, _, _, blocos in BLOCOS_POR_TELA if tela in abre for b in blocos})
     finally:
         conn.close()
     if not f:
         return None
-    d, s = f["data_devida"], f["situacao"]
+    d, s, x = f["data_devida"], f["situacao"], f["desfecho"]
     return {
-        "codigo": f["codigo_base"], "apurado": bool(d or s or f["desfecho"]),
+        "codigo": f["codigo_base"], "ve_data": "entregas_na_data" in abre, "apurado": bool(d or s or x),
+        "pode_corrigir": bool(d and not x and "entregas_na_data" in abre and nivel in NIVEIS_DATA),
         "cliente": _juntar(s["destinatario_nome"], s["embarcador_nome"]) if s else "",
-        "data": _ficha_data(d) if d else None,
-        "situacao": {
-            "nivel": s["situacao"], "rotulo": _ROTULO[s["situacao"]], "motivo": _frase(s["motivo"]),
-            "falta": _frase(s["falta"]), "prazo": _prazo(s["falta_ate"]), "planejado": _ddmm(s["planejado_para"]),
-            "corrigida": bool(d and d["vigente"] != s["data_vigente"]),
-        } if s else None,
-        "desfecho": _ficha_desfecho(f["desfecho"]) if f["desfecho"] else None,
-        "secoes": [(titulo, linhas) for titulo, linhas in _ficha_secoes(f, datetime.now()) if linhas],
+        "data": _isolado(None, _ficha_data, d) if d else None,
+        "situacao": _isolado(None, _ficha_situacao, s, d) if s else None,
+        "desfecho": _isolado(None, _ficha_desfecho, x) if x else None,
+        "secoes": _ficha_secoes(f, datetime.now()),
     }
+
+
+def _isolado(vazio, formatar, *args):
+    """Erro ao escrever uma parte da ficha some so com ela."""
+    try:
+        return formatar(*args)
+    except Exception:  # noqa: BLE001
+        logger.exception(f"Ficha do pedido: falha em {formatar.__name__}, segue sem essa parte")
+        return vazio
 
 
 def _juntar(*partes) -> str:
@@ -228,7 +261,17 @@ def _juntar(*partes) -> str:
 
 def _quando(texto: str | None) -> str:
     momento = _dt(texto)
-    return f"{momento:%d/%m %H:%M}" if momento else ""
+    if not momento:
+        return ""
+    return f"{momento:%d/%m %H:%M}" if len(str(texto).strip()) > 10 else f"{momento:%d/%m}"   # so data: sem 00:00
+
+
+def _ficha_situacao(s: dict, d: dict | None) -> dict:
+    return {
+        "nivel": s["situacao"], "rotulo": _ROTULO[s["situacao"]], "motivo": _frase(s["motivo"]),
+        "falta": _frase(s["falta"]), "prazo": _prazo(s["falta_ate"]), "planejado": _ddmm(s["planejado_para"]),
+        "corrigida": bool(d and d["vigente"] != s["data_vigente"]),
+    }
 
 
 def _ficha_data(d: dict) -> dict:
@@ -254,61 +297,90 @@ def _ficha_desfecho(x: dict) -> dict:
         na_data = "na data devida" if x["na_data_vigente"] else "depois da data devida"
         if x["na_data_vigente"] and x["na_data_original"] == 0:
             na_data += ", contando a mudança de data"
-    return {"rotulo": DESFECHOS.get(x["desfecho"], "Encerrado"), "quando": _quando(x["entregue_em"]), "na_data": na_data}
+    return {"rotulo": DESFECHOS.get(x["desfecho"], "Encerrado"), "na_data": na_data,
+            "quando": _quando(x["entregue_em"] or x["fechado_em"])}
 
 
 def _ficha_secoes(f: dict, agora: datetime) -> list[tuple[str, list[tuple[str, str]]]]:
     """[(titulo, [(texto, detalhe)])]; secao sem linha nao aparece."""
-    st, v, ped = f["stokki"], f["vigia"], f["agendamento"]["pedido_de_data"]
+    secoes = [("Stokki", _secao_stokki, f["stokki"], f["desfecho"], agora), ("Vigia", _secao_vigia, f["vigia"]),
+              ("Agendamento", _secao_agendamento, f["agendamento"]), ("Planejamento", _secao_planejamento, f["rascunho"]),
+              ("Transportadora", _secao_transportadora, f["transportadora"]),
+              ("Marcas", _secao_marcas, f["marcas"], f["canhoto_manual"]),
+              ("Cliente sensível", _secao_sensivel, f["sensivel"]), ("Tentativas", _secao_tentativas, f["tentativas"]),
+              ("Chamados", _secao_chamados, f["chamados"]), ("Tratativas", _secao_tratativas, f["tratativas"])]
+    prontas = [(titulo, _isolado([], formatar, *args)) for titulo, formatar, *args in secoes]
+    return [(titulo, linhas) for titulo, linhas in prontas if linhas]
+
+
+def _secao_stokki(st: dict, desfecho: dict | None, agora: datetime) -> list[tuple[str, str]]:
     retrato = _dt(st["retrato_em"])
     if not st["desconhecida"]:
-        situacao_stokki = STOKKI.get(st["status"], st["status"] or "Aberto")
+        texto = STOKKI.get(st["status"], st["status"] or "Aberto")
     else:   # fora do retrato e "nao sei"; so o pedido encerrado saiu mesmo da lista
-        situacao_stokki = "Fora da lista de abertos" if f["desfecho"] else "Situação na Stokki desconhecida"
-    secoes = [("Stokki", [(situacao_stokki, f"retrato de {_idade(retrato, agora)}" if retrato else "sem retrato")])]
+        texto = "Fora da lista de abertos" if desfecho else "Situação na Stokki desconhecida"
+    return [(texto, f"retrato de {_idade(retrato, agora)}" if retrato else "sem retrato")]
 
-    linhas = []
-    if v:
-        prazo = _quando(v["vence_em"])
-        linhas.append((vigia_regras.ROTULOS.get(v["estado"], "Em acompanhamento"), _juntar(
-            v["motivo"], f"desde {_quando(v['desde'])}",
-            prazo and (f"prazo vencido em {prazo}" if v["vencido"] else f"prazo até {prazo}"))))
-        if v["decisao"]:
-            x = v["decisao"]
-            linhas.append((f"Decisão: {vigia_banco.OPCOES_DECISAO.get(x['decisao'], 'registrada')}",
-                           _juntar(x["observacao"], f"até {_ddmm(x['ate'])}", x["por"])))
-    secoes.append(("Vigia", linhas))
 
-    linhas = []
+def _secao_vigia(v: dict | None) -> list[tuple[str, str]]:
+    if not v:
+        return []
+    desde, prazo = _quando(v["desde"]), _quando(v["vence_em"])
+    linhas = [(vigia_regras.ROTULOS.get(v["estado"], "Em acompanhamento"), _juntar(
+        v["motivo"], desde and f"desde {desde}",
+        prazo and (f"prazo vencido em {prazo}" if v["vencido"] else f"prazo até {prazo}")))]
+    x = v["decisao"]
+    if x:
+        linhas.append((f"Decisão: {vigia_banco.OPCOES_DECISAO.get(x['decisao'], 'registrada')}",
+                       _juntar(x["observacao"], f"até {_ddmm(x['ate'])}", x["por"])))
+    return linhas
+
+
+def _secao_agendamento(a: dict) -> list[tuple[str, str]]:
+    linhas, ped = [], a["pedido_de_data"]
     if ped:
         data = _d(ped["data_agendada"])
         texto = {"PENDENTE": "Esperando o embarcador informar a data", "IGNORADO": "Pedido de data ignorado"}.get(
             ped["status"], f"Embarcador marcou {data:%d/%m}" if data else "Embarcador respondeu")
         horas = " às ".join(h for h in (ped.get("horario_inicio_agendado"), ped.get("horario_fim_agendado")) if h)
         linhas.append((texto, _juntar(horas, _quando(ped["respondido_em"] or ped["solicitado_em"]))))
-    linhas += [(f"{_ddmm(o['data'])} marcado {ORIGENS.get(o['origem'], 'por outra origem')}", _quando(o["gravado_em"]))
-               for o in f["agendamento"]["origens"]]
-    secoes.append(("Agendamento", linhas))
+    return linhas + [(f"{_ddmm(o['data'])} marcado {ORIGENS.get(o['origem'], 'por outra origem')}",
+                      _quando(o["gravado_em"])) for o in a["origens"]]
 
-    r = f["rascunho"]
-    secoes.append(("Planejamento", [(r["nome"], f"{RASCUNHOS[r['status']]}, para {_ddmm(r['data_alvo'])}")] if r else []))
-    secoes.append(("Transportadora", [(f["transportadora"], "")] if f["transportadora"] else []))
-    secoes.append(("Marcas", [(MARCAS[m], "") for m, ligada in f["marcas"].items() if ligada]
-                   + ([("Canhoto enviado pelo painel", "")] if f["canhoto_manual"] else [])))
-    secoes.append(("Cliente sensível", [
-        (f"★ {rotulo}: {c['nome'] or 'sem nome'}", _juntar(c["motivo"], f"marcado por {c['marcado_por']}"))
-        for rotulo, c in (("Destinatário", f["sensivel"]["destinatario"]), ("Embarcador", f["sensivel"]["embarcador"])) if c]))
-    secoes.append(("Tentativas", [
-        (_juntar(_ddmm(t["data"]), tabela_pedidos.formatar("status", t["situacao"])),
-         _juntar(t["codigo"], t["motivo"], t["rota"], t["motorista"])) for t in f["tentativas"]]))
-    secoes.append(("Chamados", [
-        (c["assunto"] or "Sem assunto",
-         _juntar(f"nº {c['id']}", chamados.ROTULOS_STATUS.get(c["status"], "em andamento"), _quando(c["criado_em"])))
-        for c in f["chamados"]]))
-    secoes.append(("Tratativas", [
-        (TRATATIVAS.get(t["evento"], t["evento"].replace("_", " ").capitalize()),
-         _juntar(_quando(t["criado_em"]), t["motivo_texto"], t["texto"], t["motorista_nome"])) for t in f["tratativas"]]))
-    return secoes
+
+def _secao_planejamento(r: dict | None) -> list[tuple[str, str]]:
+    return [(r["nome"], f"{RASCUNHOS[r['status']]}, para {_ddmm(r['data_alvo'])}")] if r else []
+
+
+def _secao_transportadora(nome: str | None) -> list[tuple[str, str]]:
+    return [(nome, "")] if nome else []
+
+
+def _secao_marcas(marcas: dict, canhoto: bool) -> list[tuple[str, str]]:
+    return ([(MARCAS[m], "") for m, ligada in marcas.items() if ligada]
+            + ([("Canhoto enviado pelo painel", "")] if canhoto else []))
+
+
+def _secao_sensivel(sensivel: dict) -> list[tuple[str, str]]:
+    return [(f"★ {rotulo}: {c['nome'] or 'sem nome'}", _juntar(c["motivo"], f"marcado por {c['marcado_por']}"))
+            for rotulo, c in (("Destinatário", sensivel["destinatario"]), ("Embarcador", sensivel["embarcador"])) if c]
+
+
+def _secao_tentativas(tentativas: list[dict]) -> list[tuple[str, str]]:
+    return [(_juntar(_ddmm(t["data"]), tabela_pedidos.formatar("status", t["situacao"])),
+             _juntar(t["codigo"], t["motivo"], t["rota"], t["motorista"])) for t in tentativas]
+
+
+def _secao_chamados(lista: list[dict]) -> list[tuple[str, str]]:
+    return [(c["assunto"] or "Sem assunto",
+             _juntar(f"nº {c['id']}", c["tipo"] == chamados.TIPO_MOTORISTA and "aberto por motorista",
+                     chamados.ROTULOS_STATUS.get(c["status"], "em andamento"), _quando(c["criado_em"])))
+            for c in lista]
+
+
+def _secao_tratativas(tratativas: list[dict]) -> list[tuple[str, str]]:
+    return [(TRATATIVAS.get(t["evento"], t["evento"].replace("_", " ").capitalize()),
+             _juntar(_quando(t["criado_em"]), t["motivo_texto"], t["texto"], t["motorista_nome"])) for t in tratativas]
 
 
 # ── corpo dos POSTs ───────────────────────────────────────────────────────────

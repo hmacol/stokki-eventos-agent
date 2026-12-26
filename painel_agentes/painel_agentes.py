@@ -6224,7 +6224,8 @@ def consulta_pedido(codigo):
     detalhe = nucleo_consulta.detalhar_pedido(codigo)
     # Ficha do agente de logistica (data devida, situacao...); leitura nunca derruba a consulta.
     try:
-        ficha = _entregas_na_data_web.ficha_da_tela(codigo)
+        ficha = _entregas_na_data_web.ficha_da_tela(codigo, request.args.get("base") or "",
+                                                    nivel=g.nivel_acesso, telas=g.telas_liberadas)
     except Exception:
         logging.getLogger(__name__).exception("Consulta: falha ao montar a ficha de %s", codigo)
         ficha = None
@@ -6243,8 +6244,7 @@ def consulta_pedido(codigo):
     except Exception:
         logging.getLogger(__name__).exception("Consulta: falha ao ler retornos de %s", codigo)
         no_galpao = []
-    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao, ficha=ficha,
-                           pode_corrigir_data=g.nivel_acesso in _entregas_na_data_web.NIVEIS_DATA)
+    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao, ficha=ficha)
 
 
 # ── Pedidos: tabela de todos, estilo Serviços da Vuupt (Hugo, 09/11) ─────────

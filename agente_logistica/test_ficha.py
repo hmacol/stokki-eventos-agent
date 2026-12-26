@@ -20,7 +20,7 @@ from agente_logistica import banco, datas, ficha, sensiveis
 from batimento import banco as batimento_banco
 from coletas import banco as coletas_banco
 from nucleo import banco as nucleo_banco
-from nucleo import canhotos_manuais
+from nucleo import canhotos_manuais, tabela_pedidos
 from roteirizacao import pedidos_segurados, registro_dia_fixo
 from vigia import banco as vigia_banco
 
@@ -134,6 +134,12 @@ class TestFicha(unittest.TestCase):
         self._por("portal_chamados", assunto="Outro", pedido_ref="PS-11", status="NA_FILA", criado_em="2026-11-11")
         self.assertEqual(len(ficha.montar("PS-1", self.conn)["chamados"]), 1)
 
+    def test_chamado_diz_se_e_de_motorista(self):
+        self.assertIsNone(self._montar()["chamados"][0]["tipo"])   # banco antigo, sem a coluna
+        self.conn.execute("ALTER TABLE portal_chamados ADD COLUMN tipo TEXT NOT NULL DEFAULT 'CLIENTE'")
+        self._por("portal_chamados", assunto="x", pedido_ref="PS-1", status="NA_FILA", criado_em="x", tipo="MOTORISTA")
+        self.assertEqual([c["tipo"] for c in self._montar()["chamados"]], ["MOTORISTA", "CLIENTE"])
+
     def test_stokki_do_retrato_e_ausente_e_desconhecida(self):
         self.assertEqual(self._montar()["stokki"],
                          {"status": "Separating", "retrato_em": "2026-11-11 05:00:00", "desconhecida": False})
@@ -181,6 +187,22 @@ class TestFicha(unittest.TestCase):
                   motivo_texto="Local fechado")
         for codigo in ("PS-40", "PS-41"):
             self.assertEqual([t["motivo"] for t in self._montar(codigo)["tentativas"]], ["Local fechado"])
+
+    def test_tentativas_iguais_as_da_tabela_de_pedidos(self):
+        self._pedido("PS-50", 50, "INSUCESSO")
+        self._pedido("PS-50-R1", 51, "CANCELADO", agendamento_inicio="2026-11-12 08:00:00")
+        self._pedido("PS-50-R2", 52, "EM_ROTA")
+        self._pedido("PS-501", 53)
+        for data, codigo, situacao in (("2026-11-10", "PS-50", "INSUCESSO"), ("2026-11-11", "PS-50", "CANCELADA"),
+                                       ("2026-11-13", "PS-50-R2", "PENDENTE"), ("2026-11-13", "PS-501", "ENTREGUE")):
+            rota = self.conn.execute("INSERT INTO nucleo_rotas (data_rota, nome, motorista_nome) VALUES (?, ?, 'Joao')",
+                                     (data, f"Rota {data}")).lastrowid
+            self._por("nucleo_paradas", rota_id=rota, ordem=1, codigo=codigo, situacao=situacao, motivo_texto="m")
+        t = self._montar("PS-50")["tentativas"]
+        self.assertEqual([(x["data"], x["codigo"], x["situacao"]) for x in t], [
+            ("2026-11-10", "PS-50", "INSUCESSO"), ("2026-11-12", "PS-50-R1", "CANCELADO"),
+            ("2026-11-13", "PS-50-R2", "EM_ROTA")])
+        self.assertEqual(t, tabela_pedidos.tentativas([(7, "PS-50")], self.conn)[(7, "PS-50")])
 
     def test_tratativas_as_20_ultimas_da_mais_nova_para_a_mais_antiga(self):
         for n in range(25):
@@ -231,7 +253,10 @@ class TestFicha(unittest.TestCase):
         self.assertIsNotNone(f["data_devida"])
 
     def test_erro_num_bloco_vira_vazio_com_log(self):
-        with mock.patch.object(ficha.tabela_pedidos, "tentativas", side_effect=RuntimeError("x")), \
+        def quebra(*args):
+            raise RuntimeError("x")
+
+        with mock.patch.object(ficha, "_tentativas", quebra), \
                 self.assertLogs("agente_logistica.ficha", "ERROR") as log:
             f = self._montar()
         self.assertEqual((f["tentativas"], len(f["chamados"]), len(log.records)), ([], 1, 1))
@@ -242,6 +267,13 @@ class TestFicha(unittest.TestCase):
         vazio.row_factory = self.conn.row_factory
         with self.assertNoLogs("agente_logistica.ficha", "ERROR"):
             self.assertIsNone(ficha.montar("PS-1", vazio))
+
+    def test_so_monta_os_blocos_pedidos(self):
+        f = ficha.montar("PS-1", self.conn, blocos={"stokki"})
+        self.assertEqual((f["stokki"]["status"], f["chamados"], f["data_devida"], f["situacao"]),
+                         ("Separating", [], None, None))
+        self.assertEqual(set(f), set(self._montar()))
+        self.assertIsNone(ficha.montar("PS-9", self.conn, blocos={"stokki"}))   # so o agente conhece
 
     def test_pedido_inexistente(self):
         for codigo in ("PS-999999", "", "#", "%"):

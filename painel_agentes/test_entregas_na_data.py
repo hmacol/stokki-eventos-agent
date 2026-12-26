@@ -379,7 +379,7 @@ class TestFicha(Base):
 
     def test_sem_data_corrigida_a_mao_mostra_a_data_e_nao_o_motivo(self):
         self.post(API + "/data-devida/PS-502", "logistica", {"data": "2026-11-25", "motivo": "combinado"})
-        f = entregas_na_data.ficha_da_tela("PS-502")
+        f = entregas_na_data.ficha_da_tela("PS-502", nivel="logistica", telas=None)
         self.assertEqual((f["data"]["vigente"], f["data"]["sem_data"]), ("25/11", ""))
 
     def test_blocos_em_frases_sem_sigla_interna(self):
@@ -412,6 +412,187 @@ class TestFicha(Base):
         texto = self.texto()
         self.assertIn("Situação na Stokki desconhecida", texto)
         self.assertNotIn("Em espera", texto)
+
+    # ── codigo combinado ─────────────────────────────────────────────────
+
+    def _combinado(self):
+        """PS-601 e PS-602 num servico so, cada um com a sua data devida."""
+        for base, data in (("PS-601", "2026-11-24"), ("PS-602", "2026-11-27")):
+            self._situacao(base, "EM_RISCO", data, codigo_ativo="PS-601, PS-602")
+        conn = self.conn()
+        conn.execute("INSERT INTO nucleo_pedidos (codigo, status) VALUES ('PS-601, PS-602', 'ABERTO')")
+        conn.commit()
+
+    def test_link_da_lista_abre_e_corrige_o_pedido_da_linha(self):
+        self._combinado()
+        linha = re.search(r'<tr data-pedido="PS-602".*?</tr>', self.html(nivel="logistica"), re.S).group(0)
+        link = html_lib.unescape(re.search(r'href="([^"]*/consulta/pedido/[^"]*)"', linha).group(1))
+        html = self.html(link, "logistica")
+        self.assertIn('data-corrigir="PS-602" data-vigente="2026-11-27"', html)
+        self.assertIn("Ficha do pedido PS-602", self.texto(link))
+        self.post(API + "/data-devida/PS-602", "logistica", {"data": "2026-11-30", "motivo": "x"})
+        self.assertIn('data-corrigir="PS-602" data-vigente="2026-11-30"', self.html(link, "logistica"))
+        self.assertEqual(datas.historico(self.conn(), "PS-601"), [])
+
+    def test_base_que_nao_e_do_codigo_e_ignorada(self):
+        self._combinado()
+        for base in ("PS-501", "", "PS-60", "x"):
+            html = self.html(f"/consulta/pedido/PS-601, PS-602?base={base}", "logistica")
+            self.assertIn('data-corrigir="PS-601"', html)
+            self.assertNotIn('data-corrigir="PS-501"', html)
+        self.assertNotIn("Ficha do pedido", self.texto())   # codigo simples: ja esta no titulo
+
+    # ── acesso por tela ──────────────────────────────────────────────────
+
+    def _encher(self):
+        """Uma linha em cada bloco da ficha do PS-501."""
+        conn = self.conn()
+        vigia_banco.garantir_esquema(conn)
+        amanha = (date.today() + timedelta(days=1)).isoformat()
+        conn.executescript(f"""
+            INSERT INTO vigia_pedidos (codigo, estado, desde, visto_em) VALUES ('PS-501', 'NO_POOL', '2026-11-19', 'x');
+            CREATE TABLE portal_chamados (id INTEGER PRIMARY KEY, assunto TEXT, pedido_ref TEXT, status TEXT,
+                criado_em TEXT, tipo TEXT);
+            INSERT INTO portal_chamados VALUES (7, 'Assunto do cliente', 'PS-501', 'NA_FILA', '2026-11-19', 'CLIENTE');
+            INSERT INTO portal_chamados VALUES (8, 'Assunto da rua', 'PS-501', 'NA_FILA', '2026-11-19', 'MOTORISTA');
+            CREATE TABLE tratativas_pedido (id INTEGER PRIMARY KEY, pedido_code TEXT, evento TEXT, motivo_texto TEXT,
+                texto TEXT, motorista_nome TEXT, criado_em TEXT);
+            INSERT INTO tratativas_pedido VALUES (1, 'PS-501', 'REENVIO_MANUAL', NULL, NULL, NULL, '2026-11-19');
+            CREATE TABLE rascunhos_rota (id INTEGER PRIMARY KEY, data_alvo TEXT, lote_id TEXT, nome TEXT, status TEXT,
+                criado_em TEXT);
+            CREATE TABLE rascunhos_parada (rascunho_id INTEGER, service_id INTEGER, codigo TEXT);
+            INSERT INTO rascunhos_rota VALUES (1, '{amanha}', 'L', 'Rota Rascunhada', 'RASCUNHO', 'x');
+            INSERT INTO rascunhos_parada VALUES (1, 1, 'PS-501');
+            INSERT INTO clientes_sensiveis (tipo, documento, nome, motivo, marcado_por, marcado_em)
+                VALUES ('DESTINATARIO', '99', 'Cliente Vip', 'm', 'p', 'x');
+            UPDATE agente_situacoes SET destinatario_doc = '99' WHERE codigo_base = 'PS-501';
+        """)
+
+    # tela -> (leitores de agente_logistica.ficha, o que aparece na pagina)
+    BLOCOS = {
+        "entregas_na_data": (("_data_devida", "_situacao", "_desfecho", "_sensivel"),
+                             ("Data devida", "Em risco", "Cliente Vip")),
+        "vigia_pedidos": (("_vigia",), ("No pool sem rota",)),
+        "planejamento": (("_rascunho",), ("Rota Rascunhada",)),
+        "historico_tratativas": (("_tratativas",), ("Reenvio manual",)),
+        "atendimento": (("_chamados",), ("Assunto do cliente", "Assunto da rua")),
+    }
+
+    def _personalizado(self, *telas):
+        conn = acesso_telas.conectar()
+        try:
+            acesso_telas.criar(conn, "ana", "Ana", "leitura", "segredo1", "chefe", set(), acesso_telas.EQUIPES[0])
+            conn.execute("UPDATE painel_usuarios SET trocar_senha = 0")
+            conn.commit()
+            acesso_telas.salvar(conn, "ana", list(telas), "chefe")
+        finally:
+            conn.close()
+        cl = painel_agentes.app.test_client()
+        self.assertEqual(cl.post("/login", data={"usuario": "ana", "senha": "segredo1"}).status_code, 302)
+        return cl
+
+    def _conferir_blocos(self, cliente, ve):
+        """So os blocos das telas `ve` aparecem, e os leitores dos outros nem rodam."""
+        rodaram = set()
+        espioes = []
+        for leitores, _ in self.BLOCOS.values():
+            for nome in leitores:
+                def espiao(*a, _real=getattr(entregas_na_data.ficha, nome), _nome=nome):
+                    rodaram.add(_nome)
+                    return _real(*a)
+                espioes.append(mock.patch.object(entregas_na_data.ficha, nome, espiao))
+        for p in espioes:
+            p.start()
+        try:
+            r = cliente.get(self.URL)
+        finally:
+            for p in espioes:
+                p.stop()
+        self.assertEqual(r.status_code, 200)
+        html = re.sub(r"<style.*?</style>", "", r.get_data(as_text=True), flags=re.S)
+        html = html[html.index('class="cabecalho-pedido"'):]   # o menu tem os nomes das telas
+        for tela, (leitores, textos) in self.BLOCOS.items():
+            with self.subTest(tela):
+                for texto in textos:
+                    (self.assertIn if tela in ve else self.assertNotIn)(texto, html)
+                self.assertEqual(rodaram & set(leitores), set(leitores) if tela in ve else set())
+        return html
+
+    def test_total_ve_todos_os_blocos(self):
+        self._encher()
+        self.assertIn("Corrigir data devida", self._conferir_blocos(self.cliente("total"), self.BLOCOS))
+
+    def test_leitura_nao_ve_os_chamados(self):
+        self._encher()
+        html = self._conferir_blocos(self.cliente("leitura"), set(self.BLOCOS) - {"atendimento"})
+        self.assertNotIn("Corrigir data devida", html)
+
+    def test_personalizado_so_com_a_consulta_nao_ve_as_outras_telas(self):
+        self._encher()
+        cliente = self._personalizado("consulta")
+        html = self._conferir_blocos(cliente, ())
+        self.assertNotIn("Corrigir data devida", html)
+        self.assertNotIn("ainda não foi apurado", html)
+        self.assertIn("Stokki", html)
+        r = cliente.post(API + "/data-devida/PS-501", json={"data": "2026-11-25", "motivo": "x"},
+                         headers={"Origin": "http://localhost"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(datas.historico(self.conn(), "PS-501"), [])
+        self.assertEqual(cliente.get("/consulta/pedido/PS-502").status_code, 404)   # so o agente conhece
+
+    def test_personalizado_com_entregas_na_data_ve_a_data_e_nao_os_chamados(self):
+        self._encher()
+        html = self._conferir_blocos(self._personalizado("consulta", "entregas_na_data"), {"entregas_na_data"})
+        self.assertIn("Corrigir data devida", html)
+
+    def test_niveis_da_ficha_sao_os_da_tela_de_origem(self):
+        with painel_agentes.app.test_request_context():
+            for tela, caminho, niveis, _ in entregas_na_data.BLOCOS_POR_TELA:
+                with self.subTest(tela):
+                    self.assertIn(tela, acesso_telas.PAGINAS)
+                    self.assertEqual(painel_agentes.url_for(tela), caminho)
+                    vista = painel_agentes.app.view_functions[tela]
+                    da_rota = dict(zip(vista.__code__.co_freevars, (c.cell_contents for c in vista.__closure__)))
+                    self.assertEqual(set(niveis), set(da_rota["niveis"]))
+        blocos = [b for *_, bs in entregas_na_data.BLOCOS_POR_TELA for b in bs]
+        self.assertEqual(sorted(blocos), sorted(entregas_na_data.ficha.BLOCOS))   # nenhum bloco fica sem dono
+
+    # ── texto ────────────────────────────────────────────────────────────
+
+    def test_chamado_de_motorista_aparece_como_tal(self):
+        self._encher()
+        secao = dict(entregas_na_data.ficha_da_tela("PS-501", nivel="total", telas=None)["secoes"])["Chamados"]
+        self.assertEqual([(t, "aberto por motorista" in d) for t, d in secao],
+                         [("Assunto da rua", True), ("Assunto do cliente", False)])
+
+    def test_erro_ao_formatar_uma_secao_nao_derruba_as_outras(self):
+        self._encher()
+        for funcao, some in (("_secao_vigia", "No pool sem rota"), ("_ficha_data", "Data devida"),
+                             ("_ficha_situacao", "Em risco")):
+            def quebra(*a):
+                raise ValueError("x")
+            with self.subTest(funcao), mock.patch.object(entregas_na_data, funcao, quebra), \
+                    self.assertLogs("painel.entregas_na_data", "ERROR"):
+                texto = self.texto(nivel="total").split("PS-501", 2)[2]
+                self.assertNotIn(some, texto)
+                self.assertIn("Assunto do cliente", texto)
+
+    def test_pedido_encerrado_mostra_quando_fechou_e_nao_corrige(self):
+        conn = self.conn()
+        conn.execute("DELETE FROM agente_situacoes WHERE codigo_base = 'PS-501'")
+        conn.execute("INSERT INTO agente_desfechos (codigo_base, desfecho, fechado_em) "
+                     "VALUES ('PS-501', 'CANCELADO', '2026-11-20 14:30:00')")
+        conn.commit()
+        html = self.html(self.URL, "total")
+        self.assertIn("Cancelado em 20/11 14:30", self.texto())
+        self.assertIn("Data devida", html)
+        self.assertNotIn("Corrigir data devida", html)
+
+    def test_quando_so_mostra_hora_se_o_valor_tem_hora(self):
+        casos = {"2026-11-19": "19/11", "19/11/2026": "19/11", "2026-11-19 00:00:00": "19/11 00:00",
+                 "2026-11-19T08:05:00": "19/11 08:05", None: "", "x": ""}
+        for valor, esperado in casos.items():
+            self.assertEqual(entregas_na_data._quando(valor), esperado)
 
 
 class TestContador(Base):
