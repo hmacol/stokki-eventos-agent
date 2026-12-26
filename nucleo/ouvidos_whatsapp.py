@@ -8,8 +8,8 @@ foi tratado. NAO usa IA e NAO envia nada. So grupo vinculado e lido; o texto da 
 so e gravado quando quem chama pede (guardar_texto). Transacoes curtas; a rede (gateway,
 sempre injetavel) fica fora de transacao.
 
-Config (secao assistente_whatsapp): grupos_piloto (vazio = todos os vinculados) e
-numeros_equipe.
+Config (secao assistente_whatsapp): grupos_piloto (vazio = todos os vinculados em que o envio e
+real, ver notificar_whatsapp.envio_real_no_grupo) e numeros_equipe.
 """
 import json
 import logging
@@ -152,8 +152,10 @@ def eh_do_motorista(de: str, grupo: dict) -> bool:
 # ── Grupos que sao lidos ───────────────────────────────────────────────────────
 
 def _no_piloto(config, grupos: list[dict]) -> list[dict]:
+    """So le onde responde de verdade: grupo cujo aviso iria pro numero de teste fica de fora."""
     piloto = notificar_whatsapp.grupos_piloto(config)
-    return [g for g in grupos if not piloto or g["grupo_id"] in piloto]
+    return [g for g in grupos if (not piloto or g["grupo_id"] in piloto)
+            and notificar_whatsapp.envio_real_no_grupo(config, g["grupo_id"])]
 
 
 def grupos_de_motoristas(conn, config: dict, agora: datetime) -> list[dict]:
@@ -288,6 +290,15 @@ def registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "",
 def ja_tratada(conn, wa_id: str) -> bool:
     garantir_tabelas(conn)
     return conn.execute("SELECT 1 FROM ouvidos_mensagens WHERE wa_id = ?", (wa_id,)).fetchone() is not None
+
+
+def resolvido_ate(conn, grupo_id: str) -> str:
+    """Quando foi escrita a ultima mensagem do grupo tratada num acionamento ja encerrado, ou "".
+    Comita; nao chamar com transacao aberta."""
+    garantir_tabelas(conn)
+    ec.garantir_tabelas(conn)
+    return conn.execute("SELECT MAX(m.quando) FROM ouvidos_mensagens m JOIN esperas_cliente e ON e.id = m.espera_id "
+                        "WHERE m.grupo_id = ? AND e.estado = 'ENCERRADA'", (grupo_id,)).fetchone()[0] or ""
 
 
 # ── Pergunta "qual parada?" pendente ───────────────────────────────────────────

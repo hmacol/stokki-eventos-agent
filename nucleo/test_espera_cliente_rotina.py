@@ -23,7 +23,8 @@ sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 
 from nucleo import banco, espera_cliente as ec, espera_cliente_avisos as av  # noqa: E402
 from nucleo import espera_cliente_rotina as rot  # noqa: E402
-from nucleo.test_espera_cliente_avisos import AGENT, Base, _parada  # noqa: E402
+from nucleo import ouvidos_whatsapp as ov  # noqa: E402
+from nucleo.test_espera_cliente_avisos import AGENT, Base, GATEWAY, _parada  # noqa: E402
 
 T = datetime(2026, 12, 18, 10, 0, 0)   # data fixa: a rota do teste e posta nesta data (nada depende do relogio)
 
@@ -475,6 +476,10 @@ class TestRegra21NaRotina(RotinaBase):
     def setUp(self):
         super().setUp()
         self.config["assistente_whatsapp"] = {"ativo": True}
+        self.config["whatsapp_notificacoes"] = dict(GATEWAY)
+        p = mock.patch.object(ov, "ler_janela", return_value=[])   # grupo do embarcador sem mensagem
+        self.ler = p.start()
+        self.addCleanup(p.stop)
 
     def avisada(self):
         e = self.abrir_em(canal=None)
@@ -499,6 +504,16 @@ class TestRegra21NaRotina(RotinaBase):
         self.rodar(14)
         self.assertEqual(len(self.textos_embarcador()), 2)
         self.assertNotIn("segue a rota", " ".join(self.textos_embarcador()))
+
+    def test_rotina_aos_21_le_o_grupo_e_nao_segue_se_nao_conseguiu(self):
+        e = self.avisada()
+        self.rodar(7)
+        self.rodar(14)
+        self.ler.assert_not_called()
+        self.ler.return_value = None
+        self.assertEqual(self.rodar(21)["escaladas"], 1)
+        self.ler.assert_called_once()
+        self.assertEqual(self.estado(e["id"])["estado"], "ABERTA")
 
     def test_rotina_aos_21_aplica_a_regra(self):
         e = self.avisada()

@@ -413,8 +413,10 @@ Não é código. Pré-requisito: o "Espera no cliente" em produção (etapa 1 do
 
 - [ ] O Hugo indica: um motorista de teste (número diferente do dele, cadastrado, com grupo vinculado em `/motoristas` e `agent_id` em `espera_cliente.agentes_piloto`), um grupo de prova para o "cliente" (com um segundo aparelho que não seja o número dele) vinculado ao cliente teste em `/embarcadores`, e os números da equipe.
 - [ ] O Hugo (ou a sessão, com o pedido dele) põe no config da VPS a seção `assistente_whatsapp` com `grupos_piloto` = os dois grupos e `numeros_equipe`; reinicia `motorista-api` e `portal-cliente` (o config fica congelado no processo).
-- [ ] Instalar o timer (`deploy-vps`), conferir `systemctl list-timers`, rodar `--modo-teste` como `www-data` e ler a saída.
-- [ ] Ligar a chave em `/liberacoes`. Roteiro de prova, com rota de teste `EM_ROTA`:
+- [ ] Ligar a chave em `/liberacoes` (com ela desligada o `--modo-teste` só imprime "desligado").
+- [ ] Rodar `--modo-teste` como `www-data`, ainda sem o timer, e ler a saída.
+- [ ] Só então instalar o timer (`deploy-vps`) e conferir `systemctl list-timers`. Daí em diante, não rodar à mão com o timer ligado (a mesma mensagem é tratada duas vezes).
+- [ ] Roteiro de prova, com rota de teste `EM_ROTA`:
   0. conferir qual `type` o gateway dá para um áudio (a sonda não viu nenhum) e ajustar `normalizar` se não for `voice`/`ptt`/`audio`;
   1. motorista de teste escreve "cliente não quer receber o PS-…" → aviso no grupo de prova em até 2 min, "já acionamos" no grupo do motorista;
   2. "cliente" responde "aguarda 15 min" → confirmação no grupo de prova e orientação no grupo do motorista;

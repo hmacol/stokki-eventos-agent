@@ -18,6 +18,7 @@ _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 
+import notificar_whatsapp  # noqa: E402
 from nucleo import assistente_whatsapp as aw, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
 from nucleo import interprete_whatsapp as iw, ouvidos_whatsapp as ov  # noqa: E402
 from nucleo import test_espera_cliente_avisos as base  # noqa: E402
@@ -30,6 +31,8 @@ class Base(base.Base):
     def setUp(self):
         super().setUp()
         self.config["assistente_whatsapp"] = {"numeros_equipe": [EQUIPE]}
+        self.config["espera_cliente"]["forcar_destino_whatsapp"] = ""
+        self.config["whatsapp_notificacoes"] = dict(base.GATEWAY)
         self.ficha = {"espera_id": None, "tipo": "DECISAO", "decisao": "AGUARDAR_15"}
         self.interpretados, self.avisos = [], []
         self._n = 0
@@ -132,9 +135,22 @@ class TestDecisao(Base):
 
     def test_um_aberto_sem_espera_id_decide_o_unico(self):
         a, b = self.duas_abertas()
-        ec.decidir(self.conn, a["id"], "RETORNAR", "x", "PAINEL", agora=AGORA)
+        ec.encerrar(self.conn, a["id"], "BAIXA", AGORA)
         self.assertEqual(self.tratar(self.msg()), {"DECISAO": 1})
         self.assertEqual(self.espera(b)["decisao"], "AGUARDAR_15")
+
+    def test_um_aberto_e_outro_vivo_sem_espera_id_e_ambigua(self):
+        self.ficha = dict(self.ficha, decisao="RETORNAR")
+        for decisao, estado in (("AGUARDAR_15", "AGUARDANDO_PRAZO"), ("RETORNAR", "DECIDIDA")):
+            with self.subTest(estado):
+                self.duplo.chamadas.clear()
+                a, b = self.duas_abertas()
+                ec.decidir(self.conn, a["id"], decisao, "x", "PAINEL", agora=AGORA)
+                self.assertEqual(self.tratar(self.msg("pode voltar")), {"AMBIGUA": 1})
+                self.assertEqual([self.espera(a)["estado"], self.espera(b)["estado"]], [estado, "ABERTA"])
+                self.assertEqual([c["espera_id"] for c in self.duplo.de("logistica")], [b["id"]])
+                for e in (a, b):
+                    ec.encerrar(self.conn, e["id"], "BAIXA", AGORA)
 
     def test_citacao_com_o_codigo_escolhe_a_espera(self):
         a, b = self.duas_abertas()
@@ -185,6 +201,14 @@ class TestAnterior(Base):
         self.assertEqual([t for t, _ in self.interpretados], [["pode aguardar 15 min"]])
         self.assertEqual(self.espera(e)["estado"], "AGUARDANDO_PRAZO")
 
+    def test_resposta_escrita_antes_da_reabertura_e_lida_depois_ainda_vale(self):
+        e = self.aberta()
+        ec.decidir(self.conn, e["id"], "AGUARDAR_15", "x", "WHATSAPP", agora=AGORA)
+        ec.reabrir(self.conn, e["id"], AGORA + timedelta(minutes=15))
+        self.ficha = dict(self.ficha, decisao="RETORNAR")
+        self.assertEqual(self.tratar(self.msg("pode voltar", minutos=14)), {"DECISAO": 1})
+        self.assertEqual(self.espera(e)["decisao"], "RETORNAR")
+
     def test_espera_mais_nova_que_a_mensagem_e_ambigua(self):
         ge.confirmar(self.conn, 22, GRUPO_EMB, "Grupo EMB A", "hugo")
         a = self.aberta("PS-100")
@@ -215,10 +239,12 @@ class TestDepois(Base):
         [log] = self.duplo.de("logistica")
         self.assertIn("Embarcador escreveu depois da decisão", log["texto"])
         self.assertIn("esperem, vão receber", log["texto"])
-        self.assertEqual(self.avisos, [(f"apos:{e['id']}:W1", GRUPO_EMB, aw.TEXTO_PASSEI_LOGISTICA_CLIENTE)])
+        aviso = (f"apos:{e['id']}", GRUPO_EMB, aw.TEXTO_PASSEI_LOGISTICA_CLIENTE)
+        self.assertEqual(self.avisos, [aviso])
         [r] = self.registros()
         self.assertEqual((r["texto"], r["espera_id"]), ("esperem, vão receber", e["id"]))
         self.tratar(self.msg("alô?"))   # a segunda nao pode cair na janela de repeticao da logistica
+        self.assertEqual(self.avisos, [aviso] * 2)   # mesma assinatura: o despachar nao repete ao cliente
         etapas = [c["etapa"] for c in self.duplo.de("logistica")]
         self.assertEqual(etapas, [f"LOGISTICA_APOS_DECISAO_{hashlib.sha1(w).hexdigest()[:10]}" for w in (b"W1", b"W2")])
 
@@ -318,11 +344,30 @@ class TestQuemEscreveu(Base):
         self.tratar(self.msg(nome=""))
         self.assertEqual(self.espera(e)["decisao_por"], "contato final 1234")
 
-    def test_imagem_so_fica_registrada(self):
+    def test_audio_ou_imagem_com_espera_aberta_pede_texto_uma_vez(self):
         e = self.aberta()
         self.assertEqual(self.tratar(self.msg(tipo="outro"), self.msg(tipo="audio")), {"NAO_TEXTO": 2})
+        self.tratar(self.msg(tipo="audio"))
         self.assertEqual(self.espera(e)["estado"], "ABERTA")
-        self.assertEqual((self.interpretados, self.duplo.chamadas, self.avisos), ([], [], []))
+        self.assertEqual((self.interpretados, self.duplo.chamadas), ([], []))
+        self.assertEqual(self.avisos, [(f"naotexto:{e['id']}", GRUPO_EMB, "Não consigo ouvir áudio nem abrir imagem "
+                                                                          "por aqui. Pode responder por texto?")])
+
+    def test_pedido_de_texto_que_nao_saiu_tenta_de_novo(self):
+        self.aberta()
+        enviar, self._avisar = self._avisar, lambda *a: enviar(*a) and "falhou"
+        self.tratar(self.msg(tipo="audio"))
+        self._avisar = enviar
+        self.tratar(self.msg(tipo="audio"))
+        self.assertEqual(len(self.avisos), 2)
+
+    def test_audio_que_nao_pede_resposta(self):
+        e = self.aberta()
+        self.tratar(self.msg(tipo="audio", de=EQUIPE))
+        self.tratar(self.msg(tipo="audio", minutos=-5))   # antes do acionamento
+        ec.decidir(self.conn, e["id"], "RETORNAR", "x", "PAINEL", agora=AGORA)
+        self.tratar(self.msg(tipo="audio"))               # sem espera aberta
+        self.assertEqual(self.avisos, [])
 
     def test_resposta_grande_demais_vai_para_logistica(self):
         e = self.aberta()
@@ -337,9 +382,28 @@ class TestQuemEscreveu(Base):
         self.assertEqual((self.interpretados, self.duplo.chamadas, self.registros()[0]["texto"]), ([], [], None))
 
 
+class TestAssinatura(Base):
+    def test_mensagens_ao_embarcador_saem_assinadas(self):
+        self.config["espera_cliente"]["ativo"] = self.config["assistente_whatsapp"]["ativo"] = True
+        self._avisar = notificar_whatsapp.avisar_assistente
+        with mock.patch.object(notificar_whatsapp, "despachar", return_value="enviado") as d:
+            e = self.aberta()
+            self.tratar(self.msg(tipo="audio"))
+            ec.decidir(self.conn, e["id"], "RETORNAR", "x", "PAINEL", agora=AGORA)
+            self.tratar(self.msg("esperem"))
+            ec.encerrar(self.conn, e["id"], "BAIXA", AGORA - timedelta(hours=1))
+            f = self.aberta()
+            ec.encerrar(self.conn, f["id"], "SEGUIU_SEM_RESPOSTA", AGORA)
+            self.tratar(self.msg("alô"))
+        fim = "\n\n_Assistente Fresh Log_"
+        self.assertEqual([c.args[3] for c in d.call_args_list],
+                         [aw.TEXTO_NAO_TEXTO_CLIENTE + fim, aw.TEXTO_PASSEI_LOGISTICA_CLIENTE + fim,
+                          aw.texto_ja_seguiu(self.espera(f)) + fim])
+
+
 class TestTextos(unittest.TestCase):
     def test_textos_ao_embarcador_sem_termos_proibidos(self):
-        for texto in (aw.TEXTO_PASSEI_LOGISTICA_CLIENTE,
+        for texto in (aw.TEXTO_PASSEI_LOGISTICA_CLIENTE, aw.TEXTO_NAO_TEXTO_CLIENTE,
                       aw.texto_ja_seguiu({"encerrada_em": "2026-12-25 10:00:00"})):
             self.assertNotIn("cobrança", texto.lower())
             self.assertNotIn("reentrega", texto.lower())

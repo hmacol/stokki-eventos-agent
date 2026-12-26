@@ -481,6 +481,13 @@ class TestRegra21(Base):
         self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
         self.assertFalse(ec.vai_seguir(self.conn, e))
 
+    def test_regra_21_espera_sem_endereco_aguarda(self):
+        e = self.espera()                                        # sem o local nao da pra saber se a outra e em outro
+        self.conn.execute("UPDATE nucleo_paradas SET endereco = '' WHERE id = ?", (self.ids["PS-200"],))
+        self.conn.commit()
+        self.assertEqual(ec.regra_21(self.conn, e), "AGUARDAR")
+        self.assertFalse(ec.vai_seguir(self.conn, e))
+
     def test_regra_21_sem_cobranca_2_enviada_aguarda(self):
         e = self.espera(etapas=("AVISO", "COBRANCA_1"))
         ec.registrar_envio(self.conn, e["id"], "GRUPO_EMBARCADOR", "COBRANCA_2", "falhou")

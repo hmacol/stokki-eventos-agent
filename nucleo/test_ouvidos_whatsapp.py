@@ -23,7 +23,13 @@ from nucleo import grupos_motoristas as gm, ouvidos_whatsapp as ov  # noqa: E402
 
 AGORA = datetime(2026, 12, 25, 10, 0, 0)
 CFG = {"base_url": "http://x/api", "api_key": "k", "sessao": "s"}
-CONFIG = {"espera_cliente": {"ativo": True, "forcar_destino_whatsapp": ""}}
+CONFIG = {"espera_cliente": {"ativo": True, "forcar_destino_whatsapp": ""}, "whatsapp_notificacoes": dict(CFG, ativo=True)}
+
+
+def _config(trava, *piloto):
+    """Assistente ligado com a trava de destino e os grupos de piloto dados (trava None = ausente)."""
+    espera = {"ativo": True} if trava is None else {"ativo": True, "forcar_destino_whatsapp": trava}
+    return dict(CONFIG, espera_cliente=espera, assistente_whatsapp={"ativo": True, "grupos_piloto": list(piloto)})
 LID = "114662960058427@lid"
 
 
@@ -289,7 +295,7 @@ class TestGruposDeMotoristas(Base):
     def test_sem_cadastro_no_app_ou_fora_do_fluxo_nao_aparece(self):
         self._motorista("ANA", 1, "g1@g.us")
         self._rota(1)
-        piloto = {"espera_cliente": {"ativo": True, "forcar_destino_whatsapp": "11999990000"}}
+        piloto = dict(CONFIG, espera_cliente={"ativo": True, "forcar_destino_whatsapp": "11999990000"})
         self.assertEqual(self.grupos(piloto), [])
         self.conn.execute("UPDATE motoristas SET ativo = 0")
         self.conn.commit()
@@ -348,8 +354,19 @@ class TestGruposDeEmbarcadores(Base):
         ge.confirmar(self.conn, 22, "e2@g.us", "B", "hugo")
         self._espera(11)
         self._espera(22)
-        config = {"assistente_whatsapp": {"grupos_piloto": ["e2@g.us"]}}
+        config = dict(CONFIG, assistente_whatsapp={"grupos_piloto": ["e2@g.us"]})
         self.assertEqual([g["grupo_id"] for g in self.grupos(config)], ["e2@g.us"])
+
+    def test_so_le_grupo_em_que_o_envio_e_real(self):
+        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
+        ge.confirmar(self.conn, 22, "e2@g.us", "B", "hugo")
+        self._espera(11)
+        self._espera(22)
+        numero = "5511900000000"
+        for config, esperado in ((_config(numero), []), (_config(numero, ""), []), (_config(numero, "e2@g.us"), ["e2@g.us"]),
+                                 (_config(""), ["e1@g.us", "e2@g.us"]), (_config("", ""), ["e1@g.us", "e2@g.us"]),
+                                 (_config("", "e2@g.us"), ["e2@g.us"]), (_config(None, "e2@g.us"), [])):
+            self.assertEqual([g["grupo_id"] for g in self.grupos(config)], esperado, config)
 
 
 if __name__ == "__main__":

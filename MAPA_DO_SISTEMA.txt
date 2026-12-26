@@ -1238,7 +1238,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                Assistente do WhatsApp (25/12, avisar_assistente): origem assistente_whatsapp, teto próprio
                                assistente_whatsapp.teto_diario; mesma trava de destino da espera no cliente, e os
                                grupos de assistente_whatsapp.grupos_piloto recebem no próprio grupo
-                               só com a chave do assistente ligada.
+                               só com a chave do assistente ligada. envio_real_no_grupo diz se o aviso sai no
+                               próprio grupo (fonte única: trava, leitura dos grupos e regra dos 21 min).
  resumo_email_whatsapp.py      Timer 07:15-08:45: acha por IMAP o e-mail "Resumo do
                                e-mail · DD/MM" (escrito pela rotina na nuvem
                                "Resumo diario do Gmail (7h)", claude.ai/code/routines)
@@ -3318,8 +3319,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - O `niveis` do menu lateral precisa bater com o @requer_auth da rota.
  - Assistente do WhatsApp (chave assistente_whatsapp.ativo DESLIGADA): só lê grupo vinculado e só com as
    duas chaves ligadas (espera_cliente.ativo e assistente_whatsapp.ativo). Grupo de grupos_piloto só escapa
-   da trava de destino com a chave do assistente ligada. Nenhuma mensagem ao cliente fala em cobrança ou
-   reentrega.
+   da trava de destino com a chave do assistente ligada. Trava em número e grupos_piloto vazio = nenhum
+   grupo lido; numeros_equipe vazio = a rotina sai como desligada, com o motivo. Aos 21 min o motorista só
+   é mandado seguir se a leitura do grupo do embarcador na hora não traz mensagem do cliente.
+   Nenhuma mensagem ao cliente fala em cobrança ou reentrega.
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.

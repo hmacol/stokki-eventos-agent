@@ -22,6 +22,7 @@ import logging
 import re
 import sys
 import threading
+import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
@@ -49,6 +50,7 @@ TEXTO_AUDIO = "Não consigo ouvir áudio. Escreva aqui ou use Ajuda no app."
 TEXTO_LOGISTICA = "Passei para a logística. Eles falam com você por aqui ou pelo app."
 TEXTO_SEM_PARADA_NO_CHAMADO = "O motorista pediu ajuda pelo WhatsApp e não disse qual pedido."
 TEXTO_PASSEI_LOGISTICA_CLIENTE = "Passei para a logística."
+TEXTO_NAO_TEXTO_CLIENTE = "Não consigo ouvir áudio nem abrir imagem por aqui. Pode responder por texto?"
 
 # titulos das mensagens ao grupo da logistica sobre o que o embarcador escreveu
 _TITULO_NAO_INTERPRETADA = "📝 *Mensagem do embarcador não interpretada*"
@@ -92,6 +94,8 @@ def tratar_motorista(conn, grupo: dict, novas: list[dict], config: dict, agora: 
             continue
         if ouvidos.eh_da_equipe(msg["de"], config):
             t.registrar(msg, "EQUIPE", "EQUIPE", "mensagem da equipe")
+        elif not msg["de"]:   # '@lid' que nao resolveu: pode ser o proprio motorista
+            t.registrar(msg, "OUTRO", "REMETENTE_SEM_TELEFONE", "não deu para saber o telefone de quem escreveu")
         elif not ouvidos.eh_do_motorista(msg["de"], grupo):
             t.registrar(msg, "OUTRO", "IGNORADA_REMETENTE", "quem escreveu não é o motorista do grupo")
         elif msg["tipo"] == "audio":
@@ -197,8 +201,8 @@ class _Turno:
         if not ficha["ajuda"]:
             return "NAO_E_AJUDA", "não é pedido de ajuda", None
         parada = next((p for p in paradas if p["id"] == ficha["parada_id"]), None)
-        # "qual pedido?" so quando o motivo aciona; o resto vai pra logistica mesmo sem parada
-        if not parada and ec.MOTIVOS[ficha["motivo"]]["aciona"]:
+        # "qual pedido?" so quando vai acionar; o resto vai pra logistica mesmo sem parada
+        if not parada and not self.nao_aciona(ficha["motivo"], ficha["pergunta"]):
             if pendente:
                 return "PERGUNTOU_PARADA", "ainda sem saber a parada; a pergunta já foi feita", None
             if not paradas:
@@ -215,13 +219,16 @@ class _Turno:
 
     def contexto(self) -> list[str]:
         """Textos do motorista nos ultimos MIN_CONTEXTO minutos mais os novos, da mais antiga
-        pra mais nova. Sem a janela (gateway falhou), so os novos. Le o gateway uma vez por rodada."""
+        pra mais nova, sem o que foi escrito ate a ultima mensagem de um acionamento ja encerrado (a IA
+        reabriria o assunto). Sem a janela (gateway falhou), so os novos. Le o gateway uma vez por rodada."""
         if self._contexto is not None:
             return self._contexto
         lidas = self._janela(self.conn, self.config.get("whatsapp_notificacoes") or {}, self.grupo["grupo_id"],
                              self.agora - timedelta(minutes=MIN_CONTEXTO))
+        resolvido = ouvidos.resolvido_ate(self.conn, self.grupo["grupo_id"])
         por_id = {m["wa_id"]: m for m in lidas or []
-                  if m["tipo"] == "texto" and ouvidos.eh_do_motorista(m["de"], self.grupo)}
+                  if m["tipo"] == "texto" and ouvidos.eh_do_motorista(m["de"], self.grupo)
+                  and ec._txt(m["quando"]) > resolvido}
         por_id.update((m["wa_id"], m) for m in self.novas)
         self._contexto = [m["texto"] for m in sorted(por_id.values(), key=lambda m: m["quando"])]
         return self._contexto
@@ -252,10 +259,20 @@ class _Turno:
                                   "\n".join(textos))
         return ch.buscar_chamado(self.conn, chamado["id"])
 
+    @staticmethod
+    def nao_aciona(motivo: str, pergunta: str) -> str:
+        """Por que o caso vai direto pra logistica, ou "" quando aciona o embarcador."""
+        if not ec.MOTIVOS[motivo]["aciona"]:
+            return f"o motivo \"{ec.MOTIVOS[motivo]['rotulo']}\" não aciona o embarcador"
+        if motivo == "duvida" and pergunta == interprete_whatsapp.PERGUNTA_NEUTRA:
+            return "a pergunta não pode ir ao cliente como o motorista escreveu"
+        return ""
+
     def encaminhar(self, parada: dict, motivo: str, pergunta: str) -> tuple:
         rotulo = ec.MOTIVOS[motivo]["rotulo"]
-        if not ec.MOTIVOS[motivo]["aciona"]:
-            return self.para_logistica(parada, f"o motivo \"{rotulo}\" não aciona o embarcador")
+        recusa = self.nao_aciona(motivo, pergunta)
+        if recusa:
+            return self.para_logistica(parada, recusa)
         existente = ec.espera_da_parada(self.conn, parada["id"])
         if not existente and motivo == "duvida" and not ge.grupo_do_embarcador(self.conn, parada.get("sender_id")):
             return self.para_logistica(parada, "dúvida e o embarcador não tem grupo")
@@ -318,8 +335,9 @@ def _esperas_citadas(textos: list[dict], esperas: list[dict]) -> list[dict]:
 
 
 def _inicio(espera: dict) -> datetime:
-    """Comeco do ciclo atual: mensagem escrita antes disso nao responde a esta espera."""
-    return ec._ler(espera["ciclo_em"] or espera["criado_em"])
+    """Abertura do acionamento: mensagem escrita antes disso nao responde a ele. Nao e o ciclo_em: a
+    resposta escrita durante o prazo e lida depois da reabertura ainda vale."""
+    return ec._ler(espera["criado_em"])
 
 
 def _mais_recente(esperas: list[dict]) -> dict:
@@ -343,7 +361,7 @@ def tratar_embarcador(conn, grupo: dict, novas: list[dict], config: dict, agora:
         elif not grupo["esperas"]:
             t.registrar(msg, "EMBARCADOR", "SEM_ESPERA", "o grupo não tem acionamento")
         elif msg["tipo"] != "texto" or not msg["texto"].strip():
-            t.registrar(msg, "EMBARCADOR", "NAO_TEXTO", "mensagem sem texto")
+            t.nao_texto(msg)
         elif msg["quando"] < primeiro_inicio:
             t.registrar(msg, "EMBARCADOR" if msg["de"] else "OUTRO", "ANTERIOR_AO_ACIONAMENTO",
                         "escrita antes de abrir o acionamento")
@@ -385,6 +403,21 @@ class _TurnoEmbarcador:
         av.passar_para_logistica(self.conn, espera, titulo, f"Mensagem{quem}: \"{texto}\"", self.config,
                                  etapa=f"{etapa}_{marca}", envios=self._envios)
 
+    def nao_texto(self, msg: dict) -> None:
+        """Com acionamento aberto, pede para escrever: uma vez por espera (so conta o pedido que saiu,
+        que e o registrado com a espera)."""
+        motivo, espera_id = "mensagem sem texto", None
+        aberta = next((e for e in self.esperas() if e["estado"] == "ABERTA" and _inicio(e) <= msg["quando"]), None)
+        if aberta and not self.conn.execute("SELECT 1 FROM ouvidos_mensagens WHERE tratamento = 'NAO_TEXTO' "
+                                            "AND espera_id = ?", (aberta["id"],)).fetchone():
+            situacao = self._avisar(f"naotexto:{aberta['id']}", self.grupo["grupo_id"], self.grupo["grupo_nome"],
+                                    TEXTO_NAO_TEXTO_CLIENTE, self.config)
+            if situacao == "enviado":
+                motivo, espera_id = "mensagem sem texto: pedi para escrever", aberta["id"]
+            else:
+                motivo = f"mensagem sem texto: o pedido para escrever não saiu ({situacao})"
+        self.registrar(msg, "EMBARCADOR" if msg["de"] else "OUTRO", "NAO_TEXTO", motivo, espera_id=espera_id)
+
     def desconhecido(self, textos: list[dict]) -> tuple:
         """Sem telefone nao da pra saber se e da equipe: nada e decidido."""
         motivo = "remetente não identificado"
@@ -415,8 +448,8 @@ class _TurnoEmbarcador:
                 return self.ambigua(esperas, textos, "a citação e a IA apontam para acionamentos diferentes")
             espera = citadas[0]
         if not espera:
-            if len(abertas) > 1:
-                return self.ambigua(esperas, textos, "mais de um acionamento aberto e não deu para saber qual")
+            if abertas and sum(e["estado"] != "ENCERRADA" for e in esperas) > 1:
+                return self.ambigua(esperas, textos, "mais de um acionamento em andamento e não deu para saber qual")
             espera = abertas[0] if abertas else _mais_recente(esperas)
         if min(m["quando"] for m in textos) < _inicio(espera):
             return self.ambigua(esperas, textos, "há mensagem escrita antes de abrir o acionamento escolhido")
@@ -470,23 +503,37 @@ class _TurnoEmbarcador:
         self.logistica(espera, _TITULO_APOS_DECISAO, textos, "APOS_DECISAO")
         resposta = (texto_ja_seguiu(espera) if espera["encerrada_motivo"] == "SEGUIU_SEM_RESPOSTA"
                     else TEXTO_PASSEI_LOGISTICA_CLIENTE)
-        situacao = self._avisar(f"apos:{espera['id']}:{textos[-1]['wa_id']}", self.grupo["grupo_id"],
-                                self.grupo["grupo_nome"], resposta, self.config)
+        # sem a mensagem na assinatura: o cliente le uma vez, a logistica recebe todas
+        situacao = self._avisar(f"apos:{espera['id']}", self.grupo["grupo_id"], self.grupo["grupo_nome"], resposta,
+                                self.config)
         logger.info("embarcador, espera %s: aviso apos a decisao: %s", espera["id"], situacao)
         return "APOS_DECISAO", "o acionamento já não estava aberto", espera["id"]
 
 
 # ── Rotina de 1 minuto ─────────────────────────────────────────────────────────
 
+def _motivo_desligado(config: dict) -> str:
+    for chave in (ec.CHAVE, ec.CHAVE_ASSISTENTE):
+        if not chaves_sistema.ligado(config, chave):
+            return f"chave {chave} desligada"
+    if not notificar_whatsapp.gateway_clientes_ok(config):
+        return "WhatsApp desligado ou gateway sem configuração"
+    if not ouvidos.equipe(config):   # a fala da equipe passaria por resposta do cliente
+        motivo = "assistente_whatsapp.numeros_equipe vazio no config"
+        logger.warning("nenhum grupo lido: %s", motivo)
+        return motivo
+    return ""
+
+
 def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = False, conn=None, listar=None,
           interprete_motorista=None, interprete_embarcador=None, avisar=None, envios=None) -> dict:
-    """Uma rodada em todos os grupos lidos. {"desligado": True}, sem abrir o banco, com uma das
-    chaves desligada ou sem gateway; senao grupos_lidos, mensagens, um campo por tratamento e
+    """Uma rodada em todos os grupos lidos. {"desligado": True, "motivo": ...}, sem abrir o banco, com uma
+    das chaves desligada, sem gateway ou sem numeros_equipe; senao grupos_lidos, mensagens, um campo por tratamento e
     erros. Os parametros None usam as funcoes de verdade. modo_teste so conta as mensagens novas
     por papel: nao chama a IA, nao envia, nao registra e nao avanca o cursor."""
-    if not (chaves_sistema.ligado(config, ec.CHAVE) and ec.assistente_ligado(config)
-            and notificar_whatsapp.gateway_clientes_ok(config)):
-        return {"desligado": True}
+    motivo = _motivo_desligado(config)
+    if motivo:
+        return {"desligado": True, "motivo": motivo}
     agora = agora or datetime.now()
     proprio = conn is None
     if proprio:
@@ -540,9 +587,10 @@ def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = Fal
 
 
 def _falha(conn, n: Counter, onde: str, erro: Exception) -> None:
-    """Log so com o tipo do erro: a mensagem dele pode repetir texto ou telefone."""
+    """Log so com o tipo e o lugar do erro: a mensagem dele pode repetir texto ou telefone."""
     n["erros"] += 1
-    logger.warning("%s: falha (%s)", onde, type(erro).__name__)
+    quadro = traceback.extract_tb(erro.__traceback__)[-1]
+    logger.warning("%s: falha (%s em %s:%s)", onde, type(erro).__name__, Path(quadro.filename).name, quadro.lineno)
     if conn.in_transaction:
         conn.rollback()
 
@@ -568,14 +616,15 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Rotina de 1 minuto do assistente do WhatsApp.")
     parser.add_argument("--modo-teste", action="store_true",
-                        help="so conta as mensagens novas: sem IA, sem envio, sem registro e sem andar o cursor")
+                        help="so conta as mensagens novas: sem IA, sem envio, sem registro de mensagem e sem andar "
+                             "o cursor (ainda cria as tabelas e guarda o telefone dos contatos @lid)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s - %(message)s")
     antes = set(threading.enumerate())
     resultado = rodar(ch.carregar_config(), modo_teste=args.modo_teste)
     _esperar_segundo_plano(antes)
     if resultado.get("desligado"):
-        print("Assistente do WhatsApp desligado (chaves ou gateway): nada a fazer.")
+        print(f"Assistente do WhatsApp desligado ({resultado['motivo']}): nada a fazer.")
     else:
         print("Contagens: " + ", ".join(f"{k}={v}" for k, v in resultado.items()))
     return 0

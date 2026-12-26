@@ -50,7 +50,11 @@ TEXTO_ESCALADA = "O embarcador ainda não respondeu. A logística vai ligar para
 TEXTO_ESCALADA_DUVIDA = "O embarcador ainda não respondeu. A logística vai te orientar."
 TEXTO_SEGUIR_MOTORISTA = ("Sem resposta do embarcador em 21 min sobre {pedidos}. "
                           "Registre a não entrega no app e siga a rota.")
-ASSINATURA = "\n\n_Assistente Fresh Log_"   # so nos grupos e com assistente_whatsapp.ativo
+ASSINATURA = ec.ASSINATURA
+# aos 21 min, quando a regra mandaria seguir mas o grupo do embarcador nao confirma o silencio
+SITUACAO_GRUPO_NAO_LIDO = "Não consegui ler o grupo do embarcador para confirmar que não houve resposta."
+SITUACAO_MENSAGEM_NO_GRUPO = ("Há mensagem no grupo do embarcador que o assistente não aplicou. Leia o grupo antes "
+                              "de ligar.")
 URL_BASE_PADRAO = "https://app.freshhub.com.br/cliente"
 
 _MOTIVOS_FOTO = ("vazio_nota", "nota")
@@ -333,6 +337,13 @@ def _grupo_embarcador(conn, espera: dict) -> dict | None:
     return ge.grupo_do_embarcador(conn, espera.get("sender_id"))
 
 
+def _envio_real_ao_embarcador(conn, espera: dict, config: dict) -> bool:
+    """False sem grupo ou quando o aviso vai pro numero de teste: o cliente nao foi avisado de verdade."""
+    import notificar_whatsapp   # import tardio, como em envios_padrao
+    grupo = _grupo_embarcador(conn, espera)
+    return bool(grupo) and notificar_whatsapp.envio_real_no_grupo(config, grupo["grupo_id"])
+
+
 def _email_embarcador(conn, envios: Envios, espera: dict, etapa: str, assunto: str, intro: str, link: str,
                       config: dict) -> bool:
     """E-mail ao embarcador pela trava espera_cliente.forcar_destino_email (ausente = nao envia,
@@ -455,6 +466,8 @@ def avisar_inicio(conn, espera: dict, config: dict, *, agora=None, envios: "Envi
                              texto_aviso_embarcador(e, link, agora), config)
     if situacao == "enviado":
         canal = "GRUPO"
+    elif e.get("motivo") == "duvida":   # o e-mail leva botoes de decisao, que nao respondem a pergunta
+        canal = "NENHUM"
     else:
         assunto = f"Motorista aguardando no destinatário: {', '.join(_codigos(e))}"
         intro = "O motorista da Fresh Log está aguardando no destinatário e precisa da sua orientação."
@@ -509,7 +522,8 @@ def cobrar(conn, espera: dict, numero: int, config: dict, *, agora=None, envios=
     e = _completa(conn, espera)
     etapa = f"COBRANCA_{numero}"
     saida = ""
-    if numero == 2 and ec.assistente_ligado(config) and ec.vai_seguir(conn, e):
+    if (numero == 2 and ec.assistente_ligado(config) and ec.vai_seguir(conn, e)
+            and _envio_real_ao_embarcador(conn, e, config)):
         saida = (ec._ler(e["ciclo_em"]) + timedelta(minutes=ec.MIN_ESCALADA)).strftime("%H:%M")
     situacao = _whatsapp(conn, envios, e, "GRUPO_EMBARCADOR", etapa, _etapa(e, etapa), _grupo_embarcador(conn, e),
                          texto_cobranca_embarcador(e, link_da_espera(e["id"], config), agora, saida), config)
@@ -519,12 +533,30 @@ def cobrar(conn, espera: dict, numero: int, config: dict, *, agora=None, envios=
         _chat(conn, e, TEXTO_COBRANCA_CHAT.format(hora=agora.strftime("%H:%M")))
 
 
-def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisar_motorista: bool) -> None:
+def _anotar_no_chamado(conn, espera: dict, situacao: str) -> None:
+    """No resumo do chamado, que so a logistica le (tela e e-mail); o chat o motorista ve. Nunca levanta."""
+    try:
+        c = _chamado(conn, espera)
+        if c:
+            resumo = "\n".join(t for t in (situacao, c.get("resumo_assistente")) if t)
+            ch.atualizar_chamado(conn, c["id"], resumo_assistente=resumo[:1000])
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        logger.exception("espera %s: situacao do grupo nao foi pro chamado", espera["id"])
+
+
+def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisar_motorista: bool,
+             situacao_grupo: str = "") -> None:
+    """`situacao_grupo`: o que a leitura do grupo do embarcador mostrou, no lugar de "nao respondeu"."""
     ec.marcar_escalada(conn, e["id"], agora)
+    if situacao_grupo:
+        _anotar_no_chamado(conn, e, situacao_grupo)
     _entrar_na_fila(conn, e, "ESCALADA", config)   # a escalada ja esta marcada
     canal = e.get("canal")
     if canal == "GRUPO":
-        situacao = "O embarcador não respondeu no grupo."
+        situacao = situacao_grupo or "O embarcador não respondeu no grupo."
+    elif e.get("motivo") == "duvida":
+        situacao = "A pergunta não chegou ao grupo do embarcador."
     elif canal == "EMAIL":
         situacao = "Embarcador sem grupo de WhatsApp: avisado só por e-mail."
     else:
@@ -543,14 +575,43 @@ def _escalar(conn, e: dict, config: dict, agora: datetime, envios: Envios, avisa
         _motorista_grupo(conn, envios, e, "ESCALADA", config)
 
 
-def escalar(conn, espera: dict, config: dict, *, agora=None, envios=None) -> None:
+def _conferir_silencio(conn, espera: dict, config: dict, ler) -> str:
+    """Le o grupo do embarcador agora. "" so quando ninguem de fora da equipe escreveu nada (nem audio,
+    nem foto) desde o comeco do ciclo; senao, a situacao para a logistica. Nunca levanta."""
+    from nucleo import ouvidos_whatsapp as ouvidos   # import tardio: so o assistente precisa do gateway
+
+    try:
+        lidas = (ler or ouvidos.ler_janela)(conn, config.get("whatsapp_notificacoes") or {},
+                                            _grupo_embarcador(conn, espera)["grupo_id"], ec._ler(espera["ciclo_em"]))
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        # so o tipo: a mensagem da excecao pode trazer texto ou telefone
+        logger.warning("espera %s: leitura do grupo do embarcador falhou (%s)", espera["id"], type(exc).__name__)
+        lidas = None
+    if lidas is None:
+        return SITUACAO_GRUPO_NAO_LIDO
+    if any(not ouvidos.eh_da_equipe(m["de"], config) for m in lidas):   # sem telefone conta como de fora
+        return SITUACAO_MENSAGEM_NO_GRUPO
+    return ""
+
+
+def escalar(conn, espera: dict, config: dict, *, agora=None, envios=None, ler=None) -> None:
     """Embarcador sem resposta: fila da logistica, grupo da logistica, e-mail ao embarcador
     (se o aviso foi so pelo grupo) e aviso ao motorista no chat e no grupo dele. Com o
-    assistente ligado e a regra dos 21 min em SEGUIR, o motorista segue a rota."""
-    if ec.assistente_ligado(config) and ec.regra_21(conn, espera) == "SEGUIR":
-        seguir_sem_resposta(conn, espera, config, agora=agora, envios=envios)
-        return
-    _escalar(conn, _completa(conn, espera), config, agora or datetime.now(), _env(envios), avisar_motorista=True)
+    assistente ligado e a regra dos 21 min em SEGUIR, o motorista segue a rota, mas so se o aviso saiu
+    de verdade no grupo do embarcador e a leitura dele agora (`ler` = ouvidos.ler_janela) nao traz
+    mensagem nenhuma do cliente."""
+    situacao_grupo = ""
+    if (ec.assistente_ligado(config) and ec.regra_21(conn, espera) == "SEGUIR"
+            and _envio_real_ao_embarcador(conn, espera, config)):
+        situacao_grupo = _conferir_silencio(conn, espera, config, ler)
+        if not situacao_grupo:
+            seguir_sem_resposta(conn, espera, config, agora=agora, envios=envios)
+            return
+        if not _ainda_aberta(conn, espera["id"]):   # o assistente aplicou a resposta durante a leitura
+            return
+    _escalar(conn, _completa(conn, espera), config, agora or datetime.now(), _env(envios), avisar_motorista=True,
+             situacao_grupo=situacao_grupo)
 
 
 def passar_para_logistica(conn, espera: dict, titulo: str, situacao: str, config: dict, *, etapa: str,
@@ -565,7 +626,8 @@ def passar_para_logistica(conn, espera: dict, titulo: str, situacao: str, config
 def seguir_sem_resposta(conn, espera: dict, config: dict, *, agora=None, envios=None) -> None:
     """Sem resposta e com outras entregas: PRIMEIRO encerra a espera (SEGUIU_SEM_RESPOSTA), se ainda
     ABERTA, e so entao avisa motorista, embarcador e logistica; decisao que chegue depois e
-    recusada. Envio que levanta nao desfaz nem para os outros: a logistica recebe o titulo de falha."""
+    recusada. Envio que levanta ou nao sai nao desfaz nem para os outros: a logistica recebe o titulo
+    de falha. Destino sem grupo vinculado nao e falha."""
     agora = agora or datetime.now()
     envios = _env(envios)
     e = _completa(conn, espera)
@@ -575,7 +637,10 @@ def seguir_sem_resposta(conn, espera: dict, config: dict, *, agora=None, envios=
 
     def tentar(nome, enviar):
         try:
-            enviar()
+            situacao = enviar()   # so os envios por WhatsApp devolvem a situacao em texto
+            if isinstance(situacao, str) and situacao not in ("enviado", "modo_teste", "sem_grupo"):
+                falhas.append(nome)
+                logger.error("espera %s: aviso de saida nao saiu (%s): %s", e["id"], nome, situacao)
         except Exception as exc:  # noqa: BLE001
             conn.rollback()   # nada de rede no proximo envio com transacao aberta
             falhas.append(nome)
@@ -725,10 +790,11 @@ def perguntar_30(conn, parada: dict, rota: dict, motorista: dict, config: dict, 
     ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_ASSISTENTE, "Assistente", texto, opcoes=OPCOES_PERGUNTA_30)
     grupo = gm.grupo_do_motorista(conn, motorista.get("agent_id") or rota.get("agent_id"))
     if grupo:
+        fim = ASSINATURA if ec.assistente_ligado(config) else ""
         try:   # sem espera ainda: a assinatura usa o id 0 e a parada na etapa
             envios = _env(envios)
             situacao = envios.whatsapp(0, f"PERGUNTA_30_{parada['id']}", grupo["grupo_id"],
-                                       grupo.get("grupo_nome") or "", texto + " Responda pela aba Ajuda do app.",
+                                       grupo.get("grupo_nome") or "", texto + " Responda pela aba Ajuda do app." + fim,
                                        config)
             if situacao != "enviado":
                 logger.info("pergunta 30 min parada %s: WhatsApp %s", parada["id"], situacao)

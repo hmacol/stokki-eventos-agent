@@ -124,6 +124,7 @@ class TestMotorista(unittest.TestCase):
         c = cliente.chamada
         self.assertEqual(c["model"], "claude-haiku-5-5")
         self.assertEqual(c["timeout"], 20.0)
+        self.assertEqual(c["max_tokens"], 4000)
         formato = c["output_config"]["format"]
         self.assertEqual(formato["type"], "json_schema")
         self.assertIn("duvida", formato["schema"]["properties"]["motivo"]["enum"])
@@ -181,7 +182,8 @@ class TestEmbarcador(unittest.TestCase):
 
     def test_retornar_com_expressao_de_outro_sentido_vira_texto(self):
         self._conferir_retorno(("já te dou um retorno", "aguardo seu retorno", "vão receber por volta das 15h",
-                                "já volto", "tem fila em volta", "Te retorno logo"), ("TEXTO", None))
+                                "já volto", "tem fila em volta", "Te retorno logo", "retorno em 10 min",
+                                "assim que ele voltar eu aviso", "ele foi dar uma volta"), ("TEXTO", None))
 
     def test_retornar_com_negacao_depois_ou_outra_mensagem_vale(self):
         self._conferir_retorno(("pode retornar, não vamos receber hoje",
@@ -193,6 +195,15 @@ class TestEmbarcador(unittest.TestCase):
         ficha = iw.interpretar_embarcador(["ok"], ESPERAS, {},
                                           cliente=ClienteFalso(_embarcador(decisao="RESOLVIDO")))
         self.assertEqual(ficha["decisao"], "RESOLVIDO")
+
+    def test_prompt_diz_que_mensagem_intermediaria_nao_responde_a_duvida(self):
+        cliente = ClienteFalso(_embarcador())
+        iw.interpretar_embarcador(["vou verificar"], ESPERAS, {}, cliente=cliente)
+        sistema = cliente.chamada["system"]
+        self.assertEqual(sistema, iw._SISTEMA_EMBARCADOR)
+        [linha] = [li for li in sistema.splitlines() if "vou verificar" in li]
+        for trecho in ("dúvida", "NAO_E_RESPOSTA", "um momento", "já te falo", "qual dúvida?"):
+            self.assertIn(trecho, linha)
 
     def test_telefone_da_espera_nao_vai_ao_modelo(self):
         cliente = ClienteFalso(_embarcador())

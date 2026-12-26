@@ -9,6 +9,7 @@ from unittest import mock
 import notificar_whatsapp as nw
 
 AGORA = datetime(2026, 12, 18, 10, 0)
+ASSINATURA = "\n\n_Assistente Fresh Log_"
 WA = {"ativo": True, "base_url": "http://x", "api_key": "k", "sessao": "s", "grupo_id": "g@g.us",
       "intervalo_min_seg": 0}
 
@@ -114,11 +115,12 @@ class Assistente(unittest.TestCase):
     def test_grupo_piloto_envia_no_proprio_grupo_sem_prefixo(self):
         config = _config_assistente("5511900000000", grupos_piloto=[" grp@g.us "])
         self.assertEqual(nw.grupos_piloto(config), {"grp@g.us"})
-        for enviar, origem in ((_avisar, nw.ORIGEM_ESPERA), (_assistente, nw.ORIGEM_ASSISTENTE)):
+        for enviar, origem, texto in ((_avisar, nw.ORIGEM_ESPERA, "oi"),
+                                      (_assistente, nw.ORIGEM_ASSISTENTE, "oi" + ASSINATURA)):
             with mock.patch.object(nw, "despachar", return_value="enviado") as d:
                 self.assertEqual(enviar(config), "enviado")
             self.assertEqual(d.call_args.kwargs["grupo_id"], "grp@g.us")
-            self.assertEqual(d.call_args.args[3], "oi")
+            self.assertEqual(d.call_args.args[3], texto)
             self.assertEqual(d.call_args.args[1], origem)
 
     def test_grupo_piloto_com_assistente_desligado_segue_a_trava(self):
@@ -132,11 +134,12 @@ class Assistente(unittest.TestCase):
     def test_grupo_fora_do_piloto_segue_a_trava(self):
         self.assertEqual(nw.grupos_piloto({}), set())
         config = _config_assistente("5511900000000", grupos_piloto=["outro@g.us"])
-        for enviar, origem in ((_avisar, nw.ORIGEM_ESPERA_PILOTO), (_assistente, nw.ORIGEM_ASSISTENTE)):
+        for enviar, origem, fim in ((_avisar, nw.ORIGEM_ESPERA_PILOTO, ""),
+                                    (_assistente, nw.ORIGEM_ASSISTENTE, ASSINATURA)):
             with mock.patch.object(nw, "despachar", return_value="enviado") as d:
                 self.assertEqual(enviar(config), "enviado")
             self.assertEqual(d.call_args.kwargs["grupo_id"], "5511900000000@c.us")
-            self.assertEqual(d.call_args.args[3], "[teste → grupo Marchef Operacao]\noi")
+            self.assertEqual(d.call_args.args[3], "[teste → grupo Marchef Operacao]\noi" + fim)
             self.assertEqual(d.call_args.args[1], origem)
         # sem a trava de destino, nem o grupo do piloto recebe
         config = _config_assistente("ausente", grupos_piloto=["grp@g.us"])
@@ -168,6 +171,25 @@ class Assistente(unittest.TestCase):
                               "WHERE situacao = 'enviado' ORDER BY id").fetchall(),
             [("assistente_whatsapp", "assistente_whatsapp", "assistente:parada:9"),
              ("assistente_whatsapp", "assistente_whatsapp", "assistente:audio:3")])
+
+    def test_texto_ja_assinado_nao_ganha_outra_assinatura(self):
+        with mock.patch.object(nw, "despachar", return_value="enviado") as d:
+            nw.avisar_assistente("x", "grp@g.us", "Marchef", "oi" + ASSINATURA, _config_assistente())
+        self.assertEqual(d.call_args.args[3], "oi" + ASSINATURA)
+
+    def test_envio_real_no_grupo(self):
+        numero = "5511900000000"
+        for config, esperado in (
+                (_config_assistente(""), True),
+                (_config_assistente("ausente"), False),
+                (_config_assistente(numero), False),
+                (_config_assistente(numero, grupos_piloto=[""]), False),
+                (_config_assistente(numero, grupos_piloto=["outro@g.us"]), False),
+                (_config_assistente(numero, grupos_piloto=["grp@g.us"]), True),
+                (_config_assistente(numero, assistente=False, grupos_piloto=["grp@g.us"]), False),
+                (dict(_config_assistente(""), whatsapp_notificacoes={}), False)):
+            self.assertIs(nw.envio_real_no_grupo(config, "grp@g.us"), esperado, config)
+        self.assertIs(nw.envio_real_no_grupo(_config_assistente(""), ""), False)
 
     def test_teto_proprio_da_origem_assistente(self):
         config = _config_assistente(teto_diario=2)

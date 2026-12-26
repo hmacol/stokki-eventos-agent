@@ -22,6 +22,7 @@ from nucleo.operacao import _so_alnum, chave_grupo_baixa
 
 CHAVE = "espera_cliente.ativo"
 CHAVE_ASSISTENTE = "assistente_whatsapp.ativo"
+ASSINATURA = "\n\n_Assistente Fresh Log_"   # so nos grupos e com assistente_whatsapp.ativo
 
 MOTIVOS = {
     "vazio_nota": {"rotulo": "Demora com o cliente vazio (possível problema na nota)", "aciona": True, "escopo": "LOCAL"},
@@ -549,6 +550,8 @@ def _pode_seguir(conn, espera: dict, cobrancas: tuple) -> bool:
         return False
     da_espera = {p["parada_id"] for p in espera["paradas"]}
     da_rota = conn.execute("SELECT * FROM nucleo_paradas WHERE rota_id = ?", (espera["rota_id"],)).fetchall()
-    locais = {chave_local(conn, p) for p in da_rota if p["id"] in da_espera} - {None}
+    locais = {chave_local(conn, p) for p in da_rota if p["id"] in da_espera}
+    if None in locais:   # sem destinatario ou endereco nao da pra dizer que a outra parada e em outro local
+        return False
     return any(p["id"] not in da_espera and parada_em_aberto(p) and chave_local(conn, p) not in locais
                for p in da_rota)

@@ -1761,16 +1761,26 @@ def grupos_piloto(config: dict) -> set[str]:
     return {g for g in (str(item).strip() for item in lista) if g}
 
 
-def _aplicar_trava_espera(config: dict, grupo_id: str, grupo_nome: str, texto: str) -> tuple[str, str, bool] | None:
-    """Trava espera_cliente.forcar_destino_whatsapp -> (destino, texto, piloto); None = nao manda.
-    Com assistente_whatsapp.ativo ligada, grupo listado em grupos_piloto recebe no proprio grupo,
-    mesmo com a trava em numero."""
+def envio_real_no_grupo(config: dict, grupo_id: str) -> bool:
+    """O aviso da espera/assistente sai no proprio grupo? Trava espera_cliente.forcar_destino_whatsapp
+    vazia, ou grupo listado em grupos_piloto com assistente_whatsapp.ativo ligada (mesmo com a trava em
+    numero). False com a trava ausente ou sem gateway."""
     from nucleo import espera_cliente  # import tardio: evita ciclo
     destino = espera_cliente.destino_whatsapp(config)
     if destino is None or not grupo_id or not gateway_clientes_ok(config):
-        return None
-    if not destino or (espera_cliente.assistente_ligado(config) and grupo_id in grupos_piloto(config)):
+        return False
+    return not destino or (espera_cliente.assistente_ligado(config) and grupo_id in grupos_piloto(config))
+
+
+def _aplicar_trava_espera(config: dict, grupo_id: str, grupo_nome: str, texto: str) -> tuple[str, str, bool] | None:
+    """Trava espera_cliente.forcar_destino_whatsapp -> (destino, texto, piloto); None = nao manda.
+    Quem recebe no proprio grupo e envio_real_no_grupo que diz."""
+    from nucleo import espera_cliente  # import tardio: evita ciclo
+    if envio_real_no_grupo(config, grupo_id):
         return grupo_id, texto, False
+    destino = espera_cliente.destino_whatsapp(config)
+    if not destino or not grupo_id or not gateway_clientes_ok(config):
+        return None
     return f"{destino}@c.us", f"[teste → grupo {grupo_nome}]\n{texto}", True
 
 
@@ -1802,11 +1812,14 @@ def avisar_assistente(assinatura: str, grupo_id: str, grupo_nome: str, texto: st
                       modo_teste: bool = False, **kw) -> str:
     """Mensagem do assistente que nao e de uma espera (pergunta da parada, audio, passagem para a
     logistica). Mesmas situacoes e trava de avisar_espera; exige as chaves espera_cliente.ativo e
-    assistente_whatsapp.ativo. Assinatura assistente:<assinatura>. Nunca levanta."""
+    assistente_whatsapp.ativo. Assinatura assistente:<assinatura>. O texto sai sempre com o
+    "Assistente Fresh Log" no fim. Nunca levanta."""
     try:
         from nucleo import espera_cliente  # import tardio: evita ciclo
         if not (chaves_sistema.ligado(config, espera_cliente.CHAVE) and espera_cliente.assistente_ligado(config)):
             return "desligado"
+        if not texto.endswith(espera_cliente.ASSINATURA):
+            texto += espera_cliente.ASSINATURA
         envio = _aplicar_trava_espera(config, grupo_id, grupo_nome, texto)
         if envio is None:
             return "desligado"

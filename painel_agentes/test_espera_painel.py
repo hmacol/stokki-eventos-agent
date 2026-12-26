@@ -370,5 +370,12 @@ class TestTelasCarregam(Base):
         self.assertIn("/api/embarcadores/grupos/confirmar", html)
 
 
+class RotuloDaOrigem(unittest.TestCase):
+    def test_chamado_do_whatsapp_nao_aparece_como_pelo_portal(self):
+        for tela in ("atendimento.html", "atendimento_mobile.html"):
+            html = (Path(__file__).parent / "templates" / tela).read_text(encoding="utf-8")
+            self.assertIn("c.origem === 'whatsapp' ? 'WhatsApp (responder no grupo)' : 'portal'", html, tela)
+
+
 if __name__ == "__main__":
     unittest.main()

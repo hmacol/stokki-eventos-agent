@@ -32,6 +32,8 @@ _PROIBIDO_NA_PERGUNTA = re.compile(
 _PEDE_RETORNO = re.compile(r"(volt|retorn|devol)\w*")
 _OUTRO_SENTIDO = re.compile(
     r"\b(por\s+volta|em\s+volta|ja\s+volto|volto\s+ja|volto\s+logo|te\s+retorno|retorno\s+ja|retorno\s+logo"
+    r"|retorno\s+em\s+(\d+|um|uma|breve|instantes|alguns|poucos)|(dar|dando|dou|da|deu)\s+uma\s+volta"
+    r"|assim\s+que\s+(\w+\s+){0,3}(volt|retorn)\w*"
     r"|(dou|dar|darei|aguardo|aguardando)\s+((um|o|seu|meu|te)\s+)?retorno)\b")
 _NEGACOES = {"nao", "nunca", "nem", "jamais"}
 
@@ -85,6 +87,7 @@ _PROMPT_EMBARCADOR = """Você classifica mensagens que um embarcador (nosso clie
 Campos:
 - espera_id: o "id" do acionamento a que as mensagens respondem, só entre os do bloco <acionamentos>. Se não der para saber, null.
 - tipo: "DECISAO" quando a orientação é uma das decisões abaixo; "TEXTO" para qualquer outra orientação ou informação sobre o acionamento; "NAO_E_RESPOSTA" para conversa que não responde a nenhum acionamento.
+  Em acionamento de dúvida (motivo "duvida"), mensagem intermediária que ainda não responde à pergunta ("vou verificar", "um momento", "já te falo", ou pergunta de volta como "qual dúvida?") é "NAO_E_RESPOSTA".
 - decisao: só quando tipo é "DECISAO"; senão null.
   - "RETORNAR": pode voltar, retornar ou devolver.
   - "RESOLVIDO": já resolvi, vão receber.
@@ -137,7 +140,7 @@ def _ficha(sistema: str, dados_turno: str, textos: list[str], schema: dict, conf
         cliente = cliente or _cliente_anthropic(config)  # ja vem com max_retries=1
         resp = cliente.messages.create(
             model=modelo,
-            max_tokens=2000,
+            max_tokens=4000,
             system=sistema,
             messages=[{"role": "user", "content": dados_turno + "\n" + _bloco("mensagens", textos)}],
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},

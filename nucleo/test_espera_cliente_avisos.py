@@ -23,10 +23,13 @@ sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 import chamados as ch  # noqa: E402  (portal_cliente/chamados.py)
 from nucleo import banco, espera_cliente as ec, espera_cliente_avisos as av, rotas  # noqa: E402
 from nucleo import grupos_embarcadores as ge, grupos_motoristas as gm, nf_pedido  # noqa: E402
+from nucleo import ouvidos_whatsapp as ov  # noqa: E402
 
 AGORA = datetime(2026, 12, 18, 10, 0, 0)
 CPF, AGENT = "12345678901", 4242
 GRUPO_EMB, GRUPO_MOT = "emb11@g.us", "mot@g.us"
+EQUIPE = "5511888880000"
+GATEWAY = {"ativo": True, "base_url": "http://gateway.invalid", "api_key": "x", "sessao": "s"}
 
 
 def _parada(ordem, codigo, sender_id, remetente, dest="MERCADO BOM PRECO", ende="Rua A, 1"):
@@ -763,6 +766,17 @@ class TestAssistenteTextos(Base):
         [zap] = self.duplo.de("whatsapp")
         self.assertTrue(zap["texto"].endswith(texto), zap["texto"])
 
+    def test_duvida_que_nao_chega_ao_grupo_vai_direto_para_a_logistica(self):
+        sem_grupo = ec.abrir(self.conn, self.chamado, self.parada("PS-200"), "duvida", "MOTORISTA", AGORA,
+                             pergunta=self.PERGUNTA)[0]              # embarcador 22: so tem e-mail
+        for e, situacao in ((self.duvida(), "falhou"), (sem_grupo, "enviado")):
+            duplo = Duplo(self.conn, whatsapp=situacao)
+            self.assertEqual(av.avisar_inicio(self.conn, e, self.config, agora=AGORA, envios=duplo.envios()), "NENHUM")
+            self.assertEqual(duplo.de("email"), [])
+            [log] = duplo.de("logistica")
+            self.assertIn(f'\nPergunta: "{self.PERGUNTA}"\n', log["texto"])
+            self.assertIn("A pergunta não chegou ao grupo do embarcador.", log["texto"])
+
     def test_passar_para_logistica_poe_na_fila_e_avisa_o_grupo(self):
         e = self.com_canal(self.abrir("PS-100"))
         av.passar_para_logistica(self.conn, e, "📝 *Titulo*", "Situacao tal", self.config, etapa="AMBIGUA",
@@ -783,7 +797,22 @@ class TestRegra21(Base):
 
     def setUp(self):
         super().setUp()
-        self.config["assistente_whatsapp"] = {"ativo": True}
+        self.config["assistente_whatsapp"] = {"ativo": True, "numeros_equipe": [EQUIPE]}
+        self.config["espera_cliente"]["forcar_destino_whatsapp"] = ""
+        self.config["whatsapp_notificacoes"] = dict(GATEWAY)
+        self.no_grupo, self.lidos = [], []   # o que o gateway devolve do grupo do embarcador; leituras feitas
+
+    def _listar(self, cfg, grupo_id, desde):
+        self.assertFalse(self.conn.in_transaction)
+        self.lidos.append((grupo_id, desde))
+        return self.no_grupo
+
+    def bruta(self, autor="5511999991234@c.us", tipo="text", texto="pode voltar"):
+        return {"waMessageId": f"W{len(self.no_grupo)}", "author": autor, "type": tipo, "body": texto,
+                "timestamp": (AGORA + timedelta(minutes=20)).timestamp()}
+
+    def ler(self, *args):
+        return ov.ler_janela(*args, listar=self._listar, resolver=lambda cfg, lid: None)
 
     def cobrada(self, codigo="PS-100", motivo="nota", canal="GRUPO", pergunta=""):
         """Espera avisada e cobrada duas vezes no grupo do embarcador."""
@@ -796,7 +825,7 @@ class TestRegra21(Base):
         return ec.detalhe(self.conn, e["id"])
 
     def escalar(self, e):
-        av.escalar(self.conn, e, self.config, agora=self.AOS_21, envios=self.duplo.envios())
+        av.escalar(self.conn, e, self.config, agora=self.AOS_21, envios=self.duplo.envios(), ler=self.ler)
         return ec.detalhe(self.conn, e["id"])
 
     def assert_aguardar(self, fim):
@@ -844,6 +873,93 @@ class TestRegra21(Base):
         self.assertIn(av.TEXTO_ESCALADA, self.duplo.de("whatsapp")[0]["texto"])
         self.assertEqual(self.duplo.de("email")[0]["destinos"], ["a@emb.com"])
         self.assertIn("ligar para o cliente", self.duplo.de("logistica")[0]["texto"].lower())
+        self.assertIn("O embarcador não respondeu no grupo.", self.duplo.de("logistica")[0]["texto"])
+        self.assertEqual(self.lidos, [])
+
+    def assert_escalou_com(self, fim, situacao):
+        self.assert_aguardar(fim)
+        [log] = self.duplo.de("logistica")
+        self.assertIn(f"\n{situacao}\n", log["texto"])
+        self.assertNotIn("não respondeu no grupo", log["texto"])
+        self.assertIn(situacao, ch.buscar_chamado(self.conn, self.chamado["id"])["resumo_assistente"])
+
+    def test_mensagem_no_grupo_impede_o_seguir(self):
+        for nome, bruta in (("texto", {}), ("audio", {"tipo": "voice", "texto": ""}), ("foto", {"tipo": "image", "texto": ""}),
+                            ("sem telefone", {"autor": "114662960058427@lid"}), ("sem autor", {"autor": ""})):
+            with self.subTest(nome):
+                self.no_grupo = [self.bruta(**bruta)]
+                self.duplo = Duplo(self.conn)
+                e = self.cobrada()
+                self.assert_escalou_com(self.escalar(e), av.SITUACAO_MENSAGEM_NO_GRUPO)
+                self.assertEqual(self.lidos[-1], (GRUPO_EMB, AGORA))   # desde o ciclo_em
+                ec.encerrar(self.conn, e["id"], "BAIXA", self.AOS_21)
+        self.assertEqual(av.SITUACAO_MENSAGEM_NO_GRUPO, "Há mensagem no grupo do embarcador que o assistente não "
+                                                        "aplicou. Leia o grupo antes de ligar.")
+
+    def test_mensagem_so_da_equipe_nao_impede_o_seguir(self):
+        self.no_grupo = [self.bruta(autor=f"{EQUIPE}@c.us")]
+        self.assertEqual(self.escalar(self.cobrada())["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
+
+    def test_leitura_que_falha_impede_o_seguir(self):
+        self.no_grupo = None
+        self.assert_escalou_com(self.escalar(self.cobrada()), av.SITUACAO_GRUPO_NAO_LIDO)
+        self.assertEqual(av.SITUACAO_GRUPO_NAO_LIDO, "Não consegui ler o grupo do embarcador para confirmar que não "
+                                                     "houve resposta.")
+
+    def test_leitura_que_levanta_impede_o_seguir_sem_logar_a_mensagem(self):
+        def ler(*args):
+            raise RuntimeError("segredo 5511999991234")
+
+        self.ler = ler
+        with self.assertLogs("nucleo.espera_cliente_avisos", "WARNING") as log:
+            self.assert_escalou_com(self.escalar(self.cobrada()), av.SITUACAO_GRUPO_NAO_LIDO)
+        self.assertNotIn("segredo", "\n".join(log.output))
+
+    def test_decidida_durante_a_leitura_nao_escala(self):
+        e = self.cobrada()
+
+        def ler(*args):
+            ec.decidir(self.conn, e["id"], "AGUARDAR_15", "Fulano", "WHATSAPP", agora=self.AOS_21)
+            return None
+
+        self.ler = ler
+        fim = self.escalar(e)
+        self.assertEqual((fim["estado"], fim["escalada_em"]), ("AGUARDANDO_PRAZO", None))
+        self.assertEqual(self.duplo.chamadas, [])
+
+    def test_so_segue_com_envio_real_no_grupo_do_embarcador(self):
+        self.config["espera_cliente"]["forcar_destino_whatsapp"] = "5511900000000"
+        e = self.cobrada()
+        self.assert_aguardar(self.escalar(e))
+        self.assertEqual(self.lidos, [])
+        ec.encerrar(self.conn, e["id"], "BAIXA", self.AOS_21)
+        self.config["assistente_whatsapp"]["grupos_piloto"] = [GRUPO_EMB]
+        self.duplo = Duplo(self.conn)
+        self.assertEqual(self.escalar(self.cobrada())["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
+
+    def test_cobranca_2_so_promete_a_saida_com_envio_real(self):
+        for trava, promete in (("5511900000000", False), ("", True)):
+            self.config["espera_cliente"]["forcar_destino_whatsapp"] = trava
+            duplo, e = Duplo(self.conn), self.cobrada()
+            av.cobrar(self.conn, e, 2, self.config, agora=AGORA + timedelta(minutes=14), envios=duplo.envios())
+            self.assertEqual("segue a rota" in duplo.de("whatsapp")[0]["texto"], promete)
+            ec.encerrar(self.conn, e["id"], "BAIXA", self.AOS_21)
+
+    def test_whatsapp_que_nao_sai_no_seguir_conta_como_falha(self):
+        for situacao in ("falhou", "nao_enviado", "desligado"):
+            with self.subTest(situacao):
+                self.duplo = Duplo(self.conn, whatsapp=situacao)
+                with self.assertLogs("nucleo.espera_cliente_avisos", "ERROR"):
+                    fim = self.escalar(self.cobrada())
+                self.assertEqual(fim["encerrada_motivo"], "SEGUIU_SEM_RESPOSTA")
+                [log] = self.duplo.de("logistica")
+                self.assertIn("mas um aviso falhou*\nFalhou: grupo do motorista, grupo do embarcador.", log["texto"])
+
+    def test_motorista_sem_grupo_nao_conta_como_falha_no_seguir(self):
+        with mock.patch.object(gm, "grupo_do_motorista", lambda conn, agent_id: None):
+            self.escalar(self.cobrada())
+        [log] = self.duplo.de("logistica")
+        self.assertEqual(log["etapa"], "LOGISTICA_SEGUIU")
 
     def test_escalar_acionamento_aberto_pelo_app_tambem_segue(self):
         e = self.abrir("PS-100")          # origem MOTORISTA: aberto pela lista de ajuda do app
@@ -875,7 +991,7 @@ class TestRegra21(Base):
             return self.duplo._whatsapp(*args)
 
         envios = av.Envios(whatsapp=whatsapp, email=self.duplo._email, logistica=self.duplo._logistica)
-        av.escalar(self.conn, e, self.config, agora=self.AOS_21, envios=envios)
+        av.escalar(self.conn, e, self.config, agora=self.AOS_21, envios=envios, ler=self.ler)
         self.assertEqual(recusas, ["ja decidida"])
         fim = ec.detalhe(self.conn, e["id"])
         self.assertEqual((fim["estado"], fim["encerrada_motivo"], fim["decisao"]),
@@ -957,6 +1073,15 @@ class TestPergunta30(Base):
                              agora=AGORA, envios=self.duplo.envios())
         self.assertEqual(c2["id"], self.chamado["id"])
         self.assertEqual(self.msgs_assistente()[-1]["opcoes"], av.OPCOES_PERGUNTA_30)
+
+    def test_pergunta_30_assinada_so_com_a_chave_do_assistente(self):
+        for codigo, ligada, fim in (("PS-200", False, ""), ("PS-100", True, av.ASSINATURA)):
+            self.config["assistente_whatsapp"] = {"ativo": ligada}
+            duplo = Duplo(self.conn)
+            av.perguntar_30(self.conn, self.parada(codigo), self.rota(), self.motorista(), self.config, agora=AGORA,
+                            envios=duplo.envios())
+            [zap] = duplo.de("whatsapp")
+            self.assertTrue(zap["texto"].endswith("Responda pela aba Ajuda do app." + fim), zap["texto"])
 
     def test_pergunta_30_nao_repete_para_a_mesma_parada(self):
         args = (self.conn, self.parada("PS-200"), self.rota(), self.motorista(), self.config)

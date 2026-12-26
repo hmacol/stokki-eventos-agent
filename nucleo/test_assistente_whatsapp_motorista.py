@@ -20,6 +20,7 @@ sys.path.insert(0, str(_RAIZ))
 sys.path.insert(0, str(_RAIZ / "portal_cliente"))
 
 import chamados as ch  # noqa: E402  (portal_cliente/chamados.py)
+import notificar_whatsapp  # noqa: E402
 from nucleo import assistente_motorista as am, assistente_whatsapp as aw, banco, rotas  # noqa: E402
 from nucleo import espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
 from nucleo import interprete_whatsapp as iw, ouvidos_whatsapp as ov  # noqa: E402
@@ -132,6 +133,11 @@ class TestRemetente(Base):
         self.assertTrue(r["motivo"])
         self.assertEqual((self.interpretados, self.avisos, self.chamados()), ([], [], []))
 
+    def test_remetente_sem_telefone_conta_separado(self):
+        self.assertEqual(self.tratar(self.msg(de="")), {"REMETENTE_SEM_TELEFONE": 1})
+        self.assertEqual(self.registros()[0]["texto"], None)
+        self.assertEqual((self.interpretados, self.avisos, self.chamados()), ([], [], []))
+
     def test_mensagem_da_equipe_e_ignorada(self):
         self.assertEqual(self.tratar(self.msg(de=EQUIPE)), {"EQUIPE": 1})
         self.assertEqual(self.registros()[0]["texto"], None)
@@ -209,6 +215,37 @@ class TestAcionamento(Base):
         self.assertEqual(self.interpretados[0][0], ["antes", "agora"])
         self.assertEqual([p["id"] for p in self.interpretados[0][1]], [self.p1, self.p2])
 
+    def _pergunta_e_encerra(self, motivo):
+        self.ficha = dict(self.ficha, motivo="duvida", pergunta="Pode deixar na portaria?")
+        self.msg("cheguei", quando=AGORA - timedelta(minutes=1))
+        self.assertEqual(self.tratar(self.msg("posso deixar na portaria?")), {"ABRIU": 1})
+        ec.encerrar(self.conn, self.esperas()[0]["id"], motivo, AGORA + timedelta(minutes=2))
+        if motivo == "BAIXA":
+            self.conn.execute("UPDATE nucleo_paradas SET situacao = 'ENTREGUE' WHERE id = ?", (self.p1,))
+            self.conn.commit()
+
+        def interprete(textos, paradas, config):   # quem ainda ve a pergunta antiga acha que e ajuda
+            self.interpretados.append((textos, paradas))
+            return dict(self.ficha, ajuda=any("portaria" in t for t in textos),
+                        parada_id=self.p1 if self.p1 in [p["id"] for p in paradas] else None)
+
+        depois = AGORA + timedelta(minutes=4)
+        r = self.tratar(self.msg("ok obrigado", quando=depois), agora=depois, interprete=interprete)
+        self.assertEqual(self.interpretados[-1][0], ["ok obrigado"])
+        self.assertEqual((r, len(self.esperas()), self.avisos), ({"NAO_E_AJUDA": 1}, 1, []))
+
+    def test_duvida_respondida_nao_volta_no_contexto(self):
+        self._pergunta_e_encerra("RESPONDIDA")
+
+    def test_parada_baixada_nao_volta_no_contexto(self):
+        self._pergunta_e_encerra("BAIXA")
+
+    def test_acionamento_vivo_continua_no_contexto(self):
+        self.tratar(self.msg("um"))
+        depois = AGORA + timedelta(minutes=1)
+        self.tratar(self.msg("dois", quando=depois), agora=depois)
+        self.assertEqual(self.interpretados[-1][0], ["um", "dois"])
+
     def test_gateway_fora_na_janela_usa_os_textos_novos(self):
         self.msg("antes", quando=AGORA - timedelta(minutes=3))
         self.assertEqual(self.tratar(self.msg("agora"), janela=lambda *a: None), {"ABRIU": 1})
@@ -258,6 +295,21 @@ class TestLogistica(Base):
         self.assertEqual(self.falas(c["id"]), ["caixa avariada"])
         self.assertEqual(self.avisos, [(f"logistica:{c['id']}", GRUPO, aw.TEXTO_LOGISTICA)])
         self.assertEqual((self.acionados, self.registros()[0]["texto"]), ([], None))
+
+    def test_pergunta_vetada_vai_para_a_logistica_com_o_contexto(self):
+        for parada_id in (self.p1, None):   # sem parada tambem: nada de "qual pedido?"
+            with self.subTest(parada_id=parada_id):
+                self.avisos.clear()
+                self.ficha = dict(self.ficha, parada_id=parada_id, motivo="duvida", pergunta=iw.PERGUNTA_NEUTRA)
+                self.historico.clear()
+                self.msg("cheguei", quando=AGORA - timedelta(minutes=1))
+                self.assertEqual(self.tratar(self.msg("tem taxa de descarga?")), {"PARA_LOGISTICA": 1})
+                c = self.chamados()[-1]
+                self.assertEqual((c["status"], c["parada_id"]), (ch.STATUS_AGUARDANDO_FL, parada_id))
+                self.assertEqual(self.falas(c["id"]), ["cheguei\ntem taxa de descarga?"])
+                self.assertEqual(self.avisos, [(f"logistica:{c['id']}", GRUPO, aw.TEXTO_LOGISTICA)])
+        self.assertEqual((self.acionados, self.esperas()), ([], []))
+        self.assertIsNone(ov.pergunta_pendente(self.conn, GRUPO))
 
     def test_chamado_ja_com_atendente_nao_volta_para_a_fila(self):
         self.ficha = dict(self.ficha, motivo="produto")
@@ -377,6 +429,22 @@ class TestQualParada(Base):
         self.tratar(self.msg())
         resposta = self.msg("1", quando=AGORA + timedelta(minutes=4))
         self.assertEqual(self.tratar(resposta, agora=AGORA + timedelta(minutes=6)), {"ABRIU": 1})
+
+
+class TestAssinatura(Base):
+    def test_mensagens_ao_motorista_saem_assinadas(self):
+        config = dict(CONFIG, whatsapp_notificacoes={"ativo": True, "base_url": "http://gateway.invalid",
+                                                     "api_key": "x", "sessao": "s"})
+        with mock.patch.object(notificar_whatsapp, "despachar", return_value="enviado") as d:
+            for msg, ficha in ((self.msg(tipo="audio"), {}), (self.msg("caixa avariada"), {"motivo": "produto"}),
+                               (self.msg("fechado"), {"parada_id": None})):
+                self.ficha = dict(self.ficha, **ficha, **({} if "motivo" in ficha else {"motivo": "fechado"}))
+                aw.tratar_motorista(self.conn, self.grupo, [msg], config, AGORA, interprete=self._interprete,
+                                    janela=self._janela, avisar_logistica=self._avisar_logistica)
+        textos = [c.args[3] for c in d.call_args_list]
+        fim = "\n\n_Assistente Fresh Log_"
+        self.assertEqual(textos[:2], [aw.TEXTO_AUDIO + fim, aw.TEXTO_LOGISTICA + fim])
+        self.assertTrue(textos[2].startswith("Sobre qual pedido?") and textos[2].endswith("PADARIA SOL" + fim), textos[2])
 
 
 class TestAudio(Base):

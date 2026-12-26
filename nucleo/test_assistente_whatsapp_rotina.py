@@ -68,11 +68,26 @@ class Base(base.Base):
 
 class TestDesligado(Base):
     def test_desligado_com_qualquer_das_duas_chaves_desligada(self):
-        for secao in ("espera_cliente", "assistente_whatsapp", "whatsapp_notificacoes"):
+        for secao, motivo in (("espera_cliente", "chave espera_cliente.ativo desligada"),
+                              ("assistente_whatsapp", "chave assistente_whatsapp.ativo desligada"),
+                              ("whatsapp_notificacoes", "WhatsApp desligado ou gateway sem configuração")):
             config = dict(self.config, **{secao: dict(self.config[secao], ativo=False)})
             with mock.patch.object(banco, "conectar", side_effect=AssertionError("abriu o banco")):
-                self.assertEqual(aw.rodar(config, listar=self._listar), {"desligado": True}, secao)
+                self.assertEqual(aw.rodar(config, listar=self._listar), {"desligado": True, "motivo": motivo})
         self.assertEqual(self.lidos, [])
+
+    def test_sem_numeros_da_equipe_nao_le_nada_e_diz_o_motivo(self):
+        for numeros in ({}, {"numeros_equipe": []}, {"numeros_equipe": [""]}):
+            config = dict(self.config, assistente_whatsapp=dict({"ativo": True}, **numeros))
+            saida = io.StringIO()
+            with mock.patch.object(banco, "conectar", side_effect=AssertionError("abriu o banco")), \
+                    mock.patch.object(aw.ch, "carregar_config", lambda: config), \
+                    mock.patch.object(aw.logging, "basicConfig"), \
+                    self.assertLogs("nucleo.assistente_whatsapp", "WARNING") as logs, \
+                    contextlib.redirect_stdout(saida):
+                self.assertEqual(aw.main([]), 0)
+            self.assertIn("numeros_equipe", saida.getvalue())
+            self.assertIn("numeros_equipe", logs.output[0])
 
 
 class TestRodada(Base):
@@ -107,7 +122,7 @@ class TestRodada(Base):
         self.assertEqual((n["erros"], n["SEM_ESPERA"]), (1, 1))
         self.assertEqual(list(self.cursores()), [GRUPO_EMB])
         saida = "\n".join(logs.output)
-        self.assertIn("RuntimeError", saida)
+        self.assertRegex(saida, r"RuntimeError em test_assistente_whatsapp_motorista\.py:\d+")
         self.assertNotIn("secreto", saida)
         self.assertNotIn(TELEFONE, saida)
 
