@@ -55,7 +55,8 @@ MOTIVO_RELOGIO = "relogio do embarcador"
 MOTIVO_AGUARDAR = "venceu o prazo de aguardar"
 MOTIVO_PORTARIA = "cobrar nome de quem recebeu na portaria"
 MOTIVO_TRATATIVAS = "cobrar o Tratativas"
-MOTIVOS_RESERVADOS = (MOTIVO_RELOGIO, MOTIVO_AGUARDAR, MOTIVO_PORTARIA, MOTIVO_TRATATIVAS)
+MOTIVO_AJUDA = "pedir ajuda ao Tratativas"   # so da rotina: reenvia o pedido que nao saiu, sem acordar a IA
+MOTIVOS_RESERVADOS = (MOTIVO_RELOGIO, MOTIVO_AGUARDAR, MOTIVO_PORTARIA, MOTIVO_TRATATIVAS, MOTIVO_AJUDA)
 MIN_AGUARDAR = 15          # AGUARDAR sem tempo dito
 MIN_NOME_PORTARIA = 10
 TETO_MENSAGENS = 6         # padrao de assistente_whatsapp.teto_mensagens_caso
@@ -75,6 +76,7 @@ class Contexto:
     envio_real: bool
     enviar: Callable[[str, str, list[str] | None], tuple[bool, str | None]]   # (grupo_id, texto, mencoes)
     gatilho: str = ""           # por que o agente foi acordado nesta rodada
+    embarcador_lido: bool = True   # False: o grupo do embarcador nao pode ser lido agora; ele pode ter respondido
 
 
 def _recusa_fora_do_motorista(ctx: Contexto) -> dict | None:
@@ -711,6 +713,9 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
     if base == "SEM_RESPOSTA" and _embarcador_respondeu(caso, eventos):
         motivo = ("o embarcador respondeu depois do aviso: use a palavra dele (AGUARDAR ou a ordem que ele deu) ou "
                   "pergunte no Tratativas")
+    if base == "SEM_RESPOSTA" and not ctx.embarcador_lido:
+        motivo = ("nao da para afirmar que o embarcador nao respondeu: o grupo dele nao pode ser lido agora. Diga ao "
+                  "motorista para aguardar ou avise o Tratativas")
     if motivo:
         return _recusar(ctx, nome, motivo, texto=texto, **decisao)
     pausa = ordem == "AGUARDAR" and _pode_pausar(caso, eventos, base, citacao)

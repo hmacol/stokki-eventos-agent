@@ -7,6 +7,7 @@ normalizada, remetente resolvido e registro do que foi tratado. Gateway sempre i
 (nenhuma chamada de rede). SQLite temporario.
     py -3.11 -m unittest nucleo.test_ouvidos_whatsapp -v
 """
+import contextlib
 import os
 import sys
 import tempfile
@@ -144,6 +145,23 @@ class TestLeitura(Base):
         ov.registrar(self.conn, primeira[0], "MOTORISTA", "NAO_E_AJUDA")
         ov.avancar_cursor(self.conn, "g1@g.us", primeira[0]["quando"])
         self.assertEqual([m["wa_id"] for m in self.ler(listar)], ["W2", "W3"])
+
+    def test_retidas_diz_o_que_segurou_a_leitura(self):
+        listar = _listar(_bruta("W1"), _bruta("W2", author=LID))
+        for telefone, esperado in ((None, ["W2"]), ("5511900000001", [])):
+            retidas = []
+            with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING") if esperado else contextlib.nullcontext():
+                ov.ler_novas(self.conn, CFG, "g1@g.us", AGORA, listar=listar, resolver=_resolver(telefone),
+                             retidas=retidas)
+            self.assertEqual(retidas, esperado)
+
+    def test_sem_comitar_a_transacao_de_quem_chamou_desfaz_tudo(self):
+        self.conn.execute("BEGIN IMMEDIATE")
+        ov.registrar(self.conn, ov.normalizar(_bruta("W1"), "g1@g.us"), "MOTORISTA", "CASO", comitar=False)
+        ov.avancar_cursor(self.conn, "g1@g.us", AGORA, comitar=False)
+        self.assertTrue(self.conn.in_transaction)
+        self.conn.rollback()
+        self.assertEqual((ov.ja_tratada(self.conn, "W1"), self.cursor()), (False, None))
 
     def _lid_no_meio(self, idade):
         listar = _listar(_bruta("W1", quando=AGORA - timedelta(minutes=4)),

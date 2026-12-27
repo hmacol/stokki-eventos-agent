@@ -132,6 +132,25 @@ class TestLembretes(Base):
         casos.concluir_lembrete(self.conn, lembrete, T0)
         self.assertFalse(casos.tem_lembrete_pendente(self.conn, a, ("relogio",)))
 
+    def test_cancelar_so_os_lembretes_de_um_motivo(self):
+        c = self.interno()
+        for motivo in ("equipe", "equipe", "relogio"):
+            casos.agendar_lembrete(self.conn, c, T0, motivo)
+        self.assertEqual(casos.cancelar_lembretes(self.conn, c, T0, "equipe"), 2)
+        self.assertEqual([l["motivo"] for l in casos.lembretes_vencidos(self.conn, T0)], ["relogio"])
+
+    def test_sem_comitar_a_transacao_de_quem_chamou_desfaz_tudo(self):
+        c = self.interno()
+        casos.agendar_lembrete(self.conn, c, T0, "x")
+        self.conn.execute("BEGIN IMMEDIATE")
+        casos.registrar_evento(self.conn, c, "MENSAGEM", T0, texto="oi", comitar=False)
+        casos.atualizar(self.conn, c, equipe_assumiu=1, comitar=False)
+        casos.cancelar_lembretes(self.conn, c, T0, comitar=False)
+        self.assertTrue(self.conn.in_transaction)
+        self.conn.rollback()
+        self.assertEqual((casos.eventos(self.conn, c), casos.obter(self.conn, c)["equipe_assumiu"],
+                          len(casos.lembretes_vencidos(self.conn, T0))), ([], 0, 1))
+
     def test_encerrar_cancela_lembretes(self):
         c = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
         casos.agendar_lembrete(self.conn, c, T0 + timedelta(minutes=7), "cobranca")

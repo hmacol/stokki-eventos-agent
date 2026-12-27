@@ -126,9 +126,9 @@ def abertos_do_grupo(conn, grupo_id: str) -> list[dict]:
                          "AND situacao != 'ENCERRADO' ORDER BY id", (grupo_id, grupo_id))
 
 
-def atualizar(conn, caso_id: int, **campos) -> None:
+def atualizar(conn, caso_id: int, *, comitar: bool = True, **campos) -> None:
     """Grava colunas de estado; datetime vai no formato do banco. Nao marca atividade
-    (isso e de registrar_evento)."""
+    (isso e de registrar_evento). `comitar` False: quem chamou esta numa transacao e comita."""
     fora = set(campos) - _ESTADO
     if fora:
         raise ValueError(f"coluna nao atualizavel: {', '.join(sorted(fora))}")
@@ -138,7 +138,8 @@ def atualizar(conn, caso_id: int, **campos) -> None:
     valores = [ec._txt(v) if isinstance(v, datetime) else v for v in campos.values()]
     conn.execute(f"UPDATE assistente_casos SET {', '.join(f'{c} = ?' for c in campos)} WHERE id = ?",
                  (*valores, caso_id))
-    conn.commit()
+    if comitar:
+        conn.commit()
 
 
 def encerrar(conn, caso_id: int, desfecho: str, agora: datetime) -> None:
@@ -166,8 +167,8 @@ def encerrar_parados(conn, agora: datetime) -> list[int]:
 # ── Eventos ────────────────────────────────────────────────────────────────────
 
 def registrar_evento(conn, caso_id: int, tipo: str, agora: datetime, *, papel: str = "", autor: str = "",
-                     texto: str = "", dados: dict | None = None, wa_id: str | None = None) -> int:
-    """Grava o evento e marca a atividade do caso (atualizado_em)."""
+                     texto: str = "", dados: dict | None = None, wa_id: str | None = None, comitar: bool = True) -> int:
+    """Grava o evento e marca a atividade do caso (atualizado_em). `comitar` como em atualizar."""
     garantir_tabelas(conn)
     cur = conn.execute(
         "INSERT INTO assistente_eventos (caso_id, quando, tipo, papel, autor, texto, dados_json, wa_id) "
@@ -175,7 +176,8 @@ def registrar_evento(conn, caso_id: int, tipo: str, agora: datetime, *, papel: s
         (caso_id, ec._txt(agora), tipo, papel, autor, texto,
          json.dumps(dados, ensure_ascii=False) if dados else None, wa_id))
     conn.execute("UPDATE assistente_casos SET atualizado_em = ? WHERE id = ?", (ec._txt(agora), caso_id))
-    conn.commit()
+    if comitar:
+        conn.commit()
     return cur.lastrowid
 
 
@@ -204,11 +206,14 @@ def agendar_lembrete(conn, caso_id: int, quando: datetime, motivo: str) -> int:
     return cur.lastrowid
 
 
-def cancelar_lembretes(conn, caso_id: int, agora: datetime) -> int:
+def cancelar_lembretes(conn, caso_id: int, agora: datetime, motivo: str | None = None, *,
+                       comitar: bool = True) -> int:
+    """Conclui os lembretes pendentes do caso (so os do motivo, quando dado)."""
     garantir_tabelas(conn)
-    cur = conn.execute("UPDATE assistente_lembretes SET feito_em = ? WHERE caso_id = ? AND feito_em IS NULL",
-                       (ec._txt(agora), caso_id))
-    conn.commit()
+    cur = conn.execute("UPDATE assistente_lembretes SET feito_em = ? WHERE caso_id = ? AND feito_em IS NULL "
+                       "AND motivo = COALESCE(?, motivo)", (ec._txt(agora), caso_id, motivo))
+    if comitar:
+        conn.commit()
     return cur.rowcount
 
 

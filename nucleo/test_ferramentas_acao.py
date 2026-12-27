@@ -505,6 +505,27 @@ class TestOrdemFinal(Base):
         self.assertIn("recusado", fer.dar_ordem_final(ctx, "SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1,
                                                       "Pode seguir."))
 
+    def test_grupo_do_embarcador_nao_lido_recusa_a_ordem_por_falta_de_resposta(self):
+        ordem = ("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
+        for relogio in ("PADRAO", "NOTA_SEM_PEDIDO"):
+            with self.subTest(relogio):
+                self.enviados.clear()
+                ctx = self.ctx_com_aviso(21, 2, relogio)
+                r = fer.dar_ordem_final(replace(ctx, embarcador_lido=False), *ordem)
+                for trecho in ("nao pode ser lido", "aguardar", "Tratativas"):
+                    self.assertIn(trecho, r["recusado"])
+                self.assertEqual(self.enviados, [])
+                self.assertEqual(fer.dar_ordem_final(ctx, *ordem), {"ok": True})
+                casos.encerrar(self.conn, ctx.caso["id"], "x", T0)
+
+    def test_grupo_do_embarcador_nao_lido_ainda_aceita_a_palavra_dele(self):
+        ctx = replace(self.ctx_com_aviso(21, 2), embarcador_lido=False)
+        casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0, papel="EMBARCADOR",
+                               texto="pode voltar com a mercadoria")
+        r = fer.dar_ordem_final(ctx, "RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR",
+                                "pode voltar com a mercadoria", -1, -1, "Pode voltar.")
+        self.assertEqual(r, {"ok": True})
+
     def test_seguir_sem_resposta_aos_21_sai_mas_nao_na_ultima_parada(self):
         ordem = ("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
         ctx = self.ctx_com_aviso(21, 2, ultima_cobranca=T0 - timedelta(minutes=7))
@@ -629,7 +650,7 @@ class TestDemandaLembreteEncerrar(Base):
     def test_lembrar_em_recusa_motivo_reservado_da_rotina(self):
         ctx = self.ctx()
         for motivo in (fer.GATILHO_COBRANCA + "; urgente", " " + fer.GATILHO_COBRANCA, fer.MOTIVO_RELOGIO,
-                       fer.MOTIVO_TRATATIVAS, fer.MOTIVO_PORTARIA, fer.MOTIVO_AGUARDAR):
+                       fer.MOTIVO_TRATATIVAS, fer.MOTIVO_PORTARIA, fer.MOTIVO_AGUARDAR, fer.MOTIVO_AJUDA):
             with self.subTest(motivo):
                 self.assertIn("reservado", fer.lembrar_em(ctx, 5, motivo)["recusado"])
         self.assertEqual(self.vencidos(600), [])

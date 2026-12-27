@@ -245,13 +245,14 @@ def _normalizadas(brutas: list[dict], grupo_id: str) -> list[dict]:
 
 def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               listar=integracao_openwa.listar_mensagens,
-              resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
+              resolver=integracao_openwa.telefone_do_lid, retidas: list | None = None) -> list[dict] | None:
     """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras), da mais
     antiga pra mais nova, inclusive as da propria conta (`propria`). None quando o gateway nao
     respondeu. NAO avanca o cursor: quem consome chama avancar_cursor depois de tratar e registrar.
     Mensagem de fora cujo '@lid' nao foi resolvido segura a leitura (ela e as seguintes voltam na
     proxima rodada) so enquanto tem menos de MIN_ESPERA_LID minutos; depois sai com de=""
-    (remetente desconhecido). A `propria` nao consulta o telefone: o papel nao depende dele."""
+    (remetente desconhecido). A que segurou a leitura entra em `retidas`, quando dada.
+    A `propria` nao consulta o telefone: o papel nao depende dele."""
     garantir_tabelas(conn)
     desde = agora - timedelta(minutes=JANELA_MAX_MIN)
     cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
@@ -270,18 +271,22 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
             if agora - msg["quando"] < timedelta(minutes=MIN_ESPERA_LID):
                 logger.warning("Grupo %s: remetente @lid sem telefone; leitura para nele ate a proxima rodada",
                                grupo_id)
+                if retidas is not None:
+                    retidas.append(msg["wa_id"])
                 break
             logger.warning("Grupo %s: remetente @lid sem telefone; segue como desconhecido", grupo_id)
         novas.append(msg)
     return novas
 
 
-def avancar_cursor(conn, grupo_id: str, ate: datetime) -> None:
-    """Leva o cursor do grupo ate `ate`, nunca pra tras. Comita; nao chamar com transacao aberta."""
+def avancar_cursor(conn, grupo_id: str, ate: datetime, *, comitar: bool = True) -> None:
+    """Leva o cursor do grupo ate `ate`, nunca pra tras. Comita (nao chamar com transacao aberta), menos com
+    `comitar` False."""
     garantir_tabelas(conn)
     conn.execute("INSERT INTO ouvidos_cursor (grupo_id, ate) VALUES (?,?) "
                  "ON CONFLICT(grupo_id) DO UPDATE SET ate = MAX(ate, excluded.ate)", (grupo_id, ec._txt(ate)))
-    conn.commit()
+    if comitar:
+        conn.commit()
 
 
 def ler_janela(conn, cfg_openwa: dict, grupo_id: str, desde: datetime, *,
@@ -301,15 +306,16 @@ def ler_janela(conn, cfg_openwa: dict, grupo_id: str, desde: datetime, *,
 # ── Registro do que foi tratado ────────────────────────────────────────────────
 
 def registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "",
-              espera_id: int | None = None, guardar_texto: bool = False) -> None:
-    """Comita; nao chamar com transacao aberta."""
+              espera_id: int | None = None, guardar_texto: bool = False, comitar: bool = True) -> None:
+    """Comita (nao chamar com transacao aberta), menos com `comitar` False."""
     garantir_tabelas(conn)
     conn.execute(
         "INSERT OR IGNORE INTO ouvidos_mensagens (wa_id, grupo_id, papel, de, nome, texto, quando, tratamento, "
         "motivo, espera_id, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (msg["wa_id"], msg["grupo_id"], papel, msg["de"], msg["nome"], msg["texto"] if guardar_texto else None,
          ec._txt(msg["quando"]), tratamento, motivo, espera_id, banco.agora()))
-    conn.commit()
+    if comitar:
+        conn.commit()
 
 
 def ja_tratada(conn, wa_id: str) -> bool:

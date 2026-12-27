@@ -73,6 +73,11 @@ class TestCitacao(unittest.TestCase):
         self.assertFalse(travas.citacao_confere("pode deixar com o vizinho", [EMB, MOT], "EMBARCADOR"))
         self.assertFalse(travas.citacao_confere("pod", [EMB], "EMBARCADOR"))
 
+    def test_fala_copiada_em_varios_casos_nao_serve_de_citacao(self):
+        copiada = {**EMB, "dados": {"varios_casos": True}}
+        self.assertFalse(travas.citacao_confere("pode voltar com a mercadoria", [copiada], "EMBARCADOR"))
+        self.assertTrue(travas.citacao_confere("pode voltar com a mercadoria", [copiada, {**EMB, "dados": {}}], "EMBARCADOR"))
+
     def test_nao_junta_pedacos_de_duas_mensagens(self):
         partes = [{"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "pode voltar"},
                   {"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "com a mercadoria"}]
