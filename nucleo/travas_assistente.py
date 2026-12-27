@@ -33,6 +33,8 @@ _NEGACOES = ("nao", "n", "nn", "naum", "nunca", "nem", "jamais", "nenhum", "nenh
 _PALAVRA = re.compile(r"[^\W_]+")
 # Ponto e virgula dentro de numero ("1.234", "1,5") nao fecham a oracao.
 _FRONTEIRA = re.compile(r"[;:!?\n]|[.,](?!\d)")
+# Ate o fim da frase (virgula nao fecha), com toda a pontuacao que a fecha: "pode voltar, ne?" e pergunta.
+_RESTO_DA_FRASE = re.compile(r"(?:[^.;:!?\n]|\.(?=\d))*[\W_]*")
 _FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
 
 
@@ -60,38 +62,31 @@ def palavra_de_cobranca(texto: str) -> str | None:
     return None
 
 
-def _oracoes(mensagem: str) -> list[tuple[int, int]]:
-    """Inicio e fim de cada oracao, sem o caractere que a fecha."""
-    fins = [m.start() for m in _FRONTEIRA.finditer(mensagem)] + [len(mensagem)]
-    return list(zip([0] + [f + 1 for f in fins], fins))
-
-
-def _afirmativa(oracao: str) -> bool:
-    palavras = _PALAVRA.findall(_sem_acento(oracao))
-    return bool(palavras) and not set(palavras) & set(_NEGACOES)
+def _tem_negacao(trecho: str) -> bool:
+    return bool(set(_PALAVRA.findall(_sem_acento(trecho))) & set(_NEGACOES))
 
 
 def _cobre_oracoes_inteiras(trecho: str, mensagem: str) -> bool:
-    """Alguma ocorrencia do trecho sem palavra sobrando na primeira nem na ultima oracao que ela toca,
-    sem nenhuma pergunta (o "?" vale em toda a pontuacao ate a proxima palavra) e com pelo menos uma
-    oracao afirmativa dentro."""
+    """Alguma ocorrencia do trecho sem palavra sobrando entre ele e as fronteiras de oracao em volta, e sem
+    "?" nele nem no resto da frase em que ele termina."""
+    fronteiras = [m.start() for m in _FRONTEIRA.finditer(mensagem)]
     padrao = r"\s+".join(map(re.escape, trecho.split()))
     for m in re.finditer(rf"(?=({padrao}))", mensagem):
         ini, fim = m.span(1)
-        tocadas = [(i, f) for i, f in _oracoes(mensagem) if i < fim and f > ini]
-        sobra = mensagem[tocadas[0][0]:ini] + mensagem[fim:tocadas[-1][1]]
-        pergunta = "?" in m.group(1) + re.match(r"[\W_]*", mensagem[fim:]).group()
-        if not _PALAVRA.search(sobra) and not pergunta and any(_afirmativa(mensagem[i:f]) for i, f in tocadas):
+        abre = max((f + 1 for f in fronteiras if f < ini), default=0)
+        fecha = min((f for f in fronteiras if f >= fim), default=len(mensagem))
+        sobra = mensagem[abre:ini] + mensagem[fim:fecha]
+        if not _PALAVRA.search(sobra) and "?" not in m.group(1) + _RESTO_DA_FRASE.match(mensagem, fim).group():
             return True
     return False
 
 
 def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
     """A citacao cobre oracoes inteiras (de pontuacao a pontuacao) de UMA mensagem de quem tem esse papel,
-    nenhuma em pergunta e ao menos uma sem negacao. Curta ("ok") so vale se for a mensagem inteira.
+    sem negacao em nenhuma e sem nenhuma em frase de pergunta. Curta ("ok") so vale se for a mensagem inteira.
     A checagem e literal e nao entende sentido."""
     trecho = _sem_pontas(_normalizar(citacao))
-    if not trecho:
+    if not trecho or _tem_negacao(trecho):
         return False
     curta = trecho in CITACOES_CURTAS
     if not curta and sum(c.isalpha() for c in trecho) < MIN_CITACAO:
@@ -125,8 +120,8 @@ def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: l
         papel = _PAPEL_DA_CITACAO[base]
         if citacao_confere(citacao, eventos, papel):
             return None
-        return (f"a citacao nao confere com nenhuma mensagem com papel {papel.lower()} neste caso: cite a oracao "
-                "inteira, de pontuacao a pontuacao, sem negacao e sem ser pergunta")
+        return (f"a citacao nao confere com nenhuma mensagem com papel {papel.lower()} neste caso: cite so a oracao "
+                "que autoriza, inteira, de pontuacao a pontuacao, sem negacao e sem ser pergunta")
     if base == "SEM_RESPOSTA":
         if ordem != "SEGUIR_SEM_ENTREGAR":
             return "sem resposta so autoriza SEGUIR_SEM_ENTREGAR"

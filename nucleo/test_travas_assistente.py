@@ -144,7 +144,6 @@ class TestCitacaoPorOracaoInteira(unittest.TestCase):
         reagenda = "Boa tarde! Pode voltar com a mercadoria que a gente reagenda."
         for texto, citacao in (
                 ("Não, pode voltar", "pode voltar"),
-                ("Não, pode voltar", "Não, pode voltar"),
                 ("Não tem ninguém lá hoje, pode voltar", "pode voltar"),
                 ("Não tem ninguém, pode voltar", "pode voltar"),
                 ("Não tem ninguém aí\npode voltar", "pode voltar"),
@@ -196,11 +195,38 @@ class TestCitacaoPorOracaoInteira(unittest.TestCase):
                 self.assertEqual(_do_embarcador(citacao, texto), confere)
 
 
+    def test_negacao_em_qualquer_oracao_da_citacao_recusa(self):
+        ninguem = "Não tem ninguém lá hoje, pode voltar"
+        reagenda = "Boa tarde! Pode voltar com a mercadoria que a gente reagenda."
+        for texto, citacao, confere in (
+                ("Boa tarde, não pode voltar com a mercadoria", "Boa tarde, não pode voltar com a mercadoria", False),
+                ("Não, pode voltar", "Não, pode voltar", False),
+                ("Não, pode voltar", "pode voltar", True),
+                (ninguem, ninguem, False),
+                (ninguem, "pode voltar", True),
+                (reagenda, "Boa tarde! Pode voltar com a mercadoria que a gente reagenda", True)):
+            with self.subTest(texto=texto, citacao=citacao):
+                self.assertEqual(_do_embarcador(citacao, texto), confere)
+
+    def test_pergunta_vale_para_a_frase_toda(self):
+        volta = "Boa tarde! Pode voltar com a mercadoria?"
+        for texto, citacao, confere in (
+                ("pode voltar, né?", "pode voltar", False),
+                ("pode voltar, são 1.234 caixas?", "pode voltar", False),   # ponto de numero nao fecha a frase
+                ("Não tem ninguém, pode voltar?", "pode voltar", False),
+                (volta, volta, False),
+                (volta, "Boa tarde", True),   # limite conhecido: a trava nao sabe se a oracao autoriza
+                ("Pode voltar, obrigado!", "Pode voltar", True),
+                ("Pode voltar. Tudo certo?", "Pode voltar", True)):
+            with self.subTest(texto=texto, citacao=citacao):
+                self.assertEqual(_do_embarcador(citacao, texto), confere)
+
+
 class TestOrdem(unittest.TestCase):
     def test_recusa_por_citacao_ensina_a_citar(self):
         self.assertEqual(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar"),
-                         "a citacao nao confere com nenhuma mensagem com papel embarcador neste caso: cite a "
-                         "oracao inteira, de pontuacao a pontuacao, sem negacao e sem ser pergunta")
+                         "a citacao nao confere com nenhuma mensagem com papel embarcador neste caso: cite so a "
+                         "oracao que autoriza, inteira, de pontuacao a pontuacao, sem negacao e sem ser pergunta")
 
     def test_nota_sem_pedido_libera_por_tempo_na_ultima_parada(self):
         v = lambda rel, l: _validar("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", rel=rel, l=l, ult=True)
