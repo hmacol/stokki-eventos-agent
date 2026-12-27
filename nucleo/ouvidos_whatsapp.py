@@ -92,13 +92,16 @@ def normalizar(bruta: dict, grupo_id: str) -> dict | None:
     elif (bruta.get("type") in ("voice", "ptt", "audio")
           or str(bruta.get("mediaMimetype") or "").startswith("audio/")):
         tipo = "audio"
+    elif bruta.get("type") == "image" or str(bruta.get("mediaMimetype") or "").startswith("image/"):
+        tipo = "foto"
     else:
         tipo = "outro"
     citada = (bruta.get("metadata") or {}).get("quotedMessage") or {}
     return {"wa_id": str(wa_id), "grupo_id": grupo_id, "autor": autor,
             "de": _digitos(autor.split("@")[0]) if autor.endswith("@c.us") else "",
             "nome": str(bruta.get("chatName") or ""), "texto": texto, "tipo": tipo,
-            "quando": datetime.fromtimestamp(segundos), "citada": str(citada.get("body") or "")}
+            "quando": datetime.fromtimestamp(segundos), "citada": str(citada.get("body") or ""),
+            "citada_id": str(citada.get("id") or ""), "propria": bruta.get("direction") == "outgoing"}
 
 
 def telefone_do_autor(conn, cfg_openwa: dict, autor: str, *,

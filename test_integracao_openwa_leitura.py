@@ -56,6 +56,11 @@ class ListarMensagensTest(unittest.TestCase):
         msgs = integracao_openwa.listar_mensagens(CFG, GRUPO, DESDE)
         self.assertEqual(msgs, [_msg(0), _msg(20)])
 
+    def test_incluir_enviadas_devolve_as_que_sairam_da_conta(self, get):
+        get.return_value = _pagina([_msg(30, "outgoing"), _msg(20), _msg(-60, "outgoing")])
+        msgs = integracao_openwa.listar_mensagens(CFG, GRUPO, DESDE, incluir_enviadas=True)
+        self.assertEqual(msgs, [_msg(20), _msg(30, "outgoing")])
+
     def test_pagina_ate_passar_da_data(self, get):
         get.side_effect = [_pagina_cheia(100),
                            _pagina([_msg(50)] + [_msg(-s) for s in range(1, 100)])]
@@ -89,6 +94,22 @@ class ListarMensagensTest(unittest.TestCase):
         self.assertIsNone(integracao_openwa.listar_mensagens({}, GRUPO, DESDE))
         self.assertIsNone(integracao_openwa.listar_mensagens(CFG, "", DESDE))
         get.assert_not_called()
+
+
+@patch("integracao_openwa.requests.post")
+class EnviarTextoTest(unittest.TestCase):
+    def test_mencoes_viram_mentions(self, post):
+        post.return_value = _resposta({"messageId": "W9"})
+        r = integracao_openwa.enviar_texto(CFG, GRUPO, "oi @5511999990000", mencoes=["5511999990000"])
+        self.assertEqual(r, (True, "W9"))
+        self.assertEqual(post.call_args.kwargs["json"],
+                         {"chatId": GRUPO, "text": "oi @5511999990000", "mentions": ["5511999990000@c.us"]})
+
+    def test_sem_mencoes_nao_manda_o_campo(self, post):
+        post.return_value = _resposta({"messageId": "W9"})
+        for mencoes in (None, []):
+            integracao_openwa.enviar_texto(CFG, GRUPO, "oi", mencoes)
+            self.assertEqual(post.call_args.kwargs["json"], {"chatId": GRUPO, "text": "oi"})
 
 
 @patch("integracao_openwa.requests.get")

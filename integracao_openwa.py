@@ -33,16 +33,21 @@ def configurado(cfg: dict | None) -> bool:
     return all(cfg.get(chave) for chave in ("base_url", "api_key", "sessao"))
 
 
-def enviar_texto(cfg: dict, chat_id: str, texto: str) -> tuple[bool, str | None]:
+def enviar_texto(cfg: dict, chat_id: str, texto: str,
+                 mencoes: list[str] | None = None) -> tuple[bool, str | None]:
     """POST /sessions/{sessao}/messages/send-text. `chat_id` no formato do
     WhatsApp ('<numero>@g.us' pra grupo, '<telefone>@c.us' pra pessoa).
     Nunca levanta excecao -- qualquer falha vira (False, None). Retorna
-    (sucesso, id da mensagem no gateway)."""
+    (sucesso, id da mensagem no gateway). `mencoes`: numeros so com digitos a
+    marcar; o texto precisa trazer '@<numero>' de cada um."""
     if not configurado(cfg) or not chat_id or not texto:
         return False, None
     url = f"{cfg['base_url'].rstrip('/')}/sessions/{cfg['sessao']}/messages/send-text"
+    corpo = {"chatId": chat_id, "text": texto}
+    if mencoes:
+        corpo["mentions"] = [f"{numero}@c.us" for numero in mencoes]
     try:
-        resp = requests.post(url, json={"chatId": chat_id, "text": texto},
+        resp = requests.post(url, json=corpo,
                              headers={"X-API-Key": cfg["api_key"]}, timeout=_TIMEOUT)
         resp.raise_for_status()
     except requests.RequestException as exc:
@@ -96,8 +101,10 @@ def listar_grupos(cfg: dict) -> list[dict] | None:
 
 
 def listar_mensagens(cfg: dict, chat_id: str, desde: datetime,
-                     max_paginas: int = 3) -> list[dict] | None:
-    """GET /sessions/{sessao}/messages: mensagens recebidas do chat a partir
+                     max_paginas: int = 3,
+                     incluir_enviadas: bool = False) -> list[dict] | None:
+    """GET /sessions/{sessao}/messages: mensagens recebidas do chat (e, com
+    `incluir_enviadas`, as que sairam da propria conta) a partir
     de `desde` (hora local), da mais antiga pra mais nova, como o gateway
     manda. A v0.23.8 ignora since/direction/orderBy e devolve da mais nova
     pra mais antiga: pagina por offset e filtra aqui. None quando qualquer
@@ -122,7 +129,8 @@ def listar_mensagens(cfg: dict, chat_id: str, desde: datetime,
             return None
         com_hora = [m for m in dados if isinstance(m.get("timestamp"), (int, float))]
         recebidas += [m for m in com_hora
-                      if m["timestamp"] >= corte and m.get("direction") != "outgoing"]
+                      if m["timestamp"] >= corte
+                      and (incluir_enviadas or m.get("direction") != "outgoing")]
         if len(dados) < 100 or any(m["timestamp"] < corte for m in com_hora):
             break
     return sorted(recebidas, key=lambda m: m["timestamp"])

@@ -87,7 +87,8 @@ class TestNormalizar(unittest.TestCase):
         m = ov.normalizar(_bruta(metadata={"quotedMessage": {"id": "x", "body": "o motorista esta ai"}}), "g1@g.us")
         self.assertEqual(m, {"wa_id": "W1", "grupo_id": "g1@g.us", "autor": "5511999990000@c.us",
                              "de": "5511999990000", "nome": "Fulano", "texto": "preciso de ajuda",
-                             "tipo": "texto", "quando": AGORA, "citada": "o motorista esta ai"})
+                             "tipo": "texto", "quando": AGORA, "citada": "o motorista esta ai",
+                             "citada_id": "x", "propria": False})
         lid = ov.normalizar(_bruta(author=LID), "g1@g.us")
         self.assertEqual((lid["de"], lid["autor"], lid["citada"]), ("", LID, ""))
         self.assertEqual(ov.normalizar(_bruta(type="voice", body=""), "g")["tipo"], "audio")
@@ -97,6 +98,16 @@ class TestNormalizar(unittest.TestCase):
         self.assertEqual(ov.normalizar(_bruta(waMessageId=None), "g")["wa_id"], "int-W1")
         self.assertIsNone(ov.normalizar(_bruta(waMessageId=None, id=None), "g"))
         self.assertIsNone(ov.normalizar(_bruta(timestamp=None), "g"))
+
+    def test_citada_id_propria_e_foto(self):
+        m = ov.normalizar(_bruta(metadata={"quotedMessage": {"id": "Q1", "body": "x"}}), "g")
+        self.assertEqual((m["citada_id"], m["tipo"], m["propria"]), ("Q1", "texto", False))
+        for metadata in (None, {}, {"quotedMessage": None}):
+            self.assertEqual(ov.normalizar(_bruta(metadata=metadata), "g")["citada_id"], "")
+        self.assertIs(ov.normalizar(_bruta(direction="outgoing"), "g")["propria"], True)
+        self.assertEqual(ov.normalizar(_bruta(type="image", body="legenda"), "g")["tipo"], "foto")
+        self.assertEqual(ov.normalizar(_bruta(type="unknown", body="", mediaMimetype="image/jpeg"), "g")["tipo"],
+                         "foto")
 
 
 class TestLeitura(Base):
