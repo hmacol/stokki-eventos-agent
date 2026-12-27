@@ -168,6 +168,12 @@ class TestLeitura(Base):
         self.assertEqual([m["propria"] for m in self.ler(listar)], [True])
         self.assertEqual(listar.opcoes, [{"incluir_enviadas": True}])
 
+    def test_propria_com_lid_nao_segura_a_leitura(self):
+        r = _resolver(None)
+        listar = _listar(_bruta("W1", author=LID, direction="outgoing"), _bruta("W2"))
+        self.assertEqual([m["wa_id"] for m in self.ler(listar, r)], ["W1", "W2"])
+        self.assertEqual(r.chamadas, [])
+
     def test_mesma_mensagem_nao_volta(self):
         listar = _listar(_bruta("W1"))
         primeira = self.ler(listar)
@@ -407,6 +413,19 @@ class TestGruposLidos(_BaseMotoristas):
         self.conn.commit()
         self.assertEqual(self.lidos("g1@g.us"), [])
 
+    def test_dupla_no_agente_grupo_de_pessoa_inativa_nao_e_lido(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self._motorista("BIA", 1, None, telefone="11888880000", cpf="22222222222")
+        self.conn.execute("UPDATE motoristas SET ativo = 0 WHERE cpf = '11111111111'")
+        self.conn.commit()
+        self.assertEqual(self.lidos("g1@g.us"), [])
+
+    def test_dupla_no_agente_cada_grupo_sai_com_o_seu_motorista(self):
+        self._motorista("ANA", 1, None)
+        self._motorista("CAIO", 1, "g2@g.us", telefone="11888880000", cpf="22222222222")
+        r = self.lidos("g2@g.us")
+        self.assertEqual([(g["motorista"]["nome"], g["telefones"]) for g in r], [("CAIO", {"1188880000"})])
+
     def test_grupo_de_dois_motoristas_fica_com_o_primeiro(self):
         self._motorista("ANA", 1, "g1@g.us")
         self._motorista("BIA", 2, "g1@g.us", telefone="11888880000", cpf="22222222222")
@@ -465,8 +484,8 @@ class TestPapelDaMensagem(Base):
     EMBARCADOR = {"papel": "EMBARCADOR", "telefones": set()}
     TRATATIVAS = {"papel": "TRATATIVAS", "telefones": set()}
 
-    def papel(self, grupo, de="5511999990000", propria=False, wa_id="W1"):
-        msg = {"wa_id": wa_id, "de": de, "propria": propria}
+    def papel(self, grupo, de="5511999990000", propria=False, wa_id="W1", texto=""):
+        msg = {"wa_id": wa_id, "de": de, "propria": propria, "texto": texto}
         return ov.papel_da_mensagem(self.conn, msg, grupo, self.CONFIG)
 
     def test_propria_registrada_no_envio_e_do_assistente(self):
@@ -493,6 +512,14 @@ class TestPapelDaMensagem(Base):
         self.conn.execute("INSERT INTO notificacoes_whatsapp (criado_em, origem, tipo, situacao, id_mensagem) "
                           "VALUES ('x', 'o', 't', 'enviado', '')")
         self.assertEqual(self.papel(self.EMBARCADOR, propria=True, wa_id=""), "EQUIPE")
+
+    def test_propria_sem_registro_com_a_assinatura_e_do_assistente(self):
+        texto = "Pode seguir.\n\n_Assistente Fresh Log_"
+        for t in (texto, texto + " \n"):
+            self.assertEqual(self.papel(self.MOTORISTA, propria=True, texto=t), "ASSISTENTE", repr(t))
+
+    def test_assinatura_so_vale_para_mensagem_propria(self):
+        self.assertEqual(self.papel(self.MOTORISTA, texto="Pode seguir.\n\n_Assistente Fresh Log_"), "MOTORISTA")
 
     def test_numero_da_equipe(self):
         for grupo in (self.MOTORISTA, self.EMBARCADOR):

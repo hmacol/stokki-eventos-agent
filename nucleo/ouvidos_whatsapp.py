@@ -233,9 +233,12 @@ def grupos_lidos(conn, config: dict, agora: datetime, envio_real: bool) -> list[
         pessoa = pessoas.get(pid)
         if not pessoa or not pessoa["agent_ids"]:
             continue
-        marcas = ",".join("?" * len(pessoa["agent_ids"]))
-        motorista = conn.execute(f"SELECT cpf, nome, agent_id FROM motoristas WHERE agent_id IN ({marcas}) "
-                                 "AND ativo = 1 ORDER BY cpf LIMIT 1", pessoa["agent_ids"]).fetchone()
+        if pessoa["cpf"]:   # dupla no mesmo agente: o cadastro e o da pessoa, nao o do agente
+            filtro, valores = "cpf = ?", [pessoa["cpf"]]
+        else:
+            filtro, valores = f"agent_id IN ({','.join('?' * len(pessoa['agent_ids']))})", pessoa["agent_ids"]
+        motorista = conn.execute(f"SELECT cpf, nome, agent_id FROM motoristas WHERE {filtro} AND ativo = 1 "
+                                 "ORDER BY cpf LIMIT 1", valores).fetchone()
         if motorista:
             incluir(vinculo["grupo_id"], vinculo["grupo_nome"], "MOTORISTA", agent_ids=pessoa["agent_ids"],
                     telefones={_ddd_e_8(t) for t in gm._chaves_telefone(pessoa)}, motorista=dict(motorista))
@@ -274,9 +277,12 @@ def _saiu_do_sistema(conn, wa_id: str) -> bool:
 
 def papel_da_mensagem(conn, msg: dict, grupo: dict, config: dict) -> str:
     """Um de casos_whatsapp.PAPEIS; `grupo` e um item de grupos_lidos. Mensagem que saiu da conta do
-    gateway e do assistente se o sistema a registrou; senao alguem da equipe digitou a mao."""
+    gateway e do assistente se o sistema a registrou ou se termina com a assinatura dele (o registro
+    pode faltar com a mensagem entregue); senao alguem da equipe digitou a mao."""
     if msg["propria"]:
-        return "ASSISTENTE" if msg["wa_id"] and _saiu_do_sistema(conn, msg["wa_id"]) else "EQUIPE"
+        do_assistente = ((msg["wa_id"] and _saiu_do_sistema(conn, msg["wa_id"]))
+                         or msg["texto"].strip().endswith(ec.ASSINATURA.strip()))
+        return "ASSISTENTE" if do_assistente else "EQUIPE"
     if eh_da_equipe(msg["de"], config) or grupo["papel"] == "TRATATIVAS":
         return "EQUIPE"
     if not msg["de"]:
@@ -302,10 +308,11 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               listar=integracao_openwa.listar_mensagens,
               resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
     """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras), da mais
-    antiga pra mais nova, inclusive as da propria conta (`propria`). None quando o gateway nao respondeu. NAO avanca o
-    cursor: quem consome chama avancar_cursor depois de tratar e registrar. Mensagem cujo '@lid' nao foi resolvido
-    segura a leitura (ela e as seguintes voltam na proxima rodada) so enquanto tem menos de
-    MIN_ESPERA_LID minutos; depois sai com de="" (remetente desconhecido)."""
+    antiga pra mais nova, inclusive as da propria conta (`propria`). None quando o gateway nao
+    respondeu. NAO avanca o cursor: quem consome chama avancar_cursor depois de tratar e registrar.
+    Mensagem de fora cujo '@lid' nao foi resolvido segura a leitura (ela e as seguintes voltam na
+    proxima rodada) so enquanto tem menos de MIN_ESPERA_LID minutos; depois sai com de=""
+    (remetente desconhecido). A `propria` nao consulta o telefone: o papel nao depende dele."""
     garantir_tabelas(conn)
     desde = agora - timedelta(minutes=JANELA_MAX_MIN)
     cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
@@ -318,8 +325,9 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
     for msg in _normalizadas(brutas, grupo_id):
         if ja_tratada(conn, msg["wa_id"]):
             continue
-        msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
-        if not msg["de"] and msg["autor"].endswith("@lid"):
+        if not msg["propria"]:
+            msg["de"] = telefone_do_autor(conn, cfg_openwa, msg["autor"], resolver=resolver)
+        if not msg["propria"] and not msg["de"] and msg["autor"].endswith("@lid"):
             if agora - msg["quando"] < timedelta(minutes=MIN_ESPERA_LID):
                 logger.warning("Grupo %s: remetente @lid sem telefone; leitura para nele ate a proxima rodada",
                                grupo_id)
