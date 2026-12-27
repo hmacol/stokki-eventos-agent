@@ -109,7 +109,8 @@ def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
     for e in eventos:
         if e.get("tipo") != "MENSAGEM" or e.get("papel") != papel:
             continue
-        if (e.get("dados") or {}).get("varios_casos"):   # fala copiada em varios casos: nao se sabe de qual e
+        dados = e.get("dados") or {}
+        if dados.get("varios_casos") or dados.get("possivel_resposta"):   # nao se sabe se a fala e deste caso
             continue
         # sem colapsar espacos: a quebra de linha fecha a oracao.
         mensagem = _minusculo(e.get("texto"))

@@ -146,6 +146,7 @@ class TestLembretes(Base):
         casos.registrar_evento(self.conn, c, "MENSAGEM", T0, texto="oi", comitar=False)
         casos.atualizar(self.conn, c, equipe_assumiu=1, comitar=False)
         casos.cancelar_lembretes(self.conn, c, T0, comitar=False)
+        casos.concluir_lembrete(self.conn, casos.agendar_lembrete(self.conn, c, T0, "y", comitar=False), T0, comitar=False)
         self.assertTrue(self.conn.in_transaction)
         self.conn.rollback()
         self.assertEqual((casos.eventos(self.conn, c), casos.obter(self.conn, c)["equipe_assumiu"],

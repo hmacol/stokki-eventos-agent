@@ -205,6 +205,26 @@ class TestDetalhe(Base):
             self.assertIn("Grupo sem nome", html)
         self.assertIn("10:00 · Motorista<", self.pagina(f"/assistente/casos/{caso}"))
 
+    def test_buraco_de_leitura_tem_titulo_proprio(self):
+        intervalo = "o grupo do embarcador ficou sem ser lido de 28/12 10:00 ate 28/12 10:03"
+        casos.registrar_evento(self.conn, self.aberto, "POSSIVEL_RESPOSTA", AGORA, texto=intervalo,
+                               dados={"possivel_resposta": True})
+        bastidores = self.pagina(f"/assistente/casos/{self.aberto}").split('id="t-bastidores"')[1]
+        self.assertIn("Leitura do grupo com buraco: pode haver resposta não lida", bastidores)
+        self.assertIn(intervalo, bastidores)
+        self.assertNotIn("Fez uma ação", bastidores)
+        self.assertNotIn("POSSIVEL_RESPOSTA", bastidores)
+
+    def test_mensagem_sem_dono_certo_avisa_que_nao_serve_de_base(self):
+        aviso = "não serve de base para ordem"
+        self.assertNotIn(aviso, self.pagina(f"/assistente/casos/{self.aberto}"))
+        for marca in ("possivel_resposta", "varios_casos"):
+            casos.registrar_evento(self.conn, self.aberto, "MENSAGEM", AGORA, papel="EMBARCADOR", autor="Ana",
+                                   texto=f"fala {marca}", dados={marca: True})
+        conversa = self.pagina(f"/assistente/casos/{self.aberto}").split('id="t-equipe"')[0]
+        self.assertEqual(conversa.count(aviso), 2)
+        self.assertIn(f"Ana · Embarcador · {aviso}", conversa)
+
     def test_menu_do_detalhe_marca_o_mesmo_item_da_lista(self):
         for url in ("/assistente/casos", f"/assistente/casos/{self.aberto}"):
             html = self.cliente().get(url).get_data(as_text=True)

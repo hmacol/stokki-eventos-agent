@@ -198,11 +198,12 @@ def caso_do_envio(conn, wa_id: str) -> int | None:
 
 # ── Lembretes ──────────────────────────────────────────────────────────────────
 
-def agendar_lembrete(conn, caso_id: int, quando: datetime, motivo: str) -> int:
+def agendar_lembrete(conn, caso_id: int, quando: datetime, motivo: str, *, comitar: bool = True) -> int:
     garantir_tabelas(conn)
     cur = conn.execute("INSERT INTO assistente_lembretes (caso_id, quando, motivo) VALUES (?,?,?)",
                        (caso_id, ec._txt(quando), motivo))
-    conn.commit()
+    if comitar:
+        conn.commit()
     return cur.lastrowid
 
 
@@ -231,10 +232,11 @@ def lembretes_vencidos(conn, agora: datetime) -> list[dict]:
                          "ORDER BY l.quando, l.id", (ec._txt(agora),))
 
 
-def concluir_lembrete(conn, lembrete_id: int, agora: datetime) -> None:
+def concluir_lembrete(conn, lembrete_id: int, agora: datetime, *, comitar: bool = True) -> None:
     garantir_tabelas(conn)
     conn.execute("UPDATE assistente_lembretes SET feito_em = ? WHERE id = ?", (ec._txt(agora), lembrete_id))
-    conn.commit()
+    if comitar:
+        conn.commit()
 
 
 # ── Gasto com a IA ─────────────────────────────────────────────────────────────

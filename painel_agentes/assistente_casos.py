@@ -157,6 +157,8 @@ def _bastidor(tipo: str, dados: dict, texto: str) -> tuple[str, str, str]:
         return _consulta(dados), "", ""
     if tipo == "GATILHO":
         return "Por que foi chamado", texto, ""
+    if tipo == "POSSIVEL_RESPOSTA":
+        return "Leitura do grupo com buraco: pode haver resposta não lida", texto, ""
     if tipo == "NOTA":
         return "Explicou", texto, ""
     if tipo == "ERRO":
@@ -192,7 +194,10 @@ def detalhe(conn, caso_id: int) -> dict | None:
         ferramenta, sombra = dados.get("ferramenta"), bool(dados.get("simulado"))
         if e["tipo"] == "MENSAGEM":
             papel, autor = PAPEIS.get(e["papel"], "Outra pessoa"), _nome(e["autor"])
-            conversa.append({"hora": hora, "quem": f"{autor} · {papel}" if autor and autor != papel else papel,
+            quem = f"{autor} · {papel}" if autor and autor != papel else papel
+            if dados.get("possivel_resposta") or dados.get("varios_casos"):   # nao se sabe de qual pedido e
+                quem += " · não serve de base para ordem"
+            conversa.append({"hora": hora, "quem": quem,
                              "texto": texto or "[sem texto: áudio, foto ou arquivo]",
                              "nosso": e["papel"] == "ASSISTENTE", "sombra": False})
             continue

@@ -518,6 +518,24 @@ class TestOrdemFinal(Base):
                 self.assertEqual(fer.dar_ordem_final(ctx, *ordem), {"ok": True})
                 casos.encerrar(self.conn, ctx.caso["id"], "x", T0)
 
+    def test_silencio_em_duvida_recusa_a_ordem_por_falta_de_resposta(self):
+        ordem = ("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
+        possivel = {"possivel_resposta": True}
+        for relogio in ("PADRAO", "NOTA_SEM_PEDIDO"):
+            for tipo, papel, dados, trecho in (("MENSAGEM", "OUTRO", possivel, "pergunte de novo a ele"),
+                                               ("MENSAGEM", "EMBARCADOR", possivel, "pergunte de novo a ele"),
+                                               ("POSSIVEL_RESPOSTA", "", possivel, "passe ao Tratativas"),
+                                               ("MENSAGEM", "EQUIPE", None, "a equipe ja falou")):
+                for minutos, recusa in ((5, True), (22, False)):   # depois e antes do primeiro aviso
+                    with self.subTest(relogio, papel=papel, tipo=tipo, minutos=minutos):
+                        self.enviados.clear()
+                        ctx = self.ctx_com_aviso(21, 2, relogio)
+                        casos.registrar_evento(self.conn, ctx.caso["id"], tipo, T0 - timedelta(minutes=minutos),
+                                               papel=papel, texto="pode aguardar", dados=dados)
+                        r = fer.dar_ordem_final(ctx, *ordem)
+                        self.assertEqual((trecho in r.get("recusado", ""), len(self.enviados)), (recusa, int(not recusa)))
+                        casos.encerrar(self.conn, ctx.caso["id"], "x", T0)
+
     def test_grupo_do_embarcador_nao_lido_ainda_aceita_a_palavra_dele(self):
         ctx = replace(self.ctx_com_aviso(21, 2), embarcador_lido=False)
         casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0, papel="EMBARCADOR",

@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS ouvidos_cursor (
     grupo_id TEXT PRIMARY KEY,
     ate      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ouvidos_lidos (
+    grupo_id TEXT PRIMARY KEY,
+    ate      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ouvidos_mensagens (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     wa_id      TEXT UNIQUE NOT NULL,
@@ -251,7 +255,7 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
     respondeu. NAO avanca o cursor: quem consome chama avancar_cursor depois de tratar e registrar.
     Mensagem de fora cujo '@lid' nao foi resolvido segura a leitura (ela e as seguintes voltam na
     proxima rodada) so enquanto tem menos de MIN_ESPERA_LID minutos; depois sai com de=""
-    (remetente desconhecido). A que segurou a leitura entra em `retidas`, quando dada.
+    (remetente desconhecido). A hora da que segurou a leitura entra em `retidas`, quando dada.
     A `propria` nao consulta o telefone: o papel nao depende dele."""
     garantir_tabelas(conn)
     desde = agora - timedelta(minutes=JANELA_MAX_MIN)
@@ -272,7 +276,7 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
                 logger.warning("Grupo %s: remetente @lid sem telefone; leitura para nele ate a proxima rodada",
                                grupo_id)
                 if retidas is not None:
-                    retidas.append(msg["wa_id"])
+                    retidas.append(msg["quando"])
                 break
             logger.warning("Grupo %s: remetente @lid sem telefone; segue como desconhecido", grupo_id)
         novas.append(msg)
@@ -285,6 +289,22 @@ def avancar_cursor(conn, grupo_id: str, ate: datetime, *, comitar: bool = True) 
     garantir_tabelas(conn)
     conn.execute("INSERT INTO ouvidos_cursor (grupo_id, ate) VALUES (?,?) "
                  "ON CONFLICT(grupo_id) DO UPDATE SET ate = MAX(ate, excluded.ate)", (grupo_id, ec._txt(ate)))
+    if comitar:
+        conn.commit()
+
+
+def lido_ate(conn, grupo_id: str) -> datetime | None:
+    """Ate quando tudo o que se escreveu no grupo foi lido, ou None se nunca. O cursor nao serve: so anda com
+    mensagem."""
+    garantir_tabelas(conn)
+    linha = conn.execute("SELECT ate FROM ouvidos_lidos WHERE grupo_id = ?", (grupo_id,)).fetchone()
+    return ec._ler(linha[0]) if linha else None
+
+
+def marcar_lido(conn, grupo_id: str, ate: datetime, *, comitar: bool = True) -> None:
+    """Comita (nao chamar com transacao aberta), menos com `comitar` False."""
+    garantir_tabelas(conn)
+    conn.execute("INSERT OR REPLACE INTO ouvidos_lidos (grupo_id, ate) VALUES (?,?)", (grupo_id, ec._txt(ate)))
     if comitar:
         conn.commit()
 

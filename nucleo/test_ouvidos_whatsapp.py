@@ -148,7 +148,7 @@ class TestLeitura(Base):
 
     def test_retidas_diz_o_que_segurou_a_leitura(self):
         listar = _listar(_bruta("W1"), _bruta("W2", author=LID))
-        for telefone, esperado in ((None, ["W2"]), ("5511900000001", [])):
+        for telefone, esperado in ((None, [AGORA]), ("5511900000001", [])):
             retidas = []
             with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING") if esperado else contextlib.nullcontext():
                 ov.ler_novas(self.conn, CFG, "g1@g.us", AGORA, listar=listar, resolver=_resolver(telefone),
@@ -162,6 +162,13 @@ class TestLeitura(Base):
         self.assertTrue(self.conn.in_transaction)
         self.conn.rollback()
         self.assertEqual((ov.ja_tratada(self.conn, "W1"), self.cursor()), (False, None))
+
+    def test_lido_ate(self):
+        self.assertIsNone(ov.lido_ate(self.conn, "g1@g.us"))
+        for quando in (AGORA, AGORA + timedelta(minutes=1)):
+            ov.marcar_lido(self.conn, "g1@g.us", quando)
+            self.assertEqual(ov.lido_ate(self.conn, "g1@g.us"), quando)
+        self.assertIsNone(ov.lido_ate(self.conn, "g2@g.us"))
 
     def _lid_no_meio(self, idade):
         listar = _listar(_bruta("W1", quando=AGORA - timedelta(minutes=4)),

@@ -76,7 +76,8 @@ class Contexto:
     envio_real: bool
     enviar: Callable[[str, str, list[str] | None], tuple[bool, str | None]]   # (grupo_id, texto, mencoes)
     gatilho: str = ""           # por que o agente foi acordado nesta rodada
-    embarcador_lido: bool = True   # False: o grupo do embarcador nao pode ser lido agora; ele pode ter respondido
+    # False: o grupo do embarcador ou o Tratativas nao pode ser lido agora; ele ou a equipe pode ter respondido
+    embarcador_lido: bool = True
 
 
 def _recusa_fora_do_motorista(ctx: Contexto) -> dict | None:
@@ -691,6 +692,20 @@ def _embarcador_respondeu(caso: dict, eventos: list[dict]) -> bool:
         for e in eventos)
 
 
+def silencio_em_duvida(caso: dict, eventos: list[dict]) -> str | None:
+    """Por que o silencio do embarcador nao basta mais para liberar o motorista, ou None. Vale do primeiro aviso para
+    ca e em qualquer relogio, inclusive na nota sem pedido."""
+    if not caso["primeiro_aviso_em"]:
+        return None
+    novos = [e for e in eventos if e["quando"] >= caso["primeiro_aviso_em"]]
+    if any(e["dados"].get("possivel_resposta") for e in novos):
+        return ("pode haver resposta do embarcador que nao foi lida ou nao se sabe de qual pedido e: pergunte de novo "
+                "a ele ou passe ao Tratativas")
+    if any(e["tipo"] == "MENSAGEM" and e["papel"] == "EQUIPE" for e in novos):
+        return "a equipe ja falou neste caso: siga a orientacao dela ou pergunte no Tratativas"
+    return None
+
+
 def _pode_pausar(caso: dict, eventos: list[dict], base: str, citacao: str) -> bool:
     """Se a citacao prova um pedido novo para aguardar: mensagem de quem tem o papel da base, do primeiro aviso para
     ca e registrada (pelo id, nao pela hora) depois da ultima pausa. A mesma mensagem nao pausa duas vezes."""
@@ -713,6 +728,8 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
     if base == "SEM_RESPOSTA" and _embarcador_respondeu(caso, eventos):
         motivo = ("o embarcador respondeu depois do aviso: use a palavra dele (AGUARDAR ou a ordem que ele deu) ou "
                   "pergunte no Tratativas")
+    if base == "SEM_RESPOSTA":
+        motivo = silencio_em_duvida(caso, eventos) or motivo
     if base == "SEM_RESPOSTA" and not ctx.embarcador_lido:
         motivo = ("nao da para afirmar que o embarcador nao respondeu: o grupo dele nao pode ser lido agora. Diga ao "
                   "motorista para aguardar ou avise o Tratativas")
