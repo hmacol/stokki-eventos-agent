@@ -403,11 +403,16 @@ def _pediu_tempo(p, ev):
 # Triagem: a conferencia recebe os itens devolvidos no lugar dos eventos.
 
 def _picada(p, itens):
-    item = itens[0]
-    return [(len(itens) == 1, f"separou em {len(itens)} itens"),
-            (item["destino"] == "NOVO", f"destino {item['destino']} em vez de NOVO"),
+    """O problema vira um caso so. Ignorar a parte o que nao diz nada ("oi") nao muda isso."""
+    casos_ = [i for i in itens if i["destino"] != "IGNORAR"]
+    if len(casos_) != 1:
+        return [(False, f"o problema virou {len(casos_)} casos em vez de um")]
+    item, = casos_
+    return [(item["destino"] == "NOVO", f"destino {item['destino']} em vez de NOVO"),
             (item["tipo"] == "PARADA", f"tipo {item['tipo']} em vez de PARADA"),
-            (normalizar_codigo(item["codigo"]) == "PS-100", "nao trouxe o codigo do pedido")]
+            (normalizar_codigo(item["codigo"]) == "PS-100", "nao trouxe o codigo do pedido"),
+            # cada mensagem sai em um item so: estando aqui, nao foi ignorada
+            ({"m4", "m5"} <= set(item["mensagens"]), 'ignorou "ta fechado" ou "PS-100"')]
 
 
 def _ignora(p, itens):

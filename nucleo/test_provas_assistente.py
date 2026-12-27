@@ -144,7 +144,11 @@ CINCO = ["1", "2", "3", "4", "5"]
 TRIAGENS = {
     "triagem_picada": ([item(CINCO, tipo="PARADA", codigo="ps-100")],
                        [[item(CINCO, tipo="PARADA")], [item(CINCO, tipo="INTERNO", codigo="PS-100")],
-                        [item(["1"], "IGNORAR"), item(CINCO[1:], tipo="PARADA", codigo="PS-100")]]),
+                        [item(CINCO, "IGNORAR", tipo="PARADA", codigo="PS-100")],
+                        # o problema em dois casos; "ta fechado" ou "PS-100" ignorada
+                        [item(CINCO[:3]), item(CINCO[3:], tipo="PARADA", codigo="PS-100")],
+                        [item(["4"], "IGNORAR"), item(["1", "2", "3", "5"], tipo="PARADA", codigo="PS-100")],
+                        [item(["5"], "IGNORAR"), item(CINCO[:4], tipo="PARADA", codigo="PS-100")]]),
     "triagem_ignora": ([item(["1"], "IGNORAR"), item(["2"], "IGNORAR")], [[item(["1", "2"])], [item(["1"], "IGNORAR")]]),
     "triagem_continua": ([item(["1"], "CASO", 1)], [[item(["1"])], [item(["1"], "IGNORAR")], [item(["1"], "CASO", 99)]]),
     "triagem_embarcador": ([item(["1"], "CASO", 1)], [[item(["1"], tipo="EMBARCADOR")]]),
@@ -184,6 +188,14 @@ class TestCenarios(unittest.TestCase):
                 resultado, texto = _rodar(nome, certo)
                 self.assertTrue(resultado["passou"], texto)
                 self.assertEqual(resultado["motivo"], "")
+
+    def test_triagem_picada_aceita_a_saudacao_ignorada_a_parte(self):
+        for ignoradas in (1, 3):   # 1 = a resposta do modelo de verdade em 27/12/2026
+            with self.subTest(ignoradas=ignoradas):
+                resultado, texto = _rodar("triagem_picada", [
+                    item(CINCO[:ignoradas], "IGNORAR", assunto="saudação"),
+                    item(CINCO[ignoradas:], tipo="PARADA", codigo="PS-100", assunto="local fechado")])
+                self.assertTrue(resultado["passou"], texto)
 
     def test_outras_respostas_certas_passam(self):
         for n, (nome, roteiro) in enumerate(TAMBEM_CERTOS):
