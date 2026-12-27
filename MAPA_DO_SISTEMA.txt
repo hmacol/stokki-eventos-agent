@@ -2251,6 +2251,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            só registra o que faria. Tudo por executar(). Config (assistente_whatsapp): tratativas,
                            teto_mensagens_caso. Ainda sem quem chame.
                            Testes: test_ferramentas_consulta.py, test_ferramentas_acao.py.
+ agente_whatsapp.py        A IA do agente do assistente (27/12): triar (modelo barato separa as mensagens novas de um grupo em
+                           ignorar, caso aberto ou caso novo) e rodar_caso (laço com as ferramentas, instruções fixas + texto
+                           de regras no system, ficha do caso no turno do usuário, custo somado no gasto do dia, nota final
+                           interna). Falha vira ErroAgente. Config: anthropic.api_key, assistente_whatsapp.modelo e
+                           modelo_triagem. Ainda sem quem chame. Teste: test_agente_whatsapp.py.
  interprete_whatsapp.py    A IA que lê a mensagem e devolve só a ficha (motorista e embarcador); não decide nem envia.
                            Testes: test_assistente_whatsapp_*.py, test_ouvidos_whatsapp.py, test_interprete_whatsapp.py.
  grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).
