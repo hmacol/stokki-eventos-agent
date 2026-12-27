@@ -109,12 +109,14 @@ _COM_CIFRAO = re.compile(rf"R\$\s*({_NUMERO})", re.IGNORECASE)
 _EM_REAIS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO})\s*rea(?:is|l)\b", re.IGNORECASE)
 _DUAS_CASAS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO}(?<=[.,]\d\d))(?!\d)"
                          r"(?!\s*(?:%|(?:kg|g|l|ml|cm|mm|m|km|t|ton)\b))", re.IGNORECASE)
-_PEDACO = re.compile(rf"(?P<cifrao>R\$)|(?P<numero>{_NUMERO})|(?P<palavra>(?:(?!R\$)[^\W\d_])+)|(?P<linha>[\r\n])"
-                     rf"|{_PROTEGIDO}", re.IGNORECASE)
+_PEDACO = re.compile(rf"(?P<cifrao>R\$)|(?P<numero>{_NUMERO})|(?P<palavra>(?:(?!R\$)[^\W\d_])+)|(?P<linha>[\r\n])",
+                     re.IGNORECASE)
 _SEMPRE_DINHEIRO = {"valor", "valores", "cobrar", "pagar", "pagamento", "preço", "preco", "frete", "taxa"}
 _AMBIGUAS = {"receber", "total"}   # so depois delas a quantidade, a medida e a hora por extenso ficam
-_ALCANCE = 3   # saldo de palavras que o anuncio alcanca, sem contar "de"; cada numero devolve o saldo
-_CODIGO_PEDIDO = re.compile(r"(?<!\d)[A-Z]{1,4}-\d+(?:-[A-Z]\d+)*")   # "PS-46954", "PS-1-R2"; so maiusculas
+_ALCANCE = 3   # saldo de palavras comuns que o anuncio alcanca; cada numero devolve o saldo
+_NAO_GASTAM = {"de", "e", "ou", "a"}
+# "PS-46954", "PE-123", "PS-1-R2-C1": so maiusculas, em comeco de palavra e sem letra nem digito colado depois
+_CODIGO_PEDIDO = re.compile(r"(?<![^\W_])P[SE]-\d+(?:-[RC]\d{1,2})*(?![^\W_])")
 _SEM_NUMERO_DEPOIS = rf"(?!(?:(?![\r\n,/]){_SEPARADOR})*\d)"   # com "," ou "/" no meio o numero nao vem direto
 _HORA_OU_MEDIDA = re.compile(r"(?:\s*(?:h|hs|hrs|horas?|min|minutos|kg|g|cm|mm|m|l|cx|vol|un)\b|:\d\d)"
                              + _SEM_NUMERO_DEPOIS, re.IGNORECASE)
@@ -138,20 +140,22 @@ def _fim_do_que_nao_e_dinheiro(numero: str, texto: str, fim: int, aceita_faixa: 
 
 def _anunciados(texto: str) -> list[tuple[int, int]]:
     """Os numeros ao alcance de "valor", "receber", "R$" etc. Uma passada so, da esquerda para a direita: o anuncio
-    abre o alcance com saldo de 3 palavras ("de" nao gasta; formato protegido e codigo de pedido gastam como
-    palavra; quebra de linha zera o saldo) e todo numero, omitido ou nao, devolve o saldo. So "receber" e "total"
-    deixam ficar hora, medida e quantidade (faixa, so "receber"), e so fora de alcance aberto por "valor", "R$" etc."""
+    abre o alcance com saldo de 3 palavras comuns ("de", "e", "ou", "a", formato protegido e codigo de pedido nao
+    gastam nem fecham; quebra de linha zera o saldo) e todo numero, omitido ou nao, devolve o saldo. So "receber" e
+    "total" deixam ficar hora, medida e quantidade (faixa, so "receber"), e so fora de alcance aberto por "valor",
+    "R$" etc.; "total ... receber" tambem e dinheiro."""
     trechos, posicao, quem, saldo, fica_ate = [], 0, None, 0, 0   # quem abriu o alcance; None = fechado
     while pedaco := _PEDACO.search(texto, posicao):
         posicao = pedaco.end()
         palavra = (pedaco["palavra"] or "").lower()
         if pedaco["cifrao"] or palavra in _SEMPRE_DINHEIRO or palavra in _AMBIGUAS:
-            # vale o mais restrito: "receber" dentro do alcance de "valor" reabre, mas continua sem excecao
-            quem, saldo = palavra if palavra in _AMBIGUAS and quem != "sempre" else "sempre", _ALCANCE
+            # vale o mais restrito: "receber" dentro do alcance de "valor" ou de "total" reabre, mas sem excecao
+            sem_excecao = palavra not in _AMBIGUAS or quem == "sempre" or (quem, palavra) == ("total", "receber")
+            quem, saldo = "sempre" if sem_excecao else palavra, _ALCANCE
         elif quem is None:
             continue
         elif pedaco["linha"]:
-            saldo = 0   # o numero logo depois ainda e alcancado; uma palavra fecha
+            saldo = 0   # o numero logo depois ainda e alcancado; uma palavra comum fecha
         elif pedaco["numero"]:
             saldo = _ALCANCE
             if pedaco.start() < fica_ate:
@@ -163,12 +167,9 @@ def _anunciados(texto: str) -> list[tuple[int, int]]:
                 trechos.append(pedaco.span())
             else:
                 fica_ate = fim
-        else:   # palavra, codigo de pedido ou formato protegido
-            codigo = _CODIGO_PEDIDO.match(texto, pedaco.start()) if palavra else None
-            if codigo:
-                posicao = codigo.end()   # o codigo fica inteiro
-            elif palavra == "de":
-                continue
+        elif codigo := _CODIGO_PEDIDO.match(texto, pedaco.start()):
+            posicao = codigo.end()   # o codigo fica inteiro
+        elif palavra not in _NAO_GASTAM:
             if saldo == 0:
                 quem = None
             saldo -= 1

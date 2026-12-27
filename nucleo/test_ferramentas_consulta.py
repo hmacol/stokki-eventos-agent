@@ -531,12 +531,12 @@ class TestFronteira(Base):
             "cobrar 3 notas 1500": f"cobrar {x} notas {x}", "cobrar 2 x 1500": f"cobrar {x} x {x}",
             "valor 1 500": f"valor {x} {x}", "receber 2 notas: 1500": f"receber {x} notas: {x}",
             "Cobrar 1.500,00 dia 28/12": f"Cobrar {x} dia 28/12",
-            "valor 1 a b c 2 d e f 3 g h i j 4": f"valor {x} a b c {x} d e f {x} g h i j 4",
+            "valor 1 b c d 2 f g h 3 i j k l 4": f"valor {x} b c d {x} f g h {x} i j k l 4",
             "cobrar 28/12 14h 1500": f"cobrar 28/12 14h {x}", "cobrar 1500, receber 350": f"cobrar {x}, receber {x}",
             # a quebra de linha zera o saldo: o numero logo depois ainda sai
             "valor\n1500": f"valor\n{x}", "Valor:\n1500": f"Valor:\n{x}", "cobrar\n1500": f"cobrar\n{x}",
             "valor\r\n (1500)": f"valor\r\n ({x})",
-            # numero colado em letra e hifen so fica quando e codigo de pedido (1 a 4 maiusculas)
+            # numero colado em letra e hifen so fica quando e codigo de pedido (PS ou PE, sufixo -R/-C de 1 ou 2 digitos)
             "cobrar do cliente-1500": f"cobrar do cliente-{x}", "valor da nota-1500": f"valor da nota-{x}",
             "cobrar cliente–1500": f"cobrar cliente-{x}", "valor ps-1500": f"valor ps-{x}",
             "valor NOTAS-1500": f"valor NOTAS-{x}", "TAXA-80": f"TAXA-{x}", "valor 2PS-1500": f"valor {x}PS-{x}",
@@ -545,7 +545,30 @@ class TestFronteira(Base):
             "valor a receber 3 caixas": f"valor a receber {x} caixas", "valor total 12 volumes": f"valor total {x} volumes",
             "frete a receber de 8 a 12": f"frete a receber de {x} a {x}", "valor a receber 350": f"valor a receber {x}",
             "cobrar frete, receber 2 pallets": f"cobrar frete, receber {x} pallets",
-            "R$ a receber 2 pallets": f"R$ a receber {x} pallets"})
+            "R$ a receber 2 pallets": f"R$ a receber {x} pallets",
+            # formato protegido, codigo de pedido e "de", "e", "ou", "a" nao gastam saldo nem fecham o alcance
+            "cobrar na entrega dia 28/12 1500": f"cobrar na entrega dia 28/12 {x}",
+            "cobrar do cliente dia 28/12 1500": f"cobrar do cliente dia 28/12 {x}",
+            "cobrar dia 28/12 na entrega 1500": f"cobrar dia 28/12 na entrega {x}",
+            "Cobrar na entrega 28/12 as 1500": f"Cobrar na entrega 28/12 as {x}",
+            "cobrar pedido PS-46954 dia 28/12 1500": f"cobrar pedido PS-46954 dia 28/12 {x}",
+            "valor CNPJ 12.345.678/0001-90 da nota 1500": f"valor CNPJ 12.345.678/0001-90 da nota {x}",
+            "cobrar 28/12 14h 10:00 30/12 5": f"cobrar 28/12 14h 10:00 30/12 {x}",
+            "cobrar 1500\ne 2000": f"cobrar {x}\ne {x}", "cobrar 1500\nou 2000": f"cobrar {x}\nou {x}",
+            "valores 1500,\ne 2000": f"valores {x},\ne {x}", "valor\ne 1500": f"valor\ne {x}",
+            "receber 28/12 das 8h às 12h doca 3": f"receber 28/12 das 8h às 12h doca {x}",
+            "cobrar frete e entregar na doca 3": f"cobrar frete e entregar na doca {x}",
+            "valor PS-1 PS-2 PS-3 da doca 4": f"valor PS-1 PS-2 PS-3 da doca {x}",
+            "cobrar a ou e de a ou e nota fiscal anexa 1500": f"cobrar a ou e de a ou e nota fiscal anexa {x}",
+            "valor #PS-1-R2-C1 da nota fiscal 1500": f"valor #PS-1-R2-C1 da nota fiscal {x}",
+            # so PS e PE sao codigo de pedido
+            "VALOR DA NOTA-1500": f"VALOR DA NOTA-{x}", "COBRAR PIX-1500": f"COBRAR PIX-{x}",
+            "valor NF-1500": f"valor NF-{x}", "valor R-1500": f"valor R-{x}", "valor PS-1-R1500": f"valor PS-1-R{x}",
+            "valor PS-1-X2": f"valor PS-1-X{x}", "valor PS-123abc": f"valor PS-{x}abc", "valor PSA-1500": f"valor PSA-{x}",
+            # "total a receber" e dinheiro
+            "total a receber 10 a 20": f"total a receber {x} a {x}",
+            "total a receber de 10 a 20": f"total a receber de {x} a {x}",
+            "total a receber 15 kg": f"total a receber {x} kg", "total, receber 3 caixas": f"total, receber {x} caixas"})
         self.assertIsNone(fer._sem_contato_nem_dinheiro("  "))
 
     def test_limpeza_nao_estraga_formato_seguro(self):
@@ -567,12 +590,12 @@ class TestFronteira(Base):
                       "receber 3 notas", "total de 12 volumes", "receber 2 pallets", "total 15 kg",
                       "receber 3 caixas e 2 pallets", "receber das 8 às 12", "valor do pedido PS-46954", "taxa 14:30",
                       "frete 14h",
-                      # alcance: a 4a palavra e a palavra depois da quebra de linha fecham; codigo de pedido e formato
-                      # protegido gastam saldo como palavra; o ultimo anuncio e o que vale
+                      # alcance: a 4a palavra e a palavra depois da quebra de linha fecham; o codigo de pedido fica
                       "cobrar frete do pedido PS-46954", "valor\ndoca 3", "taxa de entrega paga pelo cliente doca 3",
-                      "receber dia 28/12 3 caixas", "receber 28/12 das 8h às 12h doca 3", "valor pedido PS-1-R2",
-                      "valor PE-123", "cobrar 28/12 14h 10:00 30/12 5", "valor PS-1 PS-2 PS-3 da doca 4",
-                      "total a receber 15 kg", "receber 3 caixas\n2 pallets",
+                      "receber dia 28/12 3 caixas", "valor pedido PS-1-R2", "valor do pedido PS-1-R2", "valor PE-123",
+                      "pedido #PS-1-R2-C1", "valor PS-1-C1", "receber 3 caixas\n2 pallets", "receber 3 notas e 2 caixas",
+                      # "total" dentro do alcance de "receber" continua ambiguo
+                      "receber total de 12 volumes",
                       # o alcance sempre dinheiro ja fechou: "receber" abre outro, com excecao
                       "valor da nota fiscal anexa, receber 3 caixas"):
             with self.subTest(texto):
