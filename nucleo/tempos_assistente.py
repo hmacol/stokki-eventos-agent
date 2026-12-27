@@ -50,8 +50,9 @@ def proximo_passo(relogio: str, primeiro_aviso: datetime, cobrancas: int, ultima
 
 
 def pode_liberar_sem_resposta(relogio: str, primeiro_aviso: datetime | None, cobrancas: int,
-                              agora: datetime) -> tuple[bool, str]:
-    """(pode, motivo quando nao pode)."""
+                              agora: datetime, *, ultima_cobranca: datetime | None = None,
+                              aguardar_ate: datetime | None = None) -> tuple[bool, str]:
+    """(pode, motivo quando nao pode). So pode quando `proximo_passo`, com os mesmos dados, manda LIBERAR."""
     if relogio in MIN_FILA:
         return False, f"fila de nivel {relogio[-1]} nao libera pelo tempo"
     if relogio == "FILA_PROVISORIO":
@@ -64,6 +65,13 @@ def pode_liberar_sem_resposta(relogio: str, primeiro_aviso: datetime | None, cob
         return False, "o aviso ao embarcador ainda nao saiu"
     if cobrancas < len(MIN_COBRANCAS):
         return False, f"falta cobranca: sairam {cobrancas} de {len(MIN_COBRANCAS)}"
+    passo = proximo_passo(relogio, primeiro_aviso, cobrancas, ultima_cobranca, aguardar_ate, agora)
+    if passo["acao"] == "LIBERAR":
+        return True, ""
+    if aguardar_ate and relogio != "NOTA_SEM_PEDIDO":
+        if agora < aguardar_ate:
+            return False, "o embarcador pediu para aguardar e o prazo ainda nao venceu"
+        return False, "o prazo que o embarcador pediu para aguardar venceu: falta cobrar de novo"
     if agora < primeiro_aviso + timedelta(minutes=MIN_SEM_RESPOSTA):
         return False, f"ainda nao passaram {MIN_SEM_RESPOSTA} minutos do primeiro aviso"
-    return True, ""
+    return False, f"a ultima cobranca saiu ha menos de {MIN_COBRANCAS[0]} minutos"

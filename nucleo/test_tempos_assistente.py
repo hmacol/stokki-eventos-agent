@@ -112,6 +112,25 @@ class TestTempos(unittest.TestCase):
         self.assertEqual(f("PADRAO", T0, 2, T0 + timedelta(minutes=21)), (True, ""))
         self.assertEqual(f("NOTA_SEM_PEDIDO", T0, 2, _m(21)), (True, ""))
 
+    def test_liberar_espera_7_min_depois_da_2a_cobranca_atrasada(self):
+        for minutos, pode in ((30, False), (36, False), (37, True)):
+            r = tempos.pode_liberar_sem_resposta("PADRAO", T0, 2, _m(minutos), ultima_cobranca=_m(30))
+            passo = tempos.proximo_passo("PADRAO", T0, 2, _m(30), None, _m(minutos))
+            self.assertEqual(r[0], pode)
+            self.assertEqual(r[0], passo["acao"] == "LIBERAR")
+            if not pode:
+                self.assertIn("ultima cobranca", r[1])
+
+    def test_liberar_respeita_o_pedido_de_aguardar(self):
+        f = tempos.pode_liberar_sem_resposta
+        pode, motivo = f("PADRAO", T0, 2, _m(25), aguardar_ate=_m(40))
+        self.assertFalse(pode)
+        self.assertIn("aguardar", motivo)
+        pode, motivo = f("PADRAO", T0, 2, _m(45), aguardar_ate=_m(40))   # venceu: cobra antes de liberar
+        self.assertFalse(pode)
+        self.assertIn("cobrar", motivo)
+        self.assertEqual(f("NOTA_SEM_PEDIDO", T0, 2, _m(21), aguardar_ate=_m(40)), (True, ""))
+
     def test_motivo_da_recusa_diz_o_porque(self):
         f = tempos.pode_liberar_sem_resposta
         for rel in ("FILA_N3", "FILA_N4", "FILA_PROVISORIO"):
