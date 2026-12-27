@@ -35,11 +35,18 @@ _PALAVRA = re.compile(r"[^\W_]+")
 _FRONTEIRA = re.compile(r"[;:!?\n]|[.,](?!\d)")
 # Ate o fim da frase (virgula nao fecha), com toda a pontuacao que a fecha: "pode voltar, ne?" e pergunta.
 _RESTO_DA_FRASE = re.compile(r"(?:[^.;:!?\n]|\.(?=\d))*[\W_]*")
+# Interrogacao larga, dupla, com exclamacao, em emoji e arabe: todas viram "?".
+_INTERROGACOES = str.maketrans(dict.fromkeys("\uff1f\u2047\u2048\u2049\u2753\u2754\u061f", "?"))
 _FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
 
 
+def _minusculo(texto: str) -> str:
+    """Minusculo, com acento composto e toda interrogacao como "?"; mantem espacos e quebras de linha."""
+    return unicodedata.normalize("NFC", texto or "").lower().translate(_INTERROGACOES)
+
+
 def _normalizar(texto: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", texto or "").lower().split())
+    return " ".join(_minusculo(texto).split())
 
 
 def _sem_pontas(texto: str) -> str:
@@ -62,13 +69,19 @@ def palavra_de_cobranca(texto: str) -> str | None:
     return None
 
 
-def _tem_negacao(trecho: str) -> bool:
-    return bool(set(_PALAVRA.findall(_sem_acento(trecho))) & set(_NEGACOES))
+def _palavras(texto: str) -> set[str]:
+    return set(_PALAVRA.findall(_sem_acento(texto)))
+
+
+def _nega_logo_depois(resto_da_frase: str) -> bool:
+    """A oracao seguinte ao trecho e so negacao: "pode voltar, nao". Com outra palavra ("nao tem problema") nao."""
+    seguintes = [p for p in map(_palavras, resto_da_frase.split(",")) if p]
+    return bool(seguintes) and seguintes[0] <= set(_NEGACOES)
 
 
 def _cobre_oracoes_inteiras(trecho: str, mensagem: str) -> bool:
-    """Alguma ocorrencia do trecho sem palavra sobrando entre ele e as fronteiras de oracao em volta, e sem
-    "?" nele nem no resto da frase em que ele termina."""
+    """Alguma ocorrencia do trecho sem palavra sobrando entre ele e as fronteiras de oracao em volta, sem "?"
+    nele nem no resto da frase em que ele termina, e sem negacao solta logo depois."""
     fronteiras = [m.start() for m in _FRONTEIRA.finditer(mensagem)]
     padrao = r"\s+".join(map(re.escape, trecho.split()))
     for m in re.finditer(rf"(?=({padrao}))", mensagem):
@@ -76,17 +89,19 @@ def _cobre_oracoes_inteiras(trecho: str, mensagem: str) -> bool:
         abre = max((f + 1 for f in fronteiras if f < ini), default=0)
         fecha = min((f for f in fronteiras if f >= fim), default=len(mensagem))
         sobra = mensagem[abre:ini] + mensagem[fim:fecha]
-        if not _PALAVRA.search(sobra) and "?" not in m.group(1) + _RESTO_DA_FRASE.match(mensagem, fim).group():
+        resto = _RESTO_DA_FRASE.match(mensagem, fim).group()
+        if not _PALAVRA.search(sobra) and "?" not in m.group(1) + resto and not _nega_logo_depois(resto):
             return True
     return False
 
 
 def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
     """A citacao cobre oracoes inteiras (de pontuacao a pontuacao) de UMA mensagem de quem tem esse papel,
-    sem negacao em nenhuma e sem nenhuma em frase de pergunta. Curta ("ok") so vale se for a mensagem inteira.
+    sem negacao em nenhuma e sem nenhuma em frase de pergunta, nem negacao solta logo depois ("pode voltar, nao").
+    Curta ("ok") so vale se for a mensagem inteira.
     A checagem e literal e nao entende sentido."""
     trecho = _sem_pontas(_normalizar(citacao))
-    if not trecho or _tem_negacao(trecho):
+    if not trecho or _palavras(trecho) & set(_NEGACOES):
         return False
     curta = trecho in CITACOES_CURTAS
     if not curta and sum(c.isalpha() for c in trecho) < MIN_CITACAO:
@@ -95,7 +110,7 @@ def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
         if e.get("tipo") != "MENSAGEM" or e.get("papel") != papel:
             continue
         # sem colapsar espacos: a quebra de linha fecha a oracao.
-        mensagem = unicodedata.normalize("NFC", e.get("texto") or "").lower()
+        mensagem = _minusculo(e.get("texto"))
         if curta:
             confere = trecho == _sem_pontas(mensagem) and "?" not in mensagem
         else:

@@ -222,6 +222,23 @@ class TestCitacaoPorOracaoInteira(unittest.TestCase):
                 self.assertEqual(_do_embarcador(citacao, texto), confere)
 
 
+    def test_variantes_da_interrogacao_sao_pergunta(self):
+        for sinal in "\uff1f\u2047\u2048\u2049\u2753\u2754\u061f":
+            for texto, citacao in ((f"pode voltar{sinal}", "pode voltar"), (f"pode voltar {sinal}", "pode voltar"),
+                                   (f"ok{sinal}", "ok")):
+                with self.subTest(texto=ascii(texto)):
+                    self.assertFalse(_do_embarcador(citacao, texto))
+        self.assertTrue(_do_embarcador("Pode voltar", "Pode voltar \u2705"))
+
+
+    def test_negacao_solta_logo_depois_recusa(self):
+        for texto, confere in (("Pode voltar, não", False), ("Pode voltar, não.", False),
+                               ("pode voltar, nao nao", False), ("Pode voltar, não, obrigado", False),
+                               ("Pode voltar, não tem problema", True), ("Não, pode voltar", True)):
+            with self.subTest(texto=texto):
+                self.assertEqual(_do_embarcador("Pode voltar", texto), confere)
+
+
 class TestOrdem(unittest.TestCase):
     def test_recusa_por_citacao_ensina_a_citar(self):
         self.assertEqual(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar"),
