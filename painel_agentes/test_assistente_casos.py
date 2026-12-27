@@ -24,6 +24,7 @@ for _p in (_RAIZ, _RAIZ / "portal_cliente", _AQUI):
 
 from test_pagamentos_pontuais import painel_agentes  # noqa: E402  (importa o painel sem arquivo de segredos)
 import acesso_telas  # noqa: E402
+import assistente_casos  # noqa: E402
 import menu_fixadas  # noqa: E402
 from nucleo import banco, casos_whatsapp as casos, grupos_embarcadores as ge  # noqa: E402
 
@@ -65,7 +66,8 @@ def semear(conn):
                   "texto": "Pode seguir"})
     evento(5, "NOTA", papel="ASSISTENTE", texto="Aguardando o embarcador responder.")
 
-    antigo = casos.abrir(conn, tipo="EMBARCADOR", grupo_id="e@g.us", sender_id=7, assunto="Pedido de segunda via",
+    antigo = casos.abrir(conn, tipo="EMBARCADOR", grupo_id="e@g.us", grupo_embarcador_id="e@g.us", sender_id=7,
+                         assunto="Pedido de segunda via",
                          agora=AGORA - timedelta(days=2))
     casos.encerrar(conn, antigo, "SEM_NOVIDADE", AGORA - timedelta(days=2))
     return aberto, antigo
@@ -129,7 +131,7 @@ class TestLista(Base):
     def test_abertos_hoje_e_todos(self):
         html = self.pagina("/assistente/casos")
         for trecho in ("Cliente fechado na Cantina do Porto", "FRESHLOG + Joao", "Joao Pereira", "Bom Preco",
-                       "Aguardando o embarcador", "sombra", f'href="/assistente/casos/{self.aberto}"'):
+                       "Aguardando o embarcador", f'href="/assistente/casos/{self.aberto}"'):
             self.assertIn(trecho, html)
         self.assertNotIn("Pedido de segunda via", html)
         self.assertNotIn("AGUARDANDO_EMBARCADOR", html)
@@ -137,6 +139,32 @@ class TestLista(Base):
         todos = self.pagina("/assistente/casos?ver=todos")
         self.assertIn("Pedido de segunda via", todos)
         self.assertIn("Encerrado sem novidade", todos)
+
+
+    def cartao(self, html, caso_id):
+        return html.split(f'href="/assistente/casos/{caso_id}"')[1].split("</a>")[0]
+
+    def test_selo_sombra_so_no_caso_simulado(self):
+        html = self.pagina("/assistente/casos?ver=todos")
+        selo = '<span class="selo">sombra</span>'
+        self.assertIn(selo, self.cartao(html, self.aberto))
+        self.assertNotIn(selo, self.cartao(html, self.antigo))
+
+    def test_caso_de_embarcador_mostra_o_nome_do_grupo(self):
+        cartao = self.cartao(self.pagina("/assistente/casos?ver=todos"), self.antigo)
+        self.assertIn("Bom Preco Entregas", cartao)
+        self.assertNotIn("Grupo sem nome", cartao)
+        self.assertIn("Grupo: <b>Bom Preco Entregas</b>", self.pagina(f"/assistente/casos/{self.antigo}"))
+
+
+class TestNome(unittest.TestCase):
+    def test_telefone_sai_do_nome_em_qualquer_formato(self):
+        for nome in ("Joao +55 11 9 8888 7777", "Joao 11.98888.7777", "Joao-11988887777", "Joao 11 9 8888-7777",
+                     "Joao (11) 98888-7777", "Joao @5511988887777"):
+            self.assertEqual(assistente_casos._nome(nome), "Joao", nome)
+        for nome in ("+55 (11) 98888-7777", "123456789012345@lid", "5511988887777@c.us"):
+            self.assertEqual(assistente_casos._nome(nome), "", nome)
+        self.assertEqual(assistente_casos._nome("FRESHLOG + Joao 2"), "FRESHLOG + Joao 2")
 
 
 class TestDetalhe(Base):

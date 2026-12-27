@@ -32,11 +32,8 @@ FERRAMENTAS = {
 _DESTINOS = {"enviar_ao_motorista": "motorista", "dar_ordem_final": "motorista", "enviar_ao_embarcador": "embarcador"}
 _RESPONSAVEIS = {"LOGISTICA": "a logística", "ATENDIMENTO": "o atendimento"}
 
-# mencao, id do WhatsApp, numero com DDD e celular/fixo sem DDD
-_TELEFONE = re.compile(
-    r"@\d{8,}|\d{8,}@(?:c\.us|lid|g\.us)|(?<![\w/-])(?<!\d\.)(?:"
-    r"(?:\+?55[\s-]?)?(?:\(\d{2}\)|\d{2})[\s-]?(?:9\d{4}|\d{4})[\s-]?\d{4}|9\d{4}-?\d{4}|\d{4}-\d{4}"
-    r")(?![\w/-])(?!\.\d)")
+# mencao, id do WhatsApp e qualquer sequencia de 8+ digitos, com os separadores que for
+_TELEFONE = re.compile(r"@\d{8,}|\d{8,}@(?:c\.us|lid|g\.us)|\+?\(?\d(?:[\s().-]*\d){7,}")
 
 
 def _nome(texto) -> str:
@@ -96,7 +93,7 @@ def _nomes(conn, caso: dict) -> dict:
             raise
         nomes = []
     embarcador = ", ".join(dict.fromkeys(n for n in nomes if n)) or (vinculos[0][1] if vinculos else "")
-    if not grupo and vinculos and not caso["grupo_embarcador_id"]:   # o grupo de origem e o do embarcador
+    if not grupo and vinculos and caso["grupo_embarcador_id"] in (None, caso["grupo_id"]):   # a origem e o embarcador
         grupo = vinculos[0][1]
     return {"grupo": _nome(grupo) or "Grupo sem nome cadastrado", "motorista": _nome(motorista),
             "embarcador": _nome(embarcador)}
