@@ -22,7 +22,7 @@ def relogio_do_caso(situacao: str, nivel: int | None, provisorio: bool, ultima_p
         raise ValueError(f"situacao desconhecida: {situacao!r}")
     if situacao == "FILA_DESCARGA":
         if nivel in (3, 4):
-            return f"FILA_N{nivel}"
+            return f"FILA_N{int(nivel)}"      # o banco pode devolver 3.0
         if provisorio or nivel not in (1, 2):  # sem nivel confirmado nao libera sozinho
             return "FILA_PROVISORIO"
     if situacao == "NOTA_SEM_PEDIDO":   # regra 8 do Hugo: vale mesmo na ultima parada
@@ -35,6 +35,8 @@ def proximo_passo(relogio: str, primeiro_aviso: datetime, cobrancas: int, ultima
     """{"acao": NADA | COBRAR | LIBERAR | PEDIR_EQUIPE, "quando": datetime}. `quando` e o instante em
     que a acao devolvida e devida; em NADA, o do proximo passo (para agendar o lembrete).
     `aguardar_ate` vencido sempre cobra: quem cobrou tem de limpa-lo e recomecar o relogio."""
+    if relogio not in RELOGIOS:
+        raise ValueError(f"relogio desconhecido: {relogio!r}")
     if aguardar_ate and relogio != "NOTA_SEM_PEDIDO":
         return {"acao": "NADA" if agora < aguardar_ate else "COBRAR", "quando": aguardar_ate}
     if relogio in MIN_FILA:
@@ -52,8 +54,8 @@ def proximo_passo(relogio: str, primeiro_aviso: datetime, cobrancas: int, ultima
 
 
 def pode_liberar_sem_resposta(relogio: str, primeiro_aviso: datetime | None, cobrancas: int,
-                              agora: datetime, *, ultima_cobranca: datetime | None = None,
-                              aguardar_ate: datetime | None = None) -> tuple[bool, str]:
+                              agora: datetime, *, ultima_cobranca: datetime | None,
+                              aguardar_ate: datetime | None) -> tuple[bool, str]:
     """(pode, motivo quando nao pode). So pode quando `proximo_passo`, com os mesmos dados, manda LIBERAR."""
     if relogio in MIN_FILA:
         return False, f"fila de nivel {relogio[-1]} nao libera pelo tempo"

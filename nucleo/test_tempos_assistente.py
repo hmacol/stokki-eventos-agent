@@ -66,12 +66,12 @@ class TestTempos(unittest.TestCase):
         self.assertEqual(p(1, T0 + timedelta(minutes=30), 59)["acao"], "NADA")
         self.assertEqual(p(1, T0 + timedelta(minutes=30), 60)["acao"], "COBRAR")
         self.assertEqual(p(9, T0 + timedelta(minutes=270), 300)["acao"], "COBRAR")
-        self.assertFalse(tempos.pode_liberar_sem_resposta("FILA_N3", T0, 9, T0 + timedelta(hours=6))[0])
+        self.assertFalse(tempos.pode_liberar_sem_resposta("FILA_N3", T0, 9, T0 + timedelta(hours=6), ultima_cobranca=None, aguardar_ate=None)[0])
 
     def test_fila_nivel_4_cobra_a_cada_60(self):
         p = lambda minutos: tempos.proximo_passo("FILA_N4", T0, 0, None, None, T0 + timedelta(minutes=minutos))
         self.assertEqual(p(59)["acao"], "NADA"); self.assertEqual(p(60)["acao"], "COBRAR")
-        self.assertFalse(tempos.pode_liberar_sem_resposta("FILA_N4", T0, 9, _m(600))[0])
+        self.assertFalse(tempos.pode_liberar_sem_resposta("FILA_N4", T0, 9, _m(600), ultima_cobranca=None, aguardar_ate=None)[0])
 
     def test_fila_conta_da_ultima_cobranca_atrasada(self):
         r = tempos.proximo_passo("FILA_N3", T0, 1, _m(45), None, _m(60))
@@ -85,7 +85,7 @@ class TestTempos(unittest.TestCase):
     def test_provisorio_e_ultima_parada_pedem_a_equipe_aos_21(self):
         for rel in ("FILA_PROVISORIO", "ULTIMA_PARADA"):
             self.assertEqual(tempos.proximo_passo(rel, T0, 2, None, None, T0 + timedelta(minutes=21))["acao"], "PEDIR_EQUIPE")
-            self.assertFalse(tempos.pode_liberar_sem_resposta(rel, T0, 2, T0 + timedelta(minutes=30))[0])
+            self.assertFalse(tempos.pode_liberar_sem_resposta(rel, T0, 2, T0 + timedelta(minutes=30), ultima_cobranca=None, aguardar_ate=None)[0])
             self.assertEqual(tempos.proximo_passo(rel, T0, 0, None, None, _m(7))["acao"], "COBRAR")
 
     def test_aguardar_segura_o_padrao_mas_nao_a_nota_sem_pedido(self):
@@ -114,15 +114,15 @@ class TestTempos(unittest.TestCase):
 
     def test_liberar_exige_aviso_duas_cobrancas_e_21_minutos(self):
         f = tempos.pode_liberar_sem_resposta
-        self.assertFalse(f("PADRAO", None, 0, T0)[0])
-        self.assertFalse(f("PADRAO", T0, 1, T0 + timedelta(minutes=25))[0])
-        self.assertFalse(f("PADRAO", T0, 2, T0 + timedelta(minutes=20))[0])
-        self.assertEqual(f("PADRAO", T0, 2, T0 + timedelta(minutes=21)), (True, ""))
-        self.assertEqual(f("NOTA_SEM_PEDIDO", T0, 2, _m(21)), (True, ""))
+        self.assertFalse(f("PADRAO", None, 0, T0, ultima_cobranca=None, aguardar_ate=None)[0])
+        self.assertFalse(f("PADRAO", T0, 1, T0 + timedelta(minutes=25), ultima_cobranca=None, aguardar_ate=None)[0])
+        self.assertFalse(f("PADRAO", T0, 2, T0 + timedelta(minutes=20), ultima_cobranca=None, aguardar_ate=None)[0])
+        self.assertEqual(f("PADRAO", T0, 2, T0 + timedelta(minutes=21), ultima_cobranca=None, aguardar_ate=None), (True, ""))
+        self.assertEqual(f("NOTA_SEM_PEDIDO", T0, 2, _m(21), ultima_cobranca=None, aguardar_ate=None), (True, ""))
 
     def test_liberar_espera_7_min_depois_da_2a_cobranca_atrasada(self):
         for minutos, pode in ((30, False), (36, False), (37, True)):
-            r = tempos.pode_liberar_sem_resposta("PADRAO", T0, 2, _m(minutos), ultima_cobranca=_m(30))
+            r = tempos.pode_liberar_sem_resposta("PADRAO", T0, 2, _m(minutos), ultima_cobranca=_m(30), aguardar_ate=None)
             passo = tempos.proximo_passo("PADRAO", T0, 2, _m(30), None, _m(minutos))
             self.assertEqual(r[0], pode)
             self.assertEqual(r[0], passo["acao"] == "LIBERAR")
@@ -131,23 +131,43 @@ class TestTempos(unittest.TestCase):
 
     def test_liberar_respeita_o_pedido_de_aguardar(self):
         f = tempos.pode_liberar_sem_resposta
-        pode, motivo = f("PADRAO", T0, 2, _m(25), aguardar_ate=_m(40))
+        pode, motivo = f("PADRAO", T0, 2, _m(25), aguardar_ate=_m(40), ultima_cobranca=None)
         self.assertFalse(pode)
         self.assertIn("aguardar", motivo)
-        pode, motivo = f("PADRAO", T0, 2, _m(45), aguardar_ate=_m(40))   # venceu: cobra antes de liberar
+        pode, motivo = f("PADRAO", T0, 2, _m(45), aguardar_ate=_m(40), ultima_cobranca=None)   # venceu: cobra antes de liberar
         self.assertFalse(pode)
         self.assertIn("cobrar", motivo)
-        self.assertEqual(f("NOTA_SEM_PEDIDO", T0, 2, _m(21), aguardar_ate=_m(40)), (True, ""))
+        self.assertEqual(f("NOTA_SEM_PEDIDO", T0, 2, _m(21), aguardar_ate=_m(40), ultima_cobranca=None), (True, ""))
+
+    def test_liberar_sem_os_dois_parametros_e_erro(self):
+        with self.assertRaises(TypeError):
+            tempos.pode_liberar_sem_resposta("PADRAO", T0, 2, _m(21))
+
+    def test_relogio_desconhecido(self):
+        with self.assertRaises(ValueError):
+            tempos.proximo_passo("FILA_3", T0, 0, None, None, _m(7))
+        pode = tempos.pode_liberar_sem_resposta("FILA_3", T0, 2, _m(60), ultima_cobranca=None, aguardar_ate=None)
+        self.assertFalse(pode[0])
+
+    def test_nivel_em_float(self):
+        self.assertEqual(tempos.relogio_do_caso("FILA_DESCARGA", 3.0, False, False), "FILA_N3")
+
+    def test_nota_sem_pedido_so_libera_aos_21(self):
+        for minutos, acao in ((20, "NADA"), (21, "LIBERAR")):
+            self.assertEqual(tempos.proximo_passo("NOTA_SEM_PEDIDO", T0, 2, None, None, _m(minutos))["acao"], acao)
+            pode = tempos.pode_liberar_sem_resposta("NOTA_SEM_PEDIDO", T0, 2, _m(minutos),
+                                                    ultima_cobranca=None, aguardar_ate=None)
+            self.assertEqual(pode[0], acao == "LIBERAR")
 
     def test_motivo_da_recusa_diz_o_porque(self):
         f = tempos.pode_liberar_sem_resposta
         for rel in ("FILA_N3", "FILA_N4", "FILA_PROVISORIO"):
-            self.assertIn("fila", f(rel, T0, 9, _m(600))[1])
+            self.assertIn("fila", f(rel, T0, 9, _m(600), ultima_cobranca=None, aguardar_ate=None)[1])
         for rel in ("FILA_PROVISORIO", "ULTIMA_PARADA"):
-            self.assertIn("equipe", f(rel, T0, 2, _m(30))[1])
-        self.assertIn("aviso", f("PADRAO", None, 0, T0)[1])
-        self.assertIn("cobranca", f("PADRAO", T0, 1, _m(25))[1])
-        self.assertIn("21", f("PADRAO", T0, 2, _m(20))[1])
+            self.assertIn("equipe", f(rel, T0, 2, _m(30), ultima_cobranca=None, aguardar_ate=None)[1])
+        self.assertIn("aviso", f("PADRAO", None, 0, T0, ultima_cobranca=None, aguardar_ate=None)[1])
+        self.assertIn("cobranca", f("PADRAO", T0, 1, _m(25), ultima_cobranca=None, aguardar_ate=None)[1])
+        self.assertIn("21", f("PADRAO", T0, 2, _m(20), ultima_cobranca=None, aguardar_ate=None)[1])
 
 
 if __name__ == "__main__":
