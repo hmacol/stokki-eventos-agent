@@ -1,0 +1,136 @@
+# -*- coding: utf-8 -*-
+"""Testes das travas em codigo do agente do assistente (puras: sem banco, rede nem config)."""
+import unittest
+from datetime import datetime
+
+from nucleo import travas_assistente as travas
+
+EMB = {"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "Pode voltar com a  mercadoria, por favor"}
+MOT = {"tipo": "MENSAGEM", "papel": "MOTORISTA", "texto": "o embarcador disse: pode deixar com o vizinho"}
+EQP = {"tipo": "MENSAGEM", "papel": "EQUIPE", "texto": "manda ele seguir a rota"}
+
+
+def _validar(ordem, base, **k):
+    return travas.validar_ordem(ordem, base, citacao=k.get("c", ""), regra=k.get("r", -1),
+                                eventos=k.get("e", [EMB, MOT, EQP]), liberar=k.get("l", (False, "cedo")))
+
+
+class TestCobranca(unittest.TestCase):
+    def test_cobranca_barra_e_boleto_passa(self):
+        self.assertEqual(travas.palavra_de_cobranca("haverá COBRANÇA de reentrega"), "cobranca")
+        self.assertEqual(travas.palavra_de_cobranca("qual o valor da reentrega?"), "valor da reentrega")
+        self.assertIsNone(travas.palavra_de_cobranca("o destinatário pediu o boleto por e-mail"))
+        self.assertIsNone(travas.palavra_de_cobranca("a nota veio com R$ 500 a menos"))
+        self.assertIsNone(travas.palavra_de_cobranca("resposta taxativa do recebimento"))
+
+    def test_todas_as_formas_da_lista(self):
+        for palavra in ("cobranca", "cobrancas", "cobrar", "cobrado", "cobrada", "cobrados", "cobradas",
+                        "taxa", "taxas", "multa", "multas", "custo", "custos", "valor de reentrega"):
+            self.assertEqual(travas.palavra_de_cobranca(f"tem {palavra}."), palavra)
+
+    def test_formatacao_do_whatsapp_e_quebra_de_linha_nao_escondem(self):
+        self.assertEqual(travas.palavra_de_cobranca("haverá _cobrança_"), "cobranca")
+        self.assertEqual(travas.palavra_de_cobranca("*Taxa* extra"), "taxa")
+        self.assertEqual(travas.palavra_de_cobranca("o valor  da\nreentrega"), "valor da reentrega")
+
+
+class TestCitacao(unittest.TestCase):
+    def test_citacao_so_vale_de_quem_tem_o_papel(self):
+        self.assertTrue(travas.citacao_confere("pode voltar com a mercadoria", [EMB, MOT], "EMBARCADOR"))
+        self.assertFalse(travas.citacao_confere("pode deixar com o vizinho", [EMB, MOT], "EMBARCADOR"))
+        self.assertFalse(travas.citacao_confere("pod", [EMB], "EMBARCADOR"))
+
+    def test_nao_junta_pedacos_de_duas_mensagens(self):
+        partes = [{"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "pode voltar"},
+                  {"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "com a mercadoria"}]
+        self.assertFalse(travas.citacao_confere("pode voltar com a mercadoria", partes, "EMBARCADOR"))
+
+    def test_fala_do_assistente_e_nota_nao_valem(self):
+        eventos = [{"tipo": "MENSAGEM", "papel": "ASSISTENTE", "texto": "pode voltar com a mercadoria?"},
+                   {"tipo": "NOTA", "papel": "EMBARCADOR", "texto": "pode voltar com a mercadoria"},
+                   {"tipo": "MENSAGEM", "papel": "EMBARCADOR"}]
+        self.assertFalse(travas.citacao_confere("pode voltar com a mercadoria", eventos, "EMBARCADOR"))
+
+    def test_citacao_vazia_ou_sem_letras_nunca_confere(self):
+        eventos = [{"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "pedido 12345 ok"}]
+        for citacao in ("", None, "    ", "12345", "ok    "):
+            self.assertFalse(travas.citacao_confere(citacao, eventos, "EMBARCADOR"), repr(citacao))
+
+
+class TestOrdem(unittest.TestCase):
+    def test_retorno_e_parcial_so_com_palavra(self):
+        self.assertIsNone(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar com a mercadoria"))
+        self.assertIsNotNone(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode deixar com o vizinho"))
+        self.assertIsNotNone(_validar("ENTREGAR_PARCIAL", "SEM_RESPOSTA", l=(True, "")))
+        self.assertIsNotNone(_validar("ENTREGAR_PARCIAL", "REGRA", r=7))
+        self.assertIsNone(_validar("SEGUIR_SEM_ENTREGAR", "ORIENTACAO_EQUIPE", c="manda ele seguir a rota"))
+
+    def test_equipe_nao_autoriza_retorno_nem_parcial(self):
+        for ordem in ("RETORNAR_COM_MERCADORIA", "ENTREGAR_PARCIAL"):
+            self.assertIn("embarcador", _validar(ordem, "ORIENTACAO_EQUIPE", c="manda ele seguir a rota"))
+
+    def test_equipe_precisa_de_citacao_da_equipe(self):
+        self.assertIn("equipe", _validar("SEGUIR_SEM_ENTREGAR", "ORIENTACAO_EQUIPE",
+                                         c="pode voltar com a mercadoria"))
+
+    def test_sem_resposta_so_segue_e_so_com_o_relogio(self):
+        v = lambda l: _validar("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", e=[], l=l)
+        self.assertIsNone(v((True, "")))
+        self.assertIn("fila", v((False, "fila de nivel 3 nao libera pelo tempo")))
+
+    def test_regra_so_autoriza_portaria_e_local_fechado(self):
+        v = lambda ordem, r: _validar(ordem, "REGRA", r=r, e=[], l=(False, ""))
+        self.assertIsNone(v("ENTREGAR_NA_PORTARIA", 3))
+        self.assertIsNone(v("VOLTAR_MAIS_TARDE", 7))
+        self.assertIsNone(v("SEGUIR_SEM_ENTREGAR", 7))
+        self.assertIsNotNone(v("SEGUIR_SEM_ENTREGAR", 3))
+        self.assertIsNotNone(v("RETORNAR_COM_MERCADORIA", 7))
+        self.assertIsNotNone(v("ENTREGAR_NA_PORTARIA", 4))
+        self.assertIsNotNone(v("ENTREGAR_NA_PORTARIA", "3"))
+
+    def test_aguardar_passa_sempre(self):
+        self.assertIsNone(_validar("AGUARDAR", "REGRA", r=6, e=[], l=(False, "")))
+
+    def test_ordem_ou_base_desconhecida_recusa(self):
+        self.assertIsNotNone(_validar("DEIXAR_COM_VIZINHO", "PALAVRA_EMBARCADOR", c="pode voltar com a mercadoria"))
+        self.assertIsNotNone(_validar("SEGUIR_SEM_ENTREGAR", "ACHO_QUE_SIM", l=(True, "")))
+        self.assertIsNotNone(_validar("AGUARDAR", ""))
+
+
+class TestHorarioETeto(unittest.TestCase):
+    def test_horario_do_embarcador(self):
+        as6, as8, as19 = (datetime(2026, 12, 28, h) for h in (6, 8, 19))
+        self.assertFalse(travas.pode_iniciar_com_embarcador("INTERNO", as6))
+        self.assertTrue(travas.pode_iniciar_com_embarcador("INTERNO", as8))
+        self.assertFalse(travas.pode_iniciar_com_embarcador("INTERNO", as19))
+        self.assertTrue(travas.pode_iniciar_com_embarcador("PARADA", as6))
+
+    def test_bordas_do_horario_e_tipo_desconhecido(self):
+        h = lambda hora, minuto: datetime(2026, 12, 28, hora, minuto)
+        self.assertTrue(travas.pode_iniciar_com_embarcador("INTERNO", h(7, 0)))
+        self.assertTrue(travas.pode_iniciar_com_embarcador("INTERNO", h(18, 59)))
+        self.assertFalse(travas.pode_iniciar_com_embarcador("INTERNO", h(19, 0)))
+        self.assertTrue(travas.pode_iniciar_com_embarcador("EMBARCADOR", h(23, 0)))
+        self.assertFalse(travas.pode_iniciar_com_embarcador("OUTRO_TIPO", h(10, 0)))
+
+    def test_teto_ignora_cobranca_agendada_e_zera_com_mensagem_de_fora(self):
+        envio = {"tipo": "ACAO", "papel": "ASSISTENTE", "dados": {"ferramenta": "enviar_ao_motorista"}}
+        cobr = {"tipo": "ACAO", "papel": "ASSISTENTE",
+                "dados": {"ferramenta": "enviar_ao_embarcador", "cobranca_agendada": True}}
+        self.assertFalse(travas.estourou_teto([envio] * 5 + [cobr] * 9, 6))
+        self.assertTrue(travas.estourou_teto([envio] * 6, 6))
+        self.assertFalse(travas.estourou_teto([envio] * 6 + [MOT] + [envio], 6))
+
+    def test_teto_conta_ordem_final_e_nao_conta_tratativas(self):
+        acao = lambda f: {"tipo": "ACAO", "papel": "ASSISTENTE", "dados": {"ferramenta": f}}
+        self.assertFalse(travas.estourou_teto([acao("avisar_tratativas")] * 9, 6))
+        self.assertTrue(travas.estourou_teto([acao("dar_ordem_final")] * 6, 6))
+
+    def test_mensagem_do_assistente_nao_zera_o_teto(self):
+        envio = {"tipo": "ACAO", "papel": "ASSISTENTE", "dados": {"ferramenta": "enviar_ao_motorista"}}
+        eco = {"tipo": "MENSAGEM", "papel": "ASSISTENTE", "texto": "aguarde"}
+        self.assertTrue(travas.estourou_teto([envio] * 3 + [eco] + [envio] * 3, 6))
+
+
+if __name__ == "__main__":
+    unittest.main()
