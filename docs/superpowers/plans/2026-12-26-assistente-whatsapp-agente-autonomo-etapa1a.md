@@ -851,6 +851,29 @@ duplica), 12 e 14, além dos do resumo.
 - Fala da equipe no caso posterior ao `primeiro_aviso_em` segura o relógio na rodada, recusa `SEM_RESPOSTA` e troca
   `LIBERAR` por `PEDIR_EQUIPE`: depois que a equipe fala, a liberação por silêncio acaba. Ela continua citável.
 - O reenvio do pedido de ajuda é agendado também quando o envio levanta exceção.
+- Regra geral (vale mais que os pontos acima onde diferir): a ordem por falta de resposta só é aceita quando a rotina
+  tem certeza de que ninguém falou sobre o caso. Três grupos podem trazer essa fala (o do embarcador, o Tratativas e o
+  do motorista) e o que vale para um vale para os três:
+  - a leitura completa é guardada para todo grupo lido. Buraco no grupo do embarcador marca os casos abertos com
+    relógio daquele grupo; no grupo do motorista, todo caso aberto com origem nele; no Tratativas, todo caso aberto
+    (menos os que nasceram no próprio Tratativas). A marca guarda o papel do grupo do buraco;
+  - antes de qualquer rodada do agente em caso com relógio, e antes de acordar pelo relógio com `LIBERAR`, a rotina
+    relê os três grupos do caso. Leitura suja de qualquer um dá `embarcador_lido = False`;
+  - toda mensagem lida num grupo de embarcador, de qualquer papel, chega a todo caso aberto com relógio daquele grupo:
+    citável só onde o alvo é certo (cita um envio do caso, o código de exatamente um caso aberto aparece no texto, ou
+    caso único escolhido pela triagem); nos outros entra como possível resposta com o texto, sem marcar
+    `equipe_assumiu` nem cancelar lembretes;
+  - no Tratativas, o código de exatamente um caso aberto no texto também liga a fala ao caso. Fala sem citação e sem
+    código fica sem caso;
+  - mensagem de remetente não identificado no grupo do motorista entra como possível resposta em todo caso aberto com
+    origem naquele grupo, sem marcar `equipe_assumiu`;
+  - contam pela vida do caso, sem corte no `primeiro_aviso_em`: fala de papel `EQUIPE`, remetente não identificado no
+    grupo do motorista e buraco do Tratativas ou do grupo do motorista. Continuam com o corte: o que vem do grupo do
+    embarcador. O embarcador que pediu tempo e sumiu pode ser liberado depois de cobrado de novo.
+- O pedido de ajuda por buraco de leitura sai uma vez por buraco e por grupo, listando os casos marcados (motorista,
+  código e assunto), como informe: não muda a situação dos casos. O envio fica registrado em todos os casos listados
+  (`casos.casos_do_envio` devolve o conjunto); a resposta da equipe que cita a lista chega a todos e só serve de
+  citação no caso cujo código ela traz.
 
 - [ ] **Step 1: Testes que falham** (`listar`, `cliente` e `enviar` falsos; chave ligada pelo config de teste):
   ```python
