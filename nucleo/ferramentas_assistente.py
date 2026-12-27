@@ -15,6 +15,7 @@ import logging
 import re
 import sqlite3
 import sys
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -31,6 +32,7 @@ from notificacao_entregas import situacao_canhoto  # noqa: E402
 from nucleo import banco, consulta, espera_cliente as ec, ofertas_rota_enviada, operacao  # noqa: E402
 from nucleo.normalizacao import normalizar_codigo  # noqa: E402
 from regras import complexidade_entrega as ce, feriados, motoristas_banco  # noqa: E402
+from regras.categoria_cliente import _cnpj_valido  # noqa: E402
 from regras.resumo_oferta import _bairro_cidade  # noqa: E402
 from regras.tipo_veiculo import tipo_por_codigo  # noqa: E402
 from roteirizacao.rodizio_sp import HORARIOS_RESTRICAO, placa_restrita_no_dia  # noqa: E402
@@ -85,38 +87,93 @@ def _brl(valor) -> str | None:
     return None if valor is None else ofertas_rota_enviada._brl(float(valor))
 
 
-# Celular vale colado em qualquer pontuacao ("Tel.119...", ".../9..."). O fixo nao pode vir logo depois de
-# digito + pontuacao: ali o numero e pedaco de CNPJ, CEP ou data. Sem DDD nem traco, so depois de "tel" etc.
-_DDD = r"(?:\+?55[\s.-]*)?\(?0?[1-9]{2}\)?[\s.-]*"
-_INICIO = r"(?<!\d)(?<!\d[.,/-])"
-_FIXO = rf"(?:{_DDD}\d{{4}}[\s.-]?\d{{4}}|\d{{4}}[.-]\d{{4}})(?!\d)"
-_CELULAR = re.compile(rf"(?<!\d)(?:{_DDD})?9[\s.-]?\d{{4}}[\s.-]?\d{{4}}(?!\d)")
-_FIXOS = re.compile(rf"{_INICIO}{_FIXO}(?:\s*(?:[/,;]|e|ou)\s*{_FIXO})*")
-_FIXO_ANUNCIADO = re.compile(
-    r"(\b(?:tel(?:efones?)?|fones?|contatos?|cel(?:ular(?:es)?)?|zap(?:zap)?|whats(?:app)?)\b[^\d\n\[]{0,20})"
-    r"\d{4}[\s.-]?\d{4}(?!\d)(?:\D{1,4}\d{4}[\s.-]?\d{4}(?!\d))*", re.IGNORECASE)
+# Filtro do texto livre: falha fechada (na duvida, omite). Os formatos seguros abaixo sao protegidos; do resto
+# sai toda sequencia de 8+ digitos (telefone, CPF) e todo numero com cara de dinheiro. Nao acrescentar excecao.
+_DIA_MES = r"(?:0?[1-9]|[12]\d|3[01]){0}(?:0?[1-9]|1[0-2])"
+_SEGUROS = re.compile(
+    r"(?<!\d)(?:\d{44}|\d{4}(?: \d{4}){10})(?!\d)"                                            # chave de NF-e
+    r"|(?<!\d)(?:\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|\d{14})(?!\d)"                               # CNPJ
+    r"|(?<!\d)(?<!\d[.,])(?:\d{5}|\d{2}\.\d{3})-\d{3}(?![.-]?\d)"                             # CEP
+    rf"|(?<!\d)(?<!\d[.,/]){_DIA_MES.format('/')}(?:/(?:(?:19|20)\d{{2}}|\d{{2}}))?(?!\d|[.,/]\d)"   # data
+    rf"|(?<!\d)(?<!\d[.,/]){_DIA_MES.format('[.]')}\.(?:19|20)\d{{2}}(?!\d|[.,/-]\d)"
+    r"|(?<!\d)(?:[01]?\d|2[0-4])(?::[0-5]\d(?!\d)|h(?:[0-5]\d(?!\d)|s?\b)|\.[0-5]\d\s?hs?\b)",   # hora
+    re.IGNORECASE)
+_PROTEGIDO = "\ue000"   # marcador de uso privado, sem digito
 
-_NAO_E_DINHEIRO = (r"(?!\d|[.,:/-]\d|\s*(?:h|hs|hrs|horas?|min|minutos?|dias?|kg|g|cm|mm|m|l|cx|caixas?|vol|volumes?|"
-                   r"un|unidades?|pallets?|paletes?|notas?|nfs?|vias?|pedidos?|pessoas?)\b)")
-_DINHEIRO = re.compile(
-    r"R\$\s*\d+(?:[.,]\d+)*"
-    rf"|{_INICIO}\d+(?:[.,]\d+)*\s*rea(?:is|l)\b"
-    rf"|{_INICIO}\d{{1,3}}(?:\.?\d{{3}})*,\d{{2}}{_NAO_E_DINHEIRO}"
-    # decimal com ponto: ate 31.xx pode ser dia ou hora ("14.30"), so sai depois de "valor" etc.
-    rf"|{_INICIO}(?:\d{{1,3}}(?:,\d{{3}})+|\d{{3,}}|3[2-9]|[4-9]\d)\.\d{{2}}{_NAO_E_DINHEIRO}", re.IGNORECASE)
-_DINHEIRO_ANUNCIADO = re.compile(
-    r"(\bvalor(?:es)?\b[^\d\n\[]{0,25}|\b(?:cobrar|receber)\b(?:\s+(?:de|do|da|o|a|cliente|total|mais))*[\s:=.-]*)"
-    rf"\d{{1,9}}(?:[.,]\d+)*{_NAO_E_DINHEIRO}", re.IGNORECASE)
+_OITO_DIGITOS = re.compile(r"[+(]*\d(?:[\s.()/+-]{0,3}\d){7,}")
+_NUMERO = r"\d+(?:[.,]\d+)*"
+_COM_CIFRAO = re.compile(rf"R\$\s*({_NUMERO})", re.IGNORECASE)
+_EM_REAIS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO})\s*rea(?:is|l)\b", re.IGNORECASE)
+_DUAS_CASAS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO}(?<=[.,]\d\d))(?!\d)"
+                         r"(?!\s*(?:%|(?:kg|g|l|ml|cm|mm|m|km|t|ton)\b))", re.IGNORECASE)
+# a palavra alcanca o numero logo depois dela ou o primeiro ate 3 palavras adiante, na mesma oracao; "PS-46954" nao e numero solto
+_VAO_LOGO = r"(?:\s+|[:=-]|de\b|R\$)*+"
+_VAO_LINHA = r"(?:[^\S\r\n]+|[:=-]|de\b|R\$)*+"
+_ANUNCIA = re.compile(r"(?:\b(valor(?:es)?|cobrar|receber|pagar|pagamento|pre[cç]o|total|frete|taxa)(?![^\W\d_])"
+                      r"|(?<!R\$)(?<!R\$\s)R\$)"
+                      rf"(?=({_VAO_LOGO}(?=\d)|{_VAO_LINHA}"
+                      rf"(?:[^\W\d_]++{_VAO_LINHA}){{1,3}}(?<![^\W\d_]-)(?=\d)))", re.IGNORECASE)
+_PROXIMO_DA_LISTA = re.compile(r"\s*(?:[,/]|\b(?:e|ou|a|às|as|até|ate)\b)[\s,/]*(?:(?:e|ou)\s+)?(?=\d)", re.IGNORECASE)
+_HORA_OU_MEDIDA = re.compile(r"\s*(?:h|hs|hrs|horas?|min|minutos|kg|g|cm|mm|m|l|cx|vol|un)\b|:\d\d", re.IGNORECASE)
+_QUANTIDADE = r"\s*(?:caixa|volume|unidade|pallet|palete|nota|nf|via|pedido|pessoa|dia){}\b"
+_FAIXA_DE_HORAS = re.compile(rf"\s*(?:às|as|a|até|ate)\s*(?:(?:[01]?\d|2[0-4])(?!\d|[.,]\d)|{_PROTEGIDO})", re.IGNORECASE)
+
+
+def _fim_do_que_nao_e_dinheiro(numero: str, texto: str, fim: int, aceita_faixa: bool) -> int | None:
+    """Onde termina a hora, faixa de horas ou quantidade ("receber 3 caixas", "receber de 8 às 12"); None = e dinheiro.
+    Faixa so vale depois de "receber": "valor de 10 a 20" e dinheiro.
+    No singular so vale para 1: em "cobrar 1500 dia 28/12" o dia e outra coisa."""
+    achado = _HORA_OU_MEDIDA.match(texto, fim) or re.compile(
+        _QUANTIDADE.format("s?" if numero in ("1", "01") else "s"), re.IGNORECASE).match(texto, fim)
+    if not achado and aceita_faixa and len(numero) <= 2 and int(numero) <= 24:
+        achado = _FAIXA_DE_HORAS.match(texto, fim)
+    return achado.end() if achado else None
+
+
+def _anunciados(texto: str) -> list[tuple[int, int]]:
+    """Numeros logo depois de "valor", "cobrar" etc. (ate 3 palavras no meio), e os seguintes da mesma lista."""
+    trechos = []
+    for anuncio in _ANUNCIA.finditer(texto):
+        inicio, aceita_faixa = anuncio.end(2), (anuncio.group(1) or "").lower() == "receber"
+        while True:
+            numero = re.compile(_NUMERO).match(texto, inicio)
+            fim = _fim_do_que_nao_e_dinheiro(numero.group(), texto, numero.end(), aceita_faixa)
+            if fim is None:
+                fim = numero.end()
+                trechos.append(numero.span())
+            proximo = _PROXIMO_DA_LISTA.match(texto, fim)
+            if not proximo:
+                break
+            inicio = proximo.end()
+    return trechos
+
+
+def _protegido(achado: re.Match) -> bool:
+    """14 digitos corridos so sao CNPJ com o digito verificador certo; senao podem ser telefone."""
+    return not (achado.group().isdigit() and len(achado.group()) == 14) or _cnpj_valido(achado.group())
 
 
 def _sem_contato_nem_dinheiro(texto) -> str | None:
     """Texto livre (observacao, nome digitado, endereco) sem telefone nem dinheiro; vazio vira None."""
-    limpo = str(texto or "")
-    for padrao in (_CELULAR, _FIXOS, _DINHEIRO):
-        limpo = padrao.sub("[omitido]", limpo)
-    for padrao in (_FIXO_ANUNCIADO, _DINHEIRO_ANUNCIADO):   # a palavra que anuncia fica
-        limpo = padrao.sub(r"\1[omitido]", limpo)
-    return limpo.strip() or None
+    original = str(texto or "").strip()
+    # travessao vira hifen; saem caracteres invisiveis e o marcador, se vierem no texto
+    normal = "".join("-" if unicodedata.category(c) == "Pd" else c for c in unicodedata.normalize("NFC", original)
+                     if unicodedata.category(c) != "Cf" and c != _PROTEGIDO)
+    protegidos = [m.group() for m in _SEGUROS.finditer(normal) if _protegido(m)]
+    limpo = _SEGUROS.sub(lambda m: _PROTEGIDO if _protegido(m) else m.group(), normal)
+    # todas as regras olham o mesmo texto e os trechos se somam: uma nao deixa sobra da outra
+    trechos = [m.span() for m in _OITO_DIGITOS.finditer(limpo)] + _anunciados(limpo)
+    trechos += [m.span(1) for padrao in (_COM_CIFRAO, _EM_REAIS, _DUAS_CASAS) for m in padrao.finditer(limpo)]
+    if not trechos:
+        return original or None
+    partes, fim_anterior = [], 0
+    for inicio, fim in sorted(trechos):
+        if inicio >= fim_anterior:
+            partes += [limpo[fim_anterior:inicio], "[omitido]"]
+        fim_anterior = max(fim_anterior, fim)
+    limpo = "".join(partes) + limpo[fim_anterior:]
+    restantes = iter(protegidos)
+    return re.sub(_PROTEGIDO, lambda _: next(restantes), limpo).strip()
 
 
 # ── Rotas do motorista ─────────────────────────────────────────────────────────

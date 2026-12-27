@@ -82,7 +82,8 @@ class Base(unittest.TestCase):
         self.rota_amanha = self.rota(2, AMANHA, AGENT, ["PS-300"])
         self.rota_outro = self.rota(3, HOJE, OUTRO_AGENT, ["PS-999"], sender_id=8)
         self.pedido("PS-100", documento=CNPJ_NA_PLANILHA,
-                    nota="Tel.11988887777 ou (11) 98888-7777. Cobrar R$ 98.765,43 na entrega, nota de 98765.43")
+                    nota="Tel.11988887777 ou (11) 98888-7777/97777-6666. Cobrar R$ 98.765,43 na entrega, nota de "
+                         "98765.43; cobrar 1.500,00 pedido 123")
         self.pedido("PS-200", documento="11.222.333/0001-81", nota="Doca 3",
                     agendamento_inicio="2026-12-28 14:00:00", horario_inicio="00:00", horario_fim="23:59")
         self.pedido("PS-CNPJ-FORA-DA-PLANILHA", documento=CNPJ_FORA)
@@ -242,7 +243,8 @@ class TestPedido(Base):
         r = fer.consultar_pedido(self.ctx(), "PS-100")
         self.assertEqual(r["nivel"], {"valor": 3, "provisorio": False})
         bruto = json.dumps(r, ensure_ascii=False)
-        for proibido in ("11988887777", "988887777", "98888-7777", "98765.43", "98765,43", "98.765,43"):
+        for proibido in ("11988887777", "988887777", "98888-7777", "98765.43", "98765,43", "98.765,43",
+                         "7777-6666", "1.500"):
             self.assertNotIn(proibido, bruto)
 
     def test_sem_documento_do_destinatario_nao_ha_nivel(self):
@@ -258,7 +260,8 @@ class TestPedido(Base):
     def test_telefone_e_dinheiro_saem_do_texto_livre(self):
         self.baixar("PS-100", recebedor="Maria 11 97777-6666")
         r = fer.consultar_pedido(self.ctx(), "PS-100")
-        self.assertEqual(r["observacoes"], "Tel.[omitido] ou [omitido]. Cobrar [omitido] na entrega, nota de [omitido]")
+        self.assertEqual(r["observacoes"], "Tel.[omitido] ou [omitido]. Cobrar R$ [omitido] na entrega, "
+                                           "nota de [omitido]; cobrar [omitido] pedido 123")
         self.assertEqual(r["recebedor"], "Maria [omitido]")
 
     def test_nivel_provisorio_e_marcado(self):
@@ -447,35 +450,78 @@ class TestFronteira(Base):
         saida = subprocess.run([sys.executable, "-c", codigo], cwd=_RAIZ, capture_output=True, text=True, check=True)
         self.assertEqual(saida.stdout.split(), ["False", "False"])
 
-    def test_limpeza_do_texto_livre(self):
-        casos_ = {
-            "tel 11988887777": "tel [omitido]", "+55 (11) 98888-7777": "[omitido]", "011 3333-4444": "[omitido]",
-            "zap 9 8888-7777": "zap [omitido]", "98888-7777": "[omitido]", "R$1500 na hora": "[omitido] na hora",
-            "cobrar 1.500,00": "cobrar [omitido]", "80 reais": "[omitido]",
-            "CEP 04000-000, nº 1234": "CEP 04000-000, nº 1234", "NF 123456 doca 3": "NF 123456 doca 3",
-            "28/12/2026 às 14:00": "28/12/2026 às 14:00", "peso 12,50 kg": "peso 12,50 kg",
-            # numero colado em pontuacao (revisao da tarefa e revisao de seguranca)
-            "Tel.11988887777": "Tel.[omitido]", "Tel.98888-7777": "Tel.[omitido]",
-            "Contato-11988887777": "Contato-[omitido]", "(11) 3333-4444/98888-7777": "[omitido]/[omitido]",
-            "11988887777/11977776666": "[omitido]/[omitido]", "(11) 98888-7777/97777-6666": "[omitido]/[omitido]",
-            "Maria,11988887777": "Maria,[omitido]", "Maria,98888-7777": "Maria,[omitido]",
-            "tel 33334444": "tel [omitido]", "Tel.3333-4444": "Tel.[omitido]", "fone: 3333 4444": "fone: [omitido]",
-            "(11) 3333-4444/3333-5555": "[omitido]", "contato Ana 33334444 ou 33335555": "contato Ana [omitido]",
-            "cobrar 1500.00": "cobrar [omitido]", "98765.43": "[omitido]", "98.765,43": "[omitido]",
-            "valor 1500": "valor [omitido]", "valor da nota: 1500": "valor da nota: [omitido]",
-            "cobrar do cliente 1500": "cobrar do cliente [omitido]", "receber 1.500": "receber [omitido]"}
+    def limpar(self, casos_):
         for texto, limpo in casos_.items():
             with self.subTest(texto):
                 self.assertEqual(fer._sem_contato_nem_dinheiro(texto), limpo)
+
+    def test_limpeza_de_telefone(self):
+        x = "[omitido]"
+        self.limpar({
+            "Tel.11988887777": f"Tel.{x}", "Tel.98888-7777": f"Tel.{x}", "Contato-11988887777": f"Contato-{x}",
+            "(11) 3333-4444/98888-7777": x, "11988887777/11977776666": x, "(11) 98888-7777/97777-6666": x,
+            "tel 33334444": f"tel {x}", "ligar,11988887777": f"ligar,{x}", "Tel: 98888-7777 / 33334444": f"Tel: {x}",
+            "Tel 3333-4444 ou 33335555": f"Tel {x} ou {x}", "11988887777/33334444": x,
+            "tel:1133334444/33335555": f"tel:{x}", "Sala 2-1133334444": f"Sala {x}", "11 98888–7777": x,
+            "tel33334444": f"tel{x}", "tels 33334444": f"tels {x}", "0800 123 4567": x, "08001234567": x,
+            "+55 (11) 98888-7777": x, "123.456.789-09": x,
+            # de rodadas anteriores
+            "tel 11988887777": f"tel {x}", "011 3333-4444": x, "zap 9 8888-7777": f"zap {x}", "98888-7777": x,
+            "Maria,98888-7777": f"Maria,{x}", "Tel.3333-4444": f"Tel.{x}", "fone: 3333 4444": f"fone: {x}",
+            "(11) 3333-4444/3333-5555": x, "contato Ana 33334444 ou 33335555": f"contato Ana {x} ou {x}",
+            # caractere invisivel no meio do numero, e data ou hora ao lado
+            "11 98888\u200b7777": x, "28/12 1133334444": f"28/12 {x}", "11/9-8888-7777": f"11/9-{x}",
+            "11.9.8888-7777": x, "14:00 98888-7777": f"14:00 {x}",
+            # 14 digitos corridos sem digito verificador de CNPJ
+            "55011988887777": x, "12345678000190": x})
+
+    def test_limpeza_de_dinheiro(self):
+        x = "[omitido]"
+        self.limpar({
+            "cobrar 1500.00": f"cobrar {x}", "98765.43": x, "valor 1500": f"valor {x}", "500,00/1000,00": f"{x}/{x}",
+            "pagar 1.500,00/1.800,00": f"pagar {x}/{x}", "cobrar 1500,00/2": f"cobrar {x}/{x}",
+            "28/12-1500,00": f"28/12-{x}", "cobrar 1500,00 pedido 123": f"cobrar {x} pedido 123",
+            "cobrar 1500,00 notas em anexo": f"cobrar {x} notas em anexo", "taxa 80,00 pallet": f"taxa {x} pallet",
+            "descarga 150,00 caixa": f"descarga {x} caixa", "Cobrar 1.500,00 NF 1234": f"Cobrar {x} NF 1234",
+            "cobrar 1.500,00 dia 28/12": f"cobrar {x} dia 28/12", "1.500,00/2.000,00": f"{x}/{x}",
+            "valores 1500 e 2000": f"valores {x} e {x}", "cobrar 1500/2000": f"cobrar {x}",
+            "valor 1500/2000": f"valor {x}", "frete 1500": f"frete {x}", "total 1500": f"total {x}",
+            "R$ 80": f"R$ {x}", "80 reais": f"{x} reais",
+            # de rodadas anteriores
+            "R$1500 na hora": f"R${x} na hora", "cobrar 1.500,00": f"cobrar {x}", "98.765,43": x,
+            "receber 1.500": f"receber {x}",
+            # as regras se somam: nenhuma deixa sobra da outra; palavra no singular e faixa que nao e hora
+            "100.000,00/200.000,00": x, "cobrar 1500 dia 28/12": f"cobrar {x} dia 28/12",
+            "valor de 1500 a 2000": f"valor de {x} a {x}",
+            "receber 3 notas, 1500": f"receber 3 notas, {x}", "receber de 8 às 12 e 1500": f"receber de 8 às 12 e {x}",
+            "valor" + " :" * 20 + "1500": "valor" + " :" * 20 + x,
+            # ate 3 palavras entre o anuncio e o primeiro numero
+            "valor da nota: 1500": f"valor da nota: {x}", "cobrar do cliente 1500": f"cobrar do cliente {x}",
+            "valor total da nota fiscal 1500": f"valor total da nota fiscal {x}",
+            "cobrar 1.500,00 NF 1234": f"cobrar {x} NF 1234", "valor-1500": f"valor-{x}",
+            "receber na doca 3": f"receber na doca {x}", "taxa de entrega no dia 5": f"taxa de entrega no dia {x}",
+            # faixa so isenta depois de "receber"
+            "valor de 10 a 20": f"valor de {x} a {x}", "taxa de 10 a 20": f"taxa de {x} a {x}",
+            "receber valor de 10 a 20": f"receber valor de {x} a {x}"})
         self.assertIsNone(fer._sem_contato_nem_dinheiro("  "))
 
-    def test_limpeza_nao_estraga_documento_data_nem_horario(self):
+    def test_limpeza_nao_estraga_formato_seguro(self):
         chave = "35261211222333000181550010000123451000012345"
-        for texto in ("CNPJ 11.222.333/0001-81", "CNPJ 11222333000181", "CNPJ 12.934.567/0001-90",
-                      "CEP 04000-000", "CEP: 04900-000, SP-01310-100", "entregar dia 28/12/2026", "2026-12-28 14:00:00",
-                      "28.12.2026", f"NF-e {chave}", " ".join(chave[i:i + 4] for i in range(0, 44, 4)),
-                      f"valor da chave {chave}", "valor CNPJ 11.222.333/0001-81", "receber das 8h às 12h",
-                      "receber 14:00", "receber até 14.30", "receber 3 caixas", "receber na doca 3", "PS-46954-R1"):
+        for texto in ("CNPJ 12.345.678/0001-90", "12345678000195", "CEP 04567-000", "Rua A, 123 - 04567-000",
+                      "entregar dia 28/12/2026", "28.12.2026", f"NF-e {chave}",
+                      " ".join(chave[i:i + 4] for i in range(0, 44, 4)), "Doca 9", "receber das 08:00-12:00",
+                      "8h às 12h", "receber de 8 às 12", "receber 08 as 12", "receber de 8 a 12", "NF 1234",
+                      "pedido PS-46954", "valor pedido PS-46954", "3 caixas 15,5 kg", "2 pallets", "peso 12,50 kg",
+                      "andar 12 sala 3",
+                      # de rodadas anteriores
+                      "CEP 04000-000, nº 1234", "NF 123456 doca 3", "28/12/2026 às 14:00", "CNPJ 11222333000181",
+                      "CEP: 04900-000, SP-01310-100", f"valor da chave {chave}", "valor CNPJ 11.222.333/0001-81",
+                      "receber das 8h às 12h", "receber 14:00", "receber 3 caixas", "PS-46954-R1",
+                      "receber 1 caixa", "receber até 14.30h", "Doca 3 – fundos",
+                      # anuncio que nao alcanca: quantidade, 4 palavras, fim da oracao, codigo, hora
+                      "cobrar do cliente 3 caixas", "valor da nota fiscal anexa 5", "cobrar do cliente. Doca 3",
+                      "cobrar do cliente; doca 3", "receber na portaria, doca 3", "cobrar do cliente\ndoca 3",
+                      "receber das 8 às 12", "valor do pedido PS-46954", "taxa 14:30", "frete 14h"):
             with self.subTest(texto):
                 self.assertEqual(fer._sem_contato_nem_dinheiro(texto), texto)
 
