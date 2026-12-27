@@ -2229,7 +2229,7 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            27/12 (timer stokki-assistente-whatsapp): lê as mensagens novas, separa por caso (triar),
                            acorda o agente uma vez por caso (rodar_caso), trata os lembretes vencidos (relógio do
                            embarcador, Tratativas, portaria) e encerra o que acabou. Possível resposta (fala sem dono certo
-                           ou grupo do embarcador que ficou sem leitura): o relógio não libera, pede à equipe.
+                           ou grupo que ficou sem leitura) ou fala da equipe: o relógio não libera, pede à equipe.
                            --modo-teste só conta as mensagens
                            novas por papel. Config (seção assistente_whatsapp): numeros_equipe, grupos_piloto,
                            grupos_sombra, tratativas, teto_gasto_dia_usd (5), teto_diario. Teste: test_assistente_whatsapp.py.
@@ -3441,7 +3441,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    ouvidos_cursor, ouvidos_lidos, ouvidos_mensagens, ouvidos_contatos
                              nucleo/ouvidos_whatsapp.py (garantir_tabelas, 25/12): até onde cada grupo foi lido, o que foi
                              tratado (sem o texto, que fica nos eventos do caso) e o
-                             cache @lid -> telefone. ouvidos_lidos = até quando o grupo do embarcador foi lido por inteiro
+                             cache @lid -> telefone. ouvidos_lidos = até quando cada grupo foi lido por inteiro
    assistente_casos, assistente_eventos, assistente_lembretes, assistente_gasto
                              nucleo/casos_whatsapp.py (garantir_tabelas, 26/12): o caso do agente do assistente, o que
                              aconteceu nele, os lembretes agendados e o custo/nº de chamadas à IA por dia

@@ -76,7 +76,7 @@ class Contexto:
     envio_real: bool
     enviar: Callable[[str, str, list[str] | None], tuple[bool, str | None]]   # (grupo_id, texto, mencoes)
     gatilho: str = ""           # por que o agente foi acordado nesta rodada
-    # False: o grupo do embarcador ou o Tratativas nao pode ser lido agora; ele ou a equipe pode ter respondido
+    # False: o grupo do embarcador, o do motorista ou o Tratativas nao pode ser lido agora; alguem pode ter respondido
     embarcador_lido: bool = True
 
 
@@ -692,17 +692,27 @@ def _embarcador_respondeu(caso: dict, eventos: list[dict]) -> bool:
         for e in eventos)
 
 
+def duvida_e_da_equipe(evento: dict) -> bool:
+    """Se a possivel resposta (mensagem ou buraco de leitura) seria fala da equipe, e nao do embarcador. No grupo do
+    motorista, quem escreve sem ser ele e provavelmente dela."""
+    return evento["papel"] == "EQUIPE" or evento["dados"].get("grupo") in ("TRATATIVAS", "MOTORISTA")
+
+
 def silencio_em_duvida(caso: dict, eventos: list[dict]) -> str | None:
-    """Por que o silencio do embarcador nao basta mais para liberar o motorista, ou None. Vale do primeiro aviso para
-    ca e em qualquer relogio, inclusive na nota sem pedido."""
+    """Por que o silencio do embarcador nao basta mais para liberar o motorista, ou None. Vale em qualquer relogio,
+    inclusive na nota sem pedido. A fala da equipe, vista ou possivel, vale para a vida do caso; a duvida sobre o
+    embarcador, so do primeiro aviso para ca (o prazo que ele pediu, vencido, recomeca o relogio)."""
     if not caso["primeiro_aviso_em"]:
         return None
-    novos = [e for e in eventos if e["quando"] >= caso["primeiro_aviso_em"]]
-    if any(e["dados"].get("possivel_resposta") for e in novos):
+    if any(e["dados"].get("possivel_resposta") and not duvida_e_da_equipe(e)
+           and e["quando"] >= caso["primeiro_aviso_em"] for e in eventos):
         return ("pode haver resposta do embarcador que nao foi lida ou nao se sabe de qual pedido e: pergunte de novo "
                 "a ele ou passe ao Tratativas")
-    if any(e["tipo"] == "MENSAGEM" and e["papel"] == "EQUIPE" for e in novos):
+    if any(e["tipo"] == "MENSAGEM" and e["papel"] == "EQUIPE" for e in eventos):
         return "a equipe ja falou neste caso: siga a orientacao dela ou pergunte no Tratativas"
+    if any(e["dados"].get("possivel_resposta") and duvida_e_da_equipe(e) for e in eventos):
+        return ("a equipe pode ter falado deste caso (mensagem de remetente desconhecido, ou grupo que ficou sem ser "
+                "lido): pergunte no Tratativas")
     return None
 
 
@@ -731,8 +741,8 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
     if base == "SEM_RESPOSTA":
         motivo = silencio_em_duvida(caso, eventos) or motivo
     if base == "SEM_RESPOSTA" and not ctx.embarcador_lido:
-        motivo = ("nao da para afirmar que o embarcador nao respondeu: o grupo dele nao pode ser lido agora. Diga ao "
-                  "motorista para aguardar ou avise o Tratativas")
+        motivo = ("nao da para afirmar que ninguem respondeu: um dos grupos (do embarcador, do motorista ou o "
+                  "Tratativas) nao pode ser lido agora. Diga ao motorista para aguardar ou avise o Tratativas")
     if motivo:
         return _recusar(ctx, nome, motivo, texto=texto, **decisao)
     pausa = ordem == "AGUARDAR" and _pode_pausar(caso, eventos, base, citacao)

@@ -101,12 +101,12 @@ class TestEventos(Base):
         self.assertEqual(segundo["dados"], {"cobranca": True})
         self.assertEqual(casos.obter(self.conn, c)["atualizado_em"], "2026-12-26 10:01:00")
 
-    def test_caso_do_envio_acha_pelo_wa_id(self):
+    def test_casos_do_envio_acha_pelo_wa_id(self):
         c = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
         casos.registrar_evento(self.conn, c, "ACAO", T0, papel="ASSISTENTE", texto="oi", wa_id="W1")
         casos.registrar_evento(self.conn, c, "MENSAGEM", T0, papel="MOTORISTA", texto="ok", wa_id="W2")
-        self.assertEqual(casos.caso_do_envio(self.conn, "W1"), c)
-        self.assertIsNone(casos.caso_do_envio(self.conn, "W2"))
+        self.assertEqual(casos.casos_do_envio(self.conn, "W1"), {c})
+        self.assertEqual(casos.casos_do_envio(self.conn, "W2"), set())
 
 
 class TestLembretes(Base):

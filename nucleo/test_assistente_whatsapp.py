@@ -678,6 +678,7 @@ class TestReleituraBase(Base):
 
 class TestReleitura(TestReleituraBase):
     """C1: o relogio so cobra ou libera depois de reler o grupo do embarcador."""
+
     def segura(self, caso, erros=True):
         with self.assertLogs("nucleo", "WARNING") if erros else contextlib.nullcontext():
             self.rodar(envio_real=True)
@@ -804,7 +805,7 @@ class TestReleitura(TestReleituraBase):
         self.assertIn("segura ele", self.cliente.fichas[0])
         self.assertIn("a equipe ja falou", self.do_tipo(caso, "RECUSA")[0]["texto"])
 
-    def test_relogio_nao_le_o_tratativas_duas_vezes_seguidas(self):
+    def test_relogio_nao_le_o_mesmo_grupo_duas_vezes_seguidas(self):
         self.liberavel()
         original, lidos = self._listar, []
 
@@ -813,7 +814,7 @@ class TestReleitura(TestReleituraBase):
             return original(cfg, grupo_id, desde, **opcoes)
         self._listar = listar
         self.rodar(envio_real=True)
-        self.assertEqual((lidos.count(EMB), lidos.count(TRAT), self.ordens()), (2, 2, ["g-mot"]))
+        self.assertEqual(([lidos.count(g) for g in (EMB, TRAT, "g-mot")], self.ordens()), ([2, 2, 2], ["g-mot"]))
 
     def test_motorista_escreve_com_o_grupo_do_embarcador_ilegivel_e_a_ordem_nao_sai(self):
         def gateway_fora():
@@ -914,7 +915,7 @@ class TestPossivelResposta(TestReleituraBase):
         caso = self.fora_do_ar(18)
         self.nao_libera(caso, 18, 19, 20, 25)
         evento, = self.do_tipo(caso, "POSSIVEL_RESPOSTA")
-        self.assertEqual((evento["dados"], evento["texto"]), ({"possivel_resposta": True},
+        self.assertEqual((evento["dados"], evento["texto"]), ({"possivel_resposta": True, "grupo": "EMBARCADOR"},
                          "o grupo do embarcador ficou sem ser lido de 28/12 10:00 ate 28/12 10:03: ele pode ter "
                          "respondido nesse tempo"))
         self.assertIn("possivel resposta do embarcador", self.cliente.gatilhos[0])
@@ -939,7 +940,7 @@ class TestPossivelResposta(TestReleituraBase):
                 self.assertEqual(self.cliente.gatilhos, [])
                 self.enviados.clear()
                 self.rodar(volta, envio_real=True, teto_gasto_dia_usd=50 if volta == 18 else 5)
-                self.assertEqual((self.ordens(), len(self.do_tipo(caso, "POSSIVEL_RESPOSTA"))), ([], 1))
+                self.assertEqual((self.ordens(), len(self.do_tipo(caso, "POSSIVEL_RESPOSTA"))), ([], 3))   # um por grupo
                 self.assertNotIn(self.LIBERAR, self.cliente.gatilhos)
                 self.assertEqual(len([g for g, _, _ in self.enviados if g == TRAT]), 1)
                 if volta == 18:
@@ -1005,13 +1006,284 @@ class TestPossivelResposta(TestReleituraBase):
                 self.conn.execute("UPDATE assistente_casos SET situacao = 'ENCERRADO'")
                 self.conn.commit()
 
-    def test_codigo_do_outro_caso_nao_marca_e_libera_no_tempo(self):
-        a, b = self.dois_casos()
+    def dois_com_relogio(self):
+        """Dois casos de parada do mesmo motorista e do mesmo embarcador, os dois com o relogio vencido."""
+        self.insistir()
+        b = self.caso_de_parada_aberto(parada_id=self.parada_id("PS-200"), codigo="PS-200")
+        casos.atualizar(self.conn, b, situacao="AGUARDANDO_EMBARCADOR", relogio="PADRAO", cobrancas=2,
+                        primeiro_aviso_em=T0 - timedelta(minutes=21))
+        casos.agendar_lembrete(self.conn, b, T0, fer.MOTIVO_RELOGIO)
+        return self.liberavel(), b
+
+    def test_codigo_de_um_caso_e_possivel_resposta_no_outro(self):
+        a, b = self.dois_com_relogio()
         self.triagem_caso(a)   # mesmo com a triagem errada
-        self.gateway(EMB, [msg_emb("PS-200 pode voltar")])
+        self.gateway(EMB, [msg_emb("PS-200 pode voltar, o outro aguarda")])
+        for minuto in (0, 1):
+            self.rodar(minuto, envio_real=True)
+        self.assertEqual((self.marcas(a), self.marcas(b), self.ordens()), ([{"possivel_resposta": True}], [{}], []))
+        self.assertEqual([e["texto"] for e in self.do_tipo(a, "GATILHO")][1:], [self.PEDIR])
+
+    def test_equipe_fala_no_grupo_do_embarcador(self):
+        """Citando o envio do caso ou nao, com a triagem ignorando ou mandando para outro caso: a fala chega nele."""
+        for cita, ignora in ((True, True), (True, False), (False, True)):
+            with self.subTest(cita=cita, ignora=ignora):
+                self.brutas.clear()
+                a, b = self.dois_casos()
+                casos.registrar_evento(self.conn, a, "ACAO", T0, papel="ASSISTENTE", texto="Avisei.", wa_id=f"WA-{a}")
+                if ignora:
+                    self.triagem_ignora()
+                else:
+                    self.triagem_caso(b)
+                self.gateway(EMB, [msg_equipe("segura o motorista", citada_id=f"WA-{a}" if cita else None)])
+                for minuto in (0, 1, 2):
+                    self.rodar(minuto, envio_real=True)
+                self.assertEqual((self.ordens(), self.marcas(a)), ([], [{} if cita else {"possivel_resposta": True}]))
+                self.assertEqual((self.obter(a)["equipe_assumiu"], self.marcas(b)), (int(cita), []))
+                self.conn.execute("UPDATE assistente_casos SET situacao = 'ENCERRADO'")
+                self.conn.commit()
+
+    def test_equipe_sem_dizer_de_qual_caso_nao_assume_nenhum(self):
+        a, b = self.dois_com_relogio()
+        self.triagem_caso(b)
+        self.gateway(EMB, [msg_equipe("segura o motorista")])
         self.rodar(envio_real=True)
-        self.assertEqual((self.marcas(a), self.marcas(b)), ([], [{}]))
-        self.assertEqual((self.cliente.gatilhos[-1], self.ordens()), (self.LIBERAR, ["g-mot"]))
+        for caso in (a, b):
+            self.assertEqual((self.marcas(caso), self.obter(caso)["equipe_assumiu"]), ([{"possivel_resposta": True}], 0))
+            self.assertIn((fer.MOTIVO_RELOGIO, _hora(0)), self.pendentes(caso))
+        self.assertEqual(len(self.cliente.gatilhos), 2)
+        self.assertIn("a equipe pode ter falado deste caso", self.cliente.gatilhos[0])
+        self.nao_libera(a, 1)
+
+    # G4 -------------------------------------------------------------------------
+    def test_codigo_no_tratativas_liga_a_fala_ao_caso(self):
+        a, b = self.dois_com_relogio()
+        for texto, marcas in (("segura o PS-100", ([{}], [])), ("segura ele", ([], [])),
+                              ("segura o PS-100 e o PS-200", ([{"varios_casos": True}], [{"varios_casos": True}]))):
+            with self.subTest(texto):
+                self.conn.execute("DELETE FROM assistente_eventos")
+                self.conn.commit()
+                self.brutas.clear()
+                self.gateway(TRAT, [msg_equipe(texto)])
+                with mock.patch.object(aw.agente, "rodar_caso"):
+                    self.rodar(envio_real=True)
+                self.assertEqual((self.marcas(a), self.marcas(b)), marcas)
+                self.assertLessEqual({e["papel"] for e in self.do_tipo(a, "MENSAGEM")}, {"EQUIPE"})
+
+    # G1 -------------------------------------------------------------------------
+    def test_buraco_no_tratativas_ou_no_grupo_do_motorista(self):
+        for grupo, papel, ajuda in ((TRAT, "TRATATIVAS", "sem conseguir ler este grupo"),
+                                    ("g-mot", "MOTORISTA", "sem conseguir ler o grupo do motorista")):
+            with self.subTest(papel):
+                self.insistir()
+                self.brutas.clear()
+                self.enviados.clear()
+                self.cliente.gatilhos.clear()
+                ouvidos.garantir_tabelas(self.conn)
+                self.conn.execute("DELETE FROM ouvidos_lidos")
+                caso = self.caso_aguardando_embarcador(3, 2)
+                casos.registrar_evento(self.conn, caso, "ACAO", T0, papel="ASSISTENTE", texto="Informe", wa_id="W9")
+                self.rodar(envio_real=True)
+                self.gateway(grupo, None)
+                with self.assertLogs("nucleo", "WARNING"):
+                    for minuto in range(1, 18):
+                        self.rodar(minuto, envio_real=True)
+                self.brutas.clear()
+                self.gateway(grupo, [msg_equipe("segura ele", citada_id="W9",
+                                                timestamp=(T0 + timedelta(minutes=1)).timestamp())])
+                self.enviados.clear()
+                self.nao_libera(caso, 18, 19, 20, 25)
+                evento, = self.do_tipo(caso, "POSSIVEL_RESPOSTA")
+                self.assertEqual(evento["dados"], {"possivel_resposta": True, "grupo": papel})
+                self.assertIn("a equipe pode ter falado deste caso", self.cliente.gatilhos[0])
+                self.assertEqual([ajuda in t for g, t, _ in self.enviados if g == TRAT], [True])
+                casos.encerrar(self.conn, caso, "x", T0)
+
+    def test_buraco_no_tratativas_conta_mesmo_com_o_relogio_recomecado(self):
+        caso = self.caso_aguardando_embarcador(-15)   # avisado de novo as 10h15; o Tratativas so foi lido ate as 10h
+        ouvidos.marcar_lido(self.conn, TRAT, T0)
+        ouvidos.marcar_lido(self.conn, EMB, T0 + timedelta(minutes=19))
+        ouvidos.marcar_lido(self.conn, "g-mot", T0 + timedelta(minutes=19))
+        self.rodar(20)
+        self.assertEqual([e["dados"]["grupo"] for e in self.do_tipo(caso, "POSSIVEL_RESPOSTA")], ["TRATATIVAS"])
+
+    # H1 -------------------------------------------------------------------------
+    def test_remetente_nao_identificado_no_grupo_do_motorista(self):
+        self.insistir()
+        for no_meio in (False, True):   # ja la no comeco da rodada, ou chega antes do lembrete do relogio
+            with self.subTest(no_meio=no_meio):
+                self.brutas.clear()
+                self.cliente.gatilhos.clear()
+                caso = self.caso_aguardando_embarcador(21, 2)
+                self.triagem_ignora()
+                original, vezes = Base._listar, []
+
+                def listar(cfg, grupo_id, desde, **opcoes):
+                    if grupo_id == "g-mot":
+                        vezes.append(1)
+                        if len(vezes) == 1 + no_meio:
+                            self.gateway("g-mot", [_msg("segura ele ai", "5511900000077")])
+                    return original(self, cfg, grupo_id, desde, **opcoes)
+                self._listar = listar
+                self.nao_libera(caso, 0, 1)
+                evento, = self.do_tipo(caso, "MENSAGEM")
+                self.assertEqual((evento["papel"], evento["texto"], evento["dados"]),
+                                 ("OUTRO", "segura ele ai", {"possivel_resposta": True, "grupo": "MOTORISTA"}))
+                self.assertEqual(self.obter(caso)["equipe_assumiu"], 0)
+                self.assertIn("a equipe pode ter falado", self.cliente.gatilhos[0])
+                casos.encerrar(self.conn, caso, "x", T0)
+
+    # H2 -------------------------------------------------------------------------
+    def test_buraco_antes_do_primeiro_aviso(self):
+        for grupo in (TRAT, "g-mot"):
+            with self.subTest(grupo):
+                self.insistir()
+                self.brutas.clear()
+                self.cliente.gatilhos.clear()
+                caso = self.caso_de_parada_aberto()
+                for lido in (TRAT, "g-mot", EMB):
+                    ouvidos.marcar_lido(self.conn, lido, T0 + timedelta(minutes=0 if lido == grupo else 17))
+                self.rodar(18, envio_real=True)
+                self.assertEqual(len(self.do_tipo(caso, "POSSIVEL_RESPOSTA")), 1)
+                casos.atualizar(self.conn, caso, situacao="AGUARDANDO_EMBARCADOR", relogio="PADRAO", cobrancas=2,
+                                primeiro_aviso_em=T0 + timedelta(minutes=19))
+                self.nao_libera(caso, 20, 30, 40, 41)
+                casos.encerrar(self.conn, caso, "x", T0)
+
+    def test_buraco_no_grupo_do_embarcador_so_marca_caso_com_relogio(self):
+        caso = self.caso_de_parada_aberto()
+        for lido in (TRAT, "g-mot"):
+            ouvidos.marcar_lido(self.conn, lido, T0 + timedelta(minutes=17))
+        self.rodar(18)
+        self.assertEqual(self.do_tipo(caso, "POSSIVEL_RESPOSTA"), [])
+
+    # H3 -------------------------------------------------------------------------
+    def tres_casos_e_buraco(self):
+        a = self.caso_de_parada_aberto()
+        b = self.caso_de_parada_aberto(parada_id=self.parada_id("PS-200"), codigo="PS-200")
+        c = self.caso_aberto("g-mot")
+        for lido in ("g-mot", EMB):
+            ouvidos.marcar_lido(self.conn, lido, T0 + timedelta(minutes=17))
+        ouvidos.marcar_lido(self.conn, TRAT, T0)
+        return a, b, c
+
+    def test_buraco_no_tratativas_pede_ajuda_uma_vez_com_todos_os_casos(self):
+        ids = self.tres_casos_e_buraco()
+        for minuto in (18, 19, 28, 29):
+            self.rodar(minuto, envio_real=True)
+        (grupo, texto, _), = self.enviados
+        self.assertEqual((grupo, texto.count("FRESHLOG + João")), (TRAT, 3))
+        for trecho in ("sem conseguir ler este grupo", "PS-100", "PS-200", "local fechado"):
+            self.assertIn(trecho, texto)
+        for caso in ids:
+            self.assertEqual((self.pendentes(caso), self.obter(caso)["situacao"]), ([], "ABERTO"))
+        # a resposta que cita o pedido vale para os tres; com o codigo de um, so nele serve de citacao
+        self.gateway(TRAT, [msg_equipe(t, citada_id="WA1", timestamp=(T0 + timedelta(minutes=29)).timestamp())
+                            for t in ("segura todos", "PS-200 pode voltar")])
+        self.rodar(30, envio_real=True)
+        varios = {"varios_casos": True}
+        self.assertEqual([self.marcas(caso) for caso in ids], [[varios, varios], [varios, {}], [varios, varios]])
+
+    def test_ajuda_do_buraco_que_nao_saiu_e_reenviada_uma_vez(self):
+        ids = self.tres_casos_e_buraco()
+        self.envio_falha = True
+        with self.assertLogs("nucleo.assistente_whatsapp", "WARNING"):
+            self.rodar(18, envio_real=True)
+        self.assertEqual([self.pendentes(caso) for caso in ids], [[(fer.MOTIVO_AJUDA, _hora(28))]] * 3)
+        self.envio_falha = False
+        for minuto in (28, 29, 38):
+            self.rodar(minuto, envio_real=True)
+        (_, texto, _), = self.enviados
+        self.assertIn("PS-200", texto)
+        self.assertEqual([self.pendentes(caso) for caso in ids], [[]] * 3)
+
+    def test_buraco_lista_so_os_casos_do_grupo(self):
+        self.segundo_motorista()
+        a = self.caso_de_parada_aberto()
+        b = self.caso_aberto("g-mot2")
+        for lido in (TRAT, EMB):
+            ouvidos.marcar_lido(self.conn, lido, T0 + timedelta(minutes=17))
+        for lido in ("g-mot", "g-mot2"):
+            ouvidos.marcar_lido(self.conn, lido, T0)
+        self.rodar(18, envio_real=True)
+        self.assertEqual([("João" in t, "Bia" in t) for _, t, _ in self.enviados], [(True, False), (False, True)])
+        self.assertEqual([len(self.do_tipo(caso, "POSSIVEL_RESPOSTA")) for caso in (a, b)], [1, 1])
+
+    def test_caso_do_proprio_tratativas_nao_e_marcado(self):
+        caso = self.caso_aberto(TRAT)
+        self.rodar(18, envio_real=True)
+        self.assertEqual((self.do_tipo(caso, "POSSIVEL_RESPOSTA"), self.enviados), ([], []))
+
+    # G2 -------------------------------------------------------------------------
+    def test_grupo_do_motorista_ilegivel(self):
+        self.insistir()
+        for motivo, gatilhos in ((fer.MOTIVO_RELOGIO, []), ("ver a porta", ["lembrete: ver a porta"])):
+            with self.subTest(motivo):
+                caso = self.caso_aguardando_embarcador(21, 2, motivo=motivo)
+                self.gateway("g-mot", None)
+                with self.assertLogs("nucleo", "WARNING"):
+                    self.rodar(envio_real=True)
+                self.assertEqual((self.cliente.gatilhos, self.ordens()), (gatilhos, []))
+                if gatilhos:
+                    self.assertIn("nao pode ser lido", self.do_tipo(caso, "RECUSA")[0]["texto"])
+                else:
+                    self.assertEqual(self.pendentes(caso), [(fer.MOTIVO_RELOGIO, _hora(0))])
+                casos.encerrar(self.conn, caso, "x", T0)
+
+    def test_equipe_escreve_no_grupo_do_motorista_no_meio_da_rodada(self):
+        self.insistir()
+        for motivo in (fer.MOTIVO_RELOGIO, "ver a porta"):
+            with self.subTest(motivo):
+                self.brutas.clear()
+                caso = self.caso_aguardando_embarcador(21, 2, motivo=motivo)
+                original, vezes = Base._listar, []
+
+                def listar(cfg, grupo_id, desde, **opcoes):
+                    if grupo_id == "g-mot":
+                        vezes.append(1)
+                        if len(vezes) == 2:
+                            self.gateway("g-mot", [msg_equipe("segura ele ai")])
+                    return original(self, cfg, grupo_id, desde, **opcoes)
+                self._listar = listar
+                self.rodar(envio_real=True)
+                self.assertEqual((self.ordens(), self.marcas(caso), self.obter(caso)["equipe_assumiu"]), ([], [{}], 1))
+                casos.encerrar(self.conn, caso, "x", T0)
+
+    # G5 -------------------------------------------------------------------------
+    def pausa_e_silencio(self, base, citacao):
+        """O agente faz o motorista aguardar citando a fala; depois cobra quando o relogio manda e tenta liberar."""
+        original = self.cliente.beta.messages.create
+
+        def agente(**pedido):
+            if len(pedido["messages"]) == 1:
+                gatilho = json.loads(pedido["messages"][0]["content"].split("<motivo_da_chamada>\n")[1].split("\n</")[0])
+                acao_do_agente = usa("dar_ordem_final", self.ORDEM)
+                if gatilho == "mensagens novas":
+                    acao_do_agente = usa("dar_ordem_final", {**self.ORDEM, "ordem": "AGUARDAR", "base": base,
+                                                             "citacao": citacao, "texto": "Aguarde um pouco."})
+                elif gatilho.startswith(fer.GATILHO_COBRANCA):
+                    acao_do_agente = usa("enviar_ao_embarcador", {"texto": "Alguma novidade?", "situacao": "OUTRA",
+                                                                  "espera_resposta": True})
+                self.cliente.respostas = [acao_do_agente, fim("ok")]
+            return original(**pedido)
+        self.cliente.beta.messages.create = agente
+        for minuto in range(37):
+            self.rodar(minuto, envio_real=True)
+        self.assertEqual(self.cliente.gatilhos[:4], ["mensagens novas"] + [fer.GATILHO_COBRANCA] * 3)
+        return [t for g, t, _ in self.enviados if g == "g-mot"]
+
+    def test_fala_da_equipe_nao_some_quando_o_relogio_recomeca(self):
+        caso = self.equipe_responde("segura ele, estou ligando la", "AGUARDANDO_EMBARCADOR")
+        textos = self.pausa_e_silencio("ORIENTACAO_EQUIPE", "segura ele, estou ligando la")
+        self.assertEqual((len(textos), self.cliente.gatilhos[4:]), (1, [self.PEDIR]))
+        self.assertIn("a equipe ja falou", self.do_tipo(caso, "RECUSA")[0]["texto"])
+
+    def test_embarcador_que_pediu_tempo_e_sumiu_ainda_libera(self):
+        caso = self.caso_aguardando_embarcador(10, 1)
+        self.triagem_caso(caso)
+        self.gateway(EMB, [msg_emb("aguarda uns 10 minutos")])
+        textos = self.pausa_e_silencio("PALAVRA_EMBARCADOR", "aguarda uns 10 minutos")
+        self.assertEqual((len(textos), self.cliente.gatilhos[4:]), (2, [self.LIBERAR]))
 
     def test_resposta_que_cita_o_envio_vai_para_o_caso_dele(self):
         a, b = self.dois_casos()
@@ -1033,7 +1305,7 @@ class TestPossivelResposta(TestReleituraBase):
         self.gateway(EMB, [msg_emb("pode voltar")])
         with self.assertLogs("nucleo.assistente_whatsapp", "WARNING"):
             self.rodar(envio_real=True)
-        self.assertEqual((self.marcas(a), self.marcas(b), self.ordens()), ([{"varios_casos": True}], [], []))
+        self.assertEqual((self.marcas(a), self.marcas(b), self.ordens()), ([{"possivel_resposta": True}], [], []))
 
     # F5 -------------------------------------------------------------------------
     def equipe_responde(self, texto, situacao="AGUARDANDO_EQUIPE"):
@@ -1157,6 +1429,7 @@ class TestPendencia(Base):
     def test_caso_que_nao_abre_vira_erro_e_pedido_de_ajuda(self):
         self.gateway("g-mot", [msg_motorista("fechado")])
         self.triagem_nova("INTERNO", "local fechado")
+        ouvidos.marcar_lido(self.conn, TRAT, T0)   # sem buraco: a primeira consulta ao caso e a que falha
         obter, falhas = casos.obter, [sqlite3.OperationalError("database is locked")]
 
         def travado(conn, caso_id):
@@ -1337,6 +1610,8 @@ class TestFalaEmVariosCasos(Base):
         r = [not self.do_tipo(c, "MENSAGEM")[-1]["dados"].get("varios_casos") for c in (a, b)]
         for c in (a, b):
             casos.encerrar(self.conn, c, "x", T0)
+        self.conn.execute("DELETE FROM assistente_eventos")   # o id do envio se repete no proximo subteste
+        self.conn.commit()
         return r
 
     def test_so_no_caso_citado_ou_no_unico_codigo_escrito(self):
@@ -1445,6 +1720,8 @@ class TestEncerramento(Base):
 
     def test_pergunta_interna_parada_ha_4_horas_encerra(self):
         caso = self.caso_aberto("g-mot")
+        for lido in ("g-mot", TRAT):   # lidos ate ali: um buraco de leitura contaria como novidade
+            ouvidos.marcar_lido(self.conn, lido, T0 + timedelta(minutes=4 * 60 - 1))
         self.assertEqual(self.rodar(4 * 60)["encerrados"], 1)
         self.assertEqual(self.obter(caso)["desfecho"], "SEM_NOVIDADE")
 
@@ -1500,14 +1777,16 @@ class TestFalhas(Base):
             self.rodar(envio_real=True)
         self.assertEqual((self.obter(caso)["situacao"], self.enviados), ("ENCERRADO", []))
 
-    def test_falha_da_triagem_abre_caso_so_com_as_do_motorista(self):
+    def test_falha_da_triagem_abre_caso_com_as_do_motorista_e_marca_as_de_desconhecido(self):
         self.gateway("g-mot", [msg_motorista("ninguem atende"), _msg("eu sou o ajudante", TEL_AJUDANTE)])
         with self.assertLogs("nucleo.assistente_whatsapp", "WARNING"):
             r = self.rodar()
         c = self.unico_caso()
         self.assertEqual((r["erros"], c["tipo"], c["assunto"]), (1, "INTERNO", "triagem falhou"))
-        self.assertEqual([e["texto"] for e in self.do_tipo(c["id"], "MENSAGEM")], ["ninguem atende"])
-        self.assertEqual((self.cliente.chamadas_do_agente, self.registros()), (1, {"m1": "CASO", "m2": "IGNORADA"}))
+        self.assertEqual([(e["texto"], e["dados"]) for e in self.do_tipo(c["id"], "MENSAGEM")],
+                         [("ninguem atende", {}),
+                          ("eu sou o ajudante", {"possivel_resposta": True, "grupo": "MOTORISTA"})])
+        self.assertEqual((self.cliente.chamadas_do_agente, self.registros()), (1, {"m1": "CASO", "m2": "CASO"}))
 
     def test_falha_da_triagem_no_grupo_do_embarcador_tambem_nao_fica_em_silencio(self):
         self.gateway(EMB, [msg_emb("pode voltar"), msg_equipe("ok")])

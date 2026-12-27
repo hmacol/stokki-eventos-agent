@@ -189,11 +189,11 @@ def eventos(conn, caso_id: int) -> list[dict]:
     return linhas
 
 
-def caso_do_envio(conn, wa_id: str) -> int | None:
+def casos_do_envio(conn, wa_id: str) -> set[int]:
+    """Casos de que trata uma mensagem do assistente (um pedido de ajuda pode listar varios)."""
     garantir_tabelas(conn)
-    r = conn.execute("SELECT caso_id FROM assistente_eventos WHERE wa_id = ? AND papel = 'ASSISTENTE' "
-                     "ORDER BY id DESC LIMIT 1", (wa_id,)).fetchone()
-    return r[0] if r else None
+    return {r[0] for r in conn.execute("SELECT caso_id FROM assistente_eventos WHERE wa_id = ? "
+                                       "AND papel = 'ASSISTENTE'", (wa_id,))}
 
 
 # ── Lembretes ──────────────────────────────────────────────────────────────────

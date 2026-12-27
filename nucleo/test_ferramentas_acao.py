@@ -115,7 +115,7 @@ class TestEnvio(Base):
         self.assertEqual((evento["tipo"], evento["papel"], evento["wa_id"], evento["texto"]),
                          ("ACAO", "ASSISTENTE", "WA1", "Vou verificar."))
         self.assertEqual(evento["dados"], {"ferramenta": "enviar_ao_motorista", "simulado": False})
-        self.assertEqual(casos.caso_do_envio(self.conn, "WA1"), ctx.caso["id"])
+        self.assertEqual(casos.casos_do_envio(self.conn, "WA1"), {ctx.caso["id"]})
 
     def test_mensagem_ao_motorista_nao_sai_no_grupo_do_embarcador(self):
         ctx = self.ctx_embarcador()
@@ -512,7 +512,8 @@ class TestOrdemFinal(Base):
                 self.enviados.clear()
                 ctx = self.ctx_com_aviso(21, 2, relogio)
                 r = fer.dar_ordem_final(replace(ctx, embarcador_lido=False), *ordem)
-                for trecho in ("nao pode ser lido", "aguardar", "Tratativas"):
+                for trecho in ("um dos grupos (do embarcador, do motorista ou o Tratativas) nao pode ser lido",
+                               "aguardar"):
                     self.assertIn(trecho, r["recusado"])
                 self.assertEqual(self.enviados, [])
                 self.assertEqual(fer.dar_ordem_final(ctx, *ordem), {"ok": True})
@@ -521,12 +522,18 @@ class TestOrdemFinal(Base):
     def test_silencio_em_duvida_recusa_a_ordem_por_falta_de_resposta(self):
         ordem = ("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
         possivel = {"possivel_resposta": True}
+        do_embarcador, na_vida_do_caso = ((5, True), (22, False)), ((5, True), (22, True))   # depois e antes do aviso
         for relogio in ("PADRAO", "NOTA_SEM_PEDIDO"):
-            for tipo, papel, dados, trecho in (("MENSAGEM", "OUTRO", possivel, "pergunte de novo a ele"),
-                                               ("MENSAGEM", "EMBARCADOR", possivel, "pergunte de novo a ele"),
-                                               ("POSSIVEL_RESPOSTA", "", possivel, "passe ao Tratativas"),
-                                               ("MENSAGEM", "EQUIPE", None, "a equipe ja falou")):
-                for minutos, recusa in ((5, True), (22, False)):   # depois e antes do primeiro aviso
+            for tipo, papel, dados, trecho, quando in (
+                    ("MENSAGEM", "OUTRO", possivel, "pergunte de novo a ele", do_embarcador),
+                    ("MENSAGEM", "EMBARCADOR", possivel, "pergunte de novo a ele", do_embarcador),
+                    ("POSSIVEL_RESPOSTA", "", {**possivel, "grupo": "EMBARCADOR"}, "passe ao Tratativas", do_embarcador),
+                    ("POSSIVEL_RESPOSTA", "", {**possivel, "grupo": "TRATATIVAS"}, "a equipe pode ter", na_vida_do_caso),
+                    ("POSSIVEL_RESPOSTA", "", {**possivel, "grupo": "MOTORISTA"}, "a equipe pode ter", na_vida_do_caso),
+                    ("MENSAGEM", "OUTRO", {**possivel, "grupo": "MOTORISTA"}, "a equipe pode ter", na_vida_do_caso),
+                    ("MENSAGEM", "EQUIPE", possivel, "a equipe ja falou", na_vida_do_caso),
+                    ("MENSAGEM", "EQUIPE", None, "a equipe ja falou", na_vida_do_caso)):
+                for minutos, recusa in quando:
                     with self.subTest(relogio, papel=papel, tipo=tipo, minutos=minutos):
                         self.enviados.clear()
                         ctx = self.ctx_com_aviso(21, 2, relogio)
