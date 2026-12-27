@@ -2246,7 +2246,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  ferramentas_assistente.py Ferramentas do agente do assistente (27/12). Consultas: motorista, rota, pedido, ofertas e
                            despesas, só do dono do grupo do caso; pedido sai sem telefone nem dinheiro; negada devolve
                            {"recusado": motivo}. Nível, horário e dias saem da mesma planilha e ajustes do planejamento.
-                           Ainda sem quem chame. Teste: test_ferramentas_consulta.py.
+                           Ações: mensagem ao motorista e ao embarcador, ordem final, aviso ao Tratativas (marca o
+                           responsável), demanda, lembrete e encerramento, com travas e relógio; sem envio_real (sombra)
+                           só registra o que faria. Tudo por executar(). Config (assistente_whatsapp): tratativas,
+                           teto_mensagens_caso. Ainda sem quem chame.
+                           Testes: test_ferramentas_consulta.py, test_ferramentas_acao.py.
  interprete_whatsapp.py    A IA que lê a mensagem e devolve só a ficha (motorista e embarcador); não decide nem envia.
                            Testes: test_assistente_whatsapp_*.py, test_ouvidos_whatsapp.py, test_interprete_whatsapp.py.
  grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).

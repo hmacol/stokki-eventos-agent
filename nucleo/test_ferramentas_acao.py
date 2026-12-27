@@ -1,0 +1,466 @@
+# -*- coding: utf-8 -*-
+"""
+test_ferramentas_acao.py
+
+Ferramentas de acao do agente do assistente de WhatsApp: o que sai, o que e recusado e o que fica gravado no
+caso (relogio, lembretes, eventos). Envio falso que guarda as chamadas; nenhuma rede, nenhum config de verdade,
+telefones inventados. O banco e o de test_ferramentas_consulta.
+    py -3.11 -m unittest nucleo.test_ferramentas_acao -v
+"""
+import inspect
+import unittest
+from dataclasses import replace
+from datetime import timedelta
+from unittest import mock
+
+from nucleo import casos_whatsapp as casos, espera_cliente as ec, ferramentas_assistente as fer
+from nucleo import test_ferramentas_consulta as consulta   # o modulo, para nao rodar os testes dele de novo
+from regras import complexidade_entrega as ce
+
+import demandas   # painel_agentes/, no caminho por ferramentas_assistente
+
+T0 = consulta.AGORA
+MOTORISTA, EMBARCADOR, TRATATIVAS = "MOT@g.us", "EMB@g.us", "TRAT@g.us"
+LOGISTICA, ATENDIMENTO = "5511900000001", "5511900000002"
+
+
+class Base(consulta.Base):
+    def setUp(self):
+        super().setUp()
+        self.enviados = []
+        self.config["assistente_whatsapp"] = {"tratativas": {
+            "grupo_id": TRATATIVAS, "logistica": LOGISTICA, "atendimento": ATENDIMENTO}}
+        p = mock.patch.object(demandas, "DB_PATH", self.pasta / "t.db")
+        p.start()
+        self.addCleanup(p.stop)
+        demandas.conectar().close()
+
+    def _enviar(self, falha):
+        def enviar(grupo, texto, mencoes):
+            self.assertFalse(self.conn.in_transaction, "envio com transacao aberta")
+            if falha:
+                return False, None
+            self.enviados.append((grupo, texto, mencoes))
+            return True, f"WA{len(self.enviados)}"
+        return enviar
+
+    def _contexto(self, papel, envio_real, envio_falha, caso, **grupo):
+        caso_id = casos.abrir(self.conn, assunto="local fechado", agora=T0, **caso)
+        return fer.Contexto(
+            conn=self.conn, config=self.config, caso=casos.obter(self.conn, caso_id),
+            grupo={"grupo_id": caso["grupo_id"], "grupo_nome": "G", "papel": papel, "agent_ids": [],
+                   "telefones": set(), "motorista": None, "sender_ids": [], **grupo},
+            agora=T0, envio_real=envio_real, enviar=self._enviar(envio_falha))
+
+    def ctx(self, envio_real=True, envio_falha=False, nivel=None, **caso):
+        """Parada PS-100, com outras duas em aberto na rota."""
+        if nivel:
+            self.ler_niveis.side_effect = lambda _: ce.PorDocumento({consulta.CNPJ_NA_PLANILHA: nivel})
+        parada = self.conn.execute("SELECT id FROM nucleo_paradas WHERE codigo = 'PS-100'").fetchone()["id"]
+        return self._contexto("MOTORISTA", envio_real, envio_falha, {
+            "tipo": "PARADA", "grupo_id": MOTORISTA, "grupo_embarcador_id": EMBARCADOR, "codigo": "PS-100",
+            "rota_id": self.rota_hoje, "parada_id": parada, **caso}, agent_ids=[consulta.AGENT])
+
+    def ctx_embarcador(self, envio_real=True):
+        return self._contexto("EMBARCADOR", envio_real, False, {
+            "tipo": "EMBARCADOR", "grupo_id": EMBARCADOR, "grupo_embarcador_id": EMBARCADOR, "codigo": "PS-100"},
+            sender_ids=[5])
+
+    def ctx_com_aviso(self, minutos_atras, cobrancas=0, relogio="PADRAO", ultima_cobranca=None, **campos):
+        ctx = self.ctx()
+        casos.atualizar(self.conn, ctx.caso["id"], relogio=relogio, situacao="AGUARDANDO_EMBARCADOR",
+                        primeiro_aviso_em=T0 - timedelta(minutes=minutos_atras), cobrancas=cobrancas,
+                        ultima_cobranca_em=ultima_cobranca, **campos)
+        return self.recarregar(ctx)
+
+    def ctx_que_explode(self):
+        ctx = self.ctx()
+        del ctx.grupo["agent_ids"]
+        return ctx
+
+    def recarregar(self, ctx):
+        return replace(ctx, caso=self.caso(ctx))
+
+    def caso(self, ctx):
+        return casos.obter(self.conn, ctx.caso["id"])
+
+    def eventos(self, ctx, tipo=None):
+        return [e for e in casos.eventos(self.conn, ctx.caso["id"]) if tipo in (None, e["tipo"])]
+
+    def vencidos(self, minutos):
+        return casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=minutos))
+
+
+class TestEnvio(Base):
+    def test_sombra_nao_envia_e_registra_simulado(self):
+        ctx = self.ctx(envio_real=False)
+        self.assertNotIn("recusado", fer.enviar_ao_motorista(ctx, "Vou verificar."))
+        self.assertEqual(self.enviados, [])
+        self.assertTrue(casos.eventos(self.conn, ctx.caso["id"])[-1]["dados"]["simulado"])
+
+    def test_mensagem_leva_a_assinatura(self):
+        fer.enviar_ao_motorista(self.ctx(envio_real=True), "Vou verificar.")
+        self.assertTrue(self.enviados[0][1].endswith("_Assistente Fresh Log_"))
+
+    def test_envio_real_guarda_o_id_da_mensagem_e_o_papel(self):
+        ctx = self.ctx()
+        fer.enviar_ao_motorista(ctx, "Vou verificar.")
+        self.assertEqual(self.enviados, [(MOTORISTA, "Vou verificar." + ec.ASSINATURA, None)])
+        evento, = self.eventos(ctx)
+        self.assertEqual((evento["tipo"], evento["papel"], evento["wa_id"], evento["texto"]),
+                         ("ACAO", "ASSISTENTE", "WA1", "Vou verificar."))
+        self.assertEqual(evento["dados"], {"ferramenta": "enviar_ao_motorista", "simulado": False})
+        self.assertEqual(casos.caso_do_envio(self.conn, "WA1"), ctx.caso["id"])
+
+    def test_mensagem_ao_motorista_nao_sai_no_grupo_do_embarcador(self):
+        ctx = self.ctx_embarcador()
+        self.assertIn("recusado", fer.enviar_ao_motorista(ctx, "A taxa sai depois."))
+        self.assertIn("recusado", fer.dar_ordem_final(ctx, "AGUARDAR", "REGRA", "", 3, 5, "Aguarde."))
+        self.assertEqual(self.enviados, [])
+
+
+class TestEmbarcador(Base):
+    def test_cobranca_ao_embarcador_e_barrada_com_a_palavra(self):
+        ctx = self.ctx(envio_real=True)
+        r = fer.enviar_ao_embarcador(ctx, "Haverá taxa de reentrega.", "OUTRA")
+        self.assertIn("taxa", r["recusado"]); self.assertEqual(self.enviados, [])
+        self.assertEqual([e["texto"] for e in self.eventos(ctx)], [r["recusado"]])
+        self.assertEqual(self.eventos(ctx)[0]["tipo"], "RECUSA")
+
+    def test_sem_grupo_do_embarcador_e_recusado(self):
+        r = fer.enviar_ao_embarcador(self.ctx(grupo_embarcador_id=None), "Ninguém atende.", "OUTRA")
+        self.assertEqual(r, {"recusado": "embarcador sem grupo: o motorista aguarda e a equipe decide; "
+                                         "pergunte no Tratativas"})
+
+    def test_caso_interno_a_noite_nao_puxa_assunto_com_o_embarcador(self):
+        ctx = replace(self.ctx(tipo="INTERNO"), agora=T0.replace(hour=20))
+        self.assertIn("recusado", fer.enviar_ao_embarcador(ctx, "Bom dia.", "OUTRA"))
+        self.assertEqual(self.enviados, [])
+
+    def test_primeiro_aviso_inicia_o_relogio_e_agenda_a_cobranca_dos_7(self):
+        ctx = self.ctx(envio_real=True)
+        fer.enviar_ao_embarcador(ctx, "O motorista está no local e ninguém atende.", "OUTRA")
+        caso = casos.obter(self.conn, ctx.caso["id"])
+        self.assertEqual((caso["relogio"], caso["situacao"]), ("PADRAO", "AGUARDANDO_EMBARCADOR"))
+        self.assertEqual(casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=7))[0]["caso_id"], caso["id"])
+        self.assertEqual(self.vencidos(6), [])
+
+    def test_so_caso_de_parada_tem_relogio(self):
+        for ctx in (self.ctx_embarcador(), self.ctx(tipo="INTERNO")):
+            with self.subTest(ctx.caso["tipo"]):
+                casos.atualizar(self.conn, ctx.caso["id"], pendente_informar_embarcador=1)
+                fer.enviar_ao_embarcador(self.recarregar(ctx), "O PS-100 foi entregue às 10h.", "OUTRA")
+                caso = self.caso(ctx)
+                self.assertEqual((caso["relogio"], caso["primeiro_aviso_em"], caso["situacao"],
+                                  caso["pendente_informar_embarcador"]), (None, None, "ABERTO", 0))
+        self.assertEqual([g for g, _, _ in self.enviados], [EMBARCADOR] * 2)
+        self.assertEqual(self.vencidos(600), [])
+
+    def test_em_sombra_o_relogio_anda_igual(self):
+        ctx = self.ctx(envio_real=False)
+        fer.enviar_ao_embarcador(ctx, "Ninguém atende.", "OUTRA")
+        self.assertEqual(self.caso(ctx)["primeiro_aviso_em"], ec._txt(T0))
+        self.assertEqual((len(self.vencidos(7)), self.enviados), (1, []))
+
+    def test_envio_que_falhou_nao_inicia_o_relogio(self):
+        ctx = self.ctx(envio_real=True, envio_falha=True)
+        self.assertEqual(fer.enviar_ao_embarcador(ctx, "x" * 20, "OUTRA"), {"recusado": "o envio falhou"})
+        self.assertIsNone(casos.obter(self.conn, ctx.caso["id"])["primeiro_aviso_em"])
+        self.assertEqual((self.caso(ctx)["situacao"], self.vencidos(60)), ("ABERTO", []))
+
+    def test_fila_de_nivel_3_usa_o_relogio_de_30_minutos(self):
+        ctx = self.ctx(envio_real=True, nivel=3)
+        fer.enviar_ao_embarcador(ctx, "Motorista na fila de descarga.", "FILA_DESCARGA")
+        self.assertEqual(casos.obter(self.conn, ctx.caso["id"])["relogio"], "FILA_N3")
+        self.assertEqual(casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=29)), [])
+        self.assertEqual(len(casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=30))), 1)
+
+    def test_fila_sem_nivel_confirmado_ou_sem_pedido_e_provisoria(self):
+        for caso in ({"codigo": "PS-CNPJ-FORA-DA-PLANILHA"}, {"codigo": None}, {"codigo": "PS-999"}):
+            with self.subTest(caso):
+                ctx = self.ctx(parada_id=None, **caso)
+                fer.enviar_ao_embarcador(ctx, "Motorista na fila.", "FILA_DESCARGA")
+                self.assertEqual(self.caso(ctx)["relogio"], "FILA_PROVISORIO")
+
+    def test_ultima_parada_em_aberto_usa_o_relogio_dela(self):
+        self.baixar("PS-200")
+        self.baixar("PS-CNPJ-FORA-DA-PLANILHA")
+        ctx = self.ctx()
+        fer.enviar_ao_embarcador(ctx, "Ninguém atende.", "OUTRA")
+        self.assertEqual(self.caso(ctx)["relogio"], "ULTIMA_PARADA")
+
+    def test_cobranca_conta_uma_vez_por_rodada_e_agenda_a_seguinte(self):
+        ctx = replace(self.ctx_com_aviso(minutos_atras=7), gatilho=fer.GATILHO_COBRANCA + "; x")
+        fer.executar(ctx, "enviar_ao_embarcador", {"texto": "Alguma posição?", "situacao": "OUTRA"})
+        fer.executar(ctx, "enviar_ao_embarcador", {"texto": "O pedido é o PS-100.", "situacao": "OUTRA"})
+        caso = self.caso(ctx)
+        self.assertEqual((caso["cobrancas"], caso["ultima_cobranca_em"]), (1, ec._txt(T0)))
+        self.assertEqual([e["dados"].get("cobranca_agendada") for e in self.eventos(ctx)], [True, None])
+        self.assertEqual((self.vencidos(6), len(self.vencidos(7))), ([], 1))   # os 14 do primeiro aviso
+
+    def test_cobranca_que_falhou_nao_conta_e_pode_ser_refeita(self):
+        ctx = replace(self.ctx_com_aviso(minutos_atras=7), gatilho=fer.GATILHO_COBRANCA, enviar=self._enviar(True))
+        fer.enviar_ao_embarcador(ctx, "Alguma posição?", "OUTRA")
+        self.assertEqual((self.caso(ctx)["cobrancas"], ctx.gatilho), (0, fer.GATILHO_COBRANCA))
+
+    def test_cobranca_depois_do_aguardar_vencido_recomeca_o_relogio(self):
+        ctx = replace(self.ctx_com_aviso(minutos_atras=40, cobrancas=2, aguardar_ate=T0),
+                      gatilho=fer.GATILHO_COBRANCA)
+        fer.enviar_ao_embarcador(ctx, "Conseguiu verificar?", "OUTRA")
+        caso = self.caso(ctx)
+        self.assertEqual((caso["cobrancas"], caso["primeiro_aviso_em"], caso["aguardar_ate"]), (0, ec._txt(T0), None))
+        self.assertEqual((self.vencidos(6), len(self.vencidos(7))), ([], 1))
+
+    def test_nota_sem_pedido_nao_recomeca_os_21_minutos(self):
+        ctx = replace(self.ctx_com_aviso(minutos_atras=14, cobrancas=1, relogio="NOTA_SEM_PEDIDO", aguardar_ate=T0),
+                      gatilho=fer.GATILHO_COBRANCA)
+        fer.enviar_ao_embarcador(ctx, "Conseguiu o número?", "NOTA_SEM_PEDIDO")
+        caso = self.caso(ctx)
+        self.assertEqual((caso["cobrancas"], caso["primeiro_aviso_em"]), (2, ec._txt(T0 - timedelta(minutes=14))))
+
+
+class TestOrdemFinal(Base):
+    def test_aguardar_sem_tempo_dito_usa_15_minutos_e_agenda_a_volta(self):
+        ctx = self.ctx(envio_real=True)
+        fer.dar_ordem_final(ctx, "AGUARDAR", "PALAVRA_EMBARCADOR", "aguarda um pouco", -1, -1,
+                            "O embarcador pediu para aguardar.")
+        self.assertTrue(casos.obter(self.conn, ctx.caso["id"])["aguardar_ate"])
+        self.assertEqual(casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=14)), [])
+        self.assertEqual(len(casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=15))), 1)
+
+    def test_retorno_sem_citacao_do_embarcador_e_recusado_e_nada_sai(self):
+        ctx = self.ctx(envio_real=True)
+        r = fer.dar_ordem_final(ctx, "RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR",
+                                "pode voltar", -1, -1, "Pode voltar com a mercadoria.")
+        self.assertIn("recusado", r); self.assertEqual(self.enviados, [])
+        self.assertEqual([e["tipo"] for e in self.eventos(ctx)], ["RECUSA"])
+
+    def test_retorno_com_a_palavra_do_embarcador_sai(self):
+        ctx = self.ctx()
+        casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0, papel="EMBARCADOR", texto="Pode voltar.")
+        r = fer.dar_ordem_final(ctx, "RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", "pode voltar", -1, -1,
+                                "O embarcador disse que pode voltar.")
+        self.assertNotIn("recusado", r)
+        self.assertEqual(self.enviados[0][0], MOTORISTA)
+        self.assertEqual(self.eventos(ctx)[-1]["dados"]["ordem"], "RETORNAR_COM_MERCADORIA")
+
+    def test_seguir_sem_resposta_antes_dos_21_e_recusado(self):
+        ctx = self.ctx_com_aviso(minutos_atras=15, cobrancas=2)
+        self.assertIn("recusado", fer.dar_ordem_final(ctx, "SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1,
+                                                      "Pode seguir."))
+
+    def test_seguir_sem_resposta_aos_21_sai_mas_nao_na_ultima_parada(self):
+        ordem = ("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
+        ctx = self.ctx_com_aviso(21, 2, ultima_cobranca=T0 - timedelta(minutes=7))
+        self.assertNotIn("recusado", fer.dar_ordem_final(ctx, *ordem))
+        self.baixar("PS-200")   # no meio da espera; o relogio do caso continua PADRAO
+        self.baixar("PS-CNPJ-FORA-DA-PLANILHA")
+        self.assertIn("ultima parada", fer.dar_ordem_final(ctx, *ordem)["recusado"])
+
+    def test_sem_aviso_ao_embarcador_a_recusa_diz_que_falta_avisar(self):
+        r = fer.dar_ordem_final(self.ctx(), "SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
+        self.assertIn("ainda nao saiu", r["recusado"])
+
+    def test_portaria_pela_regra_3_segura_o_encerramento_ate_informar_o_embarcador(self):
+        ctx = self.ctx(envio_real=True)
+        self.assertNotIn("recusado", fer.dar_ordem_final(
+            ctx, "ENTREGAR_NA_PORTARIA", "REGRA", "", 3, -1,
+            "Pode entregar na portaria. Me diga o nome de quem recebeu."))
+        self.assertEqual([l["motivo"] for l in self.vencidos(10)], ["cobrar nome de quem recebeu na portaria"])
+        ctx = self.recarregar(ctx)
+        self.assertEqual(fer.encerrar_caso(ctx, "ENTREGUE_NA_PORTARIA"), {"recusado": "falta informar o embarcador"})
+        fer.enviar_ao_embarcador(ctx, "Entregue na portaria às 10:42 para o José.", "OUTRA")
+        self.assertNotIn("recusado", fer.encerrar_caso(self.recarregar(ctx), "ENTREGUE_NA_PORTARIA"))
+
+    def _portaria(self, ctx):
+        r = fer.dar_ordem_final(ctx, "ENTREGAR_NA_PORTARIA", "REGRA", "", 3, -1, "Pode entregar na portaria.")
+        self.assertEqual(self.caso(ctx)["pendente_informar_embarcador"], 1)
+        return r
+
+    def test_regra_sem_grupo_do_embarcador_encerra_depois_de_avisar_o_tratativas(self):
+        ctx = self.ctx(grupo_embarcador_id=None)
+        self.assertIn("avise o Tratativas", self._portaria(ctx)["aviso"])
+        self.assertEqual(fer.encerrar_caso(self.recarregar(ctx), "x"), {"recusado": "falta informar o embarcador"})
+        falhou = replace(self.recarregar(ctx), enviar=self._enviar(True))
+        fer.avisar_tratativas(falhou, "INFORMAR", "LOGISTICA", "Avisem o embarcador.")
+        self.assertIn("recusado", fer.encerrar_caso(self.recarregar(ctx), "x"))   # o aviso nao saiu
+        fer.avisar_tratativas(self.recarregar(ctx), "INFORMAR", "LOGISTICA", "Avisem o embarcador.")
+        self.assertNotIn("recusado", fer.encerrar_caso(self.recarregar(ctx), "x"))
+
+    def test_regra_com_grupo_do_embarcador_nao_encerra_so_com_aviso_ao_tratativas(self):
+        ctx = self.ctx()
+        self.assertNotIn("aviso", self._portaria(ctx))
+        fer.avisar_tratativas(self.recarregar(ctx), "INFORMAR", "LOGISTICA", "Liberei na portaria.")
+        self.assertEqual(fer.encerrar_caso(self.recarregar(ctx), "x"), {"recusado": "falta informar o embarcador"})
+
+    def test_ordem_que_nao_saiu_nao_muda_o_caso(self):
+        ctx = self.ctx(envio_falha=True)
+        r = fer.dar_ordem_final(ctx, "ENTREGAR_NA_PORTARIA", "REGRA", "", 3, -1, "Pode entregar na portaria.")
+        self.assertEqual(r, {"recusado": "o envio falhou"})
+        self.assertEqual((self.caso(ctx)["pendente_informar_embarcador"], self.vencidos(60)), (0, []))
+
+
+class TestTratativas(Base):
+    def test_tratativas_marca_o_responsavel(self):
+        ctx = self.ctx(envio_real=True)
+        fer.avisar_tratativas(ctx, "PERGUNTAR", "LOGISTICA", "Motorista relatou acidente na rota 12.")
+        grupo, texto, mencoes = self.enviados[0]
+        self.assertEqual(grupo, "TRAT@g.us"); self.assertEqual(mencoes, ["5511900000001"])
+        self.assertTrue(texto.startswith("@5511900000001"))
+        self.assertNotIn(LOGISTICA, str(self.eventos(ctx)))   # o caso vai para a IA: sem telefone
+
+    def test_perguntar_espera_a_equipe_e_agenda_7_e_14(self):
+        ctx = self.ctx()
+        fer.avisar_tratativas(ctx, "PERGUNTAR", "ATENDIMENTO", "Podem ver?")
+        self.assertEqual(self.enviados[0][2], [ATENDIMENTO])
+        self.assertEqual(self.caso(ctx)["situacao"], "AGUARDANDO_EQUIPE")
+        self.assertEqual([len(self.vencidos(m)) for m in (6, 7, 13, 14)], [0, 1, 1, 2])
+        self.assertEqual({l["motivo"] for l in self.vencidos(14)}, {"cobrar o Tratativas"})
+
+    def test_cobrar_o_tratativas_nao_agenda_outras_cobrancas(self):
+        fer.avisar_tratativas(replace(self.ctx(), gatilho="cobrar o Tratativas"), "PERGUNTAR", "LOGISTICA", "E aí?")
+        self.assertEqual(self.vencidos(60), [])
+
+    def test_informar_nao_espera_resposta(self):
+        ctx = self.ctx()
+        fer.avisar_tratativas(ctx, "INFORMAR", "LOGISTICA", "Liberei na portaria.")
+        self.assertEqual((self.caso(ctx)["situacao"], self.vencidos(60)), ("ABERTO", []))
+
+    def test_sem_configuracao_recusa_no_real_e_simula_na_sombra(self):
+        self.config["assistente_whatsapp"] = {}
+        ctx = self.ctx(envio_real=True)
+        self.assertEqual(fer.avisar_tratativas(ctx, "PERGUNTAR", "LOGISTICA", "Podem ver?"),
+                         {"recusado": "Tratativas nao configurado"})
+        self.assertEqual([e["tipo"] for e in self.eventos(ctx)], ["ERRO"])
+        ctx = replace(ctx, envio_real=False)
+        self.assertNotIn("recusado", fer.avisar_tratativas(ctx, "PERGUNTAR", "LOGISTICA", "Podem ver?"))
+        self.assertEqual(self.caso(ctx)["situacao"], "AGUARDANDO_EQUIPE")
+
+
+class TestDemandaLembreteEncerrar(Base):
+    def total(self):
+        return self.conn.execute("SELECT COUNT(*) FROM demandas").fetchone()[0]
+
+    def test_demanda_em_sombra_nao_cria_linha(self):
+        ctx = self.ctx_embarcador(envio_real=False)
+        r = fer.abrir_demanda(ctx, "Reenviar XML do PS-100", "pedido do embarcador", 1, "NORMAL")
+        self.assertNotIn("recusado", r)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM demandas").fetchone()[0], 0)
+        self.assertTrue(self.eventos(ctx)[-1]["dados"]["simulado"])
+
+    def test_demanda_real_fica_ligada_ao_caso(self):
+        ctx = self.ctx_embarcador()
+        r = fer.abrir_demanda(ctx, "Reenviar XML do PS-100", "pedido do embarcador", 1, "ALTA")
+        d = self.conn.execute("SELECT * FROM demandas").fetchone()
+        self.assertEqual((d["origem"], d["origem_ref"], d["criado_por"], d["criado_por_nome"], d["pedido_codigo"],
+                          d["prioridade"]), ("assistente_whatsapp", f"caso:{ctx.caso['id']}", "assistente",
+                                             "Assistente Fresh Log", "PS-100", "ALTA"))
+        self.assertEqual((r["demanda_id"], r["ja_existia"]), (d["id"], False))
+        self.assertTrue(fer.abrir_demanda(ctx, "Outra coisa", "", 1, "NORMAL")["ja_existia"])
+
+    def test_demanda_com_equipe_inexistente_ou_titulo_ruim_diz_o_motivo(self):
+        ctx = self.ctx_embarcador()
+        self.assertIn("equipe", fer.abrir_demanda(ctx, "Reenviar XML", "", 999, "NORMAL")["recusado"])
+        self.assertIn("título", fer.abrir_demanda(ctx, "x" * 200, "", 1, "NORMAL")["recusado"])
+        self.assertEqual((self.total(), len(self.eventos(ctx, "RECUSA"))), (0, 2))
+
+    def test_lembrar_em_agenda_a_volta(self):
+        ctx = self.ctx()
+        self.assertNotIn("recusado", fer.lembrar_em(ctx, 20, "ver se a doca abriu"))
+        self.assertEqual((self.vencidos(19), [l["motivo"] for l in self.vencidos(20)]), ([], ["ver se a doca abriu"]))
+        self.assertIn("recusado", fer.lembrar_em(ctx, 0, "já"))
+
+    def test_encerrar_cancela_lembretes_e_nao_muda_desfecho_de_caso_encerrado(self):
+        ctx = self.ctx()
+        fer.lembrar_em(ctx, 20, "x")
+        fer.encerrar_caso(ctx, "RESOLVIDO")
+        self.assertEqual(self.vencidos(60), [])
+        self.assertIn("recusado", fer.encerrar_caso(self.recarregar(ctx), "OUTRO"))
+        self.assertEqual(self.caso(ctx)["desfecho"], "RESOLVIDO")
+
+
+class TestExecutar(Base):
+    def test_toda_ferramenta_tem_funcao_com_os_parametros_do_esquema(self):
+        self.assertEqual({f["name"] for f in fer.FERRAMENTAS}, set(fer._FUNCOES))
+        for f in fer.FERRAMENTAS:
+            parametros = list(inspect.signature(fer._FUNCOES[f["name"]]).parameters)
+            self.assertEqual(parametros, ["ctx", *f["input_schema"]["properties"]], f["name"])
+
+    def test_consulta_vira_evento_e_a_negada_vira_recusa(self):
+        ctx = self.ctx()
+        r = fer.executar(ctx, "consultar_pedido", {"codigo": "PS-100"})
+        self.assertEqual(r["codigo"], "PS-100")
+        fer.executar(ctx, "consultar_pedido", {"codigo": "PS-999"})
+        consulta_, recusa = self.eventos(ctx)
+        self.assertEqual((consulta_["tipo"], consulta_["dados"]),
+                         ("CONSULTA", {"ferramenta": "consultar_pedido", "entrada": {"codigo": "PS-100"},
+                                       "resultado": r}))
+        self.assertEqual((recusa["tipo"], recusa["texto"]), ("RECUSA", "pedido nao pertence a este grupo"))
+
+    def test_ferramenta_desconhecida(self):
+        self.assertEqual(fer.executar(self.ctx(), "apagar_tudo", {}), {"recusado": "ferramenta desconhecida"})
+
+    def test_cada_ferramenta_ve_o_caso_como_a_anterior_deixou(self):
+        ctx = self.ctx()
+        fer.executar(ctx, "dar_ordem_final", {
+            "ordem": "ENTREGAR_NA_PORTARIA", "base": "REGRA", "citacao": "", "regra": 3, "minutos": -1,
+            "texto": "Pode entregar na portaria."})
+        self.assertEqual(fer.executar(ctx, "encerrar_caso", {"desfecho": "x"}),
+                         {"recusado": "falta informar o embarcador"})
+
+    def test_teto_de_mensagens_manda_o_caso_ao_tratativas_uma_vez(self):
+        ctx = self.ctx(envio_real=True)
+        for _ in range(6):
+            fer.executar(ctx, "enviar_ao_motorista", {"texto": "oi"}); ctx = self.recarregar(ctx)
+        self.assertIn("recusado", fer.executar(ctx, "enviar_ao_motorista", {"texto": "oi"}))
+        self.assertIn("recusado", fer.executar(self.recarregar(ctx), "enviar_ao_motorista", {"texto": "oi"}))
+        self.assertEqual(sum(1 for g, _, _ in self.enviados if g == "TRAT@g.us"), 1)
+
+    def test_teto_avisa_de_novo_se_estourar_depois_de_mensagem_nova(self):
+        self.config["assistente_whatsapp"]["teto_mensagens_caso"] = 1
+        ctx = self.ctx()
+        for _ in range(2):
+            casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0, papel="MOTORISTA", texto="oi")
+            for _ in range(3):
+                fer.executar(ctx, "enviar_ao_motorista", {"texto": "oi"})
+        self.assertEqual([g for g, _, _ in self.enviados], [MOTORISTA, TRATATIVAS] * 2)
+
+    def test_aviso_automatico_do_teto_nao_conta_como_informar_o_embarcador(self):
+        self.config["assistente_whatsapp"]["teto_mensagens_caso"] = 1
+        ctx = self.ctx(grupo_embarcador_id=None)
+        fer.dar_ordem_final(ctx, "ENTREGAR_NA_PORTARIA", "REGRA", "", 3, -1, "Pode entregar na portaria.")
+        fer.executar(ctx, "enviar_ao_motorista", {"texto": "oi"})
+        self.assertEqual(self.enviados[-1][0], TRATATIVAS)
+        self.assertEqual(self.caso(ctx)["pendente_informar_embarcador"], 1)
+
+    def test_teto_nao_barra_a_cobranca_agendada_e_barra_o_resto(self):
+        self.config["assistente_whatsapp"]["teto_mensagens_caso"] = 1
+        ctx = self.ctx_com_aviso(minutos_atras=7)
+        fer.enviar_ao_motorista(ctx, "Estou vendo.")
+        ctx.gatilho = fer.GATILHO_COBRANCA
+        cobrar = ("enviar_ao_embarcador", {"texto": "Alguma posição?", "situacao": "OUTRA"})
+        self.assertIn("teto", fer.executar(ctx, "enviar_ao_motorista", {"texto": "oi"})["recusado"])
+        self.assertNotIn("recusado", fer.executar(ctx, *cobrar))
+        self.assertEqual((self.enviados[-1][0], self.caso(ctx)["cobrancas"]), (EMBARCADOR, 1))
+        self.assertIn("teto", fer.executar(ctx, *cobrar)["recusado"])   # a segunda da rodada nao e cobranca
+
+    def test_excecao_na_ferramenta_vira_erro_sem_texto(self):
+        r = fer.executar(self.ctx_que_explode(), "consultar_rota", {"dia": "HOJE"})
+        self.assertEqual(r, {"recusado": "erro interno"})
+
+    def test_erro_guarda_so_o_tipo_e_desfaz_o_que_ficou_pela_metade(self):
+        ctx = self.ctx()
+
+        def quebra(ctx):
+            ctx.conn.execute("UPDATE assistente_casos SET desfecho = 'pela metade'")
+            raise ValueError("11988887777")
+        with mock.patch.dict(fer._FUNCOES, {"consultar_ofertas": quebra}), self.assertLogs(fer.logger, "WARNING") as log:
+            fer.executar(ctx, "consultar_ofertas", {})
+        evento, = self.eventos(ctx)
+        self.assertEqual((evento["tipo"], evento["texto"]), ("ERRO", "ValueError"))
+        self.assertNotIn("11988887777", str(evento) + str(log.output))
+        self.assertIsNone(self.caso(ctx)["desfecho"])
+
+
+if __name__ == "__main__":
+    unittest.main()

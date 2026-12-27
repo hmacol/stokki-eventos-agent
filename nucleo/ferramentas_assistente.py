@@ -2,11 +2,16 @@
 """
 ferramentas_assistente.py
 
-Ferramentas que o agente do assistente de WhatsApp chama (27/12/2026). Por enquanto, as de CONSULTA:
-motorista, rota, pedido, ofertas e despesas. Sao a fronteira de privacidade do agente: cada uma so
+Ferramentas que o agente do assistente de WhatsApp chama (27/12/2026), sempre por `executar`.
+
+CONSULTA: motorista, rota, pedido, ofertas e despesas. Sao a fronteira de privacidade do agente: cada uma so
 devolve o que e do dono do grupo onde o caso acontece (Contexto.grupo, item de
 ouvidos_whatsapp.grupos_lidos), e consultar_pedido nunca devolve telefone nem dinheiro. Todo resultado
 e um dict serializavel montado campo a campo; negada, a consulta devolve {"recusado": "<motivo>"}.
+
+ACAO: mensagem ao motorista, ao embarcador e ao Tratativas, ordem final, demanda, lembrete e encerramento. Cada
+uma passa pelas travas (travas_assistente) antes de virar envio, grava o proprio evento no caso (ACAO ou RECUSA
+com o motivo) e, sem Contexto.envio_real (sombra), so registra o que faria.
 
 Nada aqui escreve na Stokki nem na Vuupt. Os horarios do nucleo ja estao em hora local. Rede so no valor
 da oferta de rascunho (Google Routes, a mesma conta da tela do app, com chave no config).
@@ -29,7 +34,8 @@ for _pasta in (str(_RAIZ), str(_RAIZ / "painel_agentes")):
 
 import documentos_email  # noqa: E402  (painel_agentes/documentos_email.py)
 from notificacao_entregas import situacao_canhoto  # noqa: E402
-from nucleo import banco, consulta, espera_cliente as ec, ofertas_rota_enviada, operacao  # noqa: E402
+from nucleo import banco, casos_whatsapp as casos, consulta, espera_cliente as ec, ofertas_rota_enviada  # noqa: E402
+from nucleo import operacao, tempos_assistente as tempos, travas_assistente as travas  # noqa: E402
 from nucleo.normalizacao import normalizar_codigo  # noqa: E402
 from regras import complexidade_entrega as ce, feriados, motoristas_banco  # noqa: E402
 from regras.categoria_cliente import _cnpj_valido  # noqa: E402
@@ -42,6 +48,12 @@ logger = logging.getLogger("nucleo.ferramentas_assistente")
 DIAS_PRESENCA = 7     # de hoje em diante
 DIAS_DESPESAS = 30    # de hoje para tras, pela data da rota
 AVISO_NAO_LIBERADA = "As rotas ficam visiveis a meia-noite."
+
+GATILHO_COBRANCA = "cobranca devida"         # comeco de Contexto.gatilho quando o relogio manda cobrar o embarcador
+MOTIVO_TRATATIVAS = "cobrar o Tratativas"    # motivo do lembrete e, na volta, comeco do gatilho
+MIN_AGUARDAR = 15          # AGUARDAR sem tempo dito
+MIN_NOME_PORTARIA = 10
+TETO_MENSAGENS = 6         # padrao de assistente_whatsapp.teto_mensagens_caso
 
 _ENTREGUES = (banco.PARADA_ENTREGUE, banco.PARADA_PARCIAL)
 # Na parada, EM_ROTA quer dizer "motorista no local"; no pedido, "saiu para entrega".
@@ -507,9 +519,281 @@ def consultar_despesas(ctx: Contexto) -> dict:
     return {"periodo": f"rotas desde {desde:%d/%m/%Y}", "despesas": despesas}
 
 
+# ── Acoes: registro, envio e recusa ────────────────────────────────────────────
+
+def _registrar_acao(ctx: Contexto, ferramenta: str, texto: str = "", wa_id: str | None = None, **dados) -> None:
+    casos.registrar_evento(ctx.conn, ctx.caso["id"], "ACAO", ctx.agora, papel="ASSISTENTE", texto=texto, wa_id=wa_id,
+                           dados={"ferramenta": ferramenta, "simulado": not ctx.envio_real, **dados})
+
+
+def _recusar(ctx: Contexto, ferramenta: str, motivo: str, **tentativa) -> dict:
+    casos.registrar_evento(ctx.conn, ctx.caso["id"], "RECUSA", ctx.agora, texto=motivo,
+                           dados={"ferramenta": ferramenta, **tentativa})
+    return {"recusado": motivo}
+
+
+def _enviar(ctx: Contexto, ferramenta: str, grupo_id: str, texto: str, *, mencao: str = "", **dados) -> dict | None:
+    """Manda (ou simula, em sombra) e registra a ACAO; devolve a recusa se nao saiu, None se saiu. O evento guarda
+    o texto sem assinatura nem o numero marcado: ele volta para a IA na ficha do caso."""
+    wa_id = None
+    if ctx.envio_real:
+        saiu, wa_id = ctx.enviar(grupo_id, (f"@{mencao} " if mencao else "") + texto + ec.ASSINATURA,
+                                 [mencao] if mencao else None)
+        if not saiu:
+            return _recusar(ctx, ferramenta, "o envio falhou", texto=texto)
+    _registrar_acao(ctx, ferramenta, texto, wa_id, **dados)
+    return None
+
+
+def _gravar(ctx: Contexto, **campos) -> None:
+    casos.atualizar(ctx.conn, ctx.caso["id"], **campos)
+
+
+def _lembrar(ctx: Contexto, quando: datetime, motivo: str) -> None:
+    casos.agendar_lembrete(ctx.conn, ctx.caso["id"], quando, motivo)
+
+
+# ── Acoes: motorista e embarcador ──────────────────────────────────────────────
+
+def _enviar_ao_motorista(ctx: Contexto, ferramenta: str, texto: str, **dados) -> dict | None:
+    if ctx.grupo["papel"] != "MOTORISTA":   # o grupo de origem e do embarcador: nao e lugar de falar com motorista
+        return _recusar(ctx, ferramenta, "este caso nao tem grupo de motorista", texto=texto)
+    return _enviar(ctx, ferramenta, ctx.caso["grupo_id"], texto, **dados)
+
+
+def enviar_ao_motorista(ctx: Contexto, texto: str) -> dict:
+    return _enviar_ao_motorista(ctx, "enviar_ao_motorista", texto) or {"ok": True}
+
+
+def _nivel_do_caso(ctx: Contexto) -> tuple[int | None, bool]:
+    """(nivel do destinatario, provisorio), pela mesma regra de consultar_pedido; (None, False) sem pedido do grupo
+    ou sem documento."""
+    codigo = normalizar_codigo(ctx.caso["codigo"])
+    achado = _pedido_do_grupo(ctx, codigo) if codigo else None
+    nivel = achado and dados_do_destinatario(ctx.config, achado[0].get("destinatario_codigo"))["nivel"]
+    return (nivel["valor"], nivel["provisorio"]) if nivel else (None, False)
+
+
+def _ultima_parada(ctx: Contexto) -> bool:
+    """Se, agora, nenhuma outra parada da rota do caso esta em aberto. Caso sem rota: False."""
+    if not ctx.caso["rota_id"]:
+        return False
+    abertas = {p["id"] for p in ctx.conn.execute("SELECT id, situacao FROM nucleo_paradas WHERE rota_id = ?",
+                                                 (ctx.caso["rota_id"],)).fetchall() if ec.parada_em_aberto(p)}
+    if ctx.caso["parada_id"] is None:
+        return len(abertas) == 1
+    return not abertas - {ctx.caso["parada_id"]}
+
+
+def _relogio_depois_do_envio(ctx: Contexto, situacao: str, cobranca: bool) -> dict:
+    """Colunas do relogio a gravar se esta mensagem ao embarcador sair: o primeiro aviso o inicia, a cobranca o faz
+    andar, e o prazo de aguardar vencido o recomeca (menos na nota sem pedido, que conta sempre do primeiro).
+    So parada tem relogio: nos outros casos ninguem espera no local, e responder uma pergunta nao vira cobranca."""
+    caso, aguardar_ate = ctx.caso, ec._ler(ctx.caso["aguardar_ate"])
+    if caso["tipo"] != "PARADA":
+        return {}
+    venceu = aguardar_ate is not None and ctx.agora >= aguardar_ate
+    if not caso["primeiro_aviso_em"]:
+        campos = {"relogio": tempos.relogio_do_caso(situacao, *_nivel_do_caso(ctx), _ultima_parada(ctx)),
+                  "primeiro_aviso_em": ctx.agora, "situacao": "AGUARDANDO_EMBARCADOR"}
+        return {**campos, "aguardar_ate": None} if venceu else campos
+    if not cobranca:
+        return {}
+    campos = {"cobrancas": caso["cobrancas"] + 1, "ultima_cobranca_em": ctx.agora}
+    if venceu and caso["relogio"] != "NOTA_SEM_PEDIDO":
+        campos |= {"cobrancas": 0, "primeiro_aviso_em": ctx.agora, "aguardar_ate": None}
+    return campos
+
+
+def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str) -> dict:
+    nome, caso = "enviar_ao_embarcador", ctx.caso
+    if not caso["grupo_embarcador_id"]:
+        return _recusar(ctx, nome, "embarcador sem grupo: o motorista aguarda e a equipe decide; pergunte no Tratativas",
+                        texto=texto)
+    palavra = travas.palavra_de_cobranca(texto)
+    if palavra:
+        return _recusar(ctx, nome, f'mensagem ao embarcador nao pode falar em cobranca: tire "{palavra}"', texto=texto)
+    if not travas.pode_iniciar_com_embarcador(caso["tipo"], ctx.agora):
+        return _recusar(ctx, nome, "fora do horario de falar com o embarcador neste caso (7h as 19h)", texto=texto)
+    cobranca = ctx.gatilho.startswith(GATILHO_COBRANCA)
+    campos = _relogio_depois_do_envio(ctx, situacao, cobranca)   # antes do envio: se der erro, nada saiu
+    recusa = _enviar(ctx, nome, caso["grupo_embarcador_id"], texto, **({"cobranca_agendada": True} if cobranca else {}))
+    if recusa:
+        return recusa
+    if cobranca:
+        ctx.gatilho = ""   # so o primeiro envio da rodada e a cobranca
+    _gravar(ctx, pendente_informar_embarcador=0, **campos)
+    if campos:
+        novo = casos.obter(ctx.conn, caso["id"])
+        passo = tempos.proximo_passo(novo["relogio"], ec._ler(novo["primeiro_aviso_em"]), novo["cobrancas"],
+                                     ec._ler(novo["ultima_cobranca_em"]), ec._ler(novo["aguardar_ate"]), ctx.agora)
+        _lembrar(ctx, passo["quando"], "relogio do embarcador")
+    return {"ok": True}
+
+
+def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: int, minutos: int, texto: str) -> dict:
+    nome, caso = "dar_ordem_final", ctx.caso
+    decisao = {"ordem": ordem, "base": base, "citacao": citacao, "regra": regra, "minutos": minutos}
+    # caso sem relogio ainda nao avisou o embarcador: com PADRAO a recusa diz isso, e nao "relogio desconhecido"
+    liberar = tempos.pode_liberar_sem_resposta(
+        caso["relogio"] or "PADRAO", ec._ler(caso["primeiro_aviso_em"]), caso["cobrancas"], ctx.agora,
+        ultima_cobranca=ec._ler(caso["ultima_cobranca_em"]), aguardar_ate=ec._ler(caso["aguardar_ate"]))
+    motivo = travas.validar_ordem(ordem, base, citacao=citacao, regra=regra,
+                                  eventos=casos.eventos(ctx.conn, caso["id"]), liberar=liberar,
+                                  relogio=caso["relogio"], ultima_parada=_ultima_parada(ctx))
+    if motivo:
+        return _recusar(ctx, nome, motivo, texto=texto, **decisao)
+    recusa = _enviar_ao_motorista(ctx, nome, texto, **decisao)
+    if recusa:
+        return recusa
+    resultado = {"ok": True}
+    if base == "REGRA":
+        _gravar(ctx, pendente_informar_embarcador=1)
+        if not caso["grupo_embarcador_id"]:
+            resultado["aviso"] = "embarcador sem grupo: avise o Tratativas para a equipe informar o embarcador"
+    if ordem == "AGUARDAR":
+        ate = ctx.agora + timedelta(minutes=minutos if minutos > 0 else MIN_AGUARDAR)
+        _gravar(ctx, aguardar_ate=ate)
+        _lembrar(ctx, ate, "venceu o prazo de aguardar")
+    elif ordem == "ENTREGAR_NA_PORTARIA":
+        _lembrar(ctx, ctx.agora + timedelta(minutes=MIN_NOME_PORTARIA), "cobrar nome de quem recebeu na portaria")
+    return resultado
+
+
+# ── Acoes: equipe, lembrete e encerramento ─────────────────────────────────────
+
+def _assistente(ctx: Contexto) -> dict:
+    return ctx.config.get("assistente_whatsapp") or {}
+
+
+def _avisar_tratativas(ctx: Contexto, tipo: str, responsavel: str, texto: str, **dados) -> dict:
+    cfg = _assistente(ctx).get("tratativas") or {}
+    grupo_id, numero = (str(cfg.get(chave) or "").strip() for chave in ("grupo_id", responsavel.lower()))
+    if ctx.envio_real and not (grupo_id and numero):
+        motivo = "Tratativas nao configurado"
+        casos.registrar_evento(ctx.conn, ctx.caso["id"], "ERRO", ctx.agora, texto=motivo,
+                               dados={"ferramenta": "avisar_tratativas"})
+        return {"recusado": motivo}
+    recusa = _enviar(ctx, "avisar_tratativas", grupo_id, texto, mencao=numero, tipo=tipo, responsavel=responsavel,
+                     **dados)
+    if recusa:
+        return recusa
+    if tipo == "PERGUNTAR":
+        _gravar(ctx, situacao="AGUARDANDO_EQUIPE")
+        if not ctx.gatilho.startswith(MOTIVO_TRATATIVAS):   # a propria cobranca nao abre outras duas
+            for minutos in tempos.MIN_COBRANCAS:
+                _lembrar(ctx, ctx.agora + timedelta(minutes=minutos), MOTIVO_TRATATIVAS)
+    return {"ok": True}
+
+
+def avisar_tratativas(ctx: Contexto, tipo: str, responsavel: str, texto: str) -> dict:
+    resultado = _avisar_tratativas(ctx, tipo, responsavel, texto)
+    if "recusado" not in resultado and not ctx.caso["grupo_embarcador_id"]:
+        _gravar(ctx, pendente_informar_embarcador=0)   # sem grupo, quem informa o embarcador e a equipe
+    return resultado
+
+
+def abrir_demanda(ctx: Contexto, titulo: str, descricao: str, equipe_id: int, prioridade: str) -> dict:
+    """Uma demanda por caso: a segunda devolve a que ja existe (ja_existia = True)."""
+    import demandas   # painel_agentes/demandas.py; tardio: puxa o Flask
+    nome, pedido = "abrir_demanda", {"titulo": titulo, "descricao": descricao, "equipe_id": equipe_id,
+                                     "prioridade": prioridade}
+    if equipe_id not in {e["id"] for e in demandas.equipes_ativas(ctx.conn)}:
+        return _recusar(ctx, nome, f"equipe {equipe_id} nao existe ou esta inativa", **pedido)
+    criada = {}
+    if ctx.envio_real:
+        try:
+            d = demandas.criar_de_sistema(
+                ctx.conn, titulo=titulo, equipe_id=equipe_id, origem="assistente_whatsapp",
+                origem_ref=f"caso:{ctx.caso['id']}", usuario="assistente", autor="Assistente Fresh Log",
+                descricao=descricao, prioridade=prioridade, pedido_codigo=ctx.caso["codigo"])
+        except demandas.ErroDemanda as e:   # titulo ou descricao fora do tamanho
+            return _recusar(ctx, nome, str(e), **pedido)
+        criada = {"demanda_id": d["id"], "ja_existia": d["ja_existia"]}
+    _registrar_acao(ctx, nome, titulo, **pedido, **criada)
+    return {"ok": True, **criada}
+
+
+def lembrar_em(ctx: Contexto, minutos: int, motivo: str) -> dict:
+    if minutos <= 0:
+        return _recusar(ctx, "lembrar_em", "minutos precisa ser maior que zero", minutos=minutos)
+    _lembrar(ctx, ctx.agora + timedelta(minutes=minutos), motivo)
+    _registrar_acao(ctx, "lembrar_em", motivo, minutos=minutos)
+    return {"ok": True}
+
+
+def encerrar_caso(ctx: Contexto, desfecho: str) -> dict:
+    if ctx.caso["situacao"] == "ENCERRADO":
+        return _recusar(ctx, "encerrar_caso", "o caso ja esta encerrado", desfecho=desfecho)
+    if ctx.caso["pendente_informar_embarcador"]:
+        return _recusar(ctx, "encerrar_caso", "falta informar o embarcador", desfecho=desfecho)
+    _registrar_acao(ctx, "encerrar_caso", desfecho)
+    casos.encerrar(ctx.conn, ctx.caso["id"], desfecho, ctx.agora)
+    return {"ok": True}
+
+
+# ── Executar ───────────────────────────────────────────────────────────────────
+
+_FUNCOES = {f.__name__: f for f in (
+    consultar_motorista, consultar_rota, consultar_pedido, consultar_ofertas, consultar_despesas, enviar_ao_motorista,
+    enviar_ao_embarcador, dar_ordem_final, avisar_tratativas, abrir_demanda, lembrar_em, encerrar_caso)}
+
+
+def _teto_ja_avisado(eventos: list[dict]) -> bool:
+    """Se o Tratativas ja soube deste estouro (mensagem nova de fora zera o teto e comeca outro)."""
+    for e in reversed(eventos):
+        if e["tipo"] == "MENSAGEM" and e["papel"] != "ASSISTENTE":
+            return False
+        if e["dados"].get("teto"):
+            return True
+    return False
+
+
+def _recusa_pelo_teto(ctx: Contexto, nome: str) -> dict | None:
+    eventos, teto = casos.eventos(ctx.conn, ctx.caso["id"]), _assistente(ctx).get("teto_mensagens_caso", TETO_MENSAGENS)
+    if not travas.estourou_teto(eventos, teto):
+        return None
+    if not _teto_ja_avisado(eventos):
+        assunto = " - ".join(t for t in (ctx.caso["codigo"], ctx.caso["assunto"]) if t)
+        _avisar_tratativas(ctx, "PERGUNTAR", "ATENDIMENTO" if ctx.caso["tipo"] == "EMBARCADOR" else "LOGISTICA",
+                           f"Mandei {teto} mensagens neste caso sem resposta nova e parei. Podem assumir? {assunto}",
+                           teto=True)
+    return _recusar(ctx, nome, "teto de mensagens do caso atingido: aguarde mensagem nova; a equipe decide")
+
+
+def _executar(ctx: Contexto, nome: str, entrada: dict) -> dict:
+    if nome not in _FUNCOES:
+        return _recusar(ctx, nome, "ferramenta desconhecida")
+    cobranca = nome == "enviar_ao_embarcador" and ctx.gatilho.startswith(GATILHO_COBRANCA)   # fora do teto
+    recusa = _recusa_pelo_teto(ctx, nome) if nome in travas._FERRAMENTAS_DO_TETO and not cobranca else None
+    if recusa:
+        return recusa
+    resultado = _FUNCOES[nome](ctx, **entrada)
+    if nome in _CONSULTAS:   # as acoes registram o proprio evento
+        if "recusado" in resultado:
+            return _recusar(ctx, nome, resultado["recusado"], entrada=entrada)
+        casos.registrar_evento(ctx.conn, ctx.caso["id"], "CONSULTA", ctx.agora,
+                               dados={"ferramenta": nome, "entrada": entrada, "resultado": resultado})
+    return resultado
+
+
+def executar(ctx: Contexto, nome: str, entrada: dict) -> dict:
+    """Roda a ferramenta que a IA pediu, com o caso relido do banco, e deixa o evento no caso. Nao levanta: erro
+    vira evento ERRO so com o tipo da excecao. Comita; nao chamar com transacao aberta."""
+    ctx.caso = casos.obter(ctx.conn, ctx.caso["id"])
+    try:
+        return _executar(ctx, nome, entrada)
+    except Exception as e:  # noqa: BLE001 - a rodada do agente continua
+        ctx.conn.rollback()
+        logger.warning("Caso %s: ferramenta %s falhou (%s)", ctx.caso["id"], nome, type(e).__name__)
+        casos.registrar_evento(ctx.conn, ctx.caso["id"], "ERRO", ctx.agora, texto=type(e).__name__,
+                               dados={"ferramenta": nome})
+        return {"recusado": "erro interno"}
+
+
 # ── Esquemas ───────────────────────────────────────────────────────────────────
 
-def _esquema(nome: str, descricao: str, **propriedades) -> dict:
+def _esquema(nome: str, descricao: str, /, **propriedades) -> dict:
     return {"name": nome, "description": descricao, "strict": True,
             "input_schema": {"type": "object", "properties": propriedades, "required": list(propriedades),
                              "additionalProperties": False}}
@@ -539,3 +823,55 @@ CONSULTAS = [
              f"Pedágios e outras despesas que o motorista deste grupo lançou nos últimos {DIAS_DESPESAS} dias e a "
              "situação de cada uma (RECEBENDO = ainda faltam fotos). Só em grupo de motorista."),
 ]
+
+_CONSULTAS = {f["name"] for f in CONSULTAS}
+
+_TEXTO = {"type": "string", "description": "Mensagem pronta para enviar, sem assinatura (o programa assina)"}
+
+ACOES = [
+    _esquema("enviar_ao_motorista", "Manda uma mensagem no grupo do motorista deste caso.", texto=_TEXTO),
+    _esquema("enviar_ao_embarcador",
+             "Manda uma mensagem no grupo do embarcador deste caso. Em caso de parada, a primeira inicia o relógio "
+             "de cobrança. Nunca pode falar em cobrança, taxa, multa, custo ou valor de reentrega: é recusada.",
+             texto=_TEXTO,
+             situacao={"type": "string", "enum": list(tempos.SITUACOES),
+                       "description": "FILA_DESCARGA = motorista na fila para descarregar; NOTA_SEM_PEDIDO = nota "
+                                      "recusada por falta do número do pedido; OUTRA = todo o resto"}),
+    _esquema("dar_ordem_final",
+             "Manda ao motorista a decisão sobre a parada, com a base dela. Recusada = nada foi enviado e o motivo "
+             "volta aqui. Campo que não se aplica: \"\" ou -1.",
+             ordem={"type": "string", "enum": list(travas.ORDENS)},
+             base={"type": "string", "enum": list(travas.BASES),
+                   "description": "PALAVRA_EMBARCADOR e ORIENTACAO_EQUIPE exigem citacao; SEM_RESPOSTA só vale para "
+                                  "SEGUIR_SEM_ENTREGAR depois do prazo; REGRA exige o número em regra"},
+             citacao={"type": "string", "description": "Oração inteira, copiada da mensagem que autoriza; \"\" se não "
+                                                       "se aplica"},
+             regra={"type": "integer", "description": "Número da regra que autoriza; -1 se não se aplica"},
+             minutos={"type": "integer", "description": "Só em AGUARDAR: quantos minutos; -1 se não foi dito "
+                                                        f"(usa {MIN_AGUARDAR})"},
+             texto=_TEXTO),
+    _esquema("avisar_tratativas",
+             "Manda uma mensagem no Tratativas, o grupo interno da equipe, marcando o responsável. INFORMAR conta o "
+             "que foi decidido; PERGUNTAR pede uma decisão ou ajuda e deixa o caso esperando a equipe.",
+             tipo={"type": "string", "enum": ["INFORMAR", "PERGUNTAR"]},
+             responsavel={"type": "string", "enum": ["LOGISTICA", "ATENDIMENTO"],
+                          "description": "LOGISTICA: motorista, rota, escala, segurança e dinheiro; ATENDIMENTO: "
+                                         "demanda e dúvida de embarcador"},
+             texto=_TEXTO),
+    _esquema("abrir_demanda",
+             "Registra na tela Demandas um trabalho para a equipe operacional. Uma por caso: ja_existia = true quer "
+             "dizer que nada novo foi criado.",
+             titulo={"type": "string", "description": "De 3 a 120 letras"},
+             descricao={"type": "string", "description": "O pedido, o embarcador e o que ele escreveu"},
+             equipe_id={"type": "integer", "description": "Id de uma equipe ativa"},
+             prioridade={"type": "string", "enum": ["BAIXA", "NORMAL", "ALTA", "URGENTE"]}),
+    _esquema("lembrar_em", "Agenda a volta a este caso daqui a alguns minutos.",
+             minutos={"type": "integer", "description": "Maior que zero"},
+             motivo={"type": "string", "description": "O que verificar na volta"}),
+    _esquema("encerrar_caso",
+             "Encerra o caso e cancela os lembretes. Recusada enquanto faltar informar o embarcador de uma decisão "
+             "tomada por regra.",
+             desfecho={"type": "string", "description": "Como terminou, em poucas palavras. Ex.: ENTREGUE_NA_PORTARIA"}),
+]
+
+FERRAMENTAS = CONSULTAS + ACOES
