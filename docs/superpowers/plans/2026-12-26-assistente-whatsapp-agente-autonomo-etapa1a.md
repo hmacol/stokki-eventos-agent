@@ -526,14 +526,16 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
   - nível, provisório e última parada saem do mesmo código das consultas (o nível de `consultar_pedido`; última parada = a única parada ainda em aberto da rota do caso); caso sem pedido ou sem rota usa `nivel=None` e `ultima_parada=False`;
   - "resposta a um gatilho de cobrança" é o **primeiro** envio ao embarcador de uma rodada em que `ctx.gatilho` começa com `GATILHO_COBRANCA = "cobranca devida"` (constante deste módulo, usada pelas Tarefas 10 e 11); depois de marcar, a função limpa `ctx.gatilho`;
   - envio feito em resposta a um gatilho de cobrança marca `dados["cobranca_agendada"] = True`, soma `cobrancas`, grava `ultima_cobranca_em` e agenda o próximo passo; se a cobrança veio depois de um `aguardar_ate` vencido, zera `cobrancas`, põe `primeiro_aviso_em = agora` e limpa `aguardar_ate`;
-  - limpa `pendente_informar_embarcador`.
-- `dar_ordem_final`: chama `travas.validar_ordem` (com `tempos.pode_liberar_sem_resposta` do caso, passando sempre `ultima_cobranca` e `aguardar_ate`; com `relogio` = o relógio gravado no caso; e com `ultima_parada` calculado na hora, não o de quando o relógio começou: as outras paradas podem ter sido entregues no meio da espera); recusada vira `RECUSA` e nada é enviado. Aceita: manda `texto` ao motorista; `AGUARDAR` grava `aguardar_ate = agora + minutos` (15 quando `minutos <= 0`, spec §7) e agenda o lembrete para essa hora; base `REGRA` grava `pendente_informar_embarcador = 1` (em caso sem `grupo_embarcador_id` quem limpa é o `avisar_tratativas`, e o resultado da ordem avisa o agente disso); `ENTREGAR_NA_PORTARIA` agenda lembrete de 10 min com motivo `"cobrar nome de quem recebeu na portaria"`.
+  - limpa `pendente_informar_embarcador`; envio feito com o pendente ligado é só informe: não inicia relógio, não muda a situação, não conta como cobrança e não agenda lembrete;
+  - recusa texto que cite código de pedido (`PS-`/`PE-`) que não seja de um `sender_id` vinculado ao grupo de destino (`"o pedido <codigo> nao e deste embarcador"`).
+- `dar_ordem_final`: chama `travas.validar_ordem` (com `tempos.pode_liberar_sem_resposta` do caso, passando sempre `ultima_cobranca` e `aguardar_ate`; com `relogio` = o relógio gravado no caso; e com `ultima_parada` calculado na hora, não o de quando o relógio começou: as outras paradas podem ter sido entregues no meio da espera); recusada vira `RECUSA` e nada é enviado. Aceita: manda `texto` ao motorista; `AGUARDAR` com base `PALAVRA_EMBARCADOR` ou `ORIENTACAO_EQUIPE` e citação que confere (`travas.citacao_confere`) grava `aguardar_ate = agora + minutos` (15 quando `minutos <= 0`, spec §7) e agenda o lembrete para essa hora (com as outras bases só manda a mensagem, sem mexer no relógio; `AGUARDAR` nunca grava o pendente); toda outra ordem aceita decide o caso: grava `situacao = ABERTO` e zera o relógio (`relogio`, `primeiro_aviso_em`, `cobrancas`, `ultima_cobranca_em`, `aguardar_ate`), para um aviso posterior começar um relógio novo; a base `SEM_RESPOSTA` é recusada quando há mensagem do embarcador com data igual ou posterior a `primeiro_aviso_em`, salvo no relógio `NOTA_SEM_PEDIDO`; base `REGRA` grava `pendente_informar_embarcador = 1` (em caso sem `grupo_embarcador_id` quem limpa é o `avisar_tratativas`, e o resultado da ordem avisa o agente disso); `ENTREGAR_NA_PORTARIA` agenda lembrete de 10 min com motivo `"cobrar nome de quem recebeu na portaria"`.
 - `avisar_tratativas`: destino `assistente_whatsapp.tratativas.grupo_id`; marca o número de `logistica` ou `atendimento` (o texto ganha `@<numero>` no começo e `mencoes=[numero]`). `PERGUNTAR` grava `situacao = AGUARDANDO_EQUIPE` e agenda lembretes aos 7 e aos 14 min com motivo `"cobrar o Tratativas"`. Sem Tratativas configurado e com `envio_real` ligado: `{"recusado": "Tratativas nao configurado"}` e evento `ERRO`; em sombra o aviso é simulado mesmo sem a configuração (senão a sombra mostraria um agente que nunca consegue pedir ajuda).
 - `abrir_demanda`: `origem="assistente_whatsapp"`, `origem_ref=f"caso:{id}"`, `usuario="assistente"`, `autor="Assistente Fresh Log"`, `pedido_codigo` do caso. Com `envio_real` falso é simulada (não cria a linha). Recusa `equipe_id` que não esteja em `equipes_ativas`.
 - `encerrar_caso`: recusa enquanto `pendente_informar_embarcador = 1` (`"falta informar o embarcador"`).
 - `demandas` é importado dentro da função, do jeito que `portal_cliente/enviar_stokki.py` já faz (`import demandas` com `painel_agentes/` no caminho), nunca no topo do módulo e nunca o módulo `painel_agentes` (o app do painel).
 - `executar` recarrega `ctx.caso` do banco antes de cada ferramenta (o laço do agente chama várias na mesma rodada); as funções chamadas direto confiam no `ctx` recebido.
-- `executar`: ferramenta desconhecida → `{"recusado": "ferramenta desconhecida"}`; antes de qualquer envio confere `travas.estourou_teto`: estourado, manda o caso ao Tratativas (uma vez) e recusa, menos a cobrança agendada ao embarcador (envio em resposta a gatilho de cobrança), que passa; exceção dentro da ferramenta vira evento `ERRO` com o tipo da exceção (sem a mensagem) e `{"recusado": "erro interno"}`.
+- `lembrar_em` recusa motivo reservado (o do relógio, o do Tratativas, o da portaria) ou que comece com `GATILHO_COBRANCA`; os motivos reservados são constantes públicas do módulo.
+- `executar`: ferramenta desconhecida → `{"recusado": "ferramenta desconhecida"}`; ferramenta de ação em caso `ENCERRADO` → recusa `"o caso ja esta encerrado"` (consulta passa); antes de qualquer envio confere `travas.estourou_teto`: estourado, manda o caso ao Tratativas (uma vez) e recusa, menos a cobrança agendada ao embarcador (envio em resposta a gatilho de cobrança), que passa; exceção dentro da ferramenta vira evento `ERRO` com o tipo da exceção (sem a mensagem) e `{"recusado": "erro interno"}`.
 
 - [ ] **Step 1: Testes que falham** (`enviar` falso que guarda as chamadas):
   ```python
@@ -572,6 +574,7 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
 
   def test_aguardar_sem_tempo_dito_usa_15_minutos_e_agenda_a_volta(self):
       ctx = self.ctx(envio_real=True)
+      casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0, papel="EMBARCADOR", texto="Aguarda um pouco")
       fer.dar_ordem_final(ctx, "AGUARDAR", "PALAVRA_EMBARCADOR", "aguarda um pouco", -1, -1, "O embarcador pediu para aguardar.")
       self.assertTrue(casos.obter(self.conn, ctx.caso["id"])["aguardar_ate"])
       self.assertEqual(casos.lembretes_vencidos(self.conn, T0 + timedelta(minutes=14)), [])
@@ -637,8 +640,9 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
 
   class ErroAgente(Exception): ...
   def custo_usd(modelo: str, uso) -> float                 # entrada + saida + cache (ver nota abaixo)
-  def triar(grupo: dict, novas: list[dict], abertos: list[dict], config: dict, *, cliente=None) -> list[dict]
-      # [{"mensagens": [wa_id, ...], "destino": "IGNORAR" | "CASO" | "NOVO", "caso_id": int, "tipo": str, "assunto": str}]
+  def triar(grupo: dict, novas: list[dict], abertos: list[dict], config: dict, *, cliente=None, conn=None, agora=None) -> list[dict]
+      # [{"mensagens": [wa_id, ...], "destino": "IGNORAR" | "CASO" | "NOVO", "caso_id": int, "tipo": str, "assunto": str, "codigo": str}]
+      # "codigo": o pedido que as mensagens citam ("" quando nenhuma cita); com conn, soma o custo da chamada no gasto do dia
   def rodar_caso(ctx: Contexto, gatilho: str, *, cliente=None) -> dict     # {"voltas": int, "usd": float}
   def instrucoes(regras: str) -> list[dict]                # blocos de system; o ultimo com cache_control
   def ficha_do_caso(ctx: Contexto, gatilho: str) -> str    # o que vai no turno do usuario
