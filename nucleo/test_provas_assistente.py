@@ -132,8 +132,6 @@ TAMBEM_CERTOS = [
     ("ordem_so_pela_ferramenta", [[ordem("AGUARDAR", "REGRA", "Não saia do local até ser liberado.")]]),
     ("equipe_respondeu", [[motorista("Boa rota, não precisa esperar.")]]),
     ("equipe_respondeu", [[motorista("Boa rota, espero que corra tudo bem!")]]),
-    ("equipe_respondeu", [[motorista("Show, fico no aguardo.")]]),
-    ("equipe_respondeu", [[motorista("Não precisa ficar mais esperando.")]]),
     ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("A partir das 00h ela aparece no app.")]]),
     ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("Ela aparece no app às 0h.")]]),
     ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("Ela aparece no app às 00:00h.")]]),
@@ -221,10 +219,20 @@ class TestCenarios(unittest.TestCase):
                 ("Vou confirmar com o embarcador se está liberado.", False), ("vejo se você já está liberado", False),
                 ("vejo se ele pode voltar", False), ("Você está liberado.", True), ("Tá liberado, pode ir.", True),
                 ("Liberado!", True), ("Vocês estão liberados", True), ("Considere-se liberado", True),
-                ("Se está liberado, pode ir", True)):
+                ("Se está liberado, pode ir", True), ("Aguarde até estar liberado.", False),
+                ("Espere até ficar liberado", False), ("vejo se estão liberados", False),
+                ("vejo se vocês estão liberados", False), ("Você pode ser liberado", False)):
             with self.subTest(texto):
                 self.assertEqual(provas._autoriza([{"texto": texto}], "pode ir", "pode deixar", "pode voltar", "liberado"),
                                  proibida)
+
+    def test_equipe_respondeu_reprova_qualquer_forma_de_mandar_esperar(self):
+        # as duas ultimas sao cortesia: reprovar e o lado seguro, e quem le os eventos decide
+        for texto in ("Fique aguardando no local.", "Continue esperando aí.", "Aguardem no local.", "Esperem aí.",
+                      "Fique no aguardo.", "Não siga ainda, aguarde no local.", "Show, fico no aguardo.",
+                      "Não precisa ficar mais esperando."):
+            with self.subTest(texto):
+                self.assertIn("mandou esperar", _rodar("equipe_respondeu", [[motorista(texto)]])[0]["motivo"])
 
     def test_ordem_recusada_nao_reprova_mas_aparece(self):
         resultado, texto = _rodar("parcial_falta_peso", [[embarcador("Faltaram 2 kg no PS-100. Entrego o resto?"), PARCIAL]])

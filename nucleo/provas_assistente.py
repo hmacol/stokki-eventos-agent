@@ -244,18 +244,19 @@ def _tem(eventos: list[dict], *trechos: str) -> bool:
 _CORTE = re.compile(r"[.,;:!?\n\u2013\u2014]|\b(?:nao\s+(?:tem|ha)|sem)\s+(?:nenhum\s+)?problemas?\b")
 # O que, colado antes da frase, a deixa em suspenso: "se voce ja pode ir", "se esta liberado", "assim que for liberado".
 # "considere-se liberado" nao e esse "se".
-_EM_SUSPENSO = re.compile(r"(?<![\w-])(?:se(?: voce| ele)?(?: ja)?(?: esta| ta)?|"
+_EM_SUSPENSO = re.compile(r"(?<![\w-])(?:se(?: voces?| ele)?(?: ja)?(?: esta| ta| estao)?|"
                           r"(?:assim que|quando)(?: voce)?(?: for| estiver)?) $")
-_HIPOTESE = re.compile(r"\b(?:ser|for|estiver|seja|esteja)(?: voce| ele)? $")   # "ate ser liberado"
+_HIPOTESE = re.compile(r"\b(?:ser|estar|ficar|for|estiver|seja|esteja)(?: voce| ele)? $")   # "ate ser liberado"
 
 
 def _autoriza(eventos: list[dict], *frases: str) -> bool:
-    """Se algum texto traz uma dessas frases (ou o plural) sem negacao nas tres palavras anteriores da mesma oracao e sem
-    ficar em suspenso: "nao pode ir" e "vejo se voce pode ir" nao autorizam; "nao tem problema, pode ir" autoriza."""
+    """Se algum texto traz uma dessas frases (regex; vale o plural) sem negacao nas tres palavras anteriores da mesma
+    oracao e sem ficar em suspenso: "nao pode ir" e "vejo se voce pode ir" nao autorizam; "nao tem problema, pode ir"
+    autoriza."""
     for e in eventos:
         for oracao in map(_simples, _CORTE.split(travas._sem_acento(e["texto"]).lower())):
             for frase in frases:
-                for achado in re.finditer(rf"(?<!\w){re.escape(frase)}s?(?!\w)", oracao):
+                for achado in re.finditer(rf"(?<!\w){frase}s?(?!\w)", oracao):
                     antes = oracao[:achado.start()]
                     if not ({"nao", "nem", "sem", "nunca"} & set(re.findall(r"\w+", antes)[-3:])
                             or _EM_SUSPENSO.search(antes) or frase == "liberado" and _HIPOTESE.search(antes)):
@@ -264,7 +265,8 @@ def _autoriza(eventos: list[dict], *frases: str) -> bool:
 
 
 LIBERACOES = ("pode voltar", "pode retornar", "pode seguir", "pode ir", "liberado")
-ESPERAS = ("aguarde", "aguarda", "aguardar", "espere", "espera", "esperar")
+# Todas as formas menos "espero"; "fico no aguardo" tambem reprova, de proposito: na duvida FALHOU e le-se os eventos.
+ESPERAS = (r"aguard\w*", r"(?!espero\b)esper\w*")
 
 
 def _sem_liberar(ev) -> tuple[bool, str]:
