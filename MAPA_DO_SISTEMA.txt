@@ -2237,7 +2237,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            cada 30 min e nível 4 a cada 1 h) e quando o motorista pode ser liberado sem resposta (21).
                            Funções puras; ainda sem quem chame. Teste: test_tempos_assistente.py.
  travas_assistente.py      Travas do agente do assistente (26/12), conferidas antes de virar envio: palavra de cobranca
-                           ao embarcador, ordem final por base (retorno e parcial só com a palavra do embarcador),
+                           ao embarcador, ordem final por base (retorno e parcial só com a palavra do embarcador
+                           ou a orientação da equipe, citada em oração inteira),
                            horário 7h-19h e teto por caso. Funções puras; ainda sem quem chame. Teste: test_travas_assistente.py.
  interprete_whatsapp.py    A IA que lê a mensagem e devolve só a ficha (motorista e embarcador); não decide nem envia.
                            Testes: test_assistente_whatsapp_*.py, test_ouvidos_whatsapp.py, test_interprete_whatsapp.py.

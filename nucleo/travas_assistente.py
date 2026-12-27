@@ -9,25 +9,30 @@ Funcoes puras: sem banco, rede nem config. Os eventos sao os de casos_whatsapp.e
 import re
 import unicodedata
 from datetime import datetime
+from itertools import product
 
 ORDENS = ("SEGUIR_SEM_ENTREGAR", "RETORNAR_COM_MERCADORIA", "ENTREGAR_PARCIAL", "ENTREGAR_NA_PORTARIA",
           "VOLTAR_MAIS_TARDE", "AGUARDAR")
 BASES = ("PALAVRA_EMBARCADOR", "SEM_RESPOSTA", "REGRA", "ORIENTACAO_EQUIPE")
 REGRAS_QUE_AUTORIZAM = {3: ("ENTREGAR_NA_PORTARIA",), 7: ("VOLTAR_MAIS_TARDE", "SEGUIR_SEM_ENTREGAR")}
 MIN_CITACAO = 4
-# Abaixo de MIN_CITACAO letras, so resposta afirmativa conhecida vale como citacao.
+# Respostas afirmativas que valem sozinhas, e so quando sao a mensagem inteira.
 CITACOES_CURTAS = ("s", "ss", "sim", "ok", "pode", "blz")
 _PAPEL_DA_CITACAO = {"PALAVRA_EMBARCADOR": "EMBARCADOR", "ORIENTACAO_EQUIPE": "EQUIPE"}
-# "cobr" seguido de a/o/ou/ei pega o verbo cobrar e deixa passar cobrir, cobertura e "cobre".
-_COBRANCA = re.compile(r"(?<![a-z0-9])(?:cobr(?:a[a-z]*|o|ou|ei)|taxas?|multas?|custos?|"
-                       r"valor d[ae] reentrega)(?![a-z0-9])")
+# "cobr" seguido de a.../e.../o/ou pega o verbo cobrar e deixa passar cobrir, cobriu e cobertura ("cobre",
+# de cobrir, tambem barra: e igual ao de cobrar). So letra vizinha separa palavra: "taxa50" barra.
+_COBRANCA = re.compile(r"(?<![a-z])(?:cobr(?:[ae][a-z]*|o|ou)|taxas?|multas?|custos?|"
+                       r"valor d[aeo]s? reentregas?)(?![a-z])")
 _MARCAS = "*_~`"   # negrito, italico, riscado e codigo do WhatsApp
-# apagada pega "mul~ta"; trocada por espaco pega "taxa_extra".
-_VARIANTES = (str.maketrans("", "", _MARCAS), str.maketrans(_MARCAS, " " * len(_MARCAS)))
+# Cada marca apagada ("mul~ta") ou trocada por espaco ("taxa_extra"), em todas as combinacoes.
+_VARIANTES = [str.maketrans(dict(zip(_MARCAS, troca))) for troca in product(("", " "), repeat=len(_MARCAS))]
 # Relogios do caso (tempos_assistente) em que a regra 7 (local fechado) ainda se aplica.
 _RELOGIOS_DA_REGRA_7 = (None, "PADRAO")
 _ULTIMA_PARADA = "e a ultima parada: seguir seria voltar com a mercadoria, quem decide e a equipe"
-_NEGACOES = ("não", "nao", "nunca", "nem", "jamais")
+_NEGACOES = ("nao", "n", "nn", "naum", "nunca", "nem", "jamais", "nenhum", "nenhuma", "ninguem")
+_PALAVRA = re.compile(r"[^\W_]+")
+# Ponto e virgula dentro de numero ("1.234", "1,5") nao fecham a oracao.
+_FRONTEIRA = re.compile(r"[;:!?\n]|[.,](?!\d)")
 _FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
 
 
@@ -39,10 +44,15 @@ def _sem_pontas(texto: str) -> str:
     return re.sub(r"^[\W_]+|[\W_]+$", "", texto)
 
 
+def _sem_acento(texto: str) -> str:
+    """Sem acento e sem caractere invisivel."""
+    return "".join(c for c in unicodedata.normalize("NFKD", texto)
+                   if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+
+
 def palavra_de_cobranca(texto: str) -> str | None:
     """A palavra de cobranca achada (minuscula e sem acento) ou None."""
-    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto or "")
-                    if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+    limpo = _sem_acento(texto or "")
     for variante in _VARIANTES:
         achado = _COBRANCA.search(_normalizar(limpo.translate(variante)))
         if achado:
@@ -50,31 +60,50 @@ def palavra_de_cobranca(texto: str) -> str | None:
     return None
 
 
-def _trecho_valido(trecho: str, mensagem: str) -> bool:
-    """Alguma ocorrencia em palavra inteira e sem negacao em nenhum ponto da oracao antes do trecho."""
+def _oracoes(mensagem: str) -> list[tuple[int, int]]:
+    """Inicio e fim de cada oracao; mensagem[fim] e o caractere que a fecha (nada, na ultima)."""
+    fins = [m.start() for m in _FRONTEIRA.finditer(mensagem)] + [len(mensagem)]
+    return list(zip([0] + [f + 1 for f in fins], fins))
+
+
+def _afirmativa(oracao: str, fecho: str) -> bool:
+    palavras = _PALAVRA.findall(_sem_acento(oracao))
+    return bool(palavras) and fecho != "?" and not set(palavras) & set(_NEGACOES)
+
+
+def _cobre_oracoes_inteiras(trecho: str, mensagem: str) -> bool:
+    """Alguma ocorrencia do trecho sem palavra sobrando na primeira nem na ultima oracao que ela toca,
+    e com pelo menos uma oracao afirmativa dentro."""
     padrao = r"\s+".join(map(re.escape, trecho.split()))
-    for m in re.finditer(rf"(?<![^\W_])(?={padrao}(?![^\W_]))", mensagem):
-        oracao = re.split(r"[,.;:!?\n]", mensagem[:m.start()])[-1]
-        if not set(re.findall(r"[^\W_]+", oracao)) & set(_NEGACOES):
+    for m in re.finditer(rf"(?=({padrao}))", mensagem):
+        ini, fim = m.span(1)
+        tocadas = [(i, f) for i, f in _oracoes(mensagem) if i < fim and f > ini]
+        sobra = mensagem[tocadas[0][0]:ini] + mensagem[fim:tocadas[-1][1]]
+        if not _PALAVRA.search(sobra) and any(_afirmativa(mensagem[i:f], mensagem[f:f + 1]) for i, f in tocadas):
             return True
     return False
 
 
 def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
-    """A citacao esta, inteira, dentro de UMA mensagem de quem tem esse papel.
+    """A citacao cobre oracoes inteiras (de pontuacao a pontuacao) de UMA mensagem de quem tem esse papel, com
+    ao menos uma sem negacao e sem ser pergunta. Curta ("ok") so vale se for a mensagem inteira.
     A checagem e literal e nao entende sentido."""
-    trecho = _normalizar(citacao)
-    if not _sem_pontas(trecho):
+    trecho = _sem_pontas(_normalizar(citacao))
+    if not trecho:
         return False
-    curta = sum(c.isalpha() for c in trecho) < MIN_CITACAO
-    if curta and _sem_pontas(trecho) not in CITACOES_CURTAS:
+    curta = trecho in CITACOES_CURTAS
+    if not curta and sum(c.isalpha() for c in trecho) < MIN_CITACAO:
         return False
     for e in eventos:
         if e.get("tipo") != "MENSAGEM" or e.get("papel") != papel:
             continue
         # sem colapsar espacos: a quebra de linha fecha a oracao.
         mensagem = unicodedata.normalize("NFC", e.get("texto") or "").lower()
-        if (_sem_pontas(trecho) == _sem_pontas(_normalizar(mensagem))) if curta else _trecho_valido(trecho, mensagem):
+        if curta:
+            confere = trecho == _sem_pontas(mensagem) and "?" not in mensagem
+        else:
+            confere = _cobre_oracoes_inteiras(trecho, mensagem)
+        if confere:
             return True
     return False
 
@@ -94,11 +123,13 @@ def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: l
         papel = _PAPEL_DA_CITACAO[base]
         if citacao_confere(citacao, eventos, papel):
             return None
-        return f"a citacao nao esta em nenhuma mensagem com papel {papel.lower()} neste caso"
+        return (f"a citacao nao confere com nenhuma mensagem com papel {papel.lower()} neste caso: cite a oracao "
+                "inteira, de pontuacao a pontuacao, sem negacao e sem ser pergunta")
     if base == "SEM_RESPOSTA":
         if ordem != "SEGUIR_SEM_ENTREGAR":
             return "sem resposta so autoriza SEGUIR_SEM_ENTREGAR"
-        if ultima_parada:
+        # nota sem pedido: passado o prazo vira reentrega (regra 8), mesmo na ultima parada.
+        if ultima_parada and relogio != "NOTA_SEM_PEDIDO":
             return _ULTIMA_PARADA
         return None if liberar[0] else f"ainda nao pode liberar sem resposta: {liberar[1]}"
     if ordem not in REGRAS_QUE_AUTORIZAM.get(regra, ()):

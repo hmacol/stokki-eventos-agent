@@ -53,8 +53,17 @@ class TestCobranca(unittest.TestCase):
                               ("cobrariam", "cobrariam"), ("já cobrou", "cobrou"), ("eles cobram", "cobram"),
                               ("se cobra", "cobra"), ("eu cobro", "cobro")):
             self.assertEqual(travas.palavra_de_cobranca(texto), achado, texto)
-        for texto in ("o seguro vai cobrir", "tem cobertura", "o seguro cobre", "vou descobrir",
+        for texto in ("o seguro vai cobrir", "tem cobertura", "vou descobrir",
                       "resposta taxativa", "o boleto"):
+            self.assertIsNone(travas.palavra_de_cobranca(texto), texto)
+
+    def test_marcacao_combinada_digito_colado_subjuntivo_e_plural(self):
+        for texto, achado in (("mul~ta_extra", "multa"), ("taxa50", "taxa"), ("que cobrem a reentrega", "cobrem"),
+                              ("já cobrei", "cobrei"), ("que cobremos", "cobremos"), ("o seguro cobre", "cobre"),
+                              ("valor das reentregas", "valor das reentregas"),
+                              ("valor do reentrega", "valor do reentrega")):
+            self.assertEqual(travas.palavra_de_cobranca(texto), achado, texto)
+        for texto in ("vamos cobrir a rota", "a lona cobriu a carga", "estamos cobrindo", "tem cobertura", "boleto"):
             self.assertIsNone(travas.palavra_de_cobranca(texto), texto)
 
 
@@ -130,7 +139,61 @@ class TestCitacaoEstrita(unittest.TestCase):
             self.assertFalse(_do_embarcador(citacao, "?"), repr(citacao))
 
 
+class TestCitacaoPorOracaoInteira(unittest.TestCase):
+    def test_aceita(self):
+        reagenda = "Boa tarde! Pode voltar com a mercadoria que a gente reagenda."
+        for texto, citacao in (
+                ("Não, pode voltar", "pode voltar"),
+                ("Não, pode voltar", "Não, pode voltar"),
+                ("Não tem ninguém lá hoje, pode voltar", "pode voltar"),
+                ("Não tem ninguém, pode voltar", "pode voltar"),
+                ("Não tem ninguém aí\npode voltar", "pode voltar"),
+                (reagenda, "Pode voltar com a mercadoria que a gente reagenda"),
+                (reagenda, "PODE  voltar com a   mercadoria que a gente reagenda"),
+                ("Pode, sim", "Pode, sim"),
+                ("Sim!", "sim"), ("ok", "ok"), ("Pode.", "pode"),
+                ("Pode voltar com a mercadoria", '"Pode voltar com a mercadoria."'),
+                ("pode voltar? pode voltar", "pode voltar")):
+            self.assertTrue(_do_embarcador(citacao, texto), f"{texto!r} -> {citacao!r}")
+
+    def test_recusa(self):
+        for texto, citacao in (
+                ("não pode voltar com a mercadoria", "pode voltar com a mercadoria"),
+                ("não pode voltar com a mercadoria", "não pode voltar com a mercadoria"),
+                ("n pode voltar com a mercadoria", "pode voltar com a mercadoria"),
+                ("n pode voltar com a mercadoria", "n pode voltar com a mercadoria"),
+                ("ñ pode voltar", "ñ pode voltar"),
+                ("nun\u200bca pode voltar", "nun\u200bca pode voltar"),
+                ("pode voltar não", "pode voltar"),
+                ("pode voltar não", "pode voltar não"),
+                ("Não é para o motorista voltar com a mercadoria", "voltar com a mercadoria"),
+                ("nao tem ninguem hoje pode voltar", "pode voltar"),
+                ("ninguém autorizou voltar com a mercadoria", "ninguém autorizou voltar com a mercadoria"),
+                ("Boa tarde! Pode voltar com a mercadoria que a gente reagenda.", "Pode voltar com a mercadoria"),
+                ("não deixa o pedido 1.234 voltar com a mercadoria", "234 voltar com a mercadoria"),
+                ("Não pode voltar", "Não, pode voltar"),
+                ("pode voltar?", "pode voltar"), ("pode voltar ?", "pode voltar"),
+                ("ele pode esperar mais um pouco", "pode"),
+                ("Pode, sim", "pode"),
+                ("ok?", "ok"), ("pode?", "pode"),
+                ("Não", "Não"), ("nao", "nao"), ("nem", "nem"), ("12345", "12345"),
+                ("de jeito nenhum", "de jeito nenhum")):
+            self.assertFalse(_do_embarcador(citacao, texto), f"{texto!r} -> {citacao!r}")
+
+
 class TestOrdem(unittest.TestCase):
+    def test_recusa_por_citacao_ensina_a_citar(self):
+        self.assertEqual(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar"),
+                         "a citacao nao confere com nenhuma mensagem com papel embarcador neste caso: cite a "
+                         "oracao inteira, de pontuacao a pontuacao, sem negacao e sem ser pergunta")
+
+    def test_nota_sem_pedido_libera_por_tempo_na_ultima_parada(self):
+        v = lambda rel, l: _validar("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", rel=rel, l=l, ult=True)
+        self.assertIsNone(v("NOTA_SEM_PEDIDO", (True, "")))
+        self.assertIn("faltam 5 min", v("NOTA_SEM_PEDIDO", (False, "faltam 5 min")))
+        for rel in ("PADRAO", None):
+            self.assertIn("ultima parada", v(rel, (True, "")), rel)
+
     def test_retorno_e_parcial_so_com_palavra(self):
         self.assertIsNone(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar com a mercadoria"))
         self.assertIsNotNone(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode deixar com o vizinho"))
