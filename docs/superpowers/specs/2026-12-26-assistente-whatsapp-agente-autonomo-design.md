@@ -583,16 +583,18 @@ Ditadas em 25 e 26/12. Onde há aspas, são as palavras dele.
     caso precise de alguma alteração o proprio agente pode informar o embarcador da situação.
     Geralmente clientes pedem o envio dos boletos para um e-mail do cliente. podemos seguir com o
     envio do boleto diretamente para o cliente. sempre mantem em cópia entregas@freshlogbr.com."
-13. **Descarga:** lançada pelo agente no financeiro (etapa 2); o resto de dinheiro, consultar a Quécia.
+13. **Descarga:** lançada pelo agente no financeiro quando essa ferramenta existir (etapa 2 do
+    projeto; enquanto não existe, avisar o Tratativas); o resto de dinheiro, consultar a Quécia.
 14. **Demanda do embarcador:** responder pelo sistema; "Caso não saiba a resposta, perguntar ao
     tratativas. Demandas para a equipe operacional, incluir como DEMANDAS."
 15. **Rota de amanhã:** as rotas ficam visíveis à meia-noite; antes disso a resposta é essa, nunca
     "você não tem rota". (fato do sistema)
 
-Leitura minha na regra 7: "retornar com pedido para a base" é o agente orientar o motorista a
-registrar a não entrega e seguir a rota, com o pedido voltando à base no fim dela. Ele faz isso
-sozinho, sem esperar a resposta do embarcador, que é só informado. Se o local for a última parada,
-vale a linha da última parada na seção 7.
+Como aplicar a regra 7 (leitura de quem montou o assistente, a confirmar com o Hugo): "retornar com
+pedido para a base" é o agente orientar o motorista a registrar a não entrega e seguir a rota, com o
+pedido voltando à base no fim dela. Ele faz isso sozinho, sem esperar a resposta do embarcador, que é
+só informado. Se o local for a última parada da rota, quem decide o retorno é a equipe: o agente
+avisa o Tratativas e orienta o motorista a aguardar.
 
 ## Anexo B: quando o embarcador é consultado
 
