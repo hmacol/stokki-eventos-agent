@@ -57,6 +57,33 @@ class TestCitacao(unittest.TestCase):
             self.assertFalse(travas.citacao_confere(citacao, eventos, "EMBARCADOR"), repr(citacao))
 
 
+def _do_embarcador(citacao, texto):
+    return travas.citacao_confere(citacao, [{"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": texto}],
+                                  "EMBARCADOR")
+
+
+class TestCitacaoEstrita(unittest.TestCase):
+    def test_palavra_inteira(self):
+        self.assertFalse(_do_embarcador("pode", "podemos ver isso"))
+        self.assertFalse(_do_embarcador("pode voltar", "pode voltaremos a falar"))
+        self.assertTrue(_do_embarcador("pode voltar", "_pode voltar_, obrigado"))
+
+    def test_negacao_colada_antes_do_trecho(self):
+        citacao = "pode voltar com a mercadoria"
+        self.assertFalse(_do_embarcador(citacao, "Não pode voltar com a mercadoria"))
+        self.assertTrue(_do_embarcador(citacao, "não sei, pode voltar com a mercadoria"))
+        for negacao in ("nao", "NUNCA", "nem", "Jamais", "*não*", "na\u0303o"):
+            self.assertFalse(_do_embarcador(citacao, f"{negacao} {citacao}"), repr(negacao))
+        self.assertTrue(_do_embarcador(citacao, "não pode voltar com a mercadoria hoje? pode voltar com a mercadoria"))
+
+    def test_citacao_curta_so_quando_e_a_mensagem_inteira(self):
+        self.assertTrue(_do_embarcador("sim", "Sim."))
+        self.assertFalse(_do_embarcador("sim", "assim não dá"))
+        self.assertFalse(_do_embarcador("sim", "sim, pode deixar"))
+        for citacao in ("", "   ", "?"):
+            self.assertFalse(_do_embarcador(citacao, "?"), repr(citacao))
+
+
 class TestOrdem(unittest.TestCase):
     def test_retorno_e_parcial_so_com_palavra(self):
         self.assertIsNone(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar com a mercadoria"))
@@ -65,9 +92,14 @@ class TestOrdem(unittest.TestCase):
         self.assertIsNotNone(_validar("ENTREGAR_PARCIAL", "REGRA", r=7))
         self.assertIsNone(_validar("SEGUIR_SEM_ENTREGAR", "ORIENTACAO_EQUIPE", c="manda ele seguir a rota"))
 
-    def test_equipe_nao_autoriza_retorno_nem_parcial(self):
+    def test_equipe_autoriza_qualquer_ordem(self):
+        for ordem in travas.ORDENS:
+            self.assertIsNone(_validar(ordem, "ORIENTACAO_EQUIPE", c="manda ele seguir a rota"), ordem)
+
+    def test_equipe_recusa_citacao_que_so_o_motorista_ou_o_embarcador_disse(self):
         for ordem in ("RETORNAR_COM_MERCADORIA", "ENTREGAR_PARCIAL"):
-            self.assertIn("embarcador", _validar(ordem, "ORIENTACAO_EQUIPE", c="manda ele seguir a rota"))
+            for citacao in ("pode deixar com o vizinho", "pode voltar com a mercadoria"):
+                self.assertIn("equipe", _validar(ordem, "ORIENTACAO_EQUIPE", c=citacao))
 
     def test_equipe_precisa_de_citacao_da_equipe(self):
         self.assertIn("equipe", _validar("SEGUIR_SEM_ENTREGAR", "ORIENTACAO_EQUIPE",

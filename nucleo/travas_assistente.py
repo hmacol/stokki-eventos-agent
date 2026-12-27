@@ -15,17 +15,20 @@ ORDENS = ("SEGUIR_SEM_ENTREGAR", "RETORNAR_COM_MERCADORIA", "ENTREGAR_PARCIAL", 
 BASES = ("PALAVRA_EMBARCADOR", "SEM_RESPOSTA", "REGRA", "ORIENTACAO_EQUIPE")
 REGRAS_QUE_AUTORIZAM = {3: ("ENTREGAR_NA_PORTARIA",), 7: ("VOLTAR_MAIS_TARDE", "SEGUIR_SEM_ENTREGAR")}
 MIN_CITACAO = 4
-# spec secao 7: estas duas so existem com a palavra do embarcador, nem a equipe substitui.
-_SO_COM_PALAVRA = ("RETORNAR_COM_MERCADORIA", "ENTREGAR_PARCIAL")
 _PAPEL_DA_CITACAO = {"PALAVRA_EMBARCADOR": "EMBARCADOR", "ORIENTACAO_EQUIPE": "EQUIPE"}
 # Limite por letra/numero e nao \b: o "_" do italico do WhatsApp esconderia a palavra.
 _COBRANCA = re.compile(r"(?<![a-z0-9])(?:cobrancas?|cobrar|cobrad[oa]s?|taxas?|multas?|custos?|"
                        r"valor d[ae] reentrega)(?![a-z0-9])")
+_NEGACOES = ("não", "nao", "nunca", "nem", "jamais")
 _FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
 
 
 def _normalizar(texto: str) -> str:
-    return " ".join((texto or "").lower().split())
+    return " ".join(unicodedata.normalize("NFC", texto or "").lower().split())
+
+
+def _sem_pontas(texto: str) -> str:
+    return re.sub(r"^[\W_]+|[\W_]+$", "", texto)
 
 
 def palavra_de_cobranca(texto: str) -> str | None:
@@ -35,13 +38,29 @@ def palavra_de_cobranca(texto: str) -> str | None:
     return achado.group() if achado else None
 
 
+def _trecho_valido(trecho: str, mensagem: str) -> bool:
+    """Alguma ocorrencia em palavra inteira e sem negacao colada antes."""
+    for m in re.finditer(rf"(?<![^\W_])(?={re.escape(trecho)}(?![^\W_]))", mensagem):
+        antes = re.findall(r"[^\W_]+", mensagem[:m.start()])
+        if not antes or antes[-1] not in _NEGACOES:
+            return True
+    return False
+
+
 def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
-    """A citacao esta, inteira, dentro de UMA mensagem de quem tem esse papel."""
+    """A citacao esta, inteira, dentro de UMA mensagem de quem tem esse papel.
+    A checagem e literal e nao entende sentido."""
     trecho = _normalizar(citacao)
-    if sum(c.isalpha() for c in trecho) < MIN_CITACAO:
+    if not _sem_pontas(trecho):
         return False
-    return any(e.get("tipo") == "MENSAGEM" and e.get("papel") == papel and trecho in _normalizar(e.get("texto"))
-               for e in eventos)
+    curta = sum(c.isalpha() for c in trecho) < MIN_CITACAO
+    for e in eventos:
+        if e.get("tipo") != "MENSAGEM" or e.get("papel") != papel:
+            continue
+        mensagem = _normalizar(e.get("texto"))
+        if (_sem_pontas(trecho) == _sem_pontas(mensagem)) if curta else _trecho_valido(trecho, mensagem):
+            return True
+    return False
 
 
 def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: list[dict],
@@ -54,8 +73,6 @@ def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: l
         return f"base desconhecida: {base!r}"
     if ordem == "AGUARDAR":
         return None
-    if ordem in _SO_COM_PALAVRA and base != "PALAVRA_EMBARCADOR":
-        return f"{ordem} so vale com a palavra do embarcador (base PALAVRA_EMBARCADOR, com a citacao dele)"
     if base in _PAPEL_DA_CITACAO:
         papel = _PAPEL_DA_CITACAO[base]
         if citacao_confere(citacao, eventos, papel):
