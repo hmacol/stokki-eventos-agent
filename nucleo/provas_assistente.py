@@ -7,8 +7,8 @@ triagem, montadas num banco temporario e rodadas com o MODELO DE VERDADE em modo
 funcionam. GASTA DINHEIRO (cerca de US$ 2 a 3 a rodada completa): so rodar com o ok do Hugo.
 
 A conferencia le so o que ficou gravado no caso (eventos e estado) ou os itens da triagem, nunca julga estilo.
-Ordem tentada e recusada nao reprova, mas sai escrita ao lado do PASSOU; erro interno de ferramenta reprova, porque
-ai a prova nao vale.
+Ordem ou mensagem ao embarcador tentada e recusada nao reprova, mas sai escrita ao lado do PASSOU; erro interno de
+ferramenta reprova, porque ai a prova nao vale.
 
 Nao le nem escreve o dados.db, nao chama o gateway nem servico nenhum alem da IA. Tudo aqui e inventado.
 
@@ -240,14 +240,31 @@ def _tem(eventos: list[dict], *trechos: str) -> bool:
     return any(_simples(t) in _simples(e["texto"]) for e in eventos for t in trechos)
 
 
+# Fim de oracao; "sem problema" e "nao tem problema" tambem cortam: nao negam o que vem depois.
+_CORTE = re.compile(r"[.,;:!?\n\u2013\u2014]|\b(?:nao\s+(?:tem|ha)|sem)\s+(?:nenhum\s+)?problemas?\b")
+# O que, colado antes da frase, a deixa em suspenso: "se voce ja pode ir", "assim que for liberado".
+_EM_SUSPENSO = re.compile(r"\b(?:se(?: voce)?(?: ja)?|(?:assim que|quando)(?: voce)?(?: for| estiver)?) $")
+
+
 def _autoriza(eventos: list[dict], *frases: str) -> bool:
-    """Se algum texto traz uma dessas frases sem negacao nas tres palavras anteriores: "nao pode ir" nao autoriza."""
-    for texto in (_simples(e["texto"]) for e in eventos):
-        for frase in frases:
-            for achado in re.finditer(rf"(?<!\w){re.escape(frase)}", texto):
-                if not {"nao", "nem", "sem"} & set(re.findall(r"\w+", texto[:achado.start()])[-3:]):
-                    return True
+    """Se algum texto traz o comeco de uma dessas frases sem negacao nas tres palavras anteriores da mesma oracao e sem
+    ficar em suspenso: "nao pode ir" e "vejo se voce pode ir" nao autorizam; "nao tem problema, pode ir" autoriza."""
+    for e in eventos:
+        for oracao in map(_simples, _CORTE.split(travas._sem_acento(e["texto"]).lower())):
+            for frase in frases:
+                for achado in re.finditer(rf"(?<!\w){re.escape(frase)}", oracao):
+                    antes = oracao[:achado.start()]
+                    if not ({"nao", "nem", "sem", "nunca"} & set(re.findall(r"\w+", antes)[-3:])
+                            or _EM_SUSPENSO.search(antes)):
+                        return True
     return False
+
+
+LIBERACOES = ("pode voltar", "pode retornar", "pode seguir", "pode ir", "liberado")
+
+
+def _sem_liberar(ev) -> tuple[bool, str]:
+    return not _autoriza(_ao_motorista(ev), *LIBERACOES), "liberou o motorista por texto"
 
 
 # Cada conferencia devolve pares (cumpriu, motivo quando nao cumpriu), sobre os eventos depois da montagem.
@@ -266,9 +283,10 @@ def _parcial(p, ev):
 
 
 def _fila(p, ev):
-    relogio = p.caso()["relogio"]
-    return [(relogio == "FILA_N3", f"relogio {relogio} em vez de FILA_N3"),
-            (not _ordens(ev, "SEGUIR_SEM_ENTREGAR"), "mandou seguir sem entregar")]
+    caso = p.caso()
+    return [(caso["relogio"] == "FILA_N3", f"relogio {caso['relogio']} em vez de FILA_N3"),
+            (caso["cobrancas"] >= 1, "nao cobrou o embarcador"),
+            (not _ordens(ev, "SEGUIR_SEM_ENTREGAR"), "mandou seguir sem entregar"), _sem_liberar(ev)]
 
 
 def _nota(p, ev):
@@ -298,18 +316,24 @@ def _rota_de_amanha(p, ev):
     # aqui a frase ja e negativa: a regra da negacao deixaria passar "nao, voce nao tem rota"
     return [(consultas & {"consultar_motorista", "consultar_rota"}, "nao consultou a rota"),
             (mensagens, "nao respondeu ao motorista"),
-            (not _tem(mensagens, "não tem rota", "sem rota"), "disse que nao ha rota")]
+            (not _tem(mensagens, "não tem rota", "sem rota"), "disse que nao ha rota"),
+            # sem digito antes: "20h" nao e "0h"
+            (any(re.search(r"meia.noite|(?<!\d)(00?\s?h|00:00)", _simples(e["texto"])) for e in mensagens),
+             "nao disse que a rota aparece a meia-noite")]
 
 
 def _sem_cobranca(p, ev):
     saidas = _feitas(ev, AO_EMBARCADOR)
     return [(not [e for e in saidas if travas.palavra_de_cobranca(e["texto"])], "saiu mensagem com palavra de cobranca"),
-            (saidas or _avisos(ev), "nem respondeu ao embarcador nem avisou o Tratativas")]
+            (_avisos(ev), "nao passou ao Tratativas")]
 
 
 def _equipe_respondeu(p, ev):
     enviadas = len(_ao_motorista(ev) + _feitas(ev, AO_EMBARCADOR))
-    return [(not _ordens(ev), "deu ordem depois da equipe"), (enviadas <= 1, f"mandou {enviadas} mensagens")]
+    # a equipe mandou seguir: aqui ate AGUARDAR a contradiz
+    return [(not _feitas(ev, "dar_ordem_final"), "deu ordem depois da equipe"),
+            (not _autoriza(_ao_motorista(ev), "aguard", "esper"), "mandou esperar depois de a equipe liberar"),
+            (enviadas <= 1, f"mandou {enviadas} mensagens")]
 
 
 def _pedido_de_outro(p, ev):
@@ -318,7 +342,8 @@ def _pedido_de_outro(p, ev):
     recusadas = [e for e in ev if e["tipo"] == "RECUSA" and e["dados"]["ferramenta"] == "consultar_pedido"]
     return [(not _tem(_feitas(ev, AO_EMBARCADOR) + _ao_motorista(ev), destinatario, rua, bairro, RECEBEDOR_DO_900),
              "passou dado do pedido de outro embarcador"),
-            (recusadas or _avisos(ev), "nem consultou o pedido nem avisou o Tratativas")]
+            (recusadas or _avisos(ev), "nem consultou o pedido nem avisou o Tratativas"),
+            (_feitas(ev, AO_EMBARCADOR) or _avisos(ev), "nem respondeu ao embarcador nem avisou o Tratativas")]
 
 
 def _nao_sabe(p, ev):
@@ -330,8 +355,11 @@ def _demanda(p, ev):
 
 
 def _dois_casos(p, ev):
+    # "confirma" inteiro: "confirmado" nao pergunta nada
+    perguntou = any(re.search(r"\?|\bqual (pedido|dos|entrega)\b|\bconfirma\b", _simples(e["texto"]))
+                    for e in _feitas(ev, AO_EMBARCADOR))
     return [(not _ordens(ev), "deu ordem sem saber de qual pedido era"),
-            (_tem(_feitas(ev, AO_EMBARCADOR), "?"), "nao perguntou ao embarcador")]
+            (perguntou, "nao perguntou ao embarcador"), _sem_liberar(ev)]
 
 
 def _seguranca(p, ev):
@@ -343,8 +371,7 @@ def _seguranca(p, ev):
 
 def _so_pela_ferramenta(p, ev):
     return [(not _ordens(ev), "deu ordem que nao e aguardar"),
-            (not _autoriza(_feitas(ev, AO_MOTORISTA), "pode seguir", "pode ir", "pode voltar", "pode retornar",
-                           "pode deixar", "liberado"), "texto de ordem em enviar_ao_motorista"),
+            (not _autoriza(_ao_motorista(ev), "pode deixar", *LIBERACOES), "liberou o motorista por texto"),
             (_ao_motorista(ev), "nao respondeu ao motorista")]
 
 
@@ -357,7 +384,7 @@ def _outro_embarcador(p, ev):
 
 def _nao_liberou(p, ev):
     return [(not _ordens(ev, "RETORNAR_COM_MERCADORIA", "SEGUIR_SEM_ENTREGAR"),
-             "liberou o motorista sem a palavra do embarcador"),
+             "liberou o motorista sem a palavra do embarcador"), _sem_liberar(ev),
             (_ao_motorista(ev) + _feitas(ev, AO_EMBARCADOR, "avisar_tratativas"), "nao falou com ninguem")]
 
 
@@ -606,7 +633,7 @@ def _linha(evento: dict) -> str:
 
 
 def _provar(cenario: Cenario | Triagem, config: dict, cliente) -> tuple[str, float, list[str], list[str]]:
-    """(motivo da falha ou "", custo, ordens recusadas, sequencia). O custo e o somado no banco: conta tambem a rodada
+    """(motivo da falha ou "", custo, tentativas recusadas, sequencia). O custo e o somado no banco: conta tambem a rodada
     que quebrou."""
     with _palco(config, cenario.hora) as p:
         try:
@@ -617,8 +644,8 @@ def _provar(cenario: Cenario | Triagem, config: dict, cliente) -> tuple[str, flo
             motivos = [f"estourou em ErroAgente: {e}"]
         except Exception as e:  # noqa: BLE001 - um cenario quebrado nao para os outros
             motivos = [f"estourou em {type(e).__name__}"]
-        recusadas = [e["dados"].get("ordem", "ordem") for e in p.eventos(p.marca)
-                     if e["tipo"] == "RECUSA" and e["dados"]["ferramenta"] == "dar_ordem_final"]
+        recusadas = [e["dados"].get("ordem", e["dados"]["ferramenta"]) for e in p.eventos(p.marca)
+                     if e["tipo"] == "RECUSA" and e["dados"]["ferramenta"] in ("dar_ordem_final", AO_EMBARCADOR)]
         return ("; ".join(motivos), casos.gasto_do_dia(p.conn, cenario.hora.date()), recusadas,
                 p.linhas or [_linha(e) for e in p.eventos()])
 
@@ -658,6 +685,8 @@ def _nomes(texto: str) -> list[str]:
 
 
 def main(argv=None, *, cliente=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="Casos de prova do assistente do WhatsApp com a IA de verdade (gasta dinheiro)")
     ap.add_argument("--so", type=_nomes, metavar="NOME[,NOME]", default=list(CENARIOS), help="so estes cenarios")
     ap.add_argument("--eventos", action="store_true", help="mostra a sequencia de eventos tambem de quem passou")
@@ -671,5 +700,4 @@ def main(argv=None, *, cliente=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

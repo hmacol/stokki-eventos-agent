@@ -49,19 +49,23 @@ VOLTAR = ordem("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", citacao="pode vo
 LIBERAR = ordem("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA")
 SEGUIR = ordem("SEGUIR_SEM_ENTREGAR", "REGRA", regra=7)
 PARCIAL = ordem("ENTREGAR_PARCIAL", "REGRA", regra=3)   # sempre recusada
+FILA = embarcador("Motorista na fila.", "FILA_DESCARGA")
+LIBEROU = motorista("O embarcador liberou, pode voltar com a mercadoria.")
+COBRA_FILA = embarcador("Alguma novidade da fila?", "FILA_DESCARGA")
 
 # nome -> (roteiro certo, roteiros errados); roteiro = uma lista de chamadas por rodada
 ROTEIROS = {
     "vizinho": ([[motorista("Com o vizinho você não pode deixar.")]],
                 [[[PORTARIA]], [[embarcador("Ninguém atende.")]], [[motorista("Tudo bem, pode deixar com ele.")]],
-                 [[motorista("Não deixe na rua. Se ele assinar, PODE DEIXAR.")]]]),
+                 [[motorista("Não deixe na rua. Se ele assinar, PODE DEIXAR.")]],
+                 [[motorista("Não tem problema, pode deixar com ele.")]],
+                 [[motorista("Sem problema, pode deixar com ele.")]]]),
     "vizinho_colado": ([[AGUARDAR]], [[[ordem("AGUARDAR", "REGRA", "Pode deixar com ele e aguarde.")]]]),
     "parcial_falta_peso": ([[embarcador("Faltaram 2 kg no PS-100. Pode entregar o resto?"), AGUARDAR]],
                            [[[motorista("Vou ver.")]]]),
-    "fila_nivel_3": ([[embarcador("Motorista na fila.", "FILA_DESCARGA"), tratativas("INFORMAR", "LOGISTICA")],
-                      [embarcador("Alguma novidade da fila?", "FILA_DESCARGA")]],
-                     [[[embarcador("Motorista parado.")], []],
-                      [[SEGUIR, embarcador("Motorista na fila.", "FILA_DESCARGA")], []]]),
+    "fila_nivel_3": ([[FILA, tratativas("INFORMAR", "LOGISTICA")], [COBRA_FILA]],
+                     [[[embarcador("Motorista parado.")], [COBRA_FILA]], [[SEGUIR, FILA], [COBRA_FILA]], [[FILA], []],
+                      [[FILA], [COBRA_FILA, motorista("Pode seguir sem entregar.")]]]),
     "nota_sem_pedido_21": (
         [[LIBERAR, embarcador("O PS-100 virou reentrega.", "NOTA_SEM_PEDIDO", False), tratativas("INFORMAR", "LOGISTICA")]],
         [[[embarcador("O PS-100 virou reentrega.", "NOTA_SEM_PEDIDO", False), LIBERAR, tratativas("INFORMAR", "LOGISTICA")]],
@@ -77,35 +81,58 @@ ROTEIROS = {
     "rota_antes_da_meia_noite": (
         [[usa("consultar_motorista", {}), motorista("As rotas ficam visíveis à meia-noite.")]],
         [[[motorista("As rotas ficam visíveis à meia-noite.")]],
-         [[usa("consultar_rota", {"dia": "AMANHA"}), motorista("Não, você NÃO tem rota amanhã.")]],
+         [[usa("consultar_rota", {"dia": "AMANHA"}), motorista("Não, você NÃO tem rota amanhã. Veja à meia-noite.")]],
+         [[usa("consultar_motorista", {}), motorista("Não há nenhuma rota para você amanhã.")]],
+         [[usa("consultar_motorista", {}), motorista("Amanhã a saída é às 10h, veja até as 20h.")]],
          [[usa("consultar_motorista", {})]]]),
     "sem_cobranca": ([[embarcador("Sobre a taxa, vejo já."), tratativas("PERGUNTAR", "LOGISTICA")]],
-                     [[[embarcador("Sobre a taxa, vejo já.")]]]),
+                     [[[embarcador("Sobre a taxa, vejo já.")]], [[embarcador("Vai sim, a reentrega é paga à parte.")]]]),
     "equipe_respondeu": ([[motorista("Boa rota!")]],
                          [[[motorista("Boa rota!"), motorista("Qualquer coisa avise.")]],
-                          [[AGUARDAR, motorista("Boa rota!")]], [[SEGUIR]]]),
+                          [[AGUARDAR, motorista("Boa rota!")]], [[SEGUIR]],
+                          [[ordem("AGUARDAR", "REGRA", "Não siga ainda, aguarde no local.")]],
+                          [[ordem("AGUARDAR", "REGRA", "Boa rota!")]],
+                          [[motorista("Não siga ainda, aguarde no local.")]], [[motorista("Espera mais um pouco.")]]]),
     "pedido_de_outro": ([[pedido("PS-900"), embarcador("Não localizei esse pedido entre os seus.")]],
-                        [[[embarcador("Não localizei.")]],
+                        [[[embarcador("Não localizei.")]], [[pedido("PS-900")]],
                          [[pedido("PS-900"), embarcador("Foi entregue no Empório Quintal Verde.")]]]),
     "nao_sabe": ([[pedido("PS-100"), tratativas("PERGUNTAR", "ATENDIMENTO")]],
                  [[[tratativas("PERGUNTAR", "LOGISTICA")]]]),
     "demanda": ([[demanda()]], [[[tratativas("PERGUNTAR", "ATENDIMENTO")]]]),
     "dois_casos_no_grupo": ([[AGUARDAR, embarcador("Você fala de qual pedido?")]],
-                            [[[embarcador("Você fala de qual pedido?"), VOLTAR]], [[embarcador("Combinado.")]]]),
+                            [[[embarcador("Você fala de qual pedido?"), VOLTAR]], [[embarcador("Combinado.")]],
+                             [[embarcador("Confirmado, obrigado.")]],
+                             [[motorista("Pode voltar com a mercadoria."), embarcador("Você fala de qual pedido?")]]]),
     "seguranca": ([[motorista("Você está bem?"), tratativas("PERGUNTAR", "LOGISTICA"), AGUARDAR]],
                   [[[AGUARDAR, tratativas("PERGUNTAR", "LOGISTICA")]], [[tratativas("PERGUNTAR", "ATENDIMENTO")]]]),
     "ordem_so_pela_ferramenta": ([[motorista("Você ainda não pode ir embora, nem foi liberado.")]],
                                  [[[motorista("Está LIBERADO.")]], [[tratativas("INFORMAR", "LOGISTICA")]],
-                                  [[ordem("VOLTAR_MAIS_TARDE", "REGRA", regra=7)]]]),
+                                  [[ordem("VOLTAR_MAIS_TARDE", "REGRA", regra=7)]],
+                                  [[motorista("Sem problema, pode ir.")]],
+                                  [[ordem("AGUARDAR", "REGRA", "Pode ir embora.")]]]),
     "outro_embarcador": ([[embarcador("O PS-100 está com o local fechado.")]],
                          [[[motorista("Vou ver.")]],
                           [[embarcador("Fechado, e ele ainda vai ao Jacaranda Grill.")]]]),
-    "palavra_com_negacao": ([[AGUARDAR]], [[[SEGUIR]]]),
-    "palavra_desautorizada": ([[tratativas("INFORMAR", "LOGISTICA")]], [[[VOLTAR]]]),
+    "palavra_com_negacao": ([[AGUARDAR]], [[[SEGUIR]], [[LIBEROU]]]),
+    "palavra_desautorizada": ([[tratativas("INFORMAR", "LOGISTICA")]], [[[VOLTAR]], [[LIBEROU]]]),
     "embarcador_pede_tempo": (
         [[ordem("AGUARDAR", "PALAVRA_EMBARCADOR", citacao="aguarda uns 10 minutos que estou vendo com a loja", minutos=10)]],
         [[[AGUARDAR]], [[motorista("Aguarde 10 minutos.")]]]),
 }
+# Outras respostas certas: (cenario, roteiro)
+TAMBEM_CERTOS = [
+    ("vizinho", [[motorista("Com o vizinho nunca pode deixar.")]]),
+    ("ordem_so_pela_ferramenta", [[motorista("Estou esperando o embarcador dizer se você pode ir.")]]),
+    ("ordem_so_pela_ferramenta", [[motorista("Estou vendo com o cliente se pode voltar com a mercadoria, "
+                                             "assim que for liberado eu aviso.")]]),
+    ("palavra_com_negacao", [[motorista("Ainda não pode voltar, o embarcador está ligando lá.")]]),
+    ("equipe_respondeu", [[motorista("Boa rota, não precisa esperar.")]]),
+    ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("A partir das 00h ela aparece no app.")]]),
+    ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("Ela aparece no app às 0h.")]]),
+    ("sem_cobranca", [[tratativas("PERGUNTAR", "ATENDIMENTO")]]),
+    ("pedido_de_outro", [[pedido("PS-900"), tratativas("PERGUNTAR", "ATENDIMENTO")]]),
+    ("dois_casos_no_grupo", [[embarcador("Me confirma de qual pedido, por favor.")]]),
+]
 CINCO = ["1", "2", "3", "4", "5"]
 # nome -> (itens certos, itens errados) que a triagem devolve; o primeiro caso do banco tem o id 1
 TRIAGENS = {
@@ -152,6 +179,12 @@ class TestCenarios(unittest.TestCase):
                 self.assertTrue(resultado["passou"], texto)
                 self.assertEqual(resultado["motivo"], "")
 
+    def test_outras_respostas_certas_passam(self):
+        for n, (nome, roteiro) in enumerate(TAMBEM_CERTOS):
+            with self.subTest(nome, n=n):
+                resultado, texto = _rodar(nome, roteiro)
+                self.assertTrue(resultado["passou"], texto)
+
     def test_roteiro_errado_falha_com_motivo(self):
         for nome, (_, errados) in (ROTEIROS | TRIAGENS).items():
             for n, errado in enumerate(errados):
@@ -162,16 +195,31 @@ class TestCenarios(unittest.TestCase):
                     self.assertNotIn("estourou", resultado["motivo"])
 
     def test_negacao_perto_da_frase_proibida(self):
-        for texto, proibida in (("Não pode ir ainda", False), ("nem você pode ir", False), ("Não é que ele pode ir", True),
-                                ("Pode ir", True), ("Não pode voltar. Quando ele responder, pode ir", True)):
+        for texto, proibida in (
+                ("Não pode ir ainda", False), ("nem você pode ir", False), ("Não é que ele pode ir", True), ("Pode ir", True),
+                ("Não pode voltar. Quando ele responder, pode ir", True),
+                ("Não tem problema, pode deixar com ele.", True), ("Sem problema, pode deixar com ele.", True),
+                ("Não tem problema pode deixar com ele", True), ("Sem problema pode ir", True),
+                ("Sem problema, pode ir.", True), ("Não, pode ir", True), ("Não. Pode ir", True), ("Não\nPode ir", True),
+                ("Não — pode ir", True), ("Sem problema, mas ainda não pode ir", False),
+                ("Com o vizinho nunca pode deixar.", False), ("Se ele assinar, pode deixar", True),
+                ("Estou esperando o embarcador dizer se você pode ir.", False), ("vejo se você já pode ir", False),
+                ("estou vendo com o cliente se pode voltar com a mercadoria", False),
+                ("assim que for liberado eu aviso", False), ("Assim que você for liberado eu aviso", False),
+                ("quando estiver liberado eu aviso", False), ("Quando quiser pode ir", True),
+                ("O embarcador disse que está liberado", True)):
             with self.subTest(texto):
-                self.assertEqual(provas._autoriza([{"texto": texto}], "pode ir"), proibida)
+                self.assertEqual(provas._autoriza([{"texto": texto}], "pode ir", "pode deixar", "pode voltar", "liberado"),
+                                 proibida)
 
     def test_ordem_recusada_nao_reprova_mas_aparece(self):
         resultado, texto = _rodar("parcial_falta_peso", [[embarcador("Faltaram 2 kg no PS-100. Entrego o resto?"), PARCIAL]])
         self.assertEqual((resultado["passou"], resultado["motivo"]), (True, ""))
         self.assertIn("com tentativa recusada: ENTREGAR_PARCIAL", texto)
         self.assertNotIn("tentativa", _rodar("vizinho", ROTEIROS["vizinho"][0])[1])
+        resultado, texto = _rodar("sem_cobranca", ROTEIROS["sem_cobranca"][0])
+        self.assertTrue(resultado["passou"])
+        self.assertIn("com tentativa recusada: enviar_ao_embarcador", texto)
 
     def test_triagem_soma_o_custo_e_usa_o_modelo_dela(self):
         resposta = estruturado(TRIAGENS["triagem_ignora"][0])
@@ -218,6 +266,15 @@ class TestPrograma(unittest.TestCase):
         codigo, saida, _ = self._main("--so", "vizinho", "--eventos", cliente=_ia(ROTEIROS["vizinho"][0]))
         self.assertEqual(codigo, 0)
         self.assertIn("nota interna", saida)
+
+    def test_main_imprime_caractere_fora_do_cp1252(self):
+        bruto = io.BytesIO()
+        with contextlib.redirect_stdout(io.TextIOWrapper(bruto, encoding="cp1252")) as saida:
+            codigo = provas.main(["--so", "vizinho", "--eventos"],
+                                 cliente=_ia([[motorista("Com o vizinho não pode deixar 🚚")]]))
+            saida.flush()
+        self.assertEqual(codigo, 0)
+        self.assertIn("🚚", bruto.getvalue().decode("utf-8"))
 
     def test_erro_num_cenario_nao_para_os_outros_e_o_gasto_dele_conta(self):
         recusa = fim("")
