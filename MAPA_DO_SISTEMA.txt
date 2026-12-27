@@ -2233,6 +2233,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
                            eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada; ainda sem quem
                            chame. Teste: test_casos_whatsapp.py.
+ tempos_assistente.py      Relógio do agente do assistente (26/12): quando cobrar o embarcador (7/14 min; fila nível 3 a
+                           cada 30 min e nível 4 a cada 1 h) e quando o motorista pode ser liberado sem resposta (21).
+                           Funções puras; ainda sem quem chame. Teste: test_tempos_assistente.py.
  interprete_whatsapp.py    A IA que lê a mensagem e devolve só a ficha (motorista e embarcador); não decide nem envia.
                            Testes: test_assistente_whatsapp_*.py, test_ouvidos_whatsapp.py, test_interprete_whatsapp.py.
  grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).
