@@ -164,9 +164,10 @@ def grupos_lidos(conn, config: dict, agora: datetime, envio_real: bool) -> list[
     saida: dict[str, dict] = {}
 
     def incluir(grupo_id, grupo_nome, papel, **extra):
-        if grupo_id in saida:
-            logger.warning("Grupo %s: de %s e de %s, lido so como o primeiro", grupo_id,
-                           saida[grupo_id]["papel"], papel)
+        if grupo_id in saida:   # sem o id no log: pode trazer o telefone de quem criou o grupo
+            primeiro = saida[grupo_id]
+            logger.warning("Grupo de %s %s vinculado tambem como %s: lido so como o primeiro", primeiro["papel"],
+                           primeiro["agent_ids"] or primeiro["sender_ids"], papel)
             return
         saida[grupo_id] = {"grupo_id": grupo_id, "grupo_nome": grupo_nome, "papel": papel, "agent_ids": [],
                            "telefones": set(), "motorista": None, "sender_ids": [], **extra}
@@ -250,19 +251,17 @@ def _normalizadas(brutas: list[dict], grupo_id: str) -> list[dict]:
 def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               listar=integracao_openwa.listar_mensagens,
               resolver=integracao_openwa.telefone_do_lid, retidas: list | None = None) -> list[dict] | None:
-    """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras), da mais
-    antiga pra mais nova, inclusive as da propria conta (`propria`). None quando o gateway nao
-    respondeu. NAO avanca o cursor: quem consome chama avancar_cursor depois de tratar e registrar.
+    """Mensagens ainda nao tratadas dos ultimos JANELA_MAX_MIN minutos, da mais antiga pra mais
+    nova, inclusive as da propria conta (`propria`). Le sempre a janela inteira, e nao so do cursor
+    em diante: a mensagem que chega ao gateway com atraso tem hora anterior a de outra ja tratada;
+    as repetidas saem por ja_tratada. None quando o gateway nao respondeu. NAO avanca o cursor: quem
+    consome chama avancar_cursor depois de tratar e registrar.
     Mensagem de fora cujo '@lid' nao foi resolvido segura a leitura (ela e as seguintes voltam na
     proxima rodada) so enquanto tem menos de MIN_ESPERA_LID minutos; depois sai com de=""
     (remetente desconhecido). A hora da que segurou a leitura entra em `retidas`, quando dada.
     A `propria` nao consulta o telefone: o papel nao depende dele."""
     garantir_tabelas(conn)
-    desde = agora - timedelta(minutes=JANELA_MAX_MIN)
-    cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
-    if cursor:
-        desde = max(desde, ec._ler(cursor["ate"]) or desde)
-    brutas = listar(cfg_openwa, grupo_id, desde, incluir_enviadas=True)
+    brutas = listar(cfg_openwa, grupo_id, agora - timedelta(minutes=JANELA_MAX_MIN), incluir_enviadas=True)
     if brutas is None:
         return None
     novas = []

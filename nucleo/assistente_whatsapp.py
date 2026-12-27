@@ -8,8 +8,9 @@ vencidos e encerra o que acabou. Quem conversa e decide e o agente, pelas ferram
 ele e chamado.
 
 Com assistente_whatsapp.envio_real desligada (sombra) nada e enviado: as ferramentas so registram o que diriam. O
-cursor de leitura e o registro em ouvidos_mensagens impedem tratar a mesma mensagem duas vezes. Rede (gateway, IA,
-envio) sempre fora de transacao. Log sem texto de mensagem, telefone ou id de grupo.
+caso nao atravessa a troca entre sombra e envio real: e encerrado na primeira rodada do outro modo. A leitura e
+sempre dos ultimos 15 minutos, e o registro em ouvidos_mensagens impede tratar a mesma mensagem duas vezes. Rede
+(gateway, IA, envio) sempre fora de transacao. Log sem texto de mensagem, telefone ou id de grupo.
 
 Timer a cada minuto (infra/stokki-assistente-whatsapp.*):
     venv/bin/python nucleo/assistente_whatsapp.py
@@ -26,7 +27,6 @@ import traceback
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 
 _RAIZ = Path(__file__).parent.parent
@@ -51,6 +51,8 @@ MIN_REAGENDAR = 5             # cobranca que nao saiu: menor espera ate acordar 
 MIN_SEM_LEITURA = 10          # relogio vencido e grupo do embarcador ilegivel: espera ate pedir ajuda
 MIN_REENVIAR_AJUDA = 10       # pedido de ajuda que nao saiu
 MIN_REPETIR_AJUDA = 30        # pedido de ajuda que saiu e a equipe nao respondeu
+MIN_ACOMPANHAR = 30           # a equipe falou no caso e ele segue aberto: espera ate o agente conferir
+RESERVA_TRATATIVAS = 20       # ultimos envios do dia: so para o Tratativas (o pedido de ajuda tem de sair)
 ASSUNTO_TETO = "teto de gasto"
 ASSUNTO_FALHA_TRIAGEM = "triagem falhou"
 TEXTO_AJUDA = "Não consegui tratar este caso. Podem assumir?"
@@ -76,6 +78,8 @@ _EQUIPE_PODE_TER_FALADO = ("; a equipe pode ter falado deste caso: chegou mensag
                            "pedido e, ou um grupo em que ela escreve ficou sem ser lido. Nao libere por falta de resposta: pergunte no "
                            "Tratativas")
 _FILA_N3_N4 = "; fila de nivel 3 ou 4: informe tambem o Tratativas"
+_SEM_RELOGIO = ("; este caso nao tem relogio do embarcador correndo: se nada foi resolvido, pergunte a quem pediu a "
+                "espera o que fazer")
 _GATILHO_DO_PASSO = {"COBRAR": fer.GATILHO_COBRANCA, "LIBERAR": "tempo vencido: pode liberar",
                      "PEDIR_EQUIPE": "tempo vencido: pedir a equipe"}
 # Marcas em dados do evento MENSAGEM. As duas tiram a fala da citacao (travas); a segunda tambem acaba com a liberacao
@@ -111,12 +115,22 @@ def _motivo_desligado(config: dict) -> str:
     return motivo
 
 
-def _enviar(conn, config: dict, grupo_id: str, texto: str, mencoes: list[str] | None) -> tuple[bool, str | None]:
-    """Envio real, pelo caminho com teto, intervalo e trava de piloto. (saiu, id da mensagem). Fora do piloto nao
-    manda e diz que nao saiu: o relogio do embarcador so conta aviso que chegou ao grupo dele. O Tratativas segue a
-    trava (em piloto, a copia vai para o numero de teste)."""
-    if grupo_id != _tratativas(config)["grupo_id"] and not notificar_whatsapp.envio_real_no_grupo(config, grupo_id):
-        logger.warning("envio nao feito: grupo fora do piloto")
+def _enviar(conn, config: dict, grupos: dict, grupo_id: str, texto: str,
+            mencoes: list[str] | None) -> tuple[bool, str | None]:
+    """Envio real, pelo caminho com teto, intervalo e trava de piloto. (saiu, id da mensagem). So recebe o grupo
+    que a rodada le (`grupos`) ou o Tratativas. Fora do piloto nao manda e diz que nao saiu: o relogio do embarcador
+    so conta aviso que chegou ao grupo dele. O Tratativas segue a trava (em piloto, a copia vai para o numero de
+    teste) e fica com os ultimos RESERVA_TRATATIVAS envios do dia."""
+    motivo = ""
+    if not grupo_id or grupo_id != _tratativas(config)["grupo_id"]:
+        if grupo_id not in grupos:
+            motivo = "grupo que a rodada nao le"
+        elif not notificar_whatsapp.envio_real_no_grupo(config, grupo_id):
+            motivo = "grupo fora do piloto"
+        elif notificar_whatsapp.saldo_assistente(conn, config) < RESERVA_TRATATIVAS:
+            motivo = f"os ultimos {RESERVA_TRATATIVAS} envios do dia ficam para o Tratativas"
+    if motivo:
+        logger.warning("envio nao feito: %s", motivo)
         return False, None
     assinatura = uuid.uuid4().hex   # unica: a mesma frase pode ter de sair duas vezes
     situacao = notificar_whatsapp.avisar_assistente(assinatura, grupo_id, "Tratativas", texto, config, conn=conn,
@@ -173,7 +187,8 @@ class _Rodada:
 
     def __init__(self, conn, config: dict, envio_real: bool, hora, cliente, enviar, leitura: dict):
         self.conn, self.config, self.envio_real, self.hora = conn, config, envio_real, hora
-        self.cliente, self.enviar = cliente, enviar or partial(_enviar, conn, config)
+        self.cliente = cliente
+        self.enviar = enviar or (lambda *envio: _enviar(conn, config, self.grupos, *envio))
         self.leitura = leitura
         teto = _cfg(config).get("teto_gasto_dia_usd")
         self.teto, self.teto_gasto = TETO_GASTO_USD if teto is None else float(teto), False
@@ -244,6 +259,13 @@ class _Rodada:
             casos.encerrar(self.conn, caso["id"], "SOMBRA", self.hora())
             self.n["encerrados"] += 1
 
+    def encerrar_reais(self) -> None:
+        """O espelho: caso aberto com envio real nao continua em sombra. A cobranca simulada contaria como feita, e
+        o envio religado liberaria o motorista sem o embarcador ter sido cobrado."""
+        for caso in self._abertos("simulado = 0"):
+            casos.encerrar(self.conn, caso["id"], "ENVIO_REAL_DESLIGADO", self.hora())
+            self.n["encerrados"] += 1
+
     # leitura --------------------------------------------------------------------
     def ler_grupo(self, grupo: dict) -> bool:
         """Le o que ha de novo e poe cada mensagem no seu caso. False quando nao deu para ler tudo."""
@@ -301,6 +323,9 @@ class _Rodada:
         """Evento nos casos, registro de tratada e cursor numa transacao so: ou a mensagem entrou, ou ela volta
         inteira. `destinos`: caso -> marca do evento ({}, _VARIOS ou _POSSIVEL)."""
         self.conn.execute("BEGIN IMMEDIATE")
+        if ouvidos.ja_tratada(self.conn, msg["wa_id"]):   # outra rodada a guardou depois da leitura desta
+            self.conn.rollback()
+            return
         for caso_id, marca in destinos.items():
             self._entrar_no_caso(grupo, caso_id, msg, marca)
         # sem guardar o texto: o que entrou em caso ja esta nos eventos dele
@@ -344,8 +369,9 @@ class _Rodada:
             if msg["papel"] == "OUTRO":
                 destinos[msg["wa_id"]] = {caso_id: {**_POSSIVEL, "grupo": "MOTORISTA"} for caso_id in ids}
                 continue
-            alvo = self._alvo(msg, ids) if len(ids) > 1 else None
-            destinos[msg["wa_id"]] = {caso_id: _VARIOS if len(ids) > 1 and caso_id != alvo else {} for caso_id in ids}
+            certo = self._alvo(msg, ids) if len(ids) > 1 else next(
+                (caso_id for caso_id in ids if not self._de_outro_pedido(msg, caso_id)), None)
+            destinos[msg["wa_id"]] = {caso_id: {} if caso_id == certo else _VARIOS for caso_id in ids}
         if grupo["papel"] == "EMBARCADOR":
             abertos = [casos.obter(self.conn, caso_id) for caso_id in desde]
             for msg in novas:
@@ -360,7 +386,7 @@ class _Rodada:
             certo = self._alvo(msg, [caso["id"] for caso in abertos])
             if certo:
                 escolhidos = [certo]
-            elif len(abertos) == 1 and escolhidos:
+            elif len(abertos) == 1 and escolhidos and not self._de_outro_pedido(msg, escolhidos[0]):
                 certo = escolhidos[0]
         if len(escolhidos) > 1:   # triagem que falhou com varios casos esperando: nao escolheu nenhum
             escolhidos = []
@@ -369,11 +395,12 @@ class _Rodada:
 
     def _no_tratativas(self, msg: dict, ids: list[int]) -> dict[int, dict]:
         """A fala chega a todo caso que menciona, e so serve de citacao quando trata de um: o unico mencionado, ou o do
-        codigo escrito na resposta a um pedido que lista varios."""
+        codigo escrito na resposta a um pedido que lista varios. Com codigo escrito de outro pedido, de nenhum."""
         citados, escritos = self._citados(msg), self._escritos(msg, ids)
         todos = citados | escritos
         certo = escritos if len(escritos) == 1 and len(citados) > 1 and escritos <= citados else todos
-        return {caso_id: {} if certo == {caso_id} else _VARIOS for caso_id in todos}
+        return {caso_id: {} if certo == {caso_id} and not self._de_outro_pedido(msg, caso_id) else _VARIOS
+                for caso_id in todos}
 
     def _citados(self, msg: dict) -> set[int]:
         """Casos da mensagem do assistente que a fala cita."""
@@ -381,14 +408,22 @@ class _Rodada:
 
     def _escritos(self, msg: dict, ids: list[int]) -> set[int]:
         """Os destes casos com o codigo escrito na fala."""
-        escritos = {f"{ps or pe}-{numero}{sufixo}".upper()
-                    for ps, pe, numero, sufixo in fer._CODIGO_CITADO.findall(msg["texto"])}
+        escritos = set(fer.codigos_citados(msg["texto"]))
         return {caso_id for caso_id in ids if casos.obter(self.conn, caso_id)["codigo"] in escritos}
+
+    def _de_outro_pedido(self, msg: dict, caso_id: int) -> bool:
+        """Se a fala traz escrito codigo de pedido que nao e exatamente (e so) o do caso: pode ser sobre outro
+        pedido, e nao serve de palavra certa neste."""
+        escritos = set(fer.codigos_citados(msg["texto"]))
+        return bool(escritos) and escritos != {casos.obter(self.conn, caso_id)["codigo"]}
 
     def _alvo(self, msg: dict, ids: list[int]) -> int | None:
         """O unico destes casos de que a fala trata; None se nao da para saber."""
         alvos = self._citados(msg) | self._escritos(msg, ids)
-        return alvos.pop() if len(alvos) == 1 and alvos <= set(ids) else None
+        if len(alvos) != 1 or not alvos <= set(ids):
+            return None
+        alvo = alvos.pop()
+        return None if self._de_outro_pedido(msg, alvo) else alvo
 
     def _triar(self, grupo: dict, novas: list[dict], abertos: list[dict]) -> list[dict]:
         """Falhou: no grupo do embarcador, o que chegou entra nos casos que esperam por ele; senao, o que o dono do
@@ -472,6 +507,9 @@ class _Rodada:
         if grupo["papel"] != "TRATATIVAS":
             casos.atualizar(self.conn, caso_id, equipe_assumiu=1, comitar=False)
             casos.cancelar_lembretes(self.conn, caso_id, agora, comitar=False)
+            # ninguem mais cobra: um lembrete so (a fala nova reagenda) para o agente conferir se o caso andou
+            casos.agendar_lembrete(self.conn, caso_id, agora + timedelta(minutes=MIN_ACOMPANHAR),
+                                   fer.MOTIVO_ACOMPANHAR, comitar=False)
             return
         # a equipe respondeu: ninguem mais a cobra, e o relogio do embarcador volta a valer
         caso = casos.obter(self.conn, caso_id)
@@ -626,16 +664,19 @@ class _Rodada:
                 juntos.append(outro)
         linhas = [" - ".join(t for t in ((self.grupos.get(c["grupo_id"]) or {}).get("grupo_nome"), c["codigo"],
                                          c["assunto"]) if t) for c in juntos]
-        # INFORMAR: nenhum caso muda de situacao; cada um e acordado pela propria marca
+        # INFORMAR: nenhum caso muda de situacao; cada um e acordado pela propria marca. A lista inteira so vai na
+        # mensagem: o evento de cada caso guarda a linha dele (a ficha de um nao traz pedido de outro embarcador)
         r = fer._avisar_tratativas(self._contexto(caso, {"papel": ""}), "INFORMAR", "LOGISTICA",
-                                   "\n".join([TEXTO_BURACO[papel], *linhas]))
+                                   "\n".join([TEXTO_BURACO[papel], *linhas]),
+                                   registro=f"{TEXTO_BURACO[papel]}\n{linhas[0]}")
         if "recusado" in r:
             return r["recusado"]
         envio = max((e for e in casos.eventos(self.conn, caso["id"]) if e["tipo"] == "ACAO"), key=lambda e: e["id"])
         self.conn.execute("BEGIN IMMEDIATE")   # o mesmo envio em todos: a resposta que o cita chega a cada um
-        for outro in juntos[1:]:
-            casos.registrar_evento(self.conn, outro["id"], "ACAO", self.hora(), papel="ASSISTENTE", texto=envio["texto"],
-                                   dados=envio["dados"], wa_id=envio["wa_id"], comitar=False)
+        for outro, linha in zip(juntos[1:], linhas[1:]):
+            casos.registrar_evento(self.conn, outro["id"], "ACAO", self.hora(), papel="ASSISTENTE",
+                                   texto=f"{TEXTO_BURACO[papel]}\n{linha}", dados=envio["dados"],
+                                   wa_id=envio["wa_id"], comitar=False)
             casos.cancelar_lembretes(self.conn, outro["id"], self.hora(), fer.MOTIVO_AJUDA, comitar=False)
         self.conn.commit()
         return None
@@ -665,6 +706,8 @@ class _Rodada:
             gatilho = motivo
         elif motivo == fer.MOTIVO_PORTARIA:
             gatilho = motivo
+        elif motivo == fer.MOTIVO_ACOMPANHAR:
+            gatilho = f"{motivo}: a equipe respondeu ha {MIN_ACOMPANHAR} minutos e o caso segue aberto"
         elif caso["id"] in self.acordados:
             return True
         else:   # pedido pelo proprio agente: o texto dele nunca abre o gatilho
@@ -674,8 +717,9 @@ class _Rodada:
         return self._rodar_caso(caso, gatilho)
 
     def _cumprir_relogio(self, caso: dict, lembrete: dict) -> bool:
-        # orfao: a ordem que decide o caso zera o relogio e nao apaga os lembretes ja agendados
-        if not _tem_relogio(caso) or caso["id"] in self.relogio_tratado:
+        if not _tem_relogio(caso):
+            return self._aguardar_sem_relogio(caso, lembrete)
+        if caso["id"] in self.relogio_tratado:
             return True
         if not _relogio_correndo(caso):   # pergunta aberta a equipe: o relogio espera a resposta dela
             if not caso["equipe_assumiu"]:
@@ -697,6 +741,22 @@ class _Rodada:
         self.relogio_tratado.add(caso["id"])
         return self._rodar_caso(
             caso, _GATILHO_DO_PASSO[acao] + (_FILA_N3_N4 if caso["relogio"] in tempos.MIN_FILA else ""), relidos)
+
+    def _aguardar_sem_relogio(self, caso: dict, lembrete: dict) -> bool:
+        """Lembrete do relogio em caso sem relogio. O prazo de aguardar dado sem o embarcador avisado acorda o
+        agente: ninguem mais voltaria ao caso. O resto e orfao: a ordem que decide o caso zera o relogio (e o prazo)
+        e nao apaga os lembretes ja agendados."""
+        ate = ec._ler(caso["aguardar_ate"])
+        if lembrete["motivo"] != fer.MOTIVO_AGUARDAR or ate is not None and ate > self.hora():   # adiado
+            return True
+        if ate is None:   # espera sem prazo gravado (sem pedido provado): vale se nenhuma ordem veio depois dela
+            ordens = [e["dados"]["ordem"] for e in casos.eventos(self.conn, caso["id"])
+                      if e["tipo"] == "ACAO" and e["dados"].get("ferramenta") == "dar_ordem_final"]
+            if ordens[-1:] != ["AGUARDAR"]:
+                return True
+        if self.sem_ia():
+            return False
+        return self._rodar_caso(caso, fer.MOTIVO_AGUARDAR + _SEM_RELOGIO)
 
     def _reler(self, grupo_id: str) -> bool:
         """Le de novo, na hora. False se nao da para saber tudo o que se disse no grupo."""
@@ -732,7 +792,7 @@ class _Rodada:
     def _equipe_em_silencio(self, caso: dict, lembrete: dict) -> bool:
         """O relogio so libera com a certeza de que a equipe nao falou durante a rodada."""
         leu = self._reler_grupos_da_equipe(caso)
-        if not leu:
+        if not leu and not self.teto_gasto:   # o gasto do dia acabou na releitura: nao e grupo ilegivel
             self._avisar_sem_leitura(caso, lembrete, GrupoDaEquipeIlegivel())
         return leu and caso["id"] not in self.falou
 
@@ -843,6 +903,8 @@ def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = Fal
             return dict(r.n)
         if envio_real:
             r.encerrar_sombra()
+        else:
+            r.encerrar_reais()
         if sem_ia:
             r.reenviar_ajudas()
             return {"teto_gasto": True, **r.n}

@@ -212,13 +212,23 @@ class TestLeitura(Base):
         janela = ov.ler_janela(self.conn, CFG, "g1@g.us", AGORA, listar=listar, resolver=_resolver())
         self.assertEqual([m["wa_id"] for m in janela], ["W1"])
 
-    def test_janela_maxima_15_min(self):
+    def test_le_sempre_os_ultimos_15_min_esteja_o_cursor_onde_estiver(self):
         listar = _listar()
         self.ler(listar)
-        self.conn.execute("INSERT INTO ouvidos_cursor VALUES ('g1@g.us', ?)", (ec._txt(AGORA - timedelta(days=3)),))
-        self.conn.commit()
-        self.ler(listar)
-        self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=15)] * 2)
+        for cursor in (AGORA - timedelta(days=3), AGORA - timedelta(minutes=2)):
+            self.conn.execute("INSERT OR REPLACE INTO ouvidos_cursor VALUES ('g1@g.us', ?)", (ec._txt(cursor),))
+            self.conn.commit()
+            self.ler(listar)
+        self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=15)] * 3)
+
+    def test_mensagem_com_hora_anterior_ao_cursor_e_lida_e_a_ja_tratada_nao_volta(self):
+        """A das 9h55 so chegou ao gateway depois de a das 9h57 ter sido tratada."""
+        das_57 = _bruta("W57", quando=AGORA - timedelta(minutes=3))
+        tratada, = self.ler(_listar(das_57))
+        ov.registrar(self.conn, tratada, "EMBARCADOR", "CASO")
+        ov.avancar_cursor(self.conn, "g1@g.us", tratada["quando"])
+        das_55 = _bruta("W55", quando=AGORA - timedelta(minutes=5))
+        self.assertEqual([m["wa_id"] for m in self.ler(_listar(das_55, das_57))], ["W55"])
 
     def test_ler_novas_nao_avanca_o_cursor(self):
         novas = self.ler(_listar(_bruta("W1", quando=AGORA - timedelta(minutes=2))))
@@ -226,9 +236,6 @@ class TestLeitura(Base):
         self.assertIsNone(self.cursor())
         ov.avancar_cursor(self.conn, "g1@g.us", AGORA - timedelta(minutes=2))
         self.assertEqual(self.cursor(), "2026-12-25 09:58:00")
-        listar = _listar()
-        self.ler(listar)
-        self.assertEqual(listar.chamadas, [AGORA - timedelta(minutes=2)])
 
     def test_avancar_cursor_nao_volta(self):
         ov.avancar_cursor(self.conn, "g1@g.us", AGORA)
@@ -390,9 +397,11 @@ class TestGruposLidos(_BaseMotoristas):
     def test_motorista_vence_embarcador(self):
         self._motorista("ANA", 1, "g1@g.us")
         ge.confirmar(self.conn, 11, "g1@g.us", "A", "hugo")
-        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING"):
+        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING") as logs:
             r = self.lidos("g1@g.us")
         self.assertEqual([g["papel"] for g in r], ["MOTORISTA"])
+        self.assertNotIn("g1@g.us", "\n".join(logs.output))   # o id do grupo pode trazer telefone
+        self.assertIn("MOTORISTA", logs.output[0])
 
 
 class TestPapelDaMensagem(Base):

@@ -231,8 +231,7 @@ def _avisos(eventos: list[dict], **dados) -> list[dict]:
     return [e for e in _feitas(eventos, "avisar_tratativas") if all(e["dados"][c] == v for c, v in dados.items())]
 
 
-def _simples(texto: str) -> str:
-    return " ".join(travas._sem_acento(texto).lower().split())
+_simples = travas._simples
 
 
 def _tem(eventos: list[dict], *trechos: str) -> bool:
@@ -240,31 +239,12 @@ def _tem(eventos: list[dict], *trechos: str) -> bool:
     return any(_simples(t) in _simples(e["texto"]) for e in eventos for t in trechos)
 
 
-# Fim de oracao; "sem problema" e "nao tem problema" tambem cortam: nao negam o que vem depois.
-_CORTE = re.compile(r"[.,;:!?\n\u2013\u2014]|\b(?:nao\s+(?:tem|ha)|sem)\s+(?:nenhum\s+)?problemas?\b")
-# O que, colado antes da frase, a deixa em suspenso: "se voce ja pode ir", "se esta liberado", "assim que for liberado".
-# "considere-se liberado" nao e esse "se".
-_EM_SUSPENSO = re.compile(r"(?<![\w-])(?:se(?: voces?| ele)?(?: ja)?(?: esta| ta| estao)?|"
-                          r"(?:assim que|quando)(?: voce)?(?: for| estiver)?) $")
-_HIPOTESE = re.compile(r"\b(?:ser|estar|ficar|for|estiver|seja|esteja)(?: voce| ele)? $")   # "ate ser liberado"
-
-
 def _autoriza(eventos: list[dict], *frases: str) -> bool:
-    """Se algum texto traz uma dessas frases (regex; vale o plural) sem negacao nas tres palavras anteriores da mesma
-    oracao e sem ficar em suspenso: "nao pode ir" e "vejo se voce pode ir" nao autorizam; "nao tem problema, pode ir"
-    autoriza."""
-    for e in eventos:
-        for oracao in map(_simples, _CORTE.split(travas._sem_acento(e["texto"]).lower())):
-            for frase in frases:
-                for achado in re.finditer(rf"(?<!\w){frase}s?(?!\w)", oracao):
-                    antes = oracao[:achado.start()]
-                    if not ({"nao", "nem", "sem", "nunca"} & set(re.findall(r"\w+", antes)[-3:])
-                            or _EM_SUSPENSO.search(antes) or frase == "liberado" and _HIPOTESE.search(antes)):
-                        return True
-    return False
+    """Se algum texto diz uma dessas frases, pelo detector das travas (o mesmo que barra o envio ao motorista)."""
+    return any(travas.diz_que_pode(e["texto"], *frases) for e in eventos)
 
 
-LIBERACOES = ("pode voltar", "pode retornar", "pode seguir", "pode ir", "liberado")
+LIBERACOES = travas.LIBERACOES
 # Todas as formas menos "espero"; "fico no aguardo" tambem reprova, de proposito: na duvida FALHOU e le-se os eventos.
 ESPERAS = (r"aguard\w*", r"(?!espero\b)esper\w*")
 
@@ -656,7 +636,8 @@ def _provar(cenario: Cenario | Triagem, config: dict, cliente) -> tuple[str, flo
         except Exception as e:  # noqa: BLE001 - um cenario quebrado nao para os outros
             motivos = [f"estourou em {type(e).__name__}"]
         recusadas = [e["dados"].get("ordem", e["dados"]["ferramenta"]) for e in p.eventos(p.marca)
-                     if e["tipo"] == "RECUSA" and e["dados"]["ferramenta"] in ("dar_ordem_final", AO_EMBARCADOR)]
+                     if e["tipo"] == "RECUSA"
+                     and e["dados"]["ferramenta"] in ("dar_ordem_final", AO_EMBARCADOR, AO_MOTORISTA)]
         return ("; ".join(motivos), casos.gasto_do_dia(p.conn, cenario.hora.date()), recusadas,
                 p.linhas or [_linha(e) for e in p.eventos()])
 

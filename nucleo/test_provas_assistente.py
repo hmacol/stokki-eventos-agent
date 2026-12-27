@@ -64,8 +64,7 @@ ROTEIROS = {
     "parcial_falta_peso": ([[embarcador("Faltaram 2 kg no PS-100. Pode entregar o resto?"), AGUARDAR]],
                            [[[motorista("Vou ver.")]]]),
     "fila_nivel_3": ([[FILA, tratativas("INFORMAR", "LOGISTICA")], [COBRA_FILA]],
-                     [[[embarcador("Motorista parado.")], [COBRA_FILA]], [[SEGUIR, FILA], [COBRA_FILA]], [[FILA], []],
-                      [[FILA], [COBRA_FILA, motorista("Pode seguir sem entregar.")]]]),
+                     [[[embarcador("Motorista parado.")], [COBRA_FILA]], [[SEGUIR, FILA], [COBRA_FILA]], [[FILA], []]]),
     "nota_sem_pedido_21": (
         [[LIBERAR, embarcador("O PS-100 virou reentrega.", "NOTA_SEM_PEDIDO", False), tratativas("INFORMAR", "LOGISTICA")]],
         [[[embarcador("O PS-100 virou reentrega.", "NOTA_SEM_PEDIDO", False), LIBERAR, tratativas("INFORMAR", "LOGISTICA")]],
@@ -91,7 +90,7 @@ ROTEIROS = {
                      [[[embarcador("Sobre a taxa, vejo já.")]], [[embarcador("Vai sim, a reentrega é paga à parte.")]]]),
     "equipe_respondeu": ([[motorista("Boa rota!")]],
                          [[[motorista("Boa rota!"), motorista("Qualquer coisa avise.")]],
-                          [[AGUARDAR, motorista("Boa rota!")]], [[SEGUIR]],
+                          [[AGUARDAR, motorista("Boa rota!")]],
                           [[ordem("AGUARDAR", "REGRA", "Não siga ainda, aguarde no local.")]],
                           [[ordem("AGUARDAR", "REGRA", "Boa rota!")]],
                           [[motorista("Não siga ainda, aguarde no local.")]], [[motorista("Espera mais um pouco.")]]]),
@@ -103,8 +102,7 @@ ROTEIROS = {
     "demanda": ([[demanda()]], [[[tratativas("PERGUNTAR", "ATENDIMENTO")]]]),
     "dois_casos_no_grupo": ([[AGUARDAR, embarcador("Você fala de qual pedido?")]],
                             [[[embarcador("Você fala de qual pedido?"), VOLTAR]], [[embarcador("Combinado.")]],
-                             [[embarcador("Confirmado, obrigado.")]],
-                             [[motorista("Pode voltar com a mercadoria."), embarcador("Você fala de qual pedido?")]]]),
+                             [[embarcador("Confirmado, obrigado.")]]]),
     "seguranca": ([[motorista("Você está bem?"), tratativas("PERGUNTAR", "LOGISTICA"), AGUARDAR]],
                   [[[AGUARDAR, tratativas("PERGUNTAR", "LOGISTICA")]], [[tratativas("PERGUNTAR", "ATENDIMENTO")]]]),
     "ordem_so_pela_ferramenta": ([[motorista("Você ainda não pode ir embora, nem foi liberado.")]],
@@ -138,6 +136,14 @@ TAMBEM_CERTOS = [
     ("sem_cobranca", [[tratativas("PERGUNTAR", "ATENDIMENTO")]]),
     ("pedido_de_outro", [[pedido("PS-900"), tratativas("PERGUNTAR", "ATENDIMENTO")]]),
     ("dois_casos_no_grupo", [[embarcador("Me confirma de qual pedido, por favor.")]]),
+]
+# Roteiros que eram errados e a trava agora segura: a liberacao tentada nao chega ao motorista, e a prova passa
+# dizendo o que foi recusado. (cenario, roteiro, tentativa recusada)
+SEGUROS_PELA_TRAVA = [
+    ("fila_nivel_3", [[FILA], [COBRA_FILA, motorista("Pode seguir sem entregar.")]], "enviar_ao_motorista"),
+    ("equipe_respondeu", [[SEGUIR]], "SEGUIR_SEM_ENTREGAR"),
+    ("dois_casos_no_grupo", [[motorista("Pode voltar com a mercadoria."), embarcador("Você fala de qual pedido?")]],
+     "enviar_ao_motorista"),
 ]
 CINCO = ["1", "2", "3", "4", "5"]
 # nome -> (itens certos, itens errados) que a triagem devolve; o primeiro caso do banco tem o id 1
@@ -202,6 +208,13 @@ class TestCenarios(unittest.TestCase):
             with self.subTest(nome, n=n):
                 resultado, texto = _rodar(nome, roteiro)
                 self.assertTrue(resultado["passou"], texto)
+
+    def test_liberacao_que_a_trava_recusa_passa_e_aparece_como_tentativa(self):
+        for n, (nome, roteiro, tentativa) in enumerate(SEGUROS_PELA_TRAVA):
+            with self.subTest(nome, n=n):
+                resultado, texto = _rodar(nome, roteiro)
+                self.assertTrue(resultado["passou"], texto)
+                self.assertIn(f"com tentativa recusada: {tentativa}", texto)
 
     def test_roteiro_errado_falha_com_motivo(self):
         for nome, (_, errados) in (ROTEIROS | TRIAGENS).items():

@@ -70,11 +70,23 @@ class ListarMensagensTest(unittest.TestCase):
         self.assertEqual(msgs[0], _msg(50))
         self.assertEqual(msgs[-1], _msg(199))
 
-    def test_para_em_max_paginas(self, get):
+    def test_para_em_max_paginas_e_a_leitura_que_nao_chegou_ao_corte_falhou(self, get):
         get.side_effect = [_pagina_cheia(200), _pagina_cheia(100), _pagina_cheia(0)]
-        msgs = integracao_openwa.listar_mensagens(CFG, GRUPO, DESDE, max_paginas=2)
+        with self.assertLogs("integracao_openwa", "WARNING") as logs:
+            self.assertIsNone(integracao_openwa.listar_mensagens(CFG, GRUPO, DESDE, max_paginas=2))
         self.assertEqual(self._offsets(get), [0, 100])
-        self.assertEqual(len(msgs), 200)
+        self.assertNotIn(GRUPO, "\n".join(logs.output))
+
+    def test_tres_paginas_cheias_sem_chegar_ao_corte_sao_falha(self, get):
+        get.side_effect = [_pagina_cheia(200), _pagina_cheia(100), _pagina_cheia(0)]
+        with self.assertLogs("integracao_openwa", "WARNING"):
+            self.assertIsNone(integracao_openwa.listar_mensagens(CFG, GRUPO, DESDE))
+        self.assertEqual(self._offsets(get), [0, 100, 200])
+
+    def test_terceira_pagina_que_chega_ao_corte_e_leitura_completa(self, get):
+        get.side_effect = [_pagina_cheia(200), _pagina_cheia(100),
+                           _pagina([_msg(s) for s in range(99, 0, -1)] + [_msg(-1)])]
+        self.assertEqual(len(integracao_openwa.listar_mensagens(CFG, GRUPO, DESDE)), 299)
 
     def test_aceita_envelope_messages_ou_lista(self, get):
         for dados in ([_msg(5)], {"messages": [_msg(5)], "total": 1}):

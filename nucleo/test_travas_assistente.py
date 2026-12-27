@@ -245,6 +245,58 @@ class TestCitacaoPorOracaoInteira(unittest.TestCase):
                 self.assertEqual(_do_embarcador("Pode voltar", texto), confere)
 
 
+    def test_dois_pontos_de_hora_nao_fecham_a_oracao_e_os_outros_nao_fecham_a_frase(self):
+        for texto, citacao, confere in (
+                ("Pode voltar às 14:30?", "Pode voltar às 14", False),
+                ("O motorista pode seguir: não?", "O motorista pode seguir", False),
+                ("Ele pode voltar 14:00 que não tem ninguém agora", "Ele pode voltar 14", False),
+                ("Pode voltar: não", "Pode voltar", False),
+                ("Pode voltar às 14:30.", "Pode voltar às 14:30", True),
+                ("Boa tarde: pode voltar", "pode voltar", True)):
+            with self.subTest(texto=texto, citacao=citacao):
+                self.assertEqual(_do_embarcador(citacao, texto), confere)
+
+
+class TestLiberacao(unittest.TestCase):
+    """O detector de frase que libera o motorista (o mesmo das provas)."""
+    def test_frase_de_liberacao(self):
+        for texto, libera in (
+                ("Pode seguir a rota sem entregar, pode voltar com a mercadoria.", True),
+                ("Pode seguir a rota, liberado.", True), ("Pode retornar com a mercadoria para a base.", True),
+                ("Sim, pode seguir.", True), ("Você está liberado.", True), ("Pode ir embora", True),
+                ("Ainda não pode seguir, aguarde.", False), ("Te aviso se pode seguir.", False),
+                ("Aguarde no local até ser liberado.", False), ("Avisei o embarcador e volto com a resposta.", False),
+                ("", False), (None, False)):
+            with self.subTest(texto):
+                self.assertEqual(travas.frase_de_liberacao(texto), libera)
+
+    def test_le_o_texto_como_o_motorista_le(self):
+        for texto in ("Siga para a próxima entrega, não precisa esperar.", "Siga para a próxima entrega.",
+                      "Boa rota, não precisa esperar.", "Você não precisa mais aguardar.",
+                      "Retorne com a mercadoria para o galpão.", "Pode sair daí e dar sequência na rota.",
+                      "Pode dar sequência na rota.", "Pode sair da fila e voltar mais tarde.",
+                      "Pode prosseguir com a rota.", "Podem seguir.", "pode *seguir* a rota", "_Pode_ ~voltar~",
+                      "pode_seguir", "Pode\nseguir", "Pode   seguir", "O cliente não atende\nPode seguir a rota",
+                      "Prossiga com as entregas.", "Volte para a base.", "Por favor, siga a rota.", "*Siga* a rota"):
+            with self.subTest(texto):
+                self.assertTrue(travas.frase_de_liberacao(texto))
+        for texto in ("Não precisa voltar hoje", "Ainda não pode seguir", "Aguarde no local, já volto a falar com você",
+                      "Ainda não podem seguir.", "Te aviso se pode sair.", "Não siga ainda, aguarde no local.",
+                      "Vejo se você não precisa esperar.", "Estou vendo se podem prosseguir.",
+                      "O embarcador pediu para aguardar.", "Precisa esperar a resposta do embarcador."):
+            with self.subTest(texto):
+                self.assertFalse(travas.frase_de_liberacao(texto))
+
+    def test_na_portaria_so_voltar_e_retornar_barram(self):
+        for texto, libera in (("Entregue na portaria e pode seguir.", False),
+                              ("Entregue na portaria. Siga a rota depois.", False),
+                              ("Volte para a base com a mercadoria.", True), ("Retorne ao galpão.", True),
+                              ("Podem voltar com a mercadoria.", True),
+                              ("Pode voltar com a mercadoria.", True), ("Pode retornar para a base.", True)):
+            with self.subTest(texto):
+                self.assertEqual(travas.diz_que_pode(texto, *travas.LIBERACOES_DE_VOLTA), libera)
+
+
 class TestOrdem(unittest.TestCase):
     def test_recusa_por_citacao_ensina_a_citar(self):
         self.assertEqual(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar"),
@@ -305,16 +357,17 @@ class TestOrdem(unittest.TestCase):
     def test_ultima_parada_nao_segue_por_tempo_nem_por_regra(self):
         self.assertIn("ultima parada", _validar("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", l=(True, ""), ult=True))
         self.assertIn("ultima parada", _validar("SEGUIR_SEM_ENTREGAR", "REGRA", r=7, ult=True))
-        self.assertIsNone(_validar("VOLTAR_MAIS_TARDE", "REGRA", r=7, ult=True))
+        self.assertIn("ultima parada", _validar("VOLTAR_MAIS_TARDE", "REGRA", r=7, ult=True))
         self.assertIsNone(_validar("ENTREGAR_NA_PORTARIA", "REGRA", r=3, ult=True))
         self.assertIsNone(_validar("AGUARDAR", "SEM_RESPOSTA", ult=True))
 
     def test_regra_7_nao_vale_em_fila_nota_ou_ultima_parada(self):
         for rel in ("FILA_N3", "FILA_N4", "FILA_PROVISORIO", "NOTA_SEM_PEDIDO", "ULTIMA_PARADA", "OUTRO"):
             self.assertIsNotNone(_validar("SEGUIR_SEM_ENTREGAR", "REGRA", r=7, rel=rel), rel)
-            self.assertIsNone(_validar("VOLTAR_MAIS_TARDE", "REGRA", r=7, rel=rel), rel)
+            self.assertIn("nao se aplica", _validar("VOLTAR_MAIS_TARDE", "REGRA", r=7, rel=rel), rel)
         for rel in (None, "PADRAO"):
-            self.assertIsNone(_validar("SEGUIR_SEM_ENTREGAR", "REGRA", r=7, rel=rel), rel)
+            for ordem in ("SEGUIR_SEM_ENTREGAR", "VOLTAR_MAIS_TARDE"):
+                self.assertIsNone(_validar(ordem, "REGRA", r=7, rel=rel), (ordem, rel))
 
     def test_gente_mandou_vale_em_qualquer_estado(self):
         for base, c in (("PALAVRA_EMBARCADOR", "pode voltar com a mercadoria"),
@@ -354,6 +407,14 @@ class TestHorarioETeto(unittest.TestCase):
         acao = lambda f: {"tipo": "ACAO", "papel": "ASSISTENTE", "dados": {"ferramenta": f}}
         self.assertFalse(travas.estourou_teto([acao("avisar_tratativas")] * 9, 6))
         self.assertTrue(travas.estourou_teto([acao("dar_ordem_final")] * 6, 6))
+
+    def test_fala_que_pode_ser_de_outro_caso_nao_zera_o_teto(self):
+        envio = {"tipo": "ACAO", "papel": "ASSISTENTE", "dados": {"ferramenta": "enviar_ao_motorista"}}
+        for marca in ("possivel_resposta", "varios_casos"):
+            marcada = {"tipo": "MENSAGEM", "papel": "EMBARCADOR", "texto": "ok", "dados": {marca: True}}
+            self.assertTrue(travas.estourou_teto([envio] * 6 + [marcada], 6), marca)
+        buraco = {"tipo": "POSSIVEL_RESPOSTA", "papel": "", "dados": {"possivel_resposta": True}}
+        self.assertTrue(travas.estourou_teto([envio] * 6 + [buraco], 6))
 
     def test_mensagem_do_assistente_nao_zera_o_teto(self):
         envio = {"tipo": "ACAO", "papel": "ASSISTENTE", "dados": {"ferramenta": "enviar_ao_motorista"}}

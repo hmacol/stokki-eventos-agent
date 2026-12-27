@@ -108,7 +108,8 @@ def listar_mensagens(cfg: dict, chat_id: str, desde: datetime,
     de `desde` (hora local), da mais antiga pra mais nova, como o gateway
     manda. A v0.23.8 ignora since/direction/orderBy e devolve da mais nova
     pra mais antiga: pagina por offset e filtra aqui. None quando qualquer
-    pagina falha (nunca devolve lista pela metade)."""
+    pagina falha ou quando as `max_paginas` vieram cheias sem chegar a
+    `desde` (nunca devolve lista pela metade)."""
     if not configurado(cfg) or not chat_id:
         return None
     url = f"{cfg['base_url'].rstrip('/')}/sessions/{cfg['sessao']}/messages"
@@ -133,6 +134,9 @@ def listar_mensagens(cfg: dict, chat_id: str, desde: datetime,
                       and (incluir_enviadas or m.get("direction") != "outgoing")]
         if len(dados) < 100 or any(m["timestamp"] < corte for m in com_hora):
             break
+    else:   # acabaram as paginas sem chegar ao corte: pode haver mensagem mais antiga que nao veio
+        logger.warning(f"Leitura no OpenWA passou de {max_paginas} paginas cheias sem chegar ao corte: tratada como falha")
+        return None
     return sorted(recebidas, key=lambda m: m["timestamp"])
 
 

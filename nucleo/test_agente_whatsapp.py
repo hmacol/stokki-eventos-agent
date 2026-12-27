@@ -308,9 +308,20 @@ class TestInstrucoes(unittest.TestCase):
         for gatilho in ("mensagens novas", "mensagens novas; a equipe ja respondeu neste caso", fer.GATILHO_COBRANCA,
                         "; fila de nivel 3 ou 4: informe tambem o Tratativas", "tempo vencido: pode liberar",
                         "tempo vencido: pedir a equipe", fer.MOTIVO_AGUARDAR, fer.MOTIVO_PORTARIA,
-                        fer.MOTIVO_TRATATIVAS, "lembrete: <motivo>"):
+                        fer.MOTIVO_TRATATIVAS, fer.MOTIVO_ACOMPANHAR, "lembrete: <motivo>"):
             with self.subTest(gatilho):
                 self.assertIn(f'"{gatilho}"', self.texto)
+
+    def test_acompanhamento_do_caso_que_a_equipe_assumiu_nunca_vira_ordem(self):
+        self.assertIn(f'"{fer.MOTIVO_ACOMPANHAR}": a equipe respondeu neste caso há 30 minutos e ele continua aberto. '
+                      "Veja nos acontecimentos se já foi resolvido (se foi, encerre). Se não dá para saber, pergunte "
+                      "uma vez no Tratativas se ainda precisam de algo. Nunca dê ordem ao motorista por causa deste "
+                      "motivo.", self.texto)
+
+    def test_explica_as_marcas_da_fala_que_pode_ser_de_outro_caso(self):
+        self.assertIn('Mensagem com possivel_resposta ou varios_casos em "dados" pode ser sobre outro pedido ou sobre '
+                      "mais de um caso: não serve de base para ordem. Se precisar dela, pergunte de qual pedido a "
+                      "pessoa está falando.", self.texto)
 
     def test_diz_quando_o_embarcador_precisa_responder(self):
         self.assertIn("espera_resposta", self.texto)
@@ -318,6 +329,7 @@ class TestInstrucoes(unittest.TestCase):
     def test_so_fala_de_ferramenta_que_existe(self):
         existentes = {f["name"] for f in fer.FERRAMENTAS}
         existentes.add("espera_resposta")   # campo de enviar_ao_embarcador, nao ferramenta
+        existentes |= {"possivel_resposta", "varios_casos"}   # marcas em dados da mensagem
         citadas = {p.strip(".,;:()") for p in self.texto.split() if "_" in p and p.strip(".,;:()").islower()}
         self.assertTrue(citadas)
         self.assertLessEqual(citadas, existentes)

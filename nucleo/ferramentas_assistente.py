@@ -56,8 +56,11 @@ MOTIVO_AGUARDAR = "venceu o prazo de aguardar"
 MOTIVO_PORTARIA = "cobrar nome de quem recebeu na portaria"
 MOTIVO_TRATATIVAS = "cobrar o Tratativas"
 MOTIVO_AJUDA = "pedir ajuda ao Tratativas"   # so da rotina: reenvia o pedido que nao saiu, sem acordar a IA
-MOTIVOS_RESERVADOS = (MOTIVO_RELOGIO, MOTIVO_AGUARDAR, MOTIVO_PORTARIA, MOTIVO_TRATATIVAS, MOTIVO_AJUDA)
+MOTIVO_ACOMPANHAR = "acompanhar o caso que a equipe assumiu"   # so da rotina: a equipe falou e o caso segue aberto
+MOTIVOS_RESERVADOS = (MOTIVO_RELOGIO, MOTIVO_AGUARDAR, MOTIVO_PORTARIA, MOTIVO_TRATATIVAS, MOTIVO_AJUDA,
+                      MOTIVO_ACOMPANHAR)
 MIN_AGUARDAR = 15          # AGUARDAR sem tempo dito
+MAX_AGUARDAR = 120
 MIN_NOME_PORTARIA = 10
 TETO_MENSAGENS = 6         # padrao de assistente_whatsapp.teto_mensagens_caso
 
@@ -540,16 +543,18 @@ def _recusar(ctx: Contexto, ferramenta: str, motivo: str, **tentativa) -> dict:
     return {"recusado": motivo}
 
 
-def _enviar(ctx: Contexto, ferramenta: str, grupo_id: str, texto: str, *, mencao: str = "", **dados) -> dict | None:
+def _enviar(ctx: Contexto, ferramenta: str, grupo_id: str, texto: str, *, mencao: str = "",
+            registro: str | None = None, **dados) -> dict | None:
     """Manda (ou simula, em sombra) e registra a ACAO; devolve a recusa se nao saiu, None se saiu. O evento guarda
-    o texto sem assinatura nem o numero marcado: ele volta para a IA na ficha do caso."""
-    wa_id = None
+    o texto sem assinatura nem o numero marcado: ele volta para a IA na ficha do caso. `registro`: o que o evento
+    guarda quando a mensagem fala tambem de outros casos (so a parte deste)."""
+    wa_id, guardado = None, texto if registro is None else registro
     if ctx.envio_real:
         saiu, wa_id = ctx.enviar(grupo_id, (f"@{mencao} " if mencao else "") + texto + ec.ASSINATURA,
                                  [mencao] if mencao else None)
         if not saiu:
-            return _recusar(ctx, ferramenta, "o envio falhou", texto=texto)
-    _registrar_acao(ctx, ferramenta, texto, wa_id, **dados)
+            return _recusar(ctx, ferramenta, "o envio falhou", texto=guardado)
+    _registrar_acao(ctx, ferramenta, guardado, wa_id, **dados)
     return None
 
 
@@ -563,9 +568,41 @@ def _lembrar(ctx: Contexto, quando: datetime, motivo: str) -> None:
 
 # ── Acoes: motorista e embarcador ──────────────────────────────────────────────
 
+def _ultima_decisao(ctx: Contexto) -> str | None:
+    """A ordem da ultima ordem final aceita que decidiu a parada (AGUARDAR nao decide); None se nenhuma."""
+    ordens = [e["dados"]["ordem"] for e in casos.eventos(ctx.conn, ctx.caso["id"])
+              if e["tipo"] == "ACAO" and e["dados"].get("ferramenta") == "dar_ordem_final"
+              and e["dados"]["ordem"] != "AGUARDAR"]
+    return ordens[-1] if ordens else None
+
+
+def _libera_sem_ordem(ctx: Contexto, texto: str, ordem: str | None) -> str | None:
+    """O motivo da recusa quando o texto diz ao motorista que ele pode sair do local sem ser o de uma ordem que
+    libera. Mensagem que nao e ordem passa se a ultima decisao do caso ja o liberou ("sim, pode seguir") e nenhum
+    aviso novo ao embarcador recomecou o relogio (a ordem que decide o zera): problema novo pede ordem nova."""
+    if ordem in travas.ORDENS_QUE_LIBERAM:
+        return None
+    na_portaria = ordem == "ENTREGAR_NA_PORTARIA"   # "entregue na portaria e pode seguir" e a propria ordem
+    if not travas.diz_que_pode(texto, *(travas.LIBERACOES_DE_VOLTA if na_portaria else travas.LIBERACOES)):
+        return None
+    feito = f"a ordem e {ordem}" if ordem else "enviar_ao_motorista nao da ordem"
+    if ordem is None and _ultima_decisao(ctx) in travas.ORDENS_QUE_LIBERAM:
+        if not (ctx.caso["relogio"] and ctx.caso["primeiro_aviso_em"]):
+            return None
+        feito = "a ordem anterior nao vale mais: ha aviso novo ao embarcador esperando resposta"
+    return (f"o texto diz que o motorista pode sair do local, e {feito}: ordem de sair so por dar_ordem_final com "
+            "SEGUIR_SEM_ENTREGAR, RETORNAR_COM_MERCADORIA ou VOLTAR_MAIS_TARDE e a base dela. Se nao e ordem de "
+            "sair, reescreva sem dizer que ele pode seguir, ir, voltar ou deixar de esperar. Se a equipe ja falou "
+            "com ele, nao repita a ordem dela")
+
+
 def _enviar_ao_motorista(ctx: Contexto, ferramenta: str, texto: str, **dados) -> dict | None:
+    """O unico caminho ate o grupo do motorista: frase de liberacao so passa em ordem que libera."""
     if ctx.grupo["papel"] != "MOTORISTA":   # o grupo de origem e do embarcador: nao e lugar de falar com motorista
         return _recusar(ctx, ferramenta, "este caso nao tem grupo de motorista", texto=texto)
+    motivo = _libera_sem_ordem(ctx, texto, dados.get("ordem"))
+    if motivo:   # sem a marca da pausa: a mensagem citada ainda nao pausou nada
+        return _recusar(ctx, ferramenta, motivo, texto=texto, **{c: v for c, v in dados.items() if c != "pausa"})
     return _enviar(ctx, ferramenta, ctx.caso["grupo_id"], texto, **dados)
 
 
@@ -595,8 +632,7 @@ def _ultima_parada(ctx: Contexto) -> bool:
 
 def _ja_decidido(ctx: Contexto) -> bool:
     """Se alguma ordem final do caso ja decidiu a parada (AGUARDAR nao decide)."""
-    return any(e["tipo"] == "ACAO" and e["dados"].get("ferramenta") == "dar_ordem_final"
-               and e["dados"]["ordem"] != "AGUARDAR" for e in casos.eventos(ctx.conn, ctx.caso["id"]))
+    return _ultima_decisao(ctx) is not None
 
 
 def _relogio_depois_do_envio(ctx: Contexto, situacao: str, cobranca: bool, espera_resposta: bool) -> dict:
@@ -635,11 +671,16 @@ _CODIGO_CITADO = re.compile(rf"(?<![^\W_])(?:(PS)[\s.#*_~`{_TRACO}]{{0,3}}|(PE)[
                             rf"((?:[{_TRACO}][RC]\d{{1,2}})*)", re.IGNORECASE)
 
 
+def codigos_citados(texto: str) -> list[str]:
+    """Todo codigo de pedido escrito no texto, na forma do nucleo ("PS-100-R2"), com qualquer traco."""
+    return [f"{ps or pe}-{numero}{re.sub(f'[{_TRACO}]', '-', sufixo)}".upper()
+            for ps, pe, numero, sufixo in _CODIGO_CITADO.findall(travas._sem_acento(texto or ""))]
+
+
 def _pedido_de_outro(ctx: Contexto, texto: str) -> str | None:
     """O primeiro codigo citado que nao e de um remetente do grupo do embarcador (ou que nao existe). O pedido do
     caso passa; em servico agrupado, so se o cadastro nao disser que e de outro remetente."""
-    codigos = [f"{ps or pe}-{numero}{re.sub(f'[{_TRACO}]', '-', sufixo)}".upper()
-               for ps, pe, numero, sufixo in _CODIGO_CITADO.findall(travas._sem_acento(texto))]
+    codigos = codigos_citados(texto)
     if not codigos:
         return None
     grupos_embarcadores.garantir_tabela(ctx.conn)
@@ -708,12 +749,30 @@ def silencio_em_duvida(caso: dict, eventos: list[dict]) -> str | None:
            and e["quando"] >= caso["primeiro_aviso_em"] for e in eventos):
         return ("pode haver resposta do embarcador que nao foi lida ou nao se sabe de qual pedido e: pergunte de novo "
                 "a ele ou passe ao Tratativas")
+    return _equipe_falou(eventos)
+
+
+def _equipe_falou(eventos: list[dict]) -> str | None:
+    """A fala da equipe no caso, vista ou possivel, com ou sem relogio."""
     if any(e["tipo"] == "MENSAGEM" and e["papel"] == "EQUIPE" for e in eventos):
         return "a equipe ja falou neste caso: siga a orientacao dela ou pergunte no Tratativas"
     if any(e["dados"].get("possivel_resposta") and duvida_e_da_equipe(e) for e in eventos):
         return ("a equipe pode ter falado deste caso (mensagem de remetente desconhecido, ou grupo que ficou sem ser "
                 "lido): pergunte no Tratativas")
     return None
+
+
+_REGRA_COM_FALA = ("a regra nao passa por cima de quem ja falou: ha fala do embarcador ou da equipe neste caso, ou um "
+                   "grupo que nao pode ser lido agora. Use a palavra de quem falou (PALAVRA_EMBARCADOR ou "
+                   "ORIENTACAO_EQUIPE, com a citacao) ou pergunte no Tratativas")
+
+
+def _regra_contra_fala(ctx: Contexto, eventos: list[dict]) -> bool:
+    """Se ha fala real (ou a duvida de haver) que a regra atropelaria ao tirar o motorista do local. A fala da
+    equipe vale mesmo sem relogio; o grupo sem leitura, so com ele (sem aviso ninguem tinha o que responder)."""
+    caso = ctx.caso
+    return bool(_embarcador_respondeu(caso, eventos) or silencio_em_duvida(caso, eventos) or _equipe_falou(eventos)
+                or caso["relogio"] and not ctx.embarcador_lido)
 
 
 def _pode_pausar(caso: dict, eventos: list[dict], base: str, citacao: str) -> bool:
@@ -743,6 +802,10 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
     if base == "SEM_RESPOSTA" and not ctx.embarcador_lido:
         motivo = ("nao da para afirmar que ninguem respondeu: um dos grupos (do embarcador, do motorista ou o "
                   "Tratativas) nao pode ser lido agora. Diga ao motorista para aguardar ou avise o Tratativas")
+    if base == "REGRA" and ordem in travas.ORDENS_QUE_LIBERAM and not motivo and _regra_contra_fala(ctx, eventos):
+        motivo = _REGRA_COM_FALA
+    if ordem == "AGUARDAR" and minutos > MAX_AGUARDAR and not motivo:
+        motivo = f"AGUARDAR vale por no maximo {MAX_AGUARDAR} minutos: de um prazo menor e volte a perguntar depois"
     if motivo:
         return _recusar(ctx, nome, motivo, texto=texto, **decisao)
     pausa = ordem == "AGUARDAR" and _pode_pausar(caso, eventos, base, citacao)
@@ -750,10 +813,13 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
     if recusa:
         return recusa
     if ordem == "AGUARDAR":
+        ate = ctx.agora + timedelta(minutes=minutos if minutos > 0 else MIN_AGUARDAR)
         if pausa:   # sem pedido provado, o relogio segue como estava
-            ate = ctx.agora + timedelta(minutes=minutos if minutos > 0 else MIN_AGUARDAR)
             _gravar(ctx, aguardar_ate=ate)
             _lembrar(ctx, ate, MOTIVO_AGUARDAR)
+        elif not (caso["relogio"] and caso["primeiro_aviso_em"]) \
+                and not casos.tem_lembrete_pendente(ctx.conn, caso["id"], (MOTIVO_AGUARDAR,)):
+            _lembrar(ctx, ate, MOTIVO_AGUARDAR)   # sem relogio ninguem voltaria ao caso: um lembrete so, sem pausa
         return {"ok": True}
     # decidido: nao espera mais o embarcador; se o problema continuar, o proximo aviso comeca um relogio novo
     _gravar(ctx, situacao="ABERTO", relogio=None, primeiro_aviso_em=None, cobrancas=0, ultima_cobranca_em=None,
@@ -853,7 +919,7 @@ _FUNCOES = {f.__name__: f for f in (
 def _teto_ja_avisado(eventos: list[dict]) -> bool:
     """Se o Tratativas ja soube deste estouro (mensagem nova de fora zera o teto e comeca outro)."""
     for e in reversed(eventos):
-        if e["tipo"] == "MENSAGEM" and e["papel"] != "ASSISTENTE":
+        if travas.mensagem_de_fora(e):
             return False
         if e["dados"].get("teto"):
             return True
@@ -861,7 +927,7 @@ def _teto_ja_avisado(eventos: list[dict]) -> bool:
 
 
 def _recusa_pelo_teto(ctx: Contexto, nome: str) -> dict | None:
-    eventos, teto = casos.eventos(ctx.conn, ctx.caso["id"]), _assistente(ctx).get("teto_mensagens_caso", TETO_MENSAGENS)
+    eventos, teto = casos.eventos(ctx.conn, ctx.caso["id"]), _assistente(ctx).get("teto_mensagens_caso") or TETO_MENSAGENS
     if not travas.estourou_teto(eventos, teto):
         return None
     if not _teto_ja_avisado(eventos):
@@ -964,8 +1030,8 @@ ACOES = [
              citacao={"type": "string", "description": "Oração inteira, copiada da mensagem que autoriza; \"\" se não "
                                                        "se aplica"},
              regra={"type": "integer", "description": "Número da regra que autoriza; -1 se não se aplica"},
-             minutos={"type": "integer", "description": "Só em AGUARDAR: quantos minutos; -1 se não foi dito "
-                                                        f"(usa {MIN_AGUARDAR}). A cobrança só espera com citacao de "
+             minutos={"type": "integer", "description": f"Só em AGUARDAR: quantos minutos, no máximo {MAX_AGUARDAR}; "
+                                                        f"-1 se não foi dito (usa {MIN_AGUARDAR}). A cobrança só espera com citacao de "
                                                         "mensagem nova de quem pediu; sem ela, a mensagem sai e nada é adiado"},
              texto=_TEXTO),
     _esquema("avisar_tratativas",

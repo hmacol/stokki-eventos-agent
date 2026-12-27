@@ -2228,13 +2228,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            assistente_whatsapp.envio_real é sombra: só registra o que diria). Rotina de 1 min refeita em
                            27/12 (timer stokki-assistente-whatsapp): lê as mensagens novas, separa por caso (triar),
                            acorda o agente uma vez por caso (rodar_caso), trata os lembretes vencidos (relógio do
-                           embarcador, Tratativas, portaria) e encerra o que acabou. Possível resposta (fala sem dono certo
+                           embarcador, Tratativas, portaria, acompanhamento 30 min depois de a equipe assumir) e
+                           encerra o que acabou. Só envia a grupo lido na rodada ou ao Tratativas, que fica com os
+                           últimos 20 envios do dia. Possível resposta (fala sem dono certo
                            ou grupo que ficou sem leitura) ou fala da equipe: o relógio não libera, pede à equipe.
                            --modo-teste só conta as mensagens
                            novas por papel. Config (seção assistente_whatsapp): numeros_equipe, grupos_piloto,
                            grupos_sombra, tratativas, teto_gasto_dia_usd (5), teto_diario. Teste: test_assistente_whatsapp.py.
- ouvidos_whatsapp.py       Quais grupos são lidos, cursor por grupo, mensagem do gateway normalizada, telefone de quem
-                           mandou e registro do tratado (tabelas ouvidos_*). Teste: test_ouvidos_whatsapp.py.
+ ouvidos_whatsapp.py       Quais grupos são lidos, leitura dos últimos 15 min de cada um (a repetida sai pelo registro do
+                           tratado; o cursor por grupo ainda é gravado, mas a leitura não parte mais dele), mensagem do
+                           gateway normalizada e telefone de quem mandou (tabelas ouvidos_*). Teste: test_ouvidos_whatsapp.py.
  casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
                            eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada.
                            Teste: test_casos_whatsapp.py.
@@ -3626,7 +3629,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
  - O `niveis` do menu lateral precisa bater com o @requer_auth da rota.
  - Assistente do WhatsApp (chave assistente_whatsapp.ativo DESLIGADA): só lê grupo vinculado (e o Tratativas).
    Sem assistente_whatsapp.envio_real (sombra) lê só os grupos_sombra e não envia nada; com ela, exige
-   tratativas (grupo_id, logistica, atendimento) no config e encerra os casos abertos em sombra. Grupo de grupos_piloto só escapa
+   tratativas (grupo_id, logistica, atendimento) no config e encerra os casos abertos em sombra; de volta à sombra,
+   encerra os abertos com envio real (desfecho ENVIO_REAL_DESLIGADO, sem avisar ninguém). Grupo de grupos_piloto só escapa
    da trava de destino com a chave do assistente ligada. Trava em número e grupos_piloto vazio = nenhum
    grupo lido; numeros_equipe vazio = a rotina sai como desligada, com o motivo. Na espera no cliente, aos 21 min o motorista só
    é mandado seguir se a leitura do grupo do embarcador na hora não traz mensagem do cliente.

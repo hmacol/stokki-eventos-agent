@@ -875,6 +875,14 @@ def saldo_clientes(conn, config: dict, agora: datetime | None = None) -> int:
     return max(0, _teto(_cfg(config), ORIGEM_CLIENTE) - _enviados_hoje(conn, agora, ORIGEM_CLIENTE))
 
 
+def saldo_assistente(conn, config: dict, agora: datetime | None = None) -> int:
+    """Quantos envios do assistente do WhatsApp ainda cabem hoje. A rotina dele
+    guarda os ultimos para o Tratativas: o pedido de ajuda tem de sair."""
+    agora = agora or datetime.now()
+    conn.execute(_SCHEMA)
+    return max(0, _teto(_cfg(config), ORIGEM_ASSISTENTE, config) - _enviados_hoje(conn, agora, ORIGEM_ASSISTENTE))
+
+
 def saldo_piloto(conn, config: dict, agora: datetime | None = None) -> int:
     """Quantas copias de piloto (tela de Notificacoes) ainda cabem hoje."""
     agora = agora or datetime.now()
