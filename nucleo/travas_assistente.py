@@ -15,11 +15,15 @@ ORDENS = ("SEGUIR_SEM_ENTREGAR", "RETORNAR_COM_MERCADORIA", "ENTREGAR_PARCIAL", 
 BASES = ("PALAVRA_EMBARCADOR", "SEM_RESPOSTA", "REGRA", "ORIENTACAO_EQUIPE")
 REGRAS_QUE_AUTORIZAM = {3: ("ENTREGAR_NA_PORTARIA",), 7: ("VOLTAR_MAIS_TARDE", "SEGUIR_SEM_ENTREGAR")}
 MIN_CITACAO = 4
+# Abaixo de MIN_CITACAO letras, so resposta afirmativa conhecida vale como citacao.
+CITACOES_CURTAS = ("s", "ss", "sim", "ok", "pode", "blz")
 _PAPEL_DA_CITACAO = {"PALAVRA_EMBARCADOR": "EMBARCADOR", "ORIENTACAO_EQUIPE": "EQUIPE"}
 # "cobr" seguido de a/o/ou/ei pega o verbo cobrar e deixa passar cobrir, cobertura e "cobre".
 _COBRANCA = re.compile(r"(?<![a-z0-9])(?:cobr(?:a[a-z]*|o|ou|ei)|taxas?|multas?|custos?|"
                        r"valor d[ae] reentrega)(?![a-z0-9])")
-_MARCACAO = str.maketrans("", "", "*_~`")     # negrito, italico, riscado e codigo do WhatsApp
+_MARCAS = "*_~`"   # negrito, italico, riscado e codigo do WhatsApp
+# apagada pega "mul~ta"; trocada por espaco pega "taxa_extra".
+_VARIANTES = (str.maketrans("", "", _MARCAS), str.maketrans(_MARCAS, " " * len(_MARCAS)))
 # Relogios do caso (tempos_assistente) em que a regra 7 (local fechado) ainda se aplica.
 _RELOGIOS_DA_REGRA_7 = (None, "PADRAO")
 _ULTIMA_PARADA = "e a ultima parada: seguir seria voltar com a mercadoria, quem decide e a equipe"
@@ -39,16 +43,19 @@ def palavra_de_cobranca(texto: str) -> str | None:
     """A palavra de cobranca achada (minuscula e sem acento) ou None."""
     limpo = "".join(c for c in unicodedata.normalize("NFKD", texto or "")
                     if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
-    achado = _COBRANCA.search(_normalizar(limpo.translate(_MARCACAO)))
-    return achado.group() if achado else None
+    for variante in _VARIANTES:
+        achado = _COBRANCA.search(_normalizar(limpo.translate(variante)))
+        if achado:
+            return achado.group()
+    return None
 
 
 def _trecho_valido(trecho: str, mensagem: str) -> bool:
-    """Alguma ocorrencia em palavra inteira e sem negacao ate 3 palavras antes, na mesma oracao."""
+    """Alguma ocorrencia em palavra inteira e sem negacao em nenhum ponto da oracao antes do trecho."""
     padrao = r"\s+".join(map(re.escape, trecho.split()))
     for m in re.finditer(rf"(?<![^\W_])(?={padrao}(?![^\W_]))", mensagem):
         oracao = re.split(r"[,.;:!?\n]", mensagem[:m.start()])[-1]
-        if not set(re.findall(r"[^\W_]+", oracao)[-3:]) & set(_NEGACOES):
+        if not set(re.findall(r"[^\W_]+", oracao)) & set(_NEGACOES):
             return True
     return False
 
@@ -60,6 +67,8 @@ def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
     if not _sem_pontas(trecho):
         return False
     curta = sum(c.isalpha() for c in trecho) < MIN_CITACAO
+    if curta and _sem_pontas(trecho) not in CITACOES_CURTAS:
+        return False
     for e in eventos:
         if e.get("tipo") != "MENSAGEM" or e.get("papel") != papel:
             continue

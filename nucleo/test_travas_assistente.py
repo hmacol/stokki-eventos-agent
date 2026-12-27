@@ -41,6 +41,13 @@ class TestCobranca(unittest.TestCase):
         self.assertEqual(travas.palavra_de_cobranca("co\u200bbrança"), "cobranca")
         self.assertEqual(travas.palavra_de_cobranca("~mul~`ta`"), "multa")
 
+    def test_marcacao_entre_palavras_nao_junta_nem_parte(self):
+        for texto, achado in (("taxa_extra", "taxa"), ("taxa*50*", "taxa"), ("mul~ta", "multa"),
+                              ("_taxa_", "taxa"), ("valor *da* reentrega", "valor da reentrega")):
+            self.assertEqual(travas.palavra_de_cobranca(texto), achado, texto)
+        self.assertIsNone(travas.palavra_de_cobranca("vamos cobrir a rota"))
+        self.assertIsNone(travas.palavra_de_cobranca("tem cobertura"))
+
     def test_flexoes_de_cobrar_e_nao_de_cobrir(self):
         for texto, achado in (("cobraremos a reentrega", "cobraremos"), ("será cobrará", "cobrara"),
                               ("cobrariam", "cobrariam"), ("já cobrou", "cobrou"), ("eles cobram", "cobram"),
@@ -99,7 +106,21 @@ class TestCitacaoEstrita(unittest.TestCase):
         self.assertTrue(_do_embarcador(citacao, "Não tem ninguém lá hoje, pode voltar com a mercadoria"))
         self.assertTrue(_do_embarcador(citacao, "não\npode voltar com a mercadoria"))
         self.assertTrue(_do_embarcador(citacao, "pode voltar\ncom a mercadoria"))
-        self.assertTrue(_do_embarcador("voltar com a mercadoria", "não sei se ele vai querer voltar com a mercadoria"))
+        self.assertFalse(_do_embarcador("voltar com a mercadoria", "não sei se ele vai querer voltar com a mercadoria"))
+
+    def test_negacao_em_qualquer_ponto_da_oracao(self):
+        self.assertFalse(_do_embarcador("voltar com a mercadoria",
+                                        "Não é para o motorista voltar com a mercadoria"))
+        self.assertFalse(_do_embarcador("pode voltar", "nao tem ninguem hoje pode voltar"))
+        self.assertTrue(_do_embarcador("pode voltar", "Não, pode voltar"))
+        self.assertTrue(_do_embarcador("pode voltar", "Não tem ninguém aí\npode voltar"))
+        self.assertTrue(_do_embarcador("pode voltar", "Não tem ninguém lá hoje, pode voltar"))
+
+    def test_citacao_curta_so_afirmativa_conhecida(self):
+        for texto in ("Não", "nao", "nem", "12345"):
+            self.assertFalse(_do_embarcador(texto, texto), texto)
+        for texto in ("Sim!", "ok", "Pode."):
+            self.assertTrue(_do_embarcador(texto, texto), texto)
 
     def test_citacao_curta_so_quando_e_a_mensagem_inteira(self):
         self.assertTrue(_do_embarcador("sim", "Sim."))
