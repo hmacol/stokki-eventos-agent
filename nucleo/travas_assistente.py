@@ -16,9 +16,13 @@ BASES = ("PALAVRA_EMBARCADOR", "SEM_RESPOSTA", "REGRA", "ORIENTACAO_EQUIPE")
 REGRAS_QUE_AUTORIZAM = {3: ("ENTREGAR_NA_PORTARIA",), 7: ("VOLTAR_MAIS_TARDE", "SEGUIR_SEM_ENTREGAR")}
 MIN_CITACAO = 4
 _PAPEL_DA_CITACAO = {"PALAVRA_EMBARCADOR": "EMBARCADOR", "ORIENTACAO_EQUIPE": "EQUIPE"}
-# Limite por letra/numero e nao \b: o "_" do italico do WhatsApp esconderia a palavra.
-_COBRANCA = re.compile(r"(?<![a-z0-9])(?:cobrancas?|cobrar|cobrad[oa]s?|taxas?|multas?|custos?|"
+# "cobr" seguido de a/o/ou/ei pega o verbo cobrar e deixa passar cobrir, cobertura e "cobre".
+_COBRANCA = re.compile(r"(?<![a-z0-9])(?:cobr(?:a[a-z]*|o|ou|ei)|taxas?|multas?|custos?|"
                        r"valor d[ae] reentrega)(?![a-z0-9])")
+_MARCACAO = str.maketrans("", "", "*_~`")     # negrito, italico, riscado e codigo do WhatsApp
+# Relogios do caso (tempos_assistente) em que a regra 7 (local fechado) ainda se aplica.
+_RELOGIOS_DA_REGRA_7 = (None, "PADRAO")
+_ULTIMA_PARADA = "e a ultima parada: seguir seria voltar com a mercadoria, quem decide e a equipe"
 _NEGACOES = ("não", "nao", "nunca", "nem", "jamais")
 _FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
 
@@ -33,16 +37,18 @@ def _sem_pontas(texto: str) -> str:
 
 def palavra_de_cobranca(texto: str) -> str | None:
     """A palavra de cobranca achada (minuscula e sem acento) ou None."""
-    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", texto or "") if not unicodedata.combining(c))
-    achado = _COBRANCA.search(_normalizar(sem_acento))
+    limpo = "".join(c for c in unicodedata.normalize("NFKD", texto or "")
+                    if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+    achado = _COBRANCA.search(_normalizar(limpo.translate(_MARCACAO)))
     return achado.group() if achado else None
 
 
 def _trecho_valido(trecho: str, mensagem: str) -> bool:
-    """Alguma ocorrencia em palavra inteira e sem negacao colada antes."""
-    for m in re.finditer(rf"(?<![^\W_])(?={re.escape(trecho)}(?![^\W_]))", mensagem):
-        antes = re.findall(r"[^\W_]+", mensagem[:m.start()])
-        if not antes or antes[-1] not in _NEGACOES:
+    """Alguma ocorrencia em palavra inteira e sem negacao ate 3 palavras antes, na mesma oracao."""
+    padrao = r"\s+".join(map(re.escape, trecho.split()))
+    for m in re.finditer(rf"(?<![^\W_])(?={padrao}(?![^\W_]))", mensagem):
+        oracao = re.split(r"[,.;:!?\n]", mensagem[:m.start()])[-1]
+        if not set(re.findall(r"[^\W_]+", oracao)[-3:]) & set(_NEGACOES):
             return True
     return False
 
@@ -57,16 +63,18 @@ def citacao_confere(citacao: str, eventos: list[dict], papel: str) -> bool:
     for e in eventos:
         if e.get("tipo") != "MENSAGEM" or e.get("papel") != papel:
             continue
-        mensagem = _normalizar(e.get("texto"))
-        if (_sem_pontas(trecho) == _sem_pontas(mensagem)) if curta else _trecho_valido(trecho, mensagem):
+        # sem colapsar espacos: a quebra de linha fecha a oracao.
+        mensagem = unicodedata.normalize("NFC", e.get("texto") or "").lower()
+        if (_sem_pontas(trecho) == _sem_pontas(_normalizar(mensagem))) if curta else _trecho_valido(trecho, mensagem):
             return True
     return False
 
 
 def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: list[dict],
-                  liberar: tuple[bool, str]) -> str | None:
+                  liberar: tuple[bool, str], relogio: str | None, ultima_parada: bool) -> str | None:
     """None = pode; senao o motivo da recusa, que a IA le. `liberar` vem de
-    tempos_assistente.pode_liberar_sem_resposta."""
+    tempos_assistente.pode_liberar_sem_resposta; `relogio` e o gravado no caso (None = embarcador ainda
+    nao avisado) e `ultima_parada` diz se e a ultima em aberto da rota agora."""
     if ordem not in ORDENS:
         return f"ordem desconhecida: {ordem!r}"
     if base not in BASES:
@@ -81,10 +89,17 @@ def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: l
     if base == "SEM_RESPOSTA":
         if ordem != "SEGUIR_SEM_ENTREGAR":
             return "sem resposta so autoriza SEGUIR_SEM_ENTREGAR"
+        if ultima_parada:
+            return _ULTIMA_PARADA
         return None if liberar[0] else f"ainda nao pode liberar sem resposta: {liberar[1]}"
-    if ordem in REGRAS_QUE_AUTORIZAM.get(regra, ()):
-        return None
-    return f"a regra {regra} nao autoriza {ordem}"
+    if ordem not in REGRAS_QUE_AUTORIZAM.get(regra, ()):
+        return f"a regra {regra} nao autoriza {ordem}"
+    if ordem == "SEGUIR_SEM_ENTREGAR":
+        if ultima_parada:
+            return _ULTIMA_PARADA
+        if relogio not in _RELOGIOS_DA_REGRA_7:
+            return f"o caso e de fila, nota ou ultima parada ({relogio}): a regra do local fechado nao se aplica"
+    return None
 
 
 def pode_iniciar_com_embarcador(tipo_caso: str, agora: datetime) -> bool:

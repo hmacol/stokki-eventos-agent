@@ -12,7 +12,8 @@ EQP = {"tipo": "MENSAGEM", "papel": "EQUIPE", "texto": "manda ele seguir a rota"
 
 def _validar(ordem, base, **k):
     return travas.validar_ordem(ordem, base, citacao=k.get("c", ""), regra=k.get("r", -1),
-                                eventos=k.get("e", [EMB, MOT, EQP]), liberar=k.get("l", (False, "cedo")))
+                                eventos=k.get("e", [EMB, MOT, EQP]), liberar=k.get("l", (False, "cedo")),
+                                relogio=k.get("rel"), ultima_parada=k.get("ult", False))
 
 
 class TestCobranca(unittest.TestCase):
@@ -32,6 +33,22 @@ class TestCobranca(unittest.TestCase):
         self.assertEqual(travas.palavra_de_cobranca("haverá _cobrança_"), "cobranca")
         self.assertEqual(travas.palavra_de_cobranca("*Taxa* extra"), "taxa")
         self.assertEqual(travas.palavra_de_cobranca("o valor  da\nreentrega"), "valor da reentrega")
+
+
+    def test_marcacao_e_invisivel_nao_escondem(self):
+        self.assertEqual(travas.palavra_de_cobranca("_taxa_ de reentrega"), "taxa")
+        self.assertEqual(travas.palavra_de_cobranca("valor *da* reentrega"), "valor da reentrega")
+        self.assertEqual(travas.palavra_de_cobranca("co\u200bbrança"), "cobranca")
+        self.assertEqual(travas.palavra_de_cobranca("~mul~`ta`"), "multa")
+
+    def test_flexoes_de_cobrar_e_nao_de_cobrir(self):
+        for texto, achado in (("cobraremos a reentrega", "cobraremos"), ("será cobrará", "cobrara"),
+                              ("cobrariam", "cobrariam"), ("já cobrou", "cobrou"), ("eles cobram", "cobram"),
+                              ("se cobra", "cobra"), ("eu cobro", "cobro")):
+            self.assertEqual(travas.palavra_de_cobranca(texto), achado, texto)
+        for texto in ("o seguro vai cobrir", "tem cobertura", "o seguro cobre", "vou descobrir",
+                      "resposta taxativa", "o boleto"):
+            self.assertIsNone(travas.palavra_de_cobranca(texto), texto)
 
 
 class TestCitacao(unittest.TestCase):
@@ -68,13 +85,21 @@ class TestCitacaoEstrita(unittest.TestCase):
         self.assertFalse(_do_embarcador("pode voltar", "pode voltaremos a falar"))
         self.assertTrue(_do_embarcador("pode voltar", "_pode voltar_, obrigado"))
 
-    def test_negacao_colada_antes_do_trecho(self):
+    def test_negacao_antes_do_trecho(self):
         citacao = "pode voltar com a mercadoria"
         self.assertFalse(_do_embarcador(citacao, "Não pode voltar com a mercadoria"))
         self.assertTrue(_do_embarcador(citacao, "não sei, pode voltar com a mercadoria"))
         for negacao in ("nao", "NUNCA", "nem", "Jamais", "*não*", "na\u0303o"):
             self.assertFalse(_do_embarcador(citacao, f"{negacao} {citacao}"), repr(negacao))
         self.assertTrue(_do_embarcador(citacao, "não pode voltar com a mercadoria hoje? pode voltar com a mercadoria"))
+
+    def test_negacao_perto_na_mesma_oracao(self):
+        citacao = "pode voltar com a mercadoria"
+        self.assertFalse(_do_embarcador("voltar com a mercadoria", "não é pra voltar com a mercadoria"))
+        self.assertTrue(_do_embarcador(citacao, "Não tem ninguém lá hoje, pode voltar com a mercadoria"))
+        self.assertTrue(_do_embarcador(citacao, "não\npode voltar com a mercadoria"))
+        self.assertTrue(_do_embarcador(citacao, "pode voltar\ncom a mercadoria"))
+        self.assertTrue(_do_embarcador("voltar com a mercadoria", "não sei se ele vai querer voltar com a mercadoria"))
 
     def test_citacao_curta_so_quando_e_a_mensagem_inteira(self):
         self.assertTrue(_do_embarcador("sim", "Sim."))
@@ -127,6 +152,30 @@ class TestOrdem(unittest.TestCase):
         self.assertIsNotNone(_validar("DEIXAR_COM_VIZINHO", "PALAVRA_EMBARCADOR", c="pode voltar com a mercadoria"))
         self.assertIsNotNone(_validar("SEGUIR_SEM_ENTREGAR", "ACHO_QUE_SIM", l=(True, "")))
         self.assertIsNotNone(_validar("AGUARDAR", ""))
+
+
+    def test_ultima_parada_nao_segue_por_tempo_nem_por_regra(self):
+        self.assertIn("ultima parada", _validar("SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", l=(True, ""), ult=True))
+        self.assertIn("ultima parada", _validar("SEGUIR_SEM_ENTREGAR", "REGRA", r=7, ult=True))
+        self.assertIsNone(_validar("VOLTAR_MAIS_TARDE", "REGRA", r=7, ult=True))
+        self.assertIsNone(_validar("ENTREGAR_NA_PORTARIA", "REGRA", r=3, ult=True))
+        self.assertIsNone(_validar("AGUARDAR", "SEM_RESPOSTA", ult=True))
+
+    def test_regra_7_nao_vale_em_fila_nota_ou_ultima_parada(self):
+        for rel in ("FILA_N3", "FILA_N4", "FILA_PROVISORIO", "NOTA_SEM_PEDIDO", "ULTIMA_PARADA", "OUTRO"):
+            self.assertIsNotNone(_validar("SEGUIR_SEM_ENTREGAR", "REGRA", r=7, rel=rel), rel)
+            self.assertIsNone(_validar("VOLTAR_MAIS_TARDE", "REGRA", r=7, rel=rel), rel)
+        for rel in (None, "PADRAO"):
+            self.assertIsNone(_validar("SEGUIR_SEM_ENTREGAR", "REGRA", r=7, rel=rel), rel)
+
+    def test_gente_mandou_vale_em_qualquer_estado(self):
+        for base, c in (("PALAVRA_EMBARCADOR", "pode voltar com a mercadoria"),
+                        ("ORIENTACAO_EQUIPE", "manda ele seguir a rota")):
+            self.assertIsNone(_validar("SEGUIR_SEM_ENTREGAR", base, c=c, rel="FILA_N4", ult=True))
+
+    def test_estado_do_caso_e_obrigatorio(self):
+        with self.assertRaises(TypeError):
+            travas.validar_ordem("AGUARDAR", "REGRA", citacao="", regra=7, eventos=[], liberar=(False, ""))
 
 
 class TestHorarioETeto(unittest.TestCase):
