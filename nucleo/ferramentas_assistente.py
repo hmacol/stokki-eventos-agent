@@ -100,51 +100,77 @@ _SEGUROS = re.compile(
     re.IGNORECASE)
 _PROTEGIDO = "\ue000"   # marcador de uso privado, sem digito
 
-_OITO_DIGITOS = re.compile(r"[+(]*\d(?:[\s.()/+-]{0,3}\d){7,}")
+MAX_TEXTO_LIVRE = 2000
+
+_SEPARADOR = rf"(?:[^\w{_PROTEGIDO}]|_)"   # nem letra nem digito; o marcador e barreira
+_OITO_DIGITOS = re.compile(rf"[+(]{{0,3}}\d(?:{_SEPARADOR}{{0,3}}\d){{7,}}")
 _NUMERO = r"\d+(?:[.,]\d+)*"
 _COM_CIFRAO = re.compile(rf"R\$\s*({_NUMERO})", re.IGNORECASE)
 _EM_REAIS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO})\s*rea(?:is|l)\b", re.IGNORECASE)
 _DUAS_CASAS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO}(?<=[.,]\d\d))(?!\d)"
                          r"(?!\s*(?:%|(?:kg|g|l|ml|cm|mm|m|km|t|ton)\b))", re.IGNORECASE)
-# a palavra alcanca o numero logo depois dela ou o primeiro ate 3 palavras adiante, na mesma oracao; "PS-46954" nao e numero solto
-_VAO_LOGO = r"(?:\s+|[:=-]|de\b|R\$)*+"
-_VAO_LINHA = r"(?:[^\S\r\n]+|[:=-]|de\b|R\$)*+"
-_ANUNCIA = re.compile(r"(?:\b(valor(?:es)?|cobrar|receber|pagar|pagamento|pre[cç]o|total|frete|taxa)(?![^\W\d_])"
-                      r"|(?<!R\$)(?<!R\$\s)R\$)"
-                      rf"(?=({_VAO_LOGO}(?=\d)|{_VAO_LINHA}"
-                      rf"(?:[^\W\d_]++{_VAO_LINHA}){{1,3}}(?<![^\W\d_]-)(?=\d)))", re.IGNORECASE)
+_PEDACO = re.compile(rf"(?P<cifrao>R\$)|(?P<numero>{_NUMERO})|(?P<palavra>(?:(?!R\$)[^\W\d_])+)|(?P<linha>[\r\n])",
+                     re.IGNORECASE)
+_SEMPRE_DINHEIRO = {"valor", "valores", "cobrar", "pagar", "pagamento", "preço", "preco", "frete", "taxa"}
+_ALCANCE = 3   # palavras entre o anuncio e o numero, sem contar "de"
 _PROXIMO_DA_LISTA = re.compile(r"\s*(?:[,/]|\b(?:e|ou|a|às|as|até|ate)\b)[\s,/]*(?:(?:e|ou)\s+)?(?=\d)", re.IGNORECASE)
-_HORA_OU_MEDIDA = re.compile(r"\s*(?:h|hs|hrs|horas?|min|minutos|kg|g|cm|mm|m|l|cx|vol|un)\b|:\d\d", re.IGNORECASE)
-_QUANTIDADE = r"\s*(?:caixa|volume|unidade|pallet|palete|nota|nf|via|pedido|pessoa|dia){}\b"
-_FAIXA_DE_HORAS = re.compile(rf"\s*(?:às|as|a|até|ate)\s*(?:(?:[01]?\d|2[0-4])(?!\d|[.,]\d)|{_PROTEGIDO})", re.IGNORECASE)
+_SEM_NUMERO_DEPOIS = rf"(?!(?:(?![\r\n,/]){_SEPARADOR})*\d)"   # depois de "," ou "/" o numero ja e o proximo da lista
+_HORA_OU_MEDIDA = re.compile(r"(?:\s*(?:h|hs|hrs|horas?|min|minutos|kg|g|cm|mm|m|l|cx|vol|un)\b|:\d\d)"
+                             + _SEM_NUMERO_DEPOIS, re.IGNORECASE)
+_QUANTIDADE = r"\s*(?:caixa|volume|unidade|pallet|palete|nota|nf|via|pedido|pessoa|dia){}\b" + _SEM_NUMERO_DEPOIS
+_UMA = re.compile(_QUANTIDADE.replace("{}", "s?"), re.IGNORECASE)
+_VARIAS = re.compile(_QUANTIDADE.replace("{}", "s"), re.IGNORECASE)
+_FAIXA_DE_HORAS = re.compile(r"\s*(?:às|as|a|até|ate)\s*(?:(?:[01]?\d|2[0-4])(?!\d|[.,]\d)(?!\s*rea(?:is|l)\b)"
+                             rf"|{_PROTEGIDO})", re.IGNORECASE)
 
 
 def _fim_do_que_nao_e_dinheiro(numero: str, texto: str, fim: int, aceita_faixa: bool) -> int | None:
-    """Onde termina a hora, faixa de horas ou quantidade ("receber 3 caixas", "receber de 8 às 12"); None = e dinheiro.
-    Faixa so vale depois de "receber": "valor de 10 a 20" e dinheiro.
-    No singular so vale para 1: em "cobrar 1500 dia 28/12" o dia e outra coisa."""
-    achado = _HORA_OU_MEDIDA.match(texto, fim) or re.compile(
-        _QUANTIDADE.format("s?" if numero in ("1", "01") else "s"), re.IGNORECASE).match(texto, fim)
-    if not achado and aceita_faixa and len(numero) <= 2 and int(numero) <= 24:
+    """Onde termina a hora, medida, quantidade ou faixa ("receber 3 caixas", "receber de 8 às 12"); None = e dinheiro.
+    No singular a quantidade so vale para 1: em "receber 150 dia 28/12" o dia e outra coisa."""
+    if sum(c.isdigit() for c in numero) > 3:
+        return None
+    achado = _HORA_OU_MEDIDA.match(texto, fim) or (_UMA if numero in ("1", "01") else _VARIAS).match(texto, fim)
+    if not achado and aceita_faixa and numero.isdigit() and int(numero) <= 24:
         achado = _FAIXA_DE_HORAS.match(texto, fim)
     return achado.end() if achado else None
 
 
 def _anunciados(texto: str) -> list[tuple[int, int]]:
-    """Numeros logo depois de "valor", "cobrar" etc. (ate 3 palavras no meio), e os seguintes da mesma lista."""
-    trechos = []
-    for anuncio in _ANUNCIA.finditer(texto):
-        inicio, aceita_faixa = anuncio.end(2), (anuncio.group(1) or "").lower() == "receber"
-        while True:
-            numero = re.compile(_NUMERO).match(texto, inicio)
-            fim = _fim_do_que_nao_e_dinheiro(numero.group(), texto, numero.end(), aceita_faixa)
-            if fim is None:
-                fim = numero.end()
-                trechos.append(numero.span())
-            proximo = _PROXIMO_DA_LISTA.match(texto, fim)
-            if not proximo:
-                break
-            inicio = proximo.end()
+    """O primeiro numero ate 3 palavras depois de "valor", "receber" etc., na mesma linha, e os seguintes da mesma
+    lista. Uma passada so: cada numero e visto uma vez, por mais anuncios que cheguem nele. So "receber" e "total"
+    aceitam hora, medida e quantidade; faixa, so "receber"."""
+    trechos, posicao, anterior_anuncia = [], 0, False
+    nenhum = {"sempre": -1, "receber": -1, "total": -1}
+    falta = dict(nenhum)   # quantas palavras cada anuncio ainda alcanca; negativo = nao alcanca
+    while pedaco := _PEDACO.search(texto, posicao):
+        posicao = pedaco.end()
+        if pedaco["linha"]:
+            falta = dict(nenhum)
+        elif pedaco["cifrao"]:
+            falta["sempre"], anterior_anuncia = _ALCANCE, True
+        elif pedaco["palavra"]:
+            palavra = pedaco["palavra"].lower()
+            if palavra != "de":
+                falta = {quem: n - 1 for quem, n in falta.items()}
+            quem = "sempre" if palavra in _SEMPRE_DINHEIRO else palavra
+            anterior_anuncia = quem in falta
+            if anterior_anuncia:
+                falta[quem] = _ALCANCE
+        elif max(falta.values()) >= 0:
+            inicio = pedaco.start()
+            if not anterior_anuncia and inicio > 1 and texto[inicio - 1] == "-" and texto[inicio - 2].isalpha():
+                continue   # "PS-46954" nao e numero solto
+            aceita = falta["sempre"] < 0
+            numero = pedaco
+            while numero:
+                fim = _fim_do_que_nao_e_dinheiro(numero.group(), texto, numero.end(), falta["total"] < 0) if aceita else None
+                if fim is None:
+                    fim = numero.end()
+                    trechos.append(numero.span())
+                posicao = fim
+                proximo = _PROXIMO_DA_LISTA.match(texto, fim)
+                numero = proximo and _PEDACO.match(texto, proximo.end())
+            falta = dict(nenhum)
     return trechos
 
 
@@ -153,18 +179,36 @@ def _protegido(achado: re.Match) -> bool:
     return not (achado.group().isdigit() and len(achado.group()) == 14) or _cnpj_valido(achado.group())
 
 
+def _normalizar_livre(original: str) -> tuple[str, bool]:
+    """Texto na forma que as regras conferem, com no maximo MAX_TEXTO_LIVRE caracteres, e se houve corte."""
+    # largura e keycap viram digito comum, traco vira hifen; saem caracteres invisiveis e o marcador
+    normal = "".join("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c
+                     for c in unicodedata.normalize("NFKC", original[:MAX_TEXTO_LIVRE])
+                     if unicodedata.category(c) not in ("Cf", "Mn", "Me") and c != _PROTEGIDO)
+    if max(len(original), len(normal)) <= MAX_TEXTO_LIVRE:
+        return normal, False
+    normal = normal[:MAX_TEXTO_LIVRE]
+    # numero encostado no corte sai: a outra metade do telefone, ou o "reais", pode ter ficado de fora
+    palavra = len(normal)
+    while palavra and len(normal) - palavra < 5 and normal[palavra - 1].isalpha():
+        palavra -= 1
+    inicio = palavra
+    while inicio and not normal[inicio - 1].isalpha():
+        inicio -= 1
+    return normal[:inicio] if any(c.isdigit() for c in normal[inicio:palavra]) else normal, True
+
+
 def _sem_contato_nem_dinheiro(texto) -> str | None:
-    """Texto livre (observacao, nome digitado, endereco) sem telefone nem dinheiro; vazio vira None."""
+    """Texto livre (observacao, nome digitado, endereco) sem telefone nem dinheiro; vazio vira None.
+    Passou de MAX_TEXTO_LIVRE, e cortado e termina com " [...]"."""
     original = str(texto or "").strip()
-    # travessao vira hifen; saem caracteres invisiveis e o marcador, se vierem no texto
-    normal = "".join("-" if unicodedata.category(c) == "Pd" else c for c in unicodedata.normalize("NFC", original)
-                     if unicodedata.category(c) != "Cf" and c != _PROTEGIDO)
+    normal, cortado = _normalizar_livre(original)
     protegidos = [m.group() for m in _SEGUROS.finditer(normal) if _protegido(m)]
     limpo = _SEGUROS.sub(lambda m: _PROTEGIDO if _protegido(m) else m.group(), normal)
     # todas as regras olham o mesmo texto e os trechos se somam: uma nao deixa sobra da outra
     trechos = [m.span() for m in _OITO_DIGITOS.finditer(limpo)] + _anunciados(limpo)
     trechos += [m.span(1) for padrao in (_COM_CIFRAO, _EM_REAIS, _DUAS_CASAS) for m in padrao.finditer(limpo)]
-    if not trechos:
+    if not trechos and not cortado:
         return original or None
     partes, fim_anterior = [], 0
     for inicio, fim in sorted(trechos):
@@ -173,7 +217,7 @@ def _sem_contato_nem_dinheiro(texto) -> str | None:
         fim_anterior = max(fim_anterior, fim)
     limpo = "".join(partes) + limpo[fim_anterior:]
     restantes = iter(protegidos)
-    return re.sub(_PROTEGIDO, lambda _: next(restantes), limpo).strip()
+    return (re.sub(_PROTEGIDO, lambda _: next(restantes), limpo).strip() + (" [...]" if cortado else "")).strip()
 
 
 # ── Rotas do motorista ─────────────────────────────────────────────────────────

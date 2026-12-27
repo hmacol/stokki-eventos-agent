@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -473,17 +474,21 @@ class TestFronteira(Base):
             "11 98888\u200b7777": x, "28/12 1133334444": f"28/12 {x}", "11/9-8888-7777": f"11/9-{x}",
             "11.9.8888-7777": x, "14:00 98888-7777": f"14:00 {x}",
             # 14 digitos corridos sem digito verificador de CNPJ
-            "55011988887777": x, "12345678000190": x})
+            "55011988887777": x, "12345678000190": x,
+            # qualquer separador que nao seja letra nem digito, e digito em outra grafia
+            "98888,7777": x, "98888_7777": x, "98888:7777": x, "98888 - 7777": x, "98888\u22127777": x,
+            "9·8·8·8·8·7·7·7·7": x, "９８８８８-７７７７": x, "98888\n7777": x,
+            "".join(d + "\ufe0f\u20e3" for d in "11988887777"): x, "NF 12345, 67890": f"NF {x}"})
 
     def test_limpeza_de_dinheiro(self):
         x = "[omitido]"
         self.limpar({
-            "cobrar 1500.00": f"cobrar {x}", "98765.43": x, "valor 1500": f"valor {x}", "500,00/1000,00": f"{x}/{x}",
-            "pagar 1.500,00/1.800,00": f"pagar {x}/{x}", "cobrar 1500,00/2": f"cobrar {x}/{x}",
+            "cobrar 1500.00": f"cobrar {x}", "98765.43": x, "valor 1500": f"valor {x}", "500,00/1000,00": x,
+            "pagar 1.500,00/1.800,00": f"pagar {x}", "cobrar 1500,00/2": f"cobrar {x}/{x}",
             "28/12-1500,00": f"28/12-{x}", "cobrar 1500,00 pedido 123": f"cobrar {x} pedido 123",
             "cobrar 1500,00 notas em anexo": f"cobrar {x} notas em anexo", "taxa 80,00 pallet": f"taxa {x} pallet",
             "descarga 150,00 caixa": f"descarga {x} caixa", "Cobrar 1.500,00 NF 1234": f"Cobrar {x} NF 1234",
-            "cobrar 1.500,00 dia 28/12": f"cobrar {x} dia 28/12", "1.500,00/2.000,00": f"{x}/{x}",
+            "cobrar 1.500,00 dia 28/12": f"cobrar {x} dia 28/12", "1.500,00/2.000,00": x,
             "valores 1500 e 2000": f"valores {x} e {x}", "cobrar 1500/2000": f"cobrar {x}",
             "valor 1500/2000": f"valor {x}", "frete 1500": f"frete {x}", "total 1500": f"total {x}",
             "R$ 80": f"R$ {x}", "80 reais": f"{x} reais",
@@ -502,7 +507,21 @@ class TestFronteira(Base):
             "receber na doca 3": f"receber na doca {x}", "taxa de entrega no dia 5": f"taxa de entrega no dia {x}",
             # faixa so isenta depois de "receber"
             "valor de 10 a 20": f"valor de {x} a {x}", "taxa de 10 a 20": f"taxa de {x} a {x}",
-            "receber valor de 10 a 20": f"receber valor de {x} a {x}"})
+            "receber valor de 10 a 20": f"receber valor de {x} a {x}",
+            # pontuacao no meio, na mesma linha
+            "Valor.: 1500": f"Valor.: {x}", "valor (1500)": f"valor ({x})", "Valor (R$): 1500": f"Valor (R$): {x}",
+            "valor (nota) 1500": f"valor (nota) {x}", 'valor "1500"': f'valor "{x}"', "valor, 1500": f"valor, {x}",
+            "cobrar (1500)": f"cobrar ({x})", "valor da nota - 1500": f"valor da nota - {x}",
+            "cobrar dia 28/12 1500": f"cobrar dia 28/12 {x}", "valor PS-46 1500": f"valor PS-46 {x}",
+            "receber na portaria, doca 3": f"receber na portaria, doca {x}",
+            "cobrar do cliente. Doca 3": f"cobrar do cliente. Doca {x}",
+            # excecao so depois de "receber" e "total", ate 3 digitos e sem outro numero em seguida
+            "cobrar 1500 notas": f"cobrar {x} notas", "cobrar do cliente 3 caixas": f"cobrar do cliente {x} caixas",
+            "taxa 80 pallet": f"taxa {x} pallet", "valor 2 kg": f"valor {x} kg", "frete 10 caixas": f"frete {x} caixas",
+            "receber 1500 notas": f"receber {x} notas", "receber 2 notas 123": f"receber {x} notas 123",
+            "total 5 cx 10": f"total {x} cx 10", "receber 10 a 20 reais": f"receber {x} a {x} reais",
+            "receber R$ 10 a 20": f"receber R$ {x} a {x}", "total de 1200 caixas": f"total de {x} caixas",
+            "total de 8 às 12": f"total de {x} às {x}", "valor a receber 3 caixas": f"valor a receber {x} caixas"})
         self.assertIsNone(fer._sem_contato_nem_dinheiro("  "))
 
     def test_limpeza_nao_estraga_formato_seguro(self):
@@ -518,12 +537,37 @@ class TestFronteira(Base):
                       "CEP: 04900-000, SP-01310-100", f"valor da chave {chave}", "valor CNPJ 11.222.333/0001-81",
                       "receber das 8h às 12h", "receber 14:00", "receber 3 caixas", "PS-46954-R1",
                       "receber 1 caixa", "receber até 14.30h", "Doca 3 – fundos",
-                      # anuncio que nao alcanca: quantidade, 4 palavras, fim da oracao, codigo, hora
-                      "cobrar do cliente 3 caixas", "valor da nota fiscal anexa 5", "cobrar do cliente. Doca 3",
-                      "cobrar do cliente; doca 3", "receber na portaria, doca 3", "cobrar do cliente\ndoca 3",
-                      "receber das 8 às 12", "valor do pedido PS-46954", "taxa 14:30", "frete 14h"):
+                      # anuncio que nao alcanca: 4 palavras, outra linha, codigo, hora; quantidade depois de receber/total
+                      "valor da nota fiscal anexa 5", "valor\n1500",
+                      "cobrar do cliente\ndoca 3",
+                      "receber 3 notas", "total de 12 volumes", "receber 2 pallets", "total 15 kg",
+                      "receber 3 caixas e 2 pallets", "receber das 8 às 12", "valor do pedido PS-46954", "taxa 14:30", "frete 14h"):
             with self.subTest(texto):
                 self.assertEqual(fer._sem_contato_nem_dinheiro(texto), texto)
+
+    def test_limpeza_corta_texto_longo(self):
+        teto = fer.MAX_TEXTO_LIVRE
+        self.assertEqual(fer._sem_contato_nem_dinheiro("a" * teto), "a" * teto)
+        self.assertEqual(fer._sem_contato_nem_dinheiro("a" * (teto + 1)), "a" * teto + " [...]")
+        # o corte no meio do telefone, ou antes de "reais", nao deixa o pedaco do numero passar
+        for final in ("11988887777", "1500 reais"):
+            for sobra in range(1, len(final)):
+                texto = "a" * (teto - sobra - 1) + " " + final + " fim"
+                with self.subTest(final=final, sobra=sobra):
+                    self.assertNotRegex(fer._sem_contato_nem_dinheiro(texto), r"\d")
+        self.assertLess(len(fer._sem_contato_nem_dinheiro("\ufdfa" * teto)), teto + 7)
+
+    def test_limpeza_nao_trava_com_texto_hostil(self):
+        hostis = {"R$: e 1 e": lambda n: "R$:" * (n // 7) + "1 e " * (n // 7), "R$:": lambda n: "R$:" * (n // 3),
+                  "(": lambda n: "(" * n, "valor": lambda n: "valor " * (n // 6), "1 ": lambda n: "1 " * (n // 2),
+                  "1-": lambda n: "1-" * (n // 2), "cobrar de": lambda n: "cobrar de " * (n // 10) + "1500",
+                  "9": lambda n: "9" * n, "a1": lambda n: "a1" * (n // 2)}
+        for nome, gerar in hostis.items():
+            for tamanho in (2000, 32000):
+                with self.subTest(nome, tamanho=tamanho):
+                    inicio = time.perf_counter()
+                    fer._sem_contato_nem_dinheiro(gerar(tamanho))
+                    self.assertLess(time.perf_counter() - inicio, 0.5)
 
 
 def ofertas_rota_ddl(conn):
