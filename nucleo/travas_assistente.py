@@ -18,7 +18,7 @@ REGRAS_QUE_AUTORIZAM = {3: ("ENTREGAR_NA_PORTARIA",), 7: ("VOLTAR_MAIS_TARDE", "
 MIN_CITACAO = 4
 # Respostas afirmativas que valem sozinhas, e so quando sao a mensagem inteira.
 CITACOES_CURTAS = ("s", "ss", "sim", "ok", "pode", "blz")
-_PAPEL_DA_CITACAO = {"PALAVRA_EMBARCADOR": "EMBARCADOR", "ORIENTACAO_EQUIPE": "EQUIPE"}
+PAPEL_DA_CITACAO = {"PALAVRA_EMBARCADOR": "EMBARCADOR", "ORIENTACAO_EQUIPE": "EQUIPE"}
 # "cobr" seguido de a.../e.../o/ou pega o verbo cobrar e deixa passar cobrir, cobriu e cobertura ("cobre",
 # de cobrir, tambem barra: e igual ao de cobrar). So letra vizinha separa palavra: "taxa50" barra.
 _COBRANCA = re.compile(r"(?<![a-z])(?:cobr(?:[ae][a-z]*|o|ou)|taxas?|multas?|custos?|"
@@ -37,7 +37,7 @@ _FRONTEIRA = re.compile(r"[;:!?\n]|[.,](?!\d)")
 _RESTO_DA_FRASE = re.compile(r"(?:[^.;:!?\n]|\.(?=\d))*[\W_]*")
 # Interrogacao larga, dupla, com exclamacao, em emoji e arabe: todas viram "?".
 _INTERROGACOES = str.maketrans(dict.fromkeys("\uff1f\u2047\u2048\u2049\u2753\u2754\u061f", "?"))
-_FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
+FERRAMENTAS_DO_TETO = ("enviar_ao_motorista", "enviar_ao_embarcador", "dar_ordem_final")
 
 
 def _minusculo(texto: str) -> str:
@@ -131,8 +131,8 @@ def validar_ordem(ordem: str, base: str, *, citacao: str, regra: int, eventos: l
         return f"base desconhecida: {base!r}"
     if ordem == "AGUARDAR":
         return None
-    if base in _PAPEL_DA_CITACAO:
-        papel = _PAPEL_DA_CITACAO[base]
+    if base in PAPEL_DA_CITACAO:
+        papel = PAPEL_DA_CITACAO[base]
         if citacao_confere(citacao, eventos, papel):
             return None
         return (f"a citacao nao confere com nenhuma mensagem com papel {papel.lower()} neste caso: cite so a oracao "
@@ -169,7 +169,7 @@ def estourou_teto(eventos: list[dict], teto: int) -> bool:
         dados = e.get("dados") or {}
         if e.get("tipo") == "MENSAGEM" and e.get("papel") != "ASSISTENTE":
             enviadas = 0
-        elif (e.get("tipo") == "ACAO" and dados.get("ferramenta") in _FERRAMENTAS_DO_TETO
+        elif (e.get("tipo") == "ACAO" and dados.get("ferramenta") in FERRAMENTAS_DO_TETO
               and not dados.get("cobranca_agendada")):
             enviadas += 1
     return enviadas >= teto

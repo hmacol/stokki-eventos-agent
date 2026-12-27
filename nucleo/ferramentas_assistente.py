@@ -35,7 +35,7 @@ for _pasta in (str(_RAIZ), str(_RAIZ / "painel_agentes")):
 import documentos_email  # noqa: E402  (painel_agentes/documentos_email.py)
 from notificacao_entregas import situacao_canhoto  # noqa: E402
 from nucleo import banco, casos_whatsapp as casos, consulta, espera_cliente as ec, ofertas_rota_enviada  # noqa: E402
-from nucleo import operacao, tempos_assistente as tempos, travas_assistente as travas  # noqa: E402
+from nucleo import grupos_embarcadores, operacao, tempos_assistente as tempos, travas_assistente as travas  # noqa: E402
 from nucleo.normalizacao import normalizar_codigo  # noqa: E402
 from regras import complexidade_entrega as ce, feriados, motoristas_banco  # noqa: E402
 from regras.categoria_cliente import _cnpj_valido  # noqa: E402
@@ -50,7 +50,12 @@ DIAS_DESPESAS = 30    # de hoje para tras, pela data da rota
 AVISO_NAO_LIBERADA = "As rotas ficam visiveis a meia-noite."
 
 GATILHO_COBRANCA = "cobranca devida"         # comeco de Contexto.gatilho quando o relogio manda cobrar o embarcador
-MOTIVO_TRATATIVAS = "cobrar o Tratativas"    # motivo do lembrete e, na volta, comeco do gatilho
+# Motivos dos lembretes que o programa agenda; na volta, o motivo e o comeco do gatilho.
+MOTIVO_RELOGIO = "relogio do embarcador"
+MOTIVO_AGUARDAR = "venceu o prazo de aguardar"
+MOTIVO_PORTARIA = "cobrar nome de quem recebeu na portaria"
+MOTIVO_TRATATIVAS = "cobrar o Tratativas"
+MOTIVOS_RESERVADOS = (MOTIVO_RELOGIO, MOTIVO_AGUARDAR, MOTIVO_PORTARIA, MOTIVO_TRATATIVAS)
 MIN_AGUARDAR = 15          # AGUARDAR sem tempo dito
 MIN_NOME_PORTARIA = 10
 TETO_MENSAGENS = 6         # padrao de assistente_whatsapp.teto_mensagens_caso
@@ -567,8 +572,8 @@ def enviar_ao_motorista(ctx: Contexto, texto: str) -> dict:
 
 def _nivel_do_caso(ctx: Contexto) -> tuple[int | None, bool]:
     """(nivel do destinatario, provisorio), pela mesma regra de consultar_pedido; (None, False) sem pedido do grupo
-    ou sem documento."""
-    codigo = normalizar_codigo(ctx.caso["codigo"])
+    ou sem documento. Servico agrupado ("PS-1, PS-2") usa o primeiro."""
+    codigo = (normalizar_codigo(ctx.caso["codigo"]) or "").split(", ")[0]
     achado = _pedido_do_grupo(ctx, codigo) if codigo else None
     nivel = achado and dados_do_destinatario(ctx.config, achado[0].get("destinatario_codigo"))["nivel"]
     return (nivel["valor"], nivel["provisorio"]) if nivel else (None, False)
@@ -605,6 +610,38 @@ def _relogio_depois_do_envio(ctx: Contexto, situacao: str, cobranca: bool) -> di
     return campos
 
 
+def _e_cobranca(ctx: Contexto) -> bool:
+    """Se o proximo envio ao embarcador e a cobranca que o relogio mandou fazer. Com decisao por informar, a
+    mensagem e so o informe dela."""
+    return ctx.gatilho.startswith(GATILHO_COBRANCA) and not ctx.caso["pendente_informar_embarcador"]
+
+
+# Codigo de pedido como as pessoas escrevem: "PS-1", "#ps 1", "PS1", "PS-*1*". PE sem espaco: "Recife - PE, 50030".
+_TRACO = "\\-\u2010-\u2015\u2212"
+_CODIGO_CITADO = re.compile(rf"(?<![^\W_])(?:(PS)[\s.#*_~`{_TRACO}]{{0,3}}|(PE)[{_TRACO}]?)(\d+)"
+                            rf"((?:[{_TRACO}][RC]\d{{1,2}})*)", re.IGNORECASE)
+
+
+def _pedido_de_outro(ctx: Contexto, texto: str) -> str | None:
+    """O primeiro codigo citado que nao e de um remetente do grupo do embarcador (ou que nao existe). O pedido do
+    caso passa; em servico agrupado, so se o cadastro nao disser que e de outro remetente."""
+    codigos = [f"{ps or pe}-{numero}{re.sub(f'[{_TRACO}]', '-', sufixo)}".upper()
+               for ps, pe, numero, sufixo in _CODIGO_CITADO.findall(travas._sem_acento(texto))]
+    if not codigos:
+        return None
+    grupos_embarcadores.garantir_tabela(ctx.conn)
+    remetentes = [r["sender_id"] for r in ctx.conn.execute(
+        "SELECT sender_id FROM embarcadores_grupos_whatsapp WHERE grupo_id = ?", (ctx.caso["grupo_embarcador_id"],))]
+    do_caso = (normalizar_codigo(ctx.caso["codigo"]) or "").split(", ")
+    for codigo in codigos:
+        if any(consulta.detalhar_pedido(codigo, sender_id=s, conn=ctx.conn) for s in remetentes):
+            continue
+        cadastro = (consulta.detalhar_pedido(codigo, conn=ctx.conn) or {}).get("pedido") or {}
+        if codigo not in do_caso or (len(do_caso) > 1 and cadastro.get("sender_id")):
+            return codigo
+    return None
+
+
 def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str) -> dict:
     nome, caso = "enviar_ao_embarcador", ctx.caso
     if not caso["grupo_embarcador_id"]:
@@ -613,10 +650,14 @@ def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str) -> dict:
     palavra = travas.palavra_de_cobranca(texto)
     if palavra:
         return _recusar(ctx, nome, f'mensagem ao embarcador nao pode falar em cobranca: tire "{palavra}"', texto=texto)
+    de_outro = _pedido_de_outro(ctx, texto)
+    if de_outro:
+        return _recusar(ctx, nome, f"o pedido {de_outro} nao e deste embarcador", texto=texto)
     if not travas.pode_iniciar_com_embarcador(caso["tipo"], ctx.agora):
         return _recusar(ctx, nome, "fora do horario de falar com o embarcador neste caso (7h as 19h)", texto=texto)
-    cobranca = ctx.gatilho.startswith(GATILHO_COBRANCA)
-    campos = _relogio_depois_do_envio(ctx, situacao, cobranca)   # antes do envio: se der erro, nada saiu
+    cobranca = _e_cobranca(ctx)
+    # antes do envio: se der erro, nada saiu. Informar uma decisao ja tomada nao espera resposta: nao mexe no relogio
+    campos = {} if caso["pendente_informar_embarcador"] else _relogio_depois_do_envio(ctx, situacao, cobranca)
     recusa = _enviar(ctx, nome, caso["grupo_embarcador_id"], texto, **({"cobranca_agendada": True} if cobranca else {}))
     if recusa:
         return recusa
@@ -627,8 +668,16 @@ def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str) -> dict:
         novo = casos.obter(ctx.conn, caso["id"])
         passo = tempos.proximo_passo(novo["relogio"], ec._ler(novo["primeiro_aviso_em"]), novo["cobrancas"],
                                      ec._ler(novo["ultima_cobranca_em"]), ec._ler(novo["aguardar_ate"]), ctx.agora)
-        _lembrar(ctx, passo["quando"], "relogio do embarcador")
+        _lembrar(ctx, passo["quando"], MOTIVO_RELOGIO)
     return {"ok": True}
+
+
+def _embarcador_respondeu(caso: dict, eventos: list[dict]) -> bool:
+    """Se ha mensagem do embarcador do primeiro aviso para ca. Na nota sem pedido os 21 minutos contam com ou sem
+    resposta: sempre False."""
+    return bool(caso["primeiro_aviso_em"]) and caso["relogio"] != "NOTA_SEM_PEDIDO" and any(
+        e["tipo"] == "MENSAGEM" and e["papel"] == "EMBARCADOR" and e["quando"] >= caso["primeiro_aviso_em"]
+        for e in eventos)
 
 
 def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: int, minutos: int, texto: str) -> dict:
@@ -638,26 +687,35 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
     liberar = tempos.pode_liberar_sem_resposta(
         caso["relogio"] or "PADRAO", ec._ler(caso["primeiro_aviso_em"]), caso["cobrancas"], ctx.agora,
         ultima_cobranca=ec._ler(caso["ultima_cobranca_em"]), aguardar_ate=ec._ler(caso["aguardar_ate"]))
-    motivo = travas.validar_ordem(ordem, base, citacao=citacao, regra=regra,
-                                  eventos=casos.eventos(ctx.conn, caso["id"]), liberar=liberar,
+    eventos = casos.eventos(ctx.conn, caso["id"])
+    motivo = travas.validar_ordem(ordem, base, citacao=citacao, regra=regra, eventos=eventos, liberar=liberar,
                                   relogio=caso["relogio"], ultima_parada=_ultima_parada(ctx))
+    if base == "SEM_RESPOSTA" and _embarcador_respondeu(caso, eventos):
+        motivo = ("o embarcador respondeu depois do aviso: use a palavra dele (AGUARDAR ou a ordem que ele deu) ou "
+                  "pergunte no Tratativas")
     if motivo:
         return _recusar(ctx, nome, motivo, texto=texto, **decisao)
     recusa = _enviar_ao_motorista(ctx, nome, texto, **decisao)
     if recusa:
         return recusa
-    resultado = {"ok": True}
-    if base == "REGRA":
-        _gravar(ctx, pendente_informar_embarcador=1)
-        if not caso["grupo_embarcador_id"]:
-            resultado["aviso"] = "embarcador sem grupo: avise o Tratativas para a equipe informar o embarcador"
     if ordem == "AGUARDAR":
-        ate = ctx.agora + timedelta(minutes=minutos if minutos > 0 else MIN_AGUARDAR)
-        _gravar(ctx, aguardar_ate=ate)
-        _lembrar(ctx, ate, "venceu o prazo de aguardar")
-    elif ordem == "ENTREGAR_NA_PORTARIA":
-        _lembrar(ctx, ctx.agora + timedelta(minutes=MIN_NOME_PORTARIA), "cobrar nome de quem recebeu na portaria")
-    return resultado
+        papel = travas.PAPEL_DA_CITACAO.get(base)
+        if papel and travas.citacao_confere(citacao, eventos, papel):   # sem pedido provado, o relogio segue como estava
+            ate = ctx.agora + timedelta(minutes=minutos if minutos > 0 else MIN_AGUARDAR)
+            _gravar(ctx, aguardar_ate=ate)
+            _lembrar(ctx, ate, MOTIVO_AGUARDAR)
+        return {"ok": True}
+    # decidido: nao espera mais o embarcador; se o problema continuar, o proximo aviso comeca um relogio novo
+    _gravar(ctx, situacao="ABERTO", relogio=None, primeiro_aviso_em=None, cobrancas=0, ultima_cobranca_em=None,
+            aguardar_ate=None)
+    if ordem == "ENTREGAR_NA_PORTARIA":
+        _lembrar(ctx, ctx.agora + timedelta(minutes=MIN_NOME_PORTARIA), MOTIVO_PORTARIA)
+    if base != "REGRA":
+        return {"ok": True}
+    _gravar(ctx, pendente_informar_embarcador=1)
+    if caso["grupo_embarcador_id"]:
+        return {"ok": True}
+    return {"ok": True, "aviso": "embarcador sem grupo: avise o Tratativas para a equipe informar o embarcador"}
 
 
 # ── Acoes: equipe, lembrete e encerramento ─────────────────────────────────────
@@ -717,6 +775,9 @@ def abrir_demanda(ctx: Contexto, titulo: str, descricao: str, equipe_id: int, pr
 def lembrar_em(ctx: Contexto, minutos: int, motivo: str) -> dict:
     if minutos <= 0:
         return _recusar(ctx, "lembrar_em", "minutos precisa ser maior que zero", minutos=minutos)
+    if motivo.strip().startswith(GATILHO_COBRANCA) or motivo.strip() in MOTIVOS_RESERVADOS:
+        return _recusar(ctx, "lembrar_em", "motivo reservado da rotina: escreva com outras palavras o que verificar",
+                        tentado=motivo)
     _lembrar(ctx, ctx.agora + timedelta(minutes=minutos), motivo)
     _registrar_acao(ctx, "lembrar_em", motivo, minutos=minutos)
     return {"ok": True}
@@ -764,8 +825,10 @@ def _recusa_pelo_teto(ctx: Contexto, nome: str) -> dict | None:
 def _executar(ctx: Contexto, nome: str, entrada: dict) -> dict:
     if nome not in _FUNCOES:
         return _recusar(ctx, nome, "ferramenta desconhecida")
-    cobranca = nome == "enviar_ao_embarcador" and ctx.gatilho.startswith(GATILHO_COBRANCA)   # fora do teto
-    recusa = _recusa_pelo_teto(ctx, nome) if nome in travas._FERRAMENTAS_DO_TETO and not cobranca else None
+    if ctx.caso["situacao"] == "ENCERRADO" and nome not in _CONSULTAS:
+        return _recusar(ctx, nome, "o caso ja esta encerrado")
+    cobranca = nome == "enviar_ao_embarcador" and _e_cobranca(ctx)   # fora do teto
+    recusa = _recusa_pelo_teto(ctx, nome) if nome in travas.FERRAMENTAS_DO_TETO and not cobranca else None
     if recusa:
         return recusa
     resultado = _FUNCOES[nome](ctx, **entrada)
@@ -848,7 +911,8 @@ ACOES = [
                                                        "se aplica"},
              regra={"type": "integer", "description": "Número da regra que autoriza; -1 se não se aplica"},
              minutos={"type": "integer", "description": "Só em AGUARDAR: quantos minutos; -1 se não foi dito "
-                                                        f"(usa {MIN_AGUARDAR})"},
+                                                        f"(usa {MIN_AGUARDAR}). A cobrança só espera com citacao de "
+                                                        "quem pediu; sem ela, a mensagem sai e nada é adiado"},
              texto=_TEXTO),
     _esquema("avisar_tratativas",
              "Manda uma mensagem no Tratativas, o grupo interno da equipe, marcando o responsável. INFORMAR conta o "
