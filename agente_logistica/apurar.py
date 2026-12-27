@@ -168,7 +168,8 @@ def _fechar_ausentes(conn: sqlite3.Connection, anteriores: dict, abertas: set[st
     for base, linha in ausentes.items():
         try:
             desfecho, entregue_em = _desfecho(base, evidencias[base], agora)
-            if not desfecho and resumo["retrato_ok"] and base not in na_stokki:
+            # o que deixou de ser acompanhado por nao ser pedido (coleta, lancamento) sai sem depender do retrato
+            if not desfecho and (fatos._nao_e_pedido(base) or (resumo["retrato_ok"] and base not in na_stokki)):
                 desfecho = SEM_REGISTRO
             if not desfecho:
                 resumo["sem_evidencia"] += 1

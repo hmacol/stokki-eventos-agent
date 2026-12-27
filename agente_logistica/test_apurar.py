@@ -135,6 +135,7 @@ class TestApurar(unittest.TestCase):
         with mock.patch.object(fatos, "_nao_e_pedido", return_value=False):
             apurar.rodar(self.conn, self.agora)
         self.assertIsNotNone(self._situacao(coleta))
+        self._envelhecer_retrato(40)   # fim de semana: a Stokki nao e listada, e a coleta sai mesmo assim
         resumo = apurar.rodar(self.conn, self.agora + timedelta(minutes=15))
         self.assertIsNone(self._situacao(coleta))
         self.assertEqual((self._desfecho(coleta)["desfecho"], resumo["erros"]), ("SEM_REGISTRO", 0))
