@@ -510,7 +510,7 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
   def executar(ctx: Contexto, nome: str, entrada: dict) -> dict        # registra o evento e devolve o resultado
 
   def enviar_ao_motorista(ctx, texto: str) -> dict
-  def enviar_ao_embarcador(ctx, texto: str, situacao: str) -> dict     # situacao: tempos.SITUACOES
+  def enviar_ao_embarcador(ctx, texto: str, situacao: str, espera_resposta: bool = True) -> dict     # situacao: tempos.SITUACOES; no esquema da ferramenta espera_resposta e obrigatorio
   def dar_ordem_final(ctx, ordem: str, base: str, citacao: str, regra: int, minutos: int, texto: str) -> dict
   def avisar_tratativas(ctx, tipo: str, responsavel: str, texto: str) -> dict   # tipo: INFORMAR | PERGUNTAR; responsavel: LOGISTICA | ATENDIMENTO
   def abrir_demanda(ctx, titulo: str, descricao: str, equipe_id: int, prioridade: str) -> dict
@@ -522,13 +522,14 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
 - `enviar_ao_embarcador`:
   - recusa quando o caso não tem `grupo_embarcador_id` (`"embarcador sem grupo: o motorista aguarda e a equipe decide; pergunte no Tratativas"`), quando `travas.palavra_de_cobranca(texto)` acha algo (o motivo cita a palavra) e quando `travas.pode_iniciar_com_embarcador` é falso;
   - o relógio só existe em caso de tipo `PARADA`; em caso `EMBARCADOR` ou `INTERNO` a mensagem sai e limpa `pendente_informar_embarcador`, mas não grava relógio, não muda a situação e não agenda lembrete (quem só perguntou não é cobrado aos 7 min);
-  - no primeiro envio do caso `PARADA`: calcula o relógio (`tempos.relogio_do_caso` com o nível do destinatário, o provisório e se é a última parada em aberto da rota), grava `relogio`, `primeiro_aviso_em`, `situacao = AGUARDANDO_EMBARCADOR` e agenda o lembrete de `tempos.proximo_passo`;
+  - caso `PARADA` sem relógio rodando (`primeiro_aviso_em` vazio): se o caso ainda **não tem decisão** (nenhuma `dar_ordem_final` aceita com ordem diferente de `AGUARDAR`), o envio inicia o relógio sempre, qualquer que seja `espera_resposta` (o primeiro contato sobre a parada sempre conta); se o caso **já tem decisão**, só inicia o relógio com `espera_resposta` verdadeiro (problema novo depois da decisão); com falso é informe: sai e não mexe em relógio, situação nem lembrete;
+  - ao iniciar o relógio: calcula o relógio (`tempos.relogio_do_caso` com o nível do destinatário, o provisório e se é a última parada em aberto da rota), grava `relogio`, `primeiro_aviso_em`, `situacao = AGUARDANDO_EMBARCADOR` e agenda o lembrete de `tempos.proximo_passo`;
   - nível, provisório e última parada saem do mesmo código das consultas (o nível de `consultar_pedido`; última parada = a única parada ainda em aberto da rota do caso); caso sem pedido ou sem rota usa `nivel=None` e `ultima_parada=False`;
   - "resposta a um gatilho de cobrança" é o **primeiro** envio ao embarcador de uma rodada em que `ctx.gatilho` começa com `GATILHO_COBRANCA = "cobranca devida"` (constante deste módulo, usada pelas Tarefas 10 e 11); depois de marcar, a função limpa `ctx.gatilho`;
   - envio feito em resposta a um gatilho de cobrança marca `dados["cobranca_agendada"] = True`, soma `cobrancas`, grava `ultima_cobranca_em` e agenda o próximo passo; se a cobrança veio depois de um `aguardar_ate` vencido, zera `cobrancas`, põe `primeiro_aviso_em = agora` e limpa `aguardar_ate`;
-  - limpa `pendente_informar_embarcador`; envio feito com o pendente ligado é só informe: não inicia relógio, não muda a situação, não conta como cobrança e não agenda lembrete;
+  - todo envio aceito limpa `pendente_informar_embarcador`; o pendente não decide mais se o relógio começa (quem decide é a regra acima);
   - recusa texto que cite código de pedido (`PS-`/`PE-`) que não seja de um `sender_id` vinculado ao grupo de destino (`"o pedido <codigo> nao e deste embarcador"`).
-- `dar_ordem_final`: chama `travas.validar_ordem` (com `tempos.pode_liberar_sem_resposta` do caso, passando sempre `ultima_cobranca` e `aguardar_ate`; com `relogio` = o relógio gravado no caso; e com `ultima_parada` calculado na hora, não o de quando o relógio começou: as outras paradas podem ter sido entregues no meio da espera); recusada vira `RECUSA` e nada é enviado. Aceita: manda `texto` ao motorista; `AGUARDAR` com base `PALAVRA_EMBARCADOR` ou `ORIENTACAO_EQUIPE` e citação que confere (`travas.citacao_confere`) grava `aguardar_ate = agora + minutos` (15 quando `minutos <= 0`, spec §7) e agenda o lembrete para essa hora (com as outras bases só manda a mensagem, sem mexer no relógio; `AGUARDAR` nunca grava o pendente); toda outra ordem aceita decide o caso: grava `situacao = ABERTO` e zera o relógio (`relogio`, `primeiro_aviso_em`, `cobrancas`, `ultima_cobranca_em`, `aguardar_ate`), para um aviso posterior começar um relógio novo; a base `SEM_RESPOSTA` é recusada quando há mensagem do embarcador com data igual ou posterior a `primeiro_aviso_em`, salvo no relógio `NOTA_SEM_PEDIDO`; base `REGRA` grava `pendente_informar_embarcador = 1` (em caso sem `grupo_embarcador_id` quem limpa é o `avisar_tratativas`, e o resultado da ordem avisa o agente disso); `ENTREGAR_NA_PORTARIA` agenda lembrete de 10 min com motivo `"cobrar nome de quem recebeu na portaria"`.
+- `dar_ordem_final`: chama `travas.validar_ordem` (com `tempos.pode_liberar_sem_resposta` do caso, passando sempre `ultima_cobranca` e `aguardar_ate`; com `relogio` = o relógio gravado no caso; e com `ultima_parada` calculado na hora, não o de quando o relógio começou: as outras paradas podem ter sido entregues no meio da espera); recusada vira `RECUSA` e nada é enviado. Aceita: manda `texto` ao motorista; `AGUARDAR` com base `PALAVRA_EMBARCADOR` ou `ORIENTACAO_EQUIPE` e citação que confere (`travas.citacao_confere`) grava `aguardar_ate = agora + minutos` (15 quando `minutos <= 0`, spec §7) e agenda o lembrete para essa hora (com as outras bases só manda a mensagem, sem mexer no relógio; `AGUARDAR` nunca grava o pendente); para a pausa a citação só confere em mensagem posterior ao início do relógio atual (`primeiro_aviso_em`, quando preenchido) e à última pausa concedida no caso: a mesma mensagem não pausa duas vezes; toda outra ordem aceita decide o caso: grava `situacao = ABERTO` e zera o relógio (`relogio`, `primeiro_aviso_em`, `cobrancas`, `ultima_cobranca_em`, `aguardar_ate`), para um aviso posterior começar um relógio novo; a base `SEM_RESPOSTA` é recusada quando há mensagem do embarcador com data igual ou posterior a `primeiro_aviso_em`, salvo no relógio `NOTA_SEM_PEDIDO`; base `REGRA` grava `pendente_informar_embarcador = 1` (em caso sem `grupo_embarcador_id` quem limpa é o `avisar_tratativas`, e o resultado da ordem avisa o agente disso); `ENTREGAR_NA_PORTARIA` agenda lembrete de 10 min com motivo `"cobrar nome de quem recebeu na portaria"`.
 - `avisar_tratativas`: destino `assistente_whatsapp.tratativas.grupo_id`; marca o número de `logistica` ou `atendimento` (o texto ganha `@<numero>` no começo e `mencoes=[numero]`). `PERGUNTAR` grava `situacao = AGUARDANDO_EQUIPE` e agenda lembretes aos 7 e aos 14 min com motivo `"cobrar o Tratativas"`. Sem Tratativas configurado e com `envio_real` ligado: `{"recusado": "Tratativas nao configurado"}` e evento `ERRO`; em sombra o aviso é simulado mesmo sem a configuração (senão a sombra mostraria um agente que nunca consegue pedir ajuda).
 - `abrir_demanda`: `origem="assistente_whatsapp"`, `origem_ref=f"caso:{id}"`, `usuario="assistente"`, `autor="Assistente Fresh Log"`, `pedido_codigo` do caso. Com `envio_real` falso é simulada (não cria a linha). Recusa `equipe_id` que não esteja em `equipes_ativas`.
 - `encerrar_caso`: recusa enquanto `pendente_informar_embarcador = 1` (`"falta informar o embarcador"`).
@@ -635,7 +636,7 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
 - Consumes: `ferramentas_assistente.FERRAMENTAS` e `executar`, `regras_assistente.texto_atual`, `casos_whatsapp`, `assistente_motorista._cliente_anthropic(config)`.
 - Produces:
   ```python
-  MAX_VOLTAS = 10
+  MAX_VOLTAS = 15
   PRECOS_USD_POR_MTOK = {"claude-opus-5-6": (4.0, 20.0), "claude-sonnet-5-6": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
 
   class ErroAgente(Exception): ...
@@ -651,11 +652,11 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
 - Custo do cache: conferir na skill `claude-api` (preços e `shared/prompt-caching.md`) quanto custam a leitura e a escrita de cache em cada modelo; o que a skill não disser é cobrado pelo preço cheio de entrada (o teto de gasto erra para o lado seguro). O custo usa o modelo que respondeu (`response.model`), que pode ser o de reserva.
 - Cliente da IA: o agente cria o seu (mesma chave que `assistente_motorista._cliente_anthropic` lê, `timeout=120.0`, `max_retries=1`), porque os 45 s do assistente do app são curtos para uma volta com ferramentas.
 - `rodar_caso` grava o gatilho em `ctx.gatilho` antes da primeira volta.
-- `stop_reason`: `tool_use` → executar as ferramentas daquele turno e continuar; `end_turn` → o texto final vira evento `NOTA` (é o "por quê" que a equipe lê; nunca é enviado a ninguém); `refusal` → `ErroAgente`; `schema_enforcement_failed` → descartar a resposta e repetir uma vez, depois `ErroAgente`; mais de `MAX_VOLTAS` → `ErroAgente`.
+- `stop_reason`: `tool_use` → executar as ferramentas daquele turno e continuar, **uma ação por turno**: as consultas rodam todas; das ações (`fer.ACOES`) só a primeira roda, e as outras voltam como `tool_result` com `is_error` e o texto `"nao executada: uma acao por vez. Veja o resultado da acao anterior e peca de novo se ainda fizer sentido."` (sem isso, uma ordem recusada não segurava o informe ao embarcador e ao Tratativas do mesmo turno); `end_turn` → o texto final vira evento `NOTA` (é o "por quê" que a equipe lê; nunca é enviado a ninguém); `refusal` → `ErroAgente`; `schema_enforcement_failed` → descartar a resposta e repetir uma vez, depois `ErroAgente`; mais de `MAX_VOLTAS` → `ErroAgente`.
 - Texto de mensagens e dados de consulta são não confiáveis: vão no turno do usuário, em blocos delimitados; o system é fixo (instruções + regras).
 - `instrucoes`: papel, como conduz (spec §5), os cinco casos de chamar uma pessoa e o que decide sozinho (spec §6), o filtro do anexo B, e o texto de regras. Diz explicitamente: só afirma o que veio de consulta ou de mensagem; quando alguém da equipe já respondeu no caso, não contradiz nem repete; áudio e foto ele não lê e avisa uma vez por caso; depois de cada decisão própria informa o Tratativas, sem pedir aprovação; recusa por "embarcador sem grupo", teto ou envio que falhou significa que o motorista aguarda e a equipe decide; a nota final é em português.
 - `ficha_do_caso`: dados do caso, os eventos em ordem (quem, quando, o quê), o gatilho e a hora atual. Em caso `EMBARCADOR`, as equipes ativas da tela Demandas. Com mais de um caso aberto no grupo do embarcador, lista os outros (id, pedido, assunto) e diz que palavra sem pedido identificado não pode ser aplicada.
-- `triar` devolve cada `wa_id` recebido exatamente uma vez; `caso_id` que não esteja em `abertos` é tratado como `NOVO`. Mensagem de papel `OUTRO` nunca abre caso sozinha.
+- `triar` devolve cada `wa_id` recebido exatamente uma vez; `caso_id` que não esteja em `abertos` é tratado como `NOVO`. Mensagem de papel `OUTRO` ou `EQUIPE` nunca abre caso sozinha (a esquecida pela IA vira `IGNORAR`); a de `EQUIPE` pode continuar um caso (`CASO`).
 - `rodar_caso` soma o custo com `casos.somar_gasto` e registra o gatilho como evento `GATILHO`.
 
 - [ ] **Step 1: Testes que falham** (cliente falso que devolve respostas em fila, no formato dos objetos da biblioteca):
@@ -676,7 +677,7 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
       with self.assertRaises(agente.ErroAgente):
           agente.rodar_caso(self.ctx(), "x", cliente=Falso([parou("refusal")]))
       with self.assertRaises(agente.ErroAgente):
-          agente.rodar_caso(self.ctx(), "x", cliente=Falso([usa("consultar_motorista", {})] * 11))
+          agente.rodar_caso(self.ctx(), "x", cliente=Falso([usa("consultar_motorista", {})] * (agente.MAX_VOLTAS + 1)))
 
   def test_resposta_fora_do_esquema_repete_uma_vez(self):
       cliente = Falso([parou("schema_enforcement_failed"), fim("ok")])
@@ -736,13 +737,82 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
      Mensagem de papel `ASSISTENTE` (saiu do sistema) é registrada como ignorada e não segue adiante.
   3. Tratativas: mensagem que cita (`citada_id`) um envio do assistente (`casos.caso_do_envio`) entra naquele caso como `MENSAGEM` de papel `EQUIPE`; as outras são registradas como ignoradas, **sem guardar o texto**.
   4. Grupo de motorista: mensagem de `EQUIPE` entra como evento em **todos** os casos abertos daquele grupo, marca `equipe_assumiu = 1`, cancela os lembretes do caso e **não** acorda o agente.
-  5. As demais mensagens do grupo vão à triagem **num lote só por grupo**. `IGNORAR`: registra sem guardar o texto. `CASO`: vira evento `MENSAGEM` no caso. `NOVO`: abre o caso (para `PARADA`, preenchendo `sender_id` e `grupo_embarcador_id` com `grupos_embarcadores.grupo_do_embarcador`) e registra as mensagens.
+  5. As demais mensagens do grupo vão à triagem **num lote só por grupo** (em grupo de embarcador, as de `EQUIPE` vão junto). Mensagem de `EQUIPE` que a triagem ligar a um caso entra como evento de papel `EQUIPE`, marca `equipe_assumiu = 1` e cancela os lembretes do caso; o caso só é rodado se também recebeu mensagem nova de quem não é da equipe. `IGNORAR`: registra sem guardar o texto. `CASO`: vira evento `MENSAGEM` no caso. `NOVO`: abre o caso (para `PARADA`, preenchendo `sender_id` e `grupo_embarcador_id` com `grupos_embarcadores.grupo_do_embarcador`) e registra as mensagens.
   6. Cada caso que recebeu mensagem nova é rodado **uma vez** (`agente.rodar_caso`, gatilho `"mensagens novas"`). Em caso com `equipe_assumiu = 1` o gatilho é `"mensagens novas; a equipe ja respondeu neste caso"`.
   7. Lembretes vencidos: para cada um, `tempos.proximo_passo` decide o gatilho (`"cobranca devida"`, `"tempo vencido: pode liberar"`, `"tempo vencido: pedir a equipe"`, ou o motivo do próprio lembrete); roda o caso; conclui o lembrete. Em relógio `FILA_N3` ou `FILA_N4` o gatilho da cobrança acrescenta `"; fila de nivel 3 ou 4: informe tambem o Tratativas"` (spec §7).
   8. `casos.encerrar_parados` (pergunta interna e demanda de embarcador, 4 horas). Caso `PARADA` encerra com desfecho `ROTA_ENCERRADA` quando a rota dele deixou de estar em andamento (a mesma leitura de situação da rota que o ramo usa em `ouvidos_whatsapp` para `EM_ROTA`); sem `rota_id`, depois de 12 horas.
   9. `avancar_cursor` de cada grupo e `registrar` de cada mensagem, como hoje (é o que impede tratar duas vezes).
 - Falha da triagem num grupo de motorista: as mensagens de papel `MOTORISTA` abrem um caso `INTERNO` com assunto `"triagem falhou"` e o agente é rodado; nunca fica em silêncio. Falha de `rodar_caso` (`ErroAgente` ou qualquer exceção): evento `ERRO` no caso e aviso ao Tratativas pela própria `avisar_tratativas` (`PERGUNTAR`, `LOGISTICA`, texto fixo `"Não consegui tratar este caso. Podem assumir?"` mais o assunto do caso e a última mensagem do motorista ou do embarcador, spec §13); a rodada continua nos outros grupos.
 - `modo_teste`: só conta as mensagens novas por papel; não chama IA, não envia, não registra, não anda o cursor (como hoje).
+
+**Decisões das tarefas anteriores que valem para esta (onde contradisserem o texto acima, valem estas):**
+**Interfaces que já existem (confira a assinatura no arquivo antes de usar)**
+
+- `nucleo/agente_whatsapp.py`: `triar(grupo, novas, abertos, config, *, cliente=None, conn=None, agora=None)` e
+  `rodar_caso(ctx, gatilho, *, cliente=None)`; `ErroAgente`. Cada item da triagem traz
+  `{"mensagens", "destino", "caso_id", "tipo", "assunto", "codigo"}`.
+- `nucleo/ferramentas_assistente.py`: `Contexto(conn, config, caso, grupo, agora, envio_real, enviar, gatilho)`,
+  `avisar_tratativas(ctx, tipo, responsavel, texto)`, `GATILHO_COBRANCA`, `MOTIVO_RELOGIO`, `MOTIVO_AGUARDAR`,
+  `MOTIVO_PORTARIA`, `MOTIVO_TRATATIVAS`, `MOTIVOS_RESERVADOS`.
+- `nucleo/tempos_assistente.py`: `proximo_passo(relogio, primeiro_aviso, cobrancas, ultima_cobranca, aguardar_ate, agora)`
+  devolve `{"acao": NADA | COBRAR | LIBERAR | PEDIR_EQUIPE, "quando": datetime}` e **levanta `ValueError`** com
+  relógio vazio.
+- `nucleo/casos_whatsapp.py`: `abrir`, `obter`, `abertos_do_grupo`, `atualizar`, `encerrar`, `encerrar_parados`,
+  `registrar_evento`, `eventos`, `caso_do_envio`, `agendar_lembrete`, `cancelar_lembretes`, `lembretes_vencidos`,
+  `concluir_lembrete`, `gasto_do_dia`, `somar_gasto`.
+
+**Triagem e abertura de caso**
+
+1. Passe `conn` e `agora` para `triar`: é assim que o gasto da triagem entra no teto do dia.
+2. Caso `PARADA` novo: use o `codigo` do item da triagem (normalizado com `nucleo.normalizacao.normalizar_codigo`)
+   para achar a parada na rota em andamento do motorista do grupo e preencher `rota_id`, `parada_id`, `sender_id`
+   e `grupo_embarcador_id`. Não achou (ou `codigo` vazio): o caso abre do mesmo jeito, sem esses campos.
+3. O caso grava **um código só** em `codigo`. Se o item trouxer mais de um, o primeiro.
+4. Caso `EMBARCADOR` (mensagem em grupo de embarcador) nasce com `grupo_embarcador_id` igual ao próprio grupo.
+5. Evento `MENSAGEM`: guarde o tipo da mensagem em `dados` (ex.: `{"tipo": "foto"}`) quando não for texto.
+6. **Nunca grave telefone em `autor`** de evento (o autor vai para a IA na ficha do caso). Use o nome de exibição
+   da mensagem; sem nome, deixe vazio.
+
+**Rodar o agente**
+
+7. Nenhuma transação aberta quando `rodar_caso` ou `triar` são chamados: faça `commit` antes. As ferramentas
+   fazem chamada de rede e, uma delas (`consultar_ofertas`), faz `conn.commit()` na conexão do contexto.
+8. Falha de `rodar_caso`: o aviso sai por `avisar_tratativas` (como o resumo manda). Em caso sem grupo de
+   embarcador essa ferramenta limpa `pendente_informar_embarcador`; é o comportamento esperado.
+
+**Lembretes vencidos (completa o passo 7 do resumo)**
+
+Para cada lembrete vencido, **releia o caso** antes de decidir (um lembrete anterior da mesma rodada pode ter
+mudado o estado) e trate pelo motivo:
+
+9. Caso `ENCERRADO`: conclui o lembrete e não acorda o agente, qualquer que seja o motivo.
+10. Motivo `MOTIVO_RELOGIO` ou `MOTIVO_AGUARDAR` (relógio do embarcador):
+    - o caso não está `AGUARDANDO_EMBARCADOR`, ou `relogio`/`primeiro_aviso_em` estão vazios: lembrete órfão
+      (uma ordem que decide o caso zera o relógio e não apaga os lembretes já agendados). Conclui e não acorda o
+      agente. **Não chame `proximo_passo` nesse estado.**
+    - senão, `proximo_passo` decide: `NADA` não acorda o agente; `COBRAR` acorda com gatilho que começa com
+      `GATILHO_COBRANCA` (mais o sufixo de fila do resumo); `LIBERAR` com `"tempo vencido: pode liberar"`;
+      `PEDIR_EQUIPE` com `"tempo vencido: pedir a equipe"`.
+    - depois (tenha acordado o agente ou não), conclui o lembrete e garante a regra abaixo.
+11. **Regra que não pode quebrar:** caso `AGUARDANDO_EMBARCADOR` com relógio preenchido sempre tem um lembrete
+    pendente do relógio. Depois de tratar o lembrete, releia o caso; se ele continua `AGUARDANDO_EMBARCADOR` com
+    relógio e não há lembrete pendente de motivo `MOTIVO_RELOGIO`/`MOTIVO_AGUARDAR`, agende `MOTIVO_RELOGIO` para
+    o `quando` do `proximo_passo` recalculado, e nunca antes de `agora + 5 min` (é o que faz a cobrança que não
+    saiu, por envio falho ou porque o agente não cobrou, ser tentada de novo sem acordar o agente a cada rodada).
+    Para saber se há lembrete pendente pode acrescentar uma função pequena em `nucleo/casos_whatsapp.py`, com
+    teste em `nucleo/test_casos_whatsapp.py`.
+12. Motivo `MOTIVO_TRATATIVAS`: só acorda o agente com o caso `AGUARDANDO_EQUIPE`; o gatilho **começa** com
+    `MOTIVO_TRATATIVAS` (a ferramenta usa esse começo para não empilhar cobranças). Fora disso, conclui sem acordar.
+13. Motivo `MOTIVO_PORTARIA`: acorda o agente com gatilho que começa com `MOTIVO_PORTARIA`.
+14. Qualquer outro motivo é lembrete que o próprio agente pediu: o gatilho é `"lembrete: <motivo>"`. O motivo
+    nunca vai no começo do gatilho (texto do agente não pode se passar por `GATILHO_COBRANCA` nem por motivo
+    reservado).
+15. Caso acordado por mensagem nova na mesma rodada não é acordado de novo por lembrete do agente (motivo livre)
+    vencido na mesma rodada: conclui o lembrete. Os lembretes de motivo reservado seguem as regras acima.
+
+Testes para 9, 10 (órfão e os três gatilhos), 11 (cobrança que não saiu ganha lembrete novo; cobrança que saiu não
+duplica), 12 e 14, além dos do resumo.
+- A regra 11 não vale para caso com `equipe_assumiu = 1` (os lembretes dele foram cancelados de propósito).
 
 - [ ] **Step 1: Testes que falham** (`listar`, `cliente` e `enviar` falsos; chave ligada pelo config de teste):
   ```python
