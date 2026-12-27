@@ -181,6 +181,21 @@ class TestCitacaoPorOracaoInteira(unittest.TestCase):
             self.assertFalse(_do_embarcador(citacao, texto), f"{texto!r} -> {citacao!r}")
 
 
+    def test_pergunta_em_qualquer_oracao_recusa(self):
+        for texto, citacao, confere in (
+                ("pode voltar!?", "pode voltar", False),
+                ("pode voltar...?", "pode voltar", False),
+                ("pode voltar\n?", "pode voltar", False),
+                ("Sim, pode voltar?", "Sim, pode voltar", False),
+                ("Sim, pode voltar?", "Sim", False),   # curta: so como mensagem inteira
+                ("Tem alguem ai? Entao pode voltar.", "Entao pode voltar", True),
+                ("Tem alguem ai? Entao pode voltar.", "Tem alguem ai? Entao pode voltar", False),
+                ("ok !?", "ok", False),
+                ("Pode voltar!", "Pode voltar", True)):
+            with self.subTest(texto=texto, citacao=citacao):
+                self.assertEqual(_do_embarcador(citacao, texto), confere)
+
+
 class TestOrdem(unittest.TestCase):
     def test_recusa_por_citacao_ensina_a_citar(self):
         self.assertEqual(_validar("RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", c="pode voltar"),
