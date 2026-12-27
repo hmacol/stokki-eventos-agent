@@ -182,8 +182,8 @@ Nota para o deploy (não é desta tarefa): a VPS precisa de `pip install -r requ
                     aguardar_ate: datetime | None, agora: datetime) -> dict
       # {"acao": "NADA" | "COBRAR" | "LIBERAR" | "PEDIR_EQUIPE", "quando": datetime}
   def pode_liberar_sem_resposta(relogio: str, primeiro_aviso: datetime | None, cobrancas: int,
-                                agora: datetime, *, ultima_cobranca: datetime | None = None,
-                                aguardar_ate: datetime | None = None) -> tuple[bool, str]      # (pode, motivo quando nao pode)
+                                agora: datetime, *, ultima_cobranca: datetime | None,
+                                aguardar_ate: datetime | None) -> tuple[bool, str]      # (pode, motivo quando nao pode); os dois por nome sao obrigatorios
   ```
 - `pode_liberar_sem_resposta` nunca diz "pode" quando `proximo_passo` com os mesmos dados não devolve `LIBERAR` (correção de 27/12, achada na execução: sem `ultima_cobranca` e `aguardar_ate` a função liberava logo depois de uma cobrança atrasada, ou enquanto o embarcador tinha pedido para aguardar). Quem chama (Tarefa 9) passa sempre os dois.
 - `relogio_do_caso` falha fechado (correção de 27/12): `situacao` fora de `SITUACOES` levanta `ValueError`, e fila com nível que não é 1 nem 2 (inclui `None`) vale como provisória.
