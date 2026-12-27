@@ -310,12 +310,18 @@ outro jeito ou passa à Quécia):
   - **Orientação da equipe:** a resposta da equipe no Tratativas citando a mensagem do assistente
     (seção 6), a decisão registrada pelo botão do `/atendimento` (já existe no ramo) ou a orientação
     que alguém da equipe escreve no grupo do motorista (seção 2). O agente repassa ao motorista como
-    "orientação da logística" e acompanha.
+    "orientação da logística" e acompanha. Como a fala da equipe manda (seção 2), esta base autoriza
+    qualquer ordem, inclusive retorno e entrega parcial **(decisão tomada na execução do plano 1A, em
+    27/12, a confirmar com o Hugo)**.
   - **Palavra do embarcador:** exige um trecho literal que exista numa mensagem do embarcador naquele
-    caso (ou a decisão dele pelo link). Entregar parcial e "pode voltar com a mercadoria" só existem
-    com esta base.
+    caso (ou a decisão dele pelo link). O trecho tem de ser uma oração inteira, afirmativa e que não
+    seja pergunta: "pode voltar" tirado de "não pode voltar" não vale. Entregar parcial e "pode voltar
+    com a mercadoria" só existem com esta base ou com a orientação da equipe; nunca por falta de
+    resposta nem por regra.
   - **Sem resposta:** só aceita "seguir sem entregar", só depois do tempo da tabela, só se o aviso e
-    as cobranças saíram de verdade, e nunca para fila de nível 3 ou 4 nem para a última parada.
+    as cobranças saíram de verdade, e nunca para fila de nível 3 ou 4 nem para a última parada (salvo
+    a nota sem pedido, regra 8 do anexo A, que vira reentrega depois de 21 minutos em qualquer
+    parada).
   - **Regra do anexo A**, dizendo qual, e só nestes casos:
     - Entregar na portaria ou recepção (regra 3). O agente autoriza, o motorista entrega e manda o
       nome de quem recebeu; o agente informa o embarcador com nome e horário. O caso não encerra
