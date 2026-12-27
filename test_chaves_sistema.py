@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
 
 class TesteSemBanco(Base):
     def test_catalogo_tem_55_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 62)
+        self.assertEqual(len(cs.CATALOGO), 63)
         self.assertFalse(cs.ligado({}, "notificacao_entregas.validacao_canhoto.ativo"))
         self.assertIn("Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu "
                       "que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",
@@ -181,7 +181,8 @@ class TesteSemBanco(Base):
                    "notificacao_faltas_recebimento.ativo", "documentacao_rota.ativo", "financeiro.ativo",
                    "whatsapp_notificacoes.avisar_chamados", "alertas_jobs.ativo", "notificacao_execucao.ativo",
                    "notificacoes_automaticas.ativo", "notificacao_em_rota.ativo", "notificacao_nfs_em_rota.ativo",
-                   "resumo_diario_embarcador.ativo", "notificacao_pedidos_em_espera.ativo", "lalamove.sandbox"}
+                   "resumo_diario_embarcador.ativo", "notificacao_pedidos_em_espera.ativo", "lalamove.sandbox",
+                   "agente_logistica.apurar"}   # nova (25/12), nasce ligada: so grava nas tabelas do agente
         self.assertEqual({c for c, i in cs.CATALOGO.items() if i["padrao"]}, ligadas)
         for caminho in cs.CATALOGO:
             self.assertIs(cs.ligado({}, caminho), caminho in ligadas, caminho)

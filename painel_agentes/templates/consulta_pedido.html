@@ -61,6 +61,13 @@
 
 <a class="voltar" href="{{ url_for('consulta') }}">← Consulta</a>
 
+{% if d.so_ficha %}
+<div class="cabecalho-pedido">
+  <h1>{{ d.codigo }} <small class="suave">· NF {{ d.nf or '—' }}</small></h1>
+  <div class="suave">{{ ficha.cliente or 'Pedido sem cadastro de entrega no sistema.' }}</div>
+</div>
+{% include "_ficha_agente.html" %}
+{% else %}
 <div class="cabecalho-pedido">
   <h1>{{ d.codigo }} <small class="suave">· NF {{ d.nf or '—' }}</small></h1>
   <div class="suave">
@@ -116,6 +123,8 @@
   </p>
   {% endif %}
 </div>
+
+{% if ficha %}{% include "_ficha_agente.html" %}{% endif %}
 
 <p class="titulo-secao">
   {{ d.paradas|length }} passagem(ns) por rota
@@ -182,4 +191,5 @@
   {% endif %}
 </div>
 {% endfor %}
+{% endif %}
 {% endblock %}

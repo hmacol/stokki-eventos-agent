@@ -66,6 +66,7 @@ NIVEIS_POR_CONTADOR = {
     "motoristas": ("total",),   # auto-cadastros do app esperando aprovação (08/10)
     "aprovacoes_oferta": ("total", "operador", "logistica"),   # quem pegou rota ofertada e espera a equipe (25/12)
     "transportadoras": ("total", "operador", "logistica"),   # cadastros PENDENTE esperando resposta (23/10)
+    "entregas_na_data": ("total", "operador", "logistica", "atendimento", "leitura"),   # atrasados + em risco (25/12)
     # Demandas abertas minhas e das minhas equipes (25/10): por usuario, nao por nivel.
     "demandas": ("total", "operador", "leitura", "expedicao", "galpao", "atendimento", "logistica"),
 }
@@ -215,6 +216,13 @@ def _contar_transportadoras() -> dict:
     return {"qtd": transportadoras_tela.contar_pendentes(), "criticas": 0}
 
 
+def _contar_entregas_na_data() -> dict:
+    """Pedidos que perderam ou podem perder a data devida; criticas = atrasados +
+    sensiveis em risco. Barato: COUNT no SQLite. Sem tabela ou banco travado = zero."""
+    import entregas_na_data
+    return entregas_na_data.contar_menu()
+
+
 def _contar_demandas(identidade: dict) -> dict:
     """Demandas abertas/em andamento comigo ou com as minhas equipes;
     criticas = urgente ou com prazo vencido. Barato: COUNT no SQLite."""
@@ -243,6 +251,7 @@ def contadores(nivel_acesso: str, niveis_por_contador: dict | None = None, ident
         "motoristas": _contar_cadastros_motoristas,
         "aprovacoes_oferta": _contar_aprovacoes_oferta,
         "transportadoras": _contar_transportadoras,
+        "entregas_na_data": _contar_entregas_na_data,
     }
     if identidade is not None:
         fontes["demandas"] = lambda: _contar_demandas(identidade)

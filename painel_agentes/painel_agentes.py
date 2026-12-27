@@ -6254,8 +6254,17 @@ def consulta_rota(rota_id):
 def consulta_pedido(codigo):
     from nucleo import consulta as nucleo_consulta
     detalhe = nucleo_consulta.detalhar_pedido(codigo)
+    # Ficha do agente de logistica (data devida, situacao...); leitura nunca derruba a consulta.
+    try:
+        ficha = _entregas_na_data_web.ficha_da_tela(codigo, request.args.get("base") or "",
+                                                    nivel=g.nivel_acesso, telas=g.telas_liberadas)
+    except Exception:
+        logging.getLogger(__name__).exception("Consulta: falha ao montar a ficha de %s", codigo)
+        ficha = None
     if not detalhe:
-        abort(404)
+        if not ficha:
+            abort(404)
+        detalhe = {"codigo": ficha["codigo"], "pedido": None, "paradas": [], "so_ficha": True}   # so a Stokki conhece
     nf_pedido.anotar_nf([detalhe], "codigo", "nf")
     # Retorno conferido no galpão (tela /retornos); leitura nunca derruba a consulta.
     try:
@@ -6267,7 +6276,7 @@ def consulta_pedido(codigo):
     except Exception:
         logging.getLogger(__name__).exception("Consulta: falha ao ler retornos de %s", codigo)
         no_galpao = []
-    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao)
+    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao, ficha=ficha)
 
 
 # ── Pedidos: tabela de todos, estilo Serviços da Vuupt (Hugo, 09/11) ─────────
@@ -9577,6 +9586,10 @@ demandas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_
 import cadastro_produtos
 cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                             niveis=_NIVEIS_WMS_ADMIN)
+
+# ── Entregas na data: pedidos em risco de perder a data devida (agente de logistica) ─
+import entregas_na_data as _entregas_na_data_web
+_entregas_na_data_web.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem)
 
 # ── Cadastros por tela (20/12): tabelas que antes eram preenchidas direto no banco ─
 import cadastros_tabelas

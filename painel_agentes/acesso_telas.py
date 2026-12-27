@@ -51,6 +51,7 @@ TELAS = [
     ("torre", "Torre de Controle", "Entregas", [r"^/torre(/|$)", r"^/api/torre/"]),
     ("fluxo_tela", "Fluxo", "Consultas", [r"^/fluxo$"]),
     ("vigia_pedidos", "Vigia", "Entregas", [r"^/vigia$", r"^/api/batimento/", r"^/api/vigia/"]),
+    ("entregas_na_data", "Entregas na data", "Entregas", [r"^/entregas-na-data$", r"^/api/entregas-na-data/"]),
     ("canhotos_pendentes", "Canhotos pendentes", "Entregas", [r"^/canhotos-pendentes$", r"^/api/canhotos-pendentes$"]),
     ("ciencias_dedicado", "Ciências de dedicado", "Entregas", [r"^/ciencias-dedicado$", r"^/api/ciencias-dedicado/.*$"]),
     ("pedidos_parados", "Pedidos Parados", "Entregas", [r"^/pedidos-parados$", r"^/pedidos-parados/foto/", r"^/api/pedidos-parados/"]),

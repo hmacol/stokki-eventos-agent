@@ -103,6 +103,7 @@ _LINHAS = (
      "motorista que não confirmou presença fica fora da alocação da rota de amanhã"),
     (_G_MOT, "Trava de motorista sem carro", "planejamento.trava_sem_carro", False,
      "o planejamento recusa enviar rota ou trocar para motorista sem carro cadastrado"),
+    (_G_MOT, "Agente de logística: apuração de entregas na data", "agente_logistica.apurar", True, None),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
     (_G_POR, "Status do pedido pelo núcleo", "portal_cliente.status_nucleo.ativo", False,
      "muda o status que o cliente vê no acompanhamento"),
@@ -217,6 +218,8 @@ _DESCRICOES = {
         "A rota de amanhã só aceita motorista que confirmou presença na aba Agenda do app (o pedido de confirmação sai às 14h no grupo Rotas FRESHLOG). Vale na alocação automática e no planejamento, e continua valendo para a rota de hoje até as 12h. Desligada, a escala segue normal e a confirmação só informa.",
     "planejamento.trava_sem_carro":
         "No planejamento, o envio da rota e a troca de motorista recusam motorista sem carro cadastrado. Desligada, só avisam; o selo \"sem carro\" do card aparece do mesmo jeito. Ligue depois que a lista de motoristas e carros estiver acertada.",
+    "agente_logistica.apurar":
+        "A cada 15 minutos calcula a data devida e a situação de cada pedido aberto (tela Entregas na data). Só lê o banco e grava nas tabelas do agente; não envia nada.",
     "cadastro_produtos.stokki_ativo":
         "O job de cadastro cria na Stokki os produtos do cadastro próprio que estão aprovados e os marca como já na Stokki. Desligada, os aprovados esperam.",
     "pix_motoristas.ativo":
