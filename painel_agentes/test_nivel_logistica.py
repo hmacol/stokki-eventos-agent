@@ -32,6 +32,7 @@ MENU_ESPERADO = {
     # entraram depois e o teste nao tinha acompanhado (visto em 17/11): o `niveis` das tres inclui logistica
     "Pedidos", "Pedidos do portal", "Coletas",
     "Pagamentos",   # pagamentos pontuais (18/11): total, atendimento e logistica
+    "Assistente WhatsApp",   # casos do assistente (27/12)
 }
 
 

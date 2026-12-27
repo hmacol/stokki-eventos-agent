@@ -2575,6 +2575,9 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
                            (+GCS best-effort), tabela demandas_anexos; criar_de_sistema pro
                            Encaminhar de Pedidos Parados (origem pedidos_parados, não duplica).
  contadores_menu.py        Badges do menu lateral ('demandas' é por usuário).
+ assistente_casos.py       Consultas das telas /assistente/casos (27/12): casos do assistente do WhatsApp com os eventos
+                           em três blocos; traduz as siglas, não mostra telefone como autor nem nome e não grava nada. Rotas em
+                           painel_agentes.py (total/logistica/atendimento). Teste: test_assistente_casos.py.
  entregas_na_data.py       Tela "Entregas na data" (agente de logística): camada fina sobre agente_logistica
                            (consulta, datas, sensiveis, ficha); quem calcula é a apuração de 15 min. Rotas por
                            registrar(app, ...): GET /entregas-na-data e POSTs /api/entregas-na-data/... (corrigir
@@ -2627,6 +2630,10 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
    /vigia                     vigia_pedidos.html (lista do vigia, só leitura;
                               aba ?aba=fechamento = _vigia_fechamento.html,
                               batimento com botão Tratar)
+   /assistente/casos          assistente_casos.html (lista: abertos, hoje, todos; selo "sombra") e
+                              /assistente/casos/<id> = assistente_caso.html (conversa, o que a equipe
+                              recebeu, o que ele consultou e decidiu); só leitura; total, logistica,
+                              atendimento
    /entregas-na-data          entregas_na_data.html (pedidos em risco de perder a data
                               devida, percentual entregue na data; aba ?aba=antigos =
                               atrasados há mais de 30 dias; aba ?aba=sensiveis =

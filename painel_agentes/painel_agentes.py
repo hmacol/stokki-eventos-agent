@@ -135,6 +135,7 @@ import wms_chegada_avisos
 import wms_danfe
 import wms_chegada_pdf
 import acesso_telas
+import assistente_casos as assistente_casos_tela
 import avisos_pendencias
 from galpao3d import banco as galpao3d_banco, estado as galpao3d_estado
 import retornos
@@ -2163,6 +2164,35 @@ def fluxo_tela():
     finally:
         conn.close()
     return render_template("dashboard_fluxo.html", d=dados, periodos=dashboard_fluxo.PERIODOS)
+
+
+@app.route("/assistente/casos")
+@requer_auth(niveis=("total", "logistica", "atendimento"))
+def assistente_casos():
+    """Casos do assistente do WhatsApp (27/12), so leitura: e por aqui que se avalia o que ele faria em sombra."""
+    from nucleo import banco as nucleo_banco
+    ver = request.args.get("ver") if request.args.get("ver") in ("hoje", "todos") else "abertos"
+    conn = nucleo_banco.conectar()
+    try:
+        linhas = assistente_casos_tela.listar(conn, situacao="abertos" if ver == "abertos" else "",
+                                              dia=date.today().isoformat() if ver == "hoje" else "", limite=200)
+    finally:
+        conn.close()
+    return render_template("assistente_casos.html", casos=linhas, ver=ver, limite=200)
+
+
+@app.route("/assistente/casos/<int:caso_id>")
+@requer_auth(niveis=("total", "logistica", "atendimento"))
+def assistente_caso(caso_id):
+    from nucleo import banco as nucleo_banco
+    conn = nucleo_banco.conectar()
+    try:
+        dados = assistente_casos_tela.detalhe(conn, caso_id)
+    finally:
+        conn.close()
+    if dados is None:
+        abort(404, "Caso não encontrado.")
+    return render_template("assistente_caso.html", rota_menu="assistente_casos", **dados)
 
 
 @app.route("/ciencias-dedicado")
