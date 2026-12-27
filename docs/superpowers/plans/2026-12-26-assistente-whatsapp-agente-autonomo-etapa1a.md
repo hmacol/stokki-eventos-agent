@@ -1042,3 +1042,35 @@ Complemento da revisão da tarefa (vale mais que o texto acima onde diferir): (f
 1. O Hugo escolhe os grupos da sombra (`assistente_whatsapp.grupos_sombra`), pede o deploy e liga `assistente_whatsapp.ativo` com `envio_real` desligada. Ele lê os casos em `/assistente/casos` e compara com o que a equipe fez.
 2. Plano 1B (tela das regras, necessidades da logística, botão do app e link, chamado, foto).
 3. Grupos de prova com envio real, depois grupos reais (spec §14).
+
+---
+
+## Correções da revisão final do ramo (valem mais que o texto das tarefas onde diferirem)
+
+- Texto que vai ao grupo do motorista passa por um detector único de frase de liberação (`travas_assistente`, o mesmo
+  dos casos de prova). Frase de liberação só sai em `dar_ordem_final` com `SEGUIR_SEM_ENTREGAR`,
+  `RETORNAR_COM_MERCADORIA` ou `VOLTAR_MAIS_TARDE`, ou por `enviar_ao_motorista` quando a última ordem que decidiu o
+  caso liberou e não há relógio do embarcador correndo. Em `ENTREGAR_NA_PORTARIA`, só voltar/retornar é barrado.
+- Base `REGRA` com ordem que tira o motorista do local sofre as mesmas recusas de `SEM_RESPOSTA`: resposta do
+  embarcador, silêncio em dúvida, fala da equipe e grupo que não pôde ser lido (esta com relógio).
+- A regra 7 não tira o motorista de fila de nível 3 ou 4, fila provisória, nota sem pedido nem última parada, em
+  nenhuma ordem (troca o que a tarefa das travas mandava aceitar para `VOLTAR_MAIS_TARDE`).
+- Citação: ":" seguido de dígito não é fronteira de oração e ":" não fecha a frase para pergunta e negação.
+- Fala com código de pedido escrito só é alvo certo do caso quando o conjunto de códigos escritos é exatamente o
+  código do caso; senão entra como `varios_casos` ou `possivel_resposta`.
+- Rodada em sombra encerra os casos reais abertos (desfecho `ENVIO_REAL_DESLIGADO`), espelho de `encerrar_sombra`.
+- `ler_novas` lê sempre os últimos 15 minutos e `ja_tratada` tira as repetidas; três páginas cheias do gateway contam
+  como leitura que falhou.
+- O pedido de ajuda por buraco de leitura vai inteiro ao Tratativas; cada caso guarda só a própria linha.
+- `AGUARDAR` em caso sem relógio deixa lembrete `MOTIVO_AGUARDAR` (15 min sem minutos ditos) que acorda o agente.
+- Ao marcar `equipe_assumiu` fica um lembrete de acompanhamento de 30 minutos (`MOTIVO_ACOMPANHAR`), um por caso:
+  o agente confere e, se não dá para saber, pergunta uma vez no Tratativas; nunca dá ordem por causa dele.
+- Os últimos 20 envios do teto diário da origem do assistente ficam reservados para o Tratativas.
+- Envio só para grupo que a rodada lê ou para o Tratativas; `minutos` do `AGUARDAR` até 120, conferido antes do envio.
+
+**Abertos, condição para o envio real (entrada do plano 1B):** texto livre repete a liberação depois de alguém
+mandar segurar; a regra 7 passa por cima do embarcador em caso sem relógio; formas de liberar que o detector não
+acusa; portaria aceita "pode seguir a rota sem entregar"; número de pedido sem prefixo escapa da conferência de
+código; mudança de sequência com "pode ir" é recusada; código de reentrega escrito sem o sufixo não é aceito como
+alvo certo; segundo `AGUARDAR` sem relógio mantém o prazo do primeiro. Decisão do Hugo: ordens que tiram o motorista
+do local com texto montado pelo programa, ou texto livre com as camadas de hoje.
