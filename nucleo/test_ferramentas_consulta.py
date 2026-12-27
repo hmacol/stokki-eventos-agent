@@ -82,7 +82,7 @@ class Base(unittest.TestCase):
         self.rota_amanha = self.rota(2, AMANHA, AGENT, ["PS-300"])
         self.rota_outro = self.rota(3, HOJE, OUTRO_AGENT, ["PS-999"], sender_id=8)
         self.pedido("PS-100", documento=CNPJ_NA_PLANILHA,
-                    nota="Ligar antes: (11) 98888-7777. Cobrar R$ 98.765,43 na entrega")
+                    nota="Tel.11988887777 ou (11) 98888-7777. Cobrar R$ 98.765,43 na entrega, nota de 98765.43")
         self.pedido("PS-200", documento="11.222.333/0001-81", nota="Doca 3",
                     agendamento_inicio="2026-12-28 14:00:00", horario_inicio="00:00", horario_fim="23:59")
         self.pedido("PS-CNPJ-FORA-DA-PLANILHA", documento=CNPJ_FORA)
@@ -258,7 +258,7 @@ class TestPedido(Base):
     def test_telefone_e_dinheiro_saem_do_texto_livre(self):
         self.baixar("PS-100", recebedor="Maria 11 97777-6666")
         r = fer.consultar_pedido(self.ctx(), "PS-100")
-        self.assertEqual(r["observacoes"], "Ligar antes: [omitido]. Cobrar [omitido] na entrega")
+        self.assertEqual(r["observacoes"], "Tel.[omitido] ou [omitido]. Cobrar [omitido] na entrega, nota de [omitido]")
         self.assertEqual(r["recebedor"], "Maria [omitido]")
 
     def test_nivel_provisorio_e_marcado(self):
@@ -312,19 +312,24 @@ class TestPedido(Base):
             r = fer.consultar_pedido(self.ctx(), "PS-200")
         self.assertEqual((r["nivel"], r["dias_que_recebe"]), ({"valor": 3, "provisorio": True}, None))
 
-    def test_qualquer_agente_do_grupo_e_so_hoje_ou_amanha(self):
+    def test_qualquer_agente_do_grupo_e_so_rota_do_dia(self):
         self.rota(4, HOJE, AGENT_2, ["PS-400"])
         self.rota(5, HOJE - timedelta(days=1), AGENT, ["PS-500"])
         self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-400"), NAO_PERTENCE)
         self.assertNotIn("recusado", fer.consultar_pedido(self.ctx(agent_ids=(AGENT, AGENT_2)), "PS-400"))
-        self.assertNotIn("recusado", fer.consultar_pedido(self.ctx(), "PS-300"))   # rota de amanha
         self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-500"), NAO_PERTENCE)
+
+    def test_pedido_de_rota_nao_liberada_tem_a_mesma_recusa_ate_a_meia_noite(self):
+        self.assertEqual(fer.consultar_pedido(self.ctx(agora=VESPERA_22H), "PS-300"), NAO_PERTENCE)
+        meia_noite = datetime.combine(AMANHA, datetime.min.time())
+        with mock.patch.object(_Data, "today", return_value=AMANHA):
+            self.assertEqual(fer.consultar_pedido(self.ctx(agora=meia_noite), "PS-300")["situacao"], "PENDENTE")
 
     def test_parada_cancelada_ou_rota_cancelada_deixa_de_ser_dele(self):
         self.conn.execute("UPDATE nucleo_paradas SET situacao = 'CANCELADA' WHERE codigo = 'PS-200'")
-        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (self.rota_amanha,))
+        self.conn.execute("UPDATE nucleo_rotas SET status = 'CANCELADA' WHERE id = ?", (self.rota(4, HOJE, AGENT, ["PS-400"]),))
         self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-200"), NAO_PERTENCE)
-        self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-300"), NAO_PERTENCE)
+        self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-400"), NAO_PERTENCE)
 
     def test_motorista_nao_ve_a_entrega_feita_por_outro_no_mesmo_codigo(self):
         self.rota(4, HOJE - timedelta(days=1), OUTRO_AGENT, ["PS-400"])
@@ -336,6 +341,25 @@ class TestPedido(Base):
     def test_parada_com_dois_pedidos_vale_para_cada_um(self):
         self.rota(4, HOJE, AGENT, ["#PS-601, #PS-602"])
         self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-602")["situacao"], "PENDENTE")
+
+    def test_pedido_agrupado_usa_o_cadastro_do_proprio_pedido(self):
+        self.rota(4, HOJE, AGENT, ["PS-601, PS-602"])
+        self.pedido("PS-601", documento=CNPJ_NA_PLANILHA, nota="Doca 9", agendamento_inicio="2026-12-28 14:00:00",
+                    status="CANCELADO")   # a linha propria morre quando o servico e agrupado: vale a parada
+        r = fer.consultar_pedido(self.ctx(), "PS-601")
+        self.assertEqual((r["nivel"], r["observacoes"], r["agendamento"], r["horario_recebimento"], r["situacao"]),
+                         ({"valor": 3, "provisorio": False}, "Doca 9", "28/12/2026 às 14:00", "08:00 às 12:00",
+                          "PENDENTE"))
+
+    def test_pedido_agrupado_sem_linha_propria_usa_a_do_grupo(self):
+        self.rota(4, HOJE, AGENT, ["PS-601, PS-602"])
+        self.pedido("PS-601, PS-602", nota="Doca 7")
+        self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-601")["observacoes"], "Doca 7")
+
+    def test_parada_antiga_com_codigo_cru_e_recusada_sem_quebrar(self):
+        rota_id = self.rota(4, HOJE, AGENT, ["PS-700"])
+        self.conn.execute("UPDATE nucleo_paradas SET codigo = ' ps-700' WHERE rota_id = ?", (rota_id,))
+        self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-700"), NAO_PERTENCE)
 
     def test_cancelado_no_nucleo_vence_a_parada_aberta(self):
         self.conn.execute("UPDATE nucleo_pedidos SET status = 'CANCELADO' WHERE codigo = 'PS-200'")
@@ -429,11 +453,31 @@ class TestFronteira(Base):
             "zap 9 8888-7777": "zap [omitido]", "98888-7777": "[omitido]", "R$1500 na hora": "[omitido] na hora",
             "cobrar 1.500,00": "cobrar [omitido]", "80 reais": "[omitido]",
             "CEP 04000-000, nº 1234": "CEP 04000-000, nº 1234", "NF 123456 doca 3": "NF 123456 doca 3",
-            "28/12/2026 às 14:00": "28/12/2026 às 14:00", "peso 12,50 kg": "peso 12,50 kg"}
+            "28/12/2026 às 14:00": "28/12/2026 às 14:00", "peso 12,50 kg": "peso 12,50 kg",
+            # numero colado em pontuacao (revisao da tarefa e revisao de seguranca)
+            "Tel.11988887777": "Tel.[omitido]", "Tel.98888-7777": "Tel.[omitido]",
+            "Contato-11988887777": "Contato-[omitido]", "(11) 3333-4444/98888-7777": "[omitido]/[omitido]",
+            "11988887777/11977776666": "[omitido]/[omitido]", "(11) 98888-7777/97777-6666": "[omitido]/[omitido]",
+            "Maria,11988887777": "Maria,[omitido]", "Maria,98888-7777": "Maria,[omitido]",
+            "tel 33334444": "tel [omitido]", "Tel.3333-4444": "Tel.[omitido]", "fone: 3333 4444": "fone: [omitido]",
+            "(11) 3333-4444/3333-5555": "[omitido]", "contato Ana 33334444 ou 33335555": "contato Ana [omitido]",
+            "cobrar 1500.00": "cobrar [omitido]", "98765.43": "[omitido]", "98.765,43": "[omitido]",
+            "valor 1500": "valor [omitido]", "valor da nota: 1500": "valor da nota: [omitido]",
+            "cobrar do cliente 1500": "cobrar do cliente [omitido]", "receber 1.500": "receber [omitido]"}
         for texto, limpo in casos_.items():
             with self.subTest(texto):
                 self.assertEqual(fer._sem_contato_nem_dinheiro(texto), limpo)
         self.assertIsNone(fer._sem_contato_nem_dinheiro("  "))
+
+    def test_limpeza_nao_estraga_documento_data_nem_horario(self):
+        chave = "35261211222333000181550010000123451000012345"
+        for texto in ("CNPJ 11.222.333/0001-81", "CNPJ 11222333000181", "CNPJ 12.934.567/0001-90",
+                      "CEP 04000-000", "CEP: 04900-000, SP-01310-100", "entregar dia 28/12/2026", "2026-12-28 14:00:00",
+                      "28.12.2026", f"NF-e {chave}", " ".join(chave[i:i + 4] for i in range(0, 44, 4)),
+                      f"valor da chave {chave}", "valor CNPJ 11.222.333/0001-81", "receber das 8h às 12h",
+                      "receber 14:00", "receber até 14.30", "receber 3 caixas", "receber na doca 3", "PS-46954-R1"):
+            with self.subTest(texto):
+                self.assertEqual(fer._sem_contato_nem_dinheiro(texto), texto)
 
 
 def ofertas_rota_ddl(conn):

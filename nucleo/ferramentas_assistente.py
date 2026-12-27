@@ -85,20 +85,38 @@ def _brl(valor) -> str | None:
     return None if valor is None else ofertas_rota_enviada._brl(float(valor))
 
 
-_TELEFONE = re.compile(
-    r"(?<![\d.,/-])(?:(?:\+?55[\s.-]*)?\(?0?\d{2}\)?[\s.-]*)?9[\s.-]?\d{4}[\s.-]?\d{4}(?!\d)"   # celular
-    r"|(?<![\d.,/-])(?:\+?55[\s.-]*)?\(?0?\d{2}\)?[\s.-]*\d{4}[\s.-]?\d{4}(?!\d)"               # fixo com DDD
-    r"|(?<![\d.,/-])\d{4}[.-]\d{4}(?!\d)")                                                      # fixo sem DDD
+# Celular vale colado em qualquer pontuacao ("Tel.119...", ".../9..."). O fixo nao pode vir logo depois de
+# digito + pontuacao: ali o numero e pedaco de CNPJ, CEP ou data. Sem DDD nem traco, so depois de "tel" etc.
+_DDD = r"(?:\+?55[\s.-]*)?\(?0?[1-9]{2}\)?[\s.-]*"
+_INICIO = r"(?<!\d)(?<!\d[.,/-])"
+_FIXO = rf"(?:{_DDD}\d{{4}}[\s.-]?\d{{4}}|\d{{4}}[.-]\d{{4}})(?!\d)"
+_CELULAR = re.compile(rf"(?<!\d)(?:{_DDD})?9[\s.-]?\d{{4}}[\s.-]?\d{{4}}(?!\d)")
+_FIXOS = re.compile(rf"{_INICIO}{_FIXO}(?:\s*(?:[/,;]|e|ou)\s*{_FIXO})*")
+_FIXO_ANUNCIADO = re.compile(
+    r"(\b(?:tel(?:efones?)?|fones?|contatos?|cel(?:ular(?:es)?)?|zap(?:zap)?|whats(?:app)?)\b[^\d\n\[]{0,20})"
+    r"\d{4}[\s.-]?\d{4}(?!\d)(?:\D{1,4}\d{4}[\s.-]?\d{4}(?!\d))*", re.IGNORECASE)
+
+_NAO_E_DINHEIRO = (r"(?!\d|[.,:/-]\d|\s*(?:h|hs|hrs|horas?|min|minutos?|dias?|kg|g|cm|mm|m|l|cx|caixas?|vol|volumes?|"
+                   r"un|unidades?|pallets?|paletes?|notas?|nfs?|vias?|pedidos?|pessoas?)\b)")
 _DINHEIRO = re.compile(
     r"R\$\s*\d+(?:[.,]\d+)*"
-    r"|(?<![\d.,])\d+(?:[.,]\d+)*\s*rea(?:is|l)\b"
-    r"|(?<![\d.,])\d{1,3}(?:\.?\d{3})*,\d{2}(?!\d|\s*(?:kg|g|cm|mm|m|l)\b)", re.IGNORECASE)
+    rf"|{_INICIO}\d+(?:[.,]\d+)*\s*rea(?:is|l)\b"
+    rf"|{_INICIO}\d{{1,3}}(?:\.?\d{{3}})*,\d{{2}}{_NAO_E_DINHEIRO}"
+    # decimal com ponto: ate 31.xx pode ser dia ou hora ("14.30"), so sai depois de "valor" etc.
+    rf"|{_INICIO}(?:\d{{1,3}}(?:,\d{{3}})+|\d{{3,}}|3[2-9]|[4-9]\d)\.\d{{2}}{_NAO_E_DINHEIRO}", re.IGNORECASE)
+_DINHEIRO_ANUNCIADO = re.compile(
+    r"(\bvalor(?:es)?\b[^\d\n\[]{0,25}|\b(?:cobrar|receber)\b(?:\s+(?:de|do|da|o|a|cliente|total|mais))*[\s:=.-]*)"
+    rf"\d{{1,9}}(?:[.,]\d+)*{_NAO_E_DINHEIRO}", re.IGNORECASE)
 
 
 def _sem_contato_nem_dinheiro(texto) -> str | None:
     """Texto livre (observacao, nome digitado, endereco) sem telefone nem dinheiro; vazio vira None."""
-    limpo = _TELEFONE.sub("[omitido]", _DINHEIRO.sub("[omitido]", str(texto or ""))).strip()
-    return limpo or None
+    limpo = str(texto or "")
+    for padrao in (_CELULAR, _FIXOS, _DINHEIRO):
+        limpo = padrao.sub("[omitido]", limpo)
+    for padrao in (_FIXO_ANUNCIADO, _DINHEIRO_ANUNCIADO):   # a palavra que anuncia fica
+        limpo = padrao.sub(r"\1[omitido]", limpo)
+    return limpo.strip() or None
 
 
 # ── Rotas do motorista ─────────────────────────────────────────────────────────
@@ -237,19 +255,20 @@ def _horario(inicio, fim) -> str | None:
 # ── Pedido ─────────────────────────────────────────────────────────────────────
 
 def _paradas_do_motorista(ctx: Contexto, codigo: str) -> dict[int, str]:
-    """{id da parada: codigo dela} do pedido nas rotas de hoje e de amanha dos agentes do grupo. Rota
-    cancelada ou recusada e parada cancelada nao sao mais dele."""
+    """{id da parada: codigo dela} do pedido nas rotas ja liberadas (hoje) dos agentes do grupo. A de
+    amanha so conta depois da meia-noite; rota cancelada ou recusada e parada cancelada nao sao mais dele."""
     hoje = ctx.agora.date()
     achadas = {}
     for agent_id in ctx.grupo["agent_ids"]:
         escondidas = ofertas_rota_enviada.rotas_escondidas(ctx.conn, agent_id)
         for p in ctx.conn.execute(
-                "SELECT p.id, p.codigo, p.rota_id FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id "
+                "SELECT p.id, p.codigo, p.rota_id, r.data_rota FROM nucleo_paradas p JOIN nucleo_rotas r ON r.id = p.rota_id "
                 "WHERE r.agent_id = ? AND r.data_rota IN (?, ?) AND r.status != ? AND p.situacao != ?",
                 (agent_id, hoje.isoformat(), (hoje + timedelta(days=1)).isoformat(), banco.ROTA_CANCELADA,
                  banco.PARADA_CANCELADA)).fetchall():
             # servico agrupado: 'PS-1, PS-2' vale para cada um
-            if p["rota_id"] not in escondidas and codigo in (normalizar_codigo(p["codigo"]) or "").split(", "):
+            if (operacao.rota_liberada(p) and p["rota_id"] not in escondidas
+                    and codigo in (normalizar_codigo(p["codigo"]) or "").split(", ")):
                 achadas[p["id"]] = p["codigo"]
     return achadas
 
@@ -261,7 +280,13 @@ def _pedido_do_grupo(ctx: Contexto, codigo: str) -> tuple[dict, dict | None] | N
         if not dele:
             return None
         detalhe = consulta.detalhar_pedido(next(iter(dele.values())), conn=ctx.conn)
-        # so as paradas DELE (o mesmo codigo pode ter passado por outro motorista); a de hoje antes da de amanha
+        if detalhe is None:   # parada antiga gravada com o codigo cru
+            return None
+        proprio = (consulta.detalhar_pedido(codigo, conn=ctx.conn) or {}).get("pedido")
+        if proprio and detalhe["codigo"] != codigo:
+            # servico agrupado: cadastro do proprio pedido, situacao a do grupo
+            detalhe["pedido"] = {**proprio, "status": (detalhe["pedido"] or {}).get("status")}
+        # so as paradas DELE (o mesmo codigo pode ter passado por outro motorista)
         paradas = sorted((p for p in detalhe["paradas"] if p["id"] in dele), key=lambda p: p["data_rota"])
     elif ctx.grupo["papel"] == "EMBARCADOR":
         detalhe = next((d for d in (consulta.detalhar_pedido(codigo, sender_id=s, conn=ctx.conn)
@@ -340,6 +365,8 @@ def _oferta(ctx: Contexto, agent_id: int, oferta: dict) -> dict:
 
 
 def consultar_ofertas(ctx: Contexto) -> dict:
+    """Pode chamar rede (Google) e comitar em ctx.conn, os dois dentro de oferta_detalhe.detalhe: nao chamar
+    com transacao aberta."""
     recusa = _recusa_fora_do_motorista(ctx)
     if recusa:
         return recusa
@@ -399,7 +426,7 @@ CONSULTAS = [
              "Dados de um pedido do dono deste grupo: endereço, horário e dias de recebimento, observações, "
              "agendamento, nível do destinatário (1 a 4; provisorio = true é nível não confirmado), situação, quando e "
              "quem recebeu, e quais documentos existem. Campo null = não há registro. Em grupo de motorista, só "
-             "pedido das rotas dele de hoje ou de amanhã; em grupo de embarcador, só pedido dele.",
+             "pedido de rota dele já liberada (a de amanhã abre à meia-noite); em grupo de embarcador, só pedido dele.",
              codigo={"type": "string", "description": "Código como aparece na rota, com o sufixo de reentrega se "
                                                       "houver. Ex.: PS-12345 ou PS-12345-R1"}),
     _esquema("consultar_ofertas",
