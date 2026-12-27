@@ -476,7 +476,9 @@ O que o Hugo digita à mão sai da mesma conta do gateway e hoje é descartado n
 
   def test_pedido_nao_devolve_telefone_nem_valor(self):
       bruto = json.dumps(fer.consultar_pedido(self.ctx(), "PS-100"))
-      self.assertNotIn("11988887777", bruto); self.assertNotIn("valor", bruto)
+      self.assertNotIn("11988887777", bruto)
+      for dinheiro in ("98765.43", "98765,43", "98.765,43"):       # valor da nota semeado no pedido
+          self.assertNotIn(dinheiro, bruto)
 
   def test_nivel_provisorio_e_marcado(self):
       self.assertEqual(fer.consultar_pedido(self.ctx(), "PS-CNPJ-FORA-DA-PLANILHA")["nivel"], {"valor": 2, "provisorio": True})
