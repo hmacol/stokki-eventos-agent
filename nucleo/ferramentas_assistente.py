@@ -590,15 +590,25 @@ def _ultima_parada(ctx: Contexto) -> bool:
     return not abertas - {ctx.caso["parada_id"]}
 
 
-def _relogio_depois_do_envio(ctx: Contexto, situacao: str, cobranca: bool) -> dict:
+def _ja_decidido(ctx: Contexto) -> bool:
+    """Se alguma ordem final do caso ja decidiu a parada (AGUARDAR nao decide)."""
+    return any(e["tipo"] == "ACAO" and e["dados"].get("ferramenta") == "dar_ordem_final"
+               and e["dados"]["ordem"] != "AGUARDAR" for e in casos.eventos(ctx.conn, ctx.caso["id"]))
+
+
+def _relogio_depois_do_envio(ctx: Contexto, situacao: str, cobranca: bool, espera_resposta: bool) -> dict:
     """Colunas do relogio a gravar se esta mensagem ao embarcador sair: o primeiro aviso o inicia, a cobranca o faz
     andar, e o prazo de aguardar vencido o recomeca (menos na nota sem pedido, que conta sempre do primeiro).
-    So parada tem relogio: nos outros casos ninguem espera no local, e responder uma pergunta nao vira cobranca."""
+    So parada tem relogio: nos outros casos ninguem espera no local, e responder uma pergunta nao vira cobranca.
+    O primeiro contato sobre a parada inicia o relogio diga a IA o que disser; so depois de uma decisao a mensagem
+    que nao espera resposta e apenas informe."""
     caso, aguardar_ate = ctx.caso, ec._ler(ctx.caso["aguardar_ate"])
     if caso["tipo"] != "PARADA":
         return {}
     venceu = aguardar_ate is not None and ctx.agora >= aguardar_ate
     if not caso["primeiro_aviso_em"]:
+        if not espera_resposta and _ja_decidido(ctx):
+            return {}
         campos = {"relogio": tempos.relogio_do_caso(situacao, *_nivel_do_caso(ctx), _ultima_parada(ctx)),
                   "primeiro_aviso_em": ctx.agora, "situacao": "AGUARDANDO_EMBARCADOR"}
         return {**campos, "aguardar_ate": None} if venceu else campos
@@ -642,7 +652,7 @@ def _pedido_de_outro(ctx: Contexto, texto: str) -> str | None:
     return None
 
 
-def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str) -> dict:
+def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str, espera_resposta: bool = True) -> dict:
     nome, caso = "enviar_ao_embarcador", ctx.caso
     if not caso["grupo_embarcador_id"]:
         return _recusar(ctx, nome, "embarcador sem grupo: o motorista aguarda e a equipe decide; pergunte no Tratativas",
@@ -656,8 +666,7 @@ def enviar_ao_embarcador(ctx: Contexto, texto: str, situacao: str) -> dict:
     if not travas.pode_iniciar_com_embarcador(caso["tipo"], ctx.agora):
         return _recusar(ctx, nome, "fora do horario de falar com o embarcador neste caso (7h as 19h)", texto=texto)
     cobranca = _e_cobranca(ctx)
-    # antes do envio: se der erro, nada saiu. Informar uma decisao ja tomada nao espera resposta: nao mexe no relogio
-    campos = {} if caso["pendente_informar_embarcador"] else _relogio_depois_do_envio(ctx, situacao, cobranca)
+    campos = _relogio_depois_do_envio(ctx, situacao, cobranca, espera_resposta)   # antes do envio: se der erro, nada saiu
     recusa = _enviar(ctx, nome, caso["grupo_embarcador_id"], texto, **({"cobranca_agendada": True} if cobranca else {}))
     if recusa:
         return recusa
@@ -680,6 +689,15 @@ def _embarcador_respondeu(caso: dict, eventos: list[dict]) -> bool:
         for e in eventos)
 
 
+def _pode_pausar(caso: dict, eventos: list[dict], base: str, citacao: str) -> bool:
+    """Se a citacao prova um pedido novo para aguardar: mensagem de quem tem o papel da base, do primeiro aviso para
+    ca e registrada (pelo id, nao pela hora) depois da ultima pausa. A mesma mensagem nao pausa duas vezes."""
+    papel = travas.PAPEL_DA_CITACAO.get(base)
+    ultima_pausa = max((e["id"] for e in eventos if e["dados"].get("pausa")), default=0)
+    novos = [e for e in eventos if e["id"] > ultima_pausa and e["quando"] >= (caso["primeiro_aviso_em"] or "")]
+    return papel is not None and travas.citacao_confere(citacao, novos, papel)
+
+
 def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: int, minutos: int, texto: str) -> dict:
     nome, caso = "dar_ordem_final", ctx.caso
     decisao = {"ordem": ordem, "base": base, "citacao": citacao, "regra": regra, "minutos": minutos}
@@ -695,12 +713,12 @@ def dar_ordem_final(ctx: Contexto, ordem: str, base: str, citacao: str, regra: i
                   "pergunte no Tratativas")
     if motivo:
         return _recusar(ctx, nome, motivo, texto=texto, **decisao)
-    recusa = _enviar_ao_motorista(ctx, nome, texto, **decisao)
+    pausa = ordem == "AGUARDAR" and _pode_pausar(caso, eventos, base, citacao)
+    recusa = _enviar_ao_motorista(ctx, nome, texto, **decisao, **({"pausa": True} if pausa else {}))
     if recusa:
         return recusa
     if ordem == "AGUARDAR":
-        papel = travas.PAPEL_DA_CITACAO.get(base)
-        if papel and travas.citacao_confere(citacao, eventos, papel):   # sem pedido provado, o relogio segue como estava
+        if pausa:   # sem pedido provado, o relogio segue como estava
             ate = ctx.agora + timedelta(minutes=minutos if minutos > 0 else MIN_AGUARDAR)
             _gravar(ctx, aguardar_ate=ate)
             _lembrar(ctx, ate, MOTIVO_AGUARDAR)
@@ -894,12 +912,16 @@ _TEXTO = {"type": "string", "description": "Mensagem pronta para enviar, sem ass
 ACOES = [
     _esquema("enviar_ao_motorista", "Manda uma mensagem no grupo do motorista deste caso.", texto=_TEXTO),
     _esquema("enviar_ao_embarcador",
-             "Manda uma mensagem no grupo do embarcador deste caso. Em caso de parada, a primeira inicia o relógio "
-             "de cobrança. Nunca pode falar em cobrança, taxa, multa, custo ou valor de reentrega: é recusada.",
+             "Manda uma mensagem no grupo do embarcador deste caso. Em caso de parada, a primeira sempre "
+             "inicia o relógio de cobrança. Nunca pode falar em cobrança, taxa, multa, custo ou valor de reentrega: é recusada.",
              texto=_TEXTO,
              situacao={"type": "string", "enum": list(tempos.SITUACOES),
                        "description": "FILA_DESCARGA = motorista na fila para descarregar; NOTA_SEM_PEDIDO = nota "
-                                      "recusada por falta do número do pedido; OUTRA = todo o resto"}),
+                                      "recusada por falta do número do pedido; OUTRA = todo o resto"},
+             espera_resposta={"type": "boolean",
+                              "description": "true quando o embarcador precisa responder (o programa cobra aos 7 e 14 "
+                                             "minutos); false quando a mensagem só informa uma decisão já tomada ou "
+                                             "um fato"}),
     _esquema("dar_ordem_final",
              "Manda ao motorista a decisão sobre a parada, com a base dela. Recusada = nada foi enviado e o motivo "
              "volta aqui. Campo que não se aplica: \"\" ou -1.",
@@ -912,7 +934,7 @@ ACOES = [
              regra={"type": "integer", "description": "Número da regra que autoriza; -1 se não se aplica"},
              minutos={"type": "integer", "description": "Só em AGUARDAR: quantos minutos; -1 se não foi dito "
                                                         f"(usa {MIN_AGUARDAR}). A cobrança só espera com citacao de "
-                                                        "quem pediu; sem ela, a mensagem sai e nada é adiado"},
+                                                        "mensagem nova de quem pediu; sem ela, a mensagem sai e nada é adiado"},
              texto=_TEXTO),
     _esquema("avisar_tratativas",
              "Manda uma mensagem no Tratativas, o grupo interno da equipe, marcando o responsável. INFORMAR conta o "

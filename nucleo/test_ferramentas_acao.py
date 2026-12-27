@@ -210,7 +210,7 @@ class TestEmbarcador(Base):
     def test_informe_com_o_relogio_rodando_nao_conta_como_cobranca(self):
         ctx = replace(self.ctx_com_aviso(minutos_atras=7, pendente_informar_embarcador=1),
                       gatilho=fer.GATILHO_COBRANCA)
-        fer.enviar_ao_embarcador(ctx, "Entregue na portaria para o José.", "OUTRA")
+        fer.enviar_ao_embarcador(ctx, "Entregue na portaria para o José.", "OUTRA", espera_resposta=False)
         caso = self.caso(ctx)
         self.assertEqual((caso["cobrancas"], caso["ultima_cobranca_em"], caso["pendente_informar_embarcador"]),
                          (0, None, 0))
@@ -239,6 +239,71 @@ class TestEmbarcador(Base):
         self.assertEqual((caso["cobrancas"], caso["ultima_cobranca_em"]), (1, ec._txt(T0)))
         self.assertEqual([e["dados"].get("cobranca_agendada") for e in self.eventos(ctx)], [True, None])
         self.assertEqual((self.vencidos(6), len(self.vencidos(7))), ([], 1))   # os 14 do primeiro aviso
+
+    def test_cobranca_conta_mesmo_se_a_ia_disser_que_nao_espera_resposta(self):
+        ctx = replace(self.ctx_com_aviso(minutos_atras=7), gatilho=fer.GATILHO_COBRANCA)
+        fer.enviar_ao_embarcador(ctx, "Alguma posição?", "OUTRA", espera_resposta=False)
+        self.assertEqual((self.caso(ctx)["cobrancas"], len(self.vencidos(7))), (1, 1))
+
+    def test_primeiro_contato_inicia_o_relogio_mesmo_sem_esperar_resposta(self):
+        ctx = self.ctx()
+        self._ordem(ctx, "AGUARDAR", "REGRA")   # aguardar nao e decisao
+        self._informar(ctx, "Ninguém atende.")
+        caso = self.caso(ctx)
+        self.assertEqual((caso["situacao"], caso["relogio"], caso["primeiro_aviso_em"]),
+                         ("AGUARDANDO_EMBARCADOR", "PADRAO", ec._txt(T0)))
+        self.assertEqual([l["motivo"] for l in self.vencidos(7)], [fer.MOTIVO_RELOGIO])
+
+    def _ordem(self, ctx, ordem, base, citacao="", regra=-1):
+        self.assertNotIn("recusado", fer.executar(ctx, "dar_ordem_final", {
+            "ordem": ordem, "base": base, "citacao": citacao, "regra": regra, "minutos": -1, "texto": "Combinado."}))
+
+    def _informar(self, ctx, texto, espera_resposta=False):
+        self.assertNotIn("recusado", fer.executar(ctx, "enviar_ao_embarcador", {
+            "texto": texto, "situacao": "OUTRA", "espera_resposta": espera_resposta}))
+
+    def _sem_relogio(self, ctx):
+        caso = self.caso(ctx)
+        self.assertEqual((caso["situacao"], caso["relogio"], caso["primeiro_aviso_em"]), ("ABERTO", None, None))
+        self.assertNotIn(fer.MOTIVO_RELOGIO, [l["motivo"] for l in self.vencidos(600)])
+
+    def test_informar_o_retorno_que_o_embarcador_pediu_nao_inicia_cobranca(self):
+        ctx = self.ctx_com_aviso(minutos_atras=5)
+        casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0, papel="EMBARCADOR", texto="Pode voltar.")
+        self._ordem(ctx, "RETORNAR_COM_MERCADORIA", "PALAVRA_EMBARCADOR", "pode voltar")
+        self._informar(ctx, "Combinado, o motorista está retornando.")
+        self._sem_relogio(ctx)
+
+    def test_informar_que_seguiu_sem_resposta_nao_inicia_cobranca_nem_em_sombra(self):
+        for envio_real in (True, False):
+            with self.subTest(envio_real=envio_real):
+                ctx = replace(self.ctx_com_aviso(21, 2, ultima_cobranca=T0 - timedelta(minutes=7)),
+                              envio_real=envio_real)
+                self._ordem(ctx, "SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA")
+                self._informar(ctx, "Sem retorno, o motorista seguiu viagem.")
+                self._sem_relogio(ctx)
+
+    def test_segundo_informe_da_portaria_nao_inicia_cobranca(self):
+        ctx = self.ctx()
+        self._ordem(ctx, "ENTREGAR_NA_PORTARIA", "REGRA", regra=3)
+        self._informar(ctx, "Será entregue na portaria.")
+        self._informar(replace(ctx, agora=T0 + timedelta(minutes=10)), "Entregue na portaria para o José.")
+        self._sem_relogio(ctx)
+        self.assertEqual(self.caso(ctx)["pendente_informar_embarcador"], 0)
+
+    def test_problema_novo_depois_da_decisao_inicia_relogio_novo_mesmo_com_o_pendente(self):
+        ctx = self.ctx()
+        self._ordem(ctx, "VOLTAR_MAIS_TARDE", "REGRA", regra=7)
+        self._informar(ctx, "O local segue fechado. Como seguimos?", espera_resposta=True)
+        caso = self.caso(ctx)
+        self.assertEqual((caso["situacao"], caso["relogio"], caso["pendente_informar_embarcador"]),
+                         ("AGUARDANDO_EMBARCADOR", "PADRAO", 0))
+        self.assertEqual([l["motivo"] for l in self.vencidos(7)], [fer.MOTIVO_RELOGIO])
+
+    def test_esquema_exige_dizer_se_espera_resposta(self):
+        esquema = next(f for f in fer.ACOES if f["name"] == "enviar_ao_embarcador")["input_schema"]
+        self.assertEqual(esquema["properties"]["espera_resposta"]["type"], "boolean")
+        self.assertIn("espera_resposta", esquema["required"])
 
     def test_cobranca_que_falhou_nao_conta_e_pode_ser_refeita(self):
         ctx = replace(self.ctx_com_aviso(minutos_atras=7), gatilho=fer.GATILHO_COBRANCA, enviar=self._enviar(True))
@@ -323,6 +388,37 @@ class TestOrdemFinal(Base):
                                 "SEGUIR_SEM_ENTREGAR", "SEM_RESPOSTA", "", -1, -1, "Pode seguir.")
         self.assertNotIn("recusado", r)
 
+    def _pausas(self, ctx):
+        return self.caso(ctx)["aguardar_ate"], [l["motivo"] for l in self.vencidos(600)].count(fer.MOTIVO_AGUARDAR)
+
+    def test_a_mesma_mensagem_pausa_uma_vez_so(self):
+        ctx = self.ctx_com_aviso(minutos_atras=2)
+        self._diz(ctx, "EMBARCADOR", "Aguarda um pouco")
+        self._aguardar(ctx, "PALAVRA_EMBARCADOR", "aguarda um pouco")
+        pausa = self._pausas(ctx)
+        self.assertEqual(pausa, (ec._txt(T0 + timedelta(minutes=15)), 1))
+        self.assertIs(self.eventos(ctx, "ACAO")[-1]["dados"]["pausa"], True)
+        mais_tarde = replace(ctx, agora=T0 + timedelta(minutes=10))
+        self._aguardar(mais_tarde, "PALAVRA_EMBARCADOR", "aguarda um pouco")
+        self.assertEqual((self._pausas(ctx), len(self.enviados)), (pausa, 2))   # a mensagem sai, nada e adiado
+        self.assertNotIn("pausa", self.eventos(ctx, "ACAO")[-1]["dados"])
+        # vale a ordem de registro: esta foi escrita antes da pausa, mas so lida depois
+        casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0 - timedelta(minutes=1), papel="EMBARCADOR",
+                               texto="Mais 10 minutos")
+        self._aguardar(mais_tarde, "PALAVRA_EMBARCADOR", "mais 10 minutos")
+        self.assertEqual(self._pausas(ctx), (ec._txt(T0 + timedelta(minutes=25)), 2))
+
+    def test_mensagem_de_antes_do_relogio_recomecar_nao_pausa(self):
+        ctx = self.ctx_com_aviso(minutos_atras=40, aguardar_ate=T0)
+        casos.registrar_evento(self.conn, ctx.caso["id"], "MENSAGEM", T0 - timedelta(minutes=16), papel="EMBARCADOR",
+                               texto="Aguarda um pouco")
+        fer.enviar_ao_embarcador(replace(ctx, gatilho=fer.GATILHO_COBRANCA), "Conseguiu verificar?", "OUTRA")
+        self._aguardar(ctx, "PALAVRA_EMBARCADOR", "aguarda um pouco")
+        self.assertEqual(self._pausas(ctx), (None, 0))
+        self._diz(ctx, "EMBARCADOR", "Mais 10 minutos")
+        self._aguardar(ctx, "PALAVRA_EMBARCADOR", "mais 10 minutos")
+        self.assertEqual(self._pausas(ctx), (ec._txt(T0 + timedelta(minutes=15)), 1))
+
     def test_aguardar_por_orientacao_da_equipe_agenda_a_volta(self):
         ctx = self.ctx()
         self._diz(ctx, "EQUIPE", "Segura ele aí.")
@@ -352,7 +448,8 @@ class TestOrdemFinal(Base):
     def test_informar_a_decisao_por_regra_nao_inicia_cobranca(self):
         ctx = self.ctx()
         fer.dar_ordem_final(ctx, "VOLTAR_MAIS_TARDE", "REGRA", "", 7, -1, "Volte às 14h.")
-        fer.enviar_ao_embarcador(self.recarregar(ctx), "Local fechado; o motorista volta às 14h.", "OUTRA")
+        fer.enviar_ao_embarcador(self.recarregar(ctx), "Local fechado; o motorista volta às 14h.", "OUTRA",
+                                 espera_resposta=False)
         caso = self.caso(ctx)
         self.assertEqual((caso["relogio"], caso["primeiro_aviso_em"], caso["situacao"],
                           caso["pendente_informar_embarcador"]), (None, None, "ABERTO", 0))
