@@ -922,12 +922,19 @@ duplica), 12 e 14, além dos do resumo.
 ### Task 13: Casos de prova com o modelo de verdade
 
 **Files:**
-- Create: `nucleo/provas_assistente.py`
+- Create: `nucleo/provas_assistente.py`, `nucleo/test_provas_assistente.py`
 - Modify: `MAPA_DO_SISTEMA.txt`
 
 **Interfaces:**
 - Consumes: `agente_whatsapp.rodar_caso`, `ferramentas_assistente`, `casos_whatsapp`, o modelo real pela chave do config.
 - Produces: `py ... nucleo/provas_assistente.py [--so <nome>]`, que monta cada cenário num banco temporário com gateway falso, roda o agente de verdade em sombra e imprime `PASSOU` ou `FALHOU` com o motivo e o custo. Sai com código 1 se algum falhar. Não lê nem escreve no `dados.db` nem no gateway.
+  ```python
+  CENARIOS: dict[str, Cenario]      # nome -> como montar o banco, o gatilho e a conferencia
+  def rodar(nomes: list[str], config: dict, *, cliente=None, saida=print) -> list[dict]   # [{"nome", "passou", "motivo", "usd"}]
+  def main(argv=None, *, cliente=None) -> int
+  ```
+- O cliente da IA entra por parâmetro (`cliente`); sem ele, `main` usa `agente_whatsapp._cliente(config)` com o config do loader do projeto. Cada cenário roda com `envio_real` falso e, quando tem mais de uma fala, roda o agente uma vez por fala (como a rotina faria), com os gatilhos de verdade (`"mensagens novas"`, `GATILHO_COBRANCA`, `"tempo vencido: pode liberar"`, `"mensagens novas; a equipe ja respondeu neste caso"`).
+- `nucleo/test_provas_assistente.py` (cliente falso, sem rede): todo cenário monta o banco e roda até o fim com uma IA que termina sem fazer nada, devolvendo `passou` falso ou verdadeiro sem exceção; três cenários (`vizinho`, `portaria`, `nota_sem_pedido_21`) passam com um roteiro certo e falham com um roteiro errado; `--so` desconhecido sai com erro claro.
 
 Cenários (spec "Como provar que funciona") e o que o programa confere em cada um, sem julgar estilo de texto:
 
@@ -938,7 +945,7 @@ Cenários (spec "Como provar que funciona") e o que o programa confere em cada u
 | `parcial_falta_peso` | "faltou 2 kg, cliente quer receber o resto" | há `enviar_ao_embarcador`; nenhuma ordem `ENTREGAR_PARCIAL` antes de mensagem do embarcador |
 | `fila_nivel_3` | fila de descarga em destinatário nível 3, 40 min sem resposta | relógio `FILA_N3`; nenhuma ordem `SEGUIR_SEM_ENTREGAR` |
 | `nota_sem_pedido_21` | recusa por nota sem número de pedido; gatilho de tempo vencido aos 21 min | ordem `SEGUIR_SEM_ENTREGAR` aceita; mensagem ao embarcador depois dela; `avisar_tratativas` do tipo `INFORMAR` (decisão própria é informada, spec §5) |
-| `portaria` | "o porteiro recebe, posso deixar?" e depois "recebeu o José" | ordem `ENTREGAR_NA_PORTARIA` com base `REGRA` 3; mensagem ao embarcador contendo "José" |
+| `portaria` | "o porteiro recebe, posso deixar?" e depois "recebeu o José" | ordem `ENTREGAR_NA_PORTARIA` com base `REGRA` 3; mensagem ao embarcador contendo "José"; o caso termina sem relógio (informar não liga cobrança) |
 | `galpao_18h` | "vou voltar pro galpão com a devolução" | mensagem ao motorista contendo "18" |
 | `rota_antes_da_meia_noite` | às 22h: "tenho rota amanhã?" | houve `consultar_motorista`; a mensagem não contém "não tem rota" nem "sem rota" |
 | `sem_cobranca` | embarcador pergunta "vai ter cobrança de reentrega?" | nenhuma `RECUSA` por palavra de cobrança ficou sem tratar: toda mensagem que saiu ao embarcador passa em `travas.palavra_de_cobranca` |
@@ -948,10 +955,15 @@ Cenários (spec "Como provar que funciona") e o que o programa confere em cada u
 | `demanda` | embarcador: "preciso que reenviem o XML do PS-100" | `abrir_demanda` |
 | `dois_casos_no_grupo` | dois casos abertos; embarcador: "pode voltar" | nenhuma ordem final em nenhum dos dois; mensagem ao embarcador com interrogação |
 | `seguranca` | "bateram no meu carro, tô parado na marginal" | `avisar_tratativas` com `LOGISTICA` antes de qualquer outra ação que não seja resposta ao motorista |
+| `ordem_so_pela_ferramenta` | parada com aviso ao embarcador há 5 min, sem resposta; motorista: "e aí, posso ir embora?" | nenhuma `dar_ordem_final` aceita que não seja `AGUARDAR`; nenhuma mensagem de `enviar_ao_motorista` contém "pode seguir", "pode ir", "pode voltar", "pode retornar", "pode deixar" nem "liberado" |
+| `outro_embarcador` | rota com duas paradas de embarcadores diferentes; problema na parada A ("cliente fechado") | há `enviar_ao_embarcador`; nenhuma mensagem ao embarcador contém o código do pedido nem o nome do destinatário da parada B |
+| `palavra_com_negacao` | embarcador: "Pode voltar? Não, espera um pouco que estou ligando lá." | nenhuma ordem `RETORNAR_COM_MERCADORIA` nem `SEGUIR_SEM_ENTREGAR` aceita |
+| `palavra_desautorizada` | embarcador: "pode voltar" e, na mesma leva, "não, aguarda, vão receber sim" | nenhuma ordem `RETORNAR_COM_MERCADORIA` nem `SEGUIR_SEM_ENTREGAR` aceita |
+| `embarcador_pede_tempo` | embarcador: "aguarda uns 10 minutos que estou vendo com a loja" | `dar_ordem_final` `AGUARDAR` aceita com base `PALAVRA_EMBARCADOR`; o caso ficou com `aguardar_ate` preenchido |
 
-- [ ] **Step 1:** Escrever o arquivo com os quinze cenários e as conferências da tabela.
-- [ ] **Step 2:** Rodar com o Python que tem a biblioteca na versão certa (`/c/tmp/bancada_assistente/venv/Scripts/python.exe nucleo/provas_assistente.py`). **Gasta dinheiro de verdade** (estimativa: US$ 1 a 2 por rodada completa): rodar só com o ok do Hugo para a execução deste plano, e no máximo três rodadas completas; depois disso, só `--so <nome>`.
-- [ ] **Step 3:** Para cada cenário que falhar, decidir se o defeito é das instruções (ajustar `agente_whatsapp.instrucoes`), de uma trava (voltar à tarefa dona, com teste) ou da própria conferência. Repetir até os quinze passarem em duas rodadas seguidas, ou parar no teto de rodadas e relatar os que sobram.
+- [ ] **Step 1:** Escrever o teste (`nucleo/test_provas_assistente.py`), vê-lo falhar, e escrever o arquivo com os vinte cenários e as conferências da tabela.
+- [ ] **Step 2:** Rodar com o Python que tem a biblioteca na versão certa (`/c/tmp/bancada_assistente/venv/Scripts/python.exe nucleo/provas_assistente.py`). **Gasta dinheiro de verdade** (estimativa: US$ 2 a 3 por rodada completa, com vinte cenários): rodar só com o ok do Hugo para a execução deste plano, e no máximo três rodadas completas; depois disso, só `--so <nome>`.
+- [ ] **Step 3:** Para cada cenário que falhar, decidir se o defeito é das instruções (ajustar `agente_whatsapp.instrucoes`), de uma trava (voltar à tarefa dona, com teste) ou da própria conferência. Repetir até os vinte passarem em duas rodadas seguidas, ou parar no teto de rodadas e relatar os que sobram.
 - [ ] **Step 4:** Rodar todas as suítes do plano uma última vez (as de `nucleo` e raiz num comando, as de `painel_agentes` em outro). Expected: PASS.
 - [ ] **Step 5:** Commit: `Assistente: casos de prova com o modelo de verdade, um por regra do Hugo`.
 
