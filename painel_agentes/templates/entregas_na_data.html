@@ -76,12 +76,16 @@
 
 <nav class="abas">
   <a href="{{ url_for('entregas_na_data') }}" class="{{ 'ativa' if aba == 'pedidos' }}">Pedidos</a>
+  <a href="{{ url_for('entregas_na_data', aba='antigos') }}" class="{{ 'ativa' if aba == 'antigos' }}">Atrasados antigos ({{ contagem.ATRASADO_ANTIGO }})</a>
   <a href="{{ url_for('entregas_na_data', aba='sensiveis') }}" class="{{ 'ativa' if aba == 'sensiveis' }}">Clientes sensíveis</a>
 </nav>
 
 <div class="msg-ok" id="msg-ok" role="status" hidden></div>
 
-{% if aba == 'pedidos' %}
+{% if aba != 'sensiveis' %}
+{% if aba == 'antigos' %}
+<p class="indicador">Pedidos com a data devida vencida há mais de {{ dias_antigo }} dias e ainda abertos. Ficam fora da aba Pedidos e do número do menu.</p>
+{% else %}
 <div class="cards">
   {% for chave, _, rotulo in situacoes %}
   <a class="card{% if chave == 'ATRASADO' and contagem[chave] %} critico{% endif %}{% if filtros.situacao == chave %} ativo{% endif %}"
@@ -94,8 +98,10 @@
   {% if not indicador.base and not indicador.base_vigente %}sem pedidos na janela{% else %}
   {% if indicador.base %}<b>{{ indicador.pct_original }}%</b> na data original ({{ indicador.base }} pedido{{ 's' if indicador.base != 1 }}){% else %}sem pedidos na janela pela data original{% endif %}
   · {% if indicador.base_vigente %}<b>{{ indicador.pct_vigente }}%</b> contando as mudanças de data ({{ indicador.base_vigente }} pedido{{ 's' if indicador.base_vigente != 1 }}){% else %}sem pedidos na janela contando as mudanças de data{% endif %}{% endif %}</p>
+{% endif %}
 
 <form class="filtros" method="get" action="{{ url_for('entregas_na_data') }}">
+  {% if aba == 'antigos' %}<input type="hidden" name="aba" value="antigos">{% endif %}
   {% if filtros.situacao %}<input type="hidden" name="situacao" value="{{ filtros.situacao }}">{% endif %}
   <div class="campo largo"><label for="f-q">Buscar</label>
     <input type="search" id="f-q" name="q" value="{{ filtros.q }}" placeholder="Pedido ou destinatário"></div>
@@ -109,7 +115,7 @@
     <input type="date" id="f-data" name="data" value="{{ filtros.data }}" min="2020-01-01"></div>
   <label class="check"><input type="checkbox" name="so_sensiveis" value="1"{% if filtros.so_sensiveis %} checked{% endif %}> Só sensíveis</label>
   <button type="submit" class="botao">Filtrar</button>
-  {% if filtros.values() | select | list %}<a class="botao neutro" href="{{ url_for('entregas_na_data') }}">Limpar</a>{% endif %}
+  {% if filtros.values() | select | list %}<a class="botao neutro" href="{{ url_for('entregas_na_data', aba='antigos' if aba == 'antigos' else none) }}">Limpar</a>{% endif %}
 </form>
 
 <div class="tabela-wrap">
@@ -142,6 +148,7 @@
     </tbody>
   </table>
   {% elif filtros.values() | select | list %}<div class="vazio">Nenhum pedido com esses filtros.</div>
+  {% elif aba == 'antigos' %}<div class="vazio">Nenhum pedido atrasado há mais de {{ dias_antigo }} dias.</div>
   {% else %}<div class="vazio">Nenhum pedido atrasado ou em risco.</div>{% endif %}
 </div>
 {% if itens | selectattr('sensivel') | list %}<p class="legenda">★ cliente sensível</p>{% endif %}

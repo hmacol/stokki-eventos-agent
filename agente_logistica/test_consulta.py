@@ -114,7 +114,36 @@ class TestConsulta(unittest.TestCase):
 
     def test_contagem(self):
         self.assertEqual(contar(self.conn),
-                         {"ATRASADO": 1, "EM_RISCO": 3, "NO_PRAZO": 2, "SEM_DATA": 1, "sensiveis_em_risco": 1})
+                         {"ATRASADO": 1, "ATRASADO_ANTIGO": 0, "EM_RISCO": 3, "NO_PRAZO": 2, "SEM_DATA": 1,
+                          "sensiveis_em_risco": 1})
+
+    def _com_antigos(self):
+        self._situacao("PS-ANT1", "ATRASADO", "2026-10-20", sensivel=1)   # 31 dias antes de 20/11
+        self._situacao("PS-ANT2", "ATRASADO", "2026-08-04")
+        self._situacao("PS-LIMITE", "ATRASADO", "2026-10-21")            # 30 dias: ainda e recente
+
+    def test_atrasado_ha_mais_de_30_dias_fica_na_lista_dos_antigos(self):
+        self._com_antigos()
+        hoje = date(2026, 11, 20)
+        antigos = [i["codigo_base"] for i in listar(self.conn, {"antigos": True}, hoje)]
+        recentes = [i["codigo_base"] for i in listar(self.conn, {"antigos": False}, hoje)]
+        self.assertEqual(antigos, ["PS-ANT1", "PS-ANT2"])
+        self.assertEqual(recentes, ["PS-LIMITE", "PS-A", "PS-R-SENSIVEL", "PS-R1", "PS-R2"])
+
+    def test_sem_pedir_a_separacao_a_lista_traz_todos_os_atrasados(self):
+        self._com_antigos()
+        self.assertEqual(self._bases({"situacao": "ATRASADO"}), ["PS-ANT1", "PS-ANT2", "PS-LIMITE", "PS-A"])
+
+    def test_antigos_aceitam_os_outros_filtros(self):
+        self._com_antigos()
+        itens = listar(self.conn, {"antigos": True, "so_sensiveis": True}, date(2026, 11, 20))
+        self.assertEqual([i["codigo_base"] for i in itens], ["PS-ANT1"])
+
+    def test_contagem_com_a_data_de_hoje_separa_os_antigos(self):
+        self._com_antigos()
+        c = contar(self.conn, date(2026, 11, 20))
+        self.assertEqual((c["ATRASADO"], c["ATRASADO_ANTIGO"], c["EM_RISCO"]), (2, 2, 3))
+        self.assertEqual(contar(self.conn)["ATRASADO"], 4)
 
     def test_indicador(self):
         # na janela: 2 entregues na data, 1 entregue atrasado na original e em dia na vigente, 1 ainda aberto;

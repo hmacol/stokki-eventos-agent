@@ -65,7 +65,9 @@ class Base(unittest.TestCase):
                   mock.patch.object(acesso_telas, "DB_PATH", self.db),
                   mock.patch.object(painel_agentes, "_carregar_config", return_value=CONFIG),
                   # "hoje" da correcao: a data aceita tem intervalo e o teste nao pode vencer
-                  mock.patch.object(datas, "datetime", mock.Mock(now=lambda: datetime(2026, 11, 20, 12, 0)))):
+                  mock.patch.object(datas, "datetime", mock.Mock(now=lambda: datetime(2026, 11, 20, 12, 0))),
+                  # "hoje" do corte dos atrasados antigos: os pedidos do teste sao de novembro
+                  mock.patch.object(entregas_na_data, "_hoje", return_value=date(2026, 11, 20))):
             p.start()
             self.addCleanup(p.stop)
         painel_agentes.app.config["TESTING"] = True
@@ -156,6 +158,36 @@ class TestPagina(Base):
     def test_vazio_tem_mensagem(self):
         self._limpar()
         self.assertIn("Nenhum pedido atrasado ou em risco", self.html())
+
+    def test_atrasado_antigo_sai_da_lista_e_do_numero_e_vai_para_a_aba_dele(self):
+        self._situacao("PS-ANT", "ATRASADO", "2026-10-20", motivo="data devida 20/10 passou sem entrega")
+        html = self.html()
+        self.assertEqual(self.pedidos(html), ["PS-A", "PS-VIP", "PS-R1", "PS-R2"])
+        self.assertIn('<div class="rotulo">Atrasados</div><div class="numeros">1</div>', html)
+        self.assertIn("Atrasados antigos (1)", html)
+        antigos = self.html(TELA + "?aba=antigos", nivel="leitura")
+        self.assertEqual(self.pedidos(antigos), ["PS-ANT"])
+        self.assertIn("há mais de 30 dias", antigos)
+        self.assertIn("20/10", self.linha(antigos, "PS-ANT"))
+
+    def test_atrasado_de_30_dias_ainda_fica_na_lista_principal(self):
+        self._situacao("PS-LIMITE", "ATRASADO", "2026-10-21")
+        self.assertIn("PS-LIMITE", self.pedidos(self.html()))
+        self.assertEqual(self.pedidos(self.html(TELA + "?aba=antigos")), [])
+
+    def test_aba_dos_antigos_filtra_e_ignora_o_filtro_de_situacao(self):
+        self._situacao("PS-ANT", "ATRASADO", "2026-10-20")
+        self._situacao("PS-ANT-SANTOS", "ATRASADO", "2026-09-01", regiao="Santos")
+        casos = {"?aba=antigos": ["PS-ANT-SANTOS", "PS-ANT"], "?aba=antigos&regiao=Santos": ["PS-ANT-SANTOS"],
+                 "?aba=antigos&q=ps-ant-s": ["PS-ANT-SANTOS"], "?aba=antigos&situacao=EM_RISCO": ["PS-ANT-SANTOS", "PS-ANT"]}
+        for query, esperado in casos.items():
+            with self.subTest(query):
+                self.assertEqual(self.pedidos(self.html(TELA + query)), esperado)
+        filtrada = self.html(TELA + "?aba=antigos&regiao=Santos")
+        self.assertIn('name="aba" value="antigos"', filtrada)   # filtrar de novo continua na aba
+
+    def test_aba_dos_antigos_vazia_tem_mensagem(self):
+        self.assertIn("Nenhum pedido atrasado há mais de 30 dias", self.html(TELA + "?aba=antigos"))
 
     def test_linha_mostra_prazo_planejado_e_situacao_na_stokki(self):
         html = self.html()
@@ -668,6 +700,10 @@ class TestContador(Base):
         self.assertEqual(contadores_menu._contar_entregas_na_data(), {"qtd": 4, "criticas": 2})
         niveis = contadores_menu.NIVEIS_POR_CONTADOR["entregas_na_data"]
         self.assertEqual(niveis, entregas_na_data.NIVEIS_VER)
+
+    def test_contador_do_menu_nao_conta_atrasado_antigo(self):
+        self._situacao("PS-ANT", "ATRASADO", "2026-10-20")
+        self.assertEqual(contadores_menu._contar_entregas_na_data(), {"qtd": 4, "criticas": 2})
 
     def test_banco_sem_as_tabelas_conta_zero(self):
         with mock.patch.object(entregas_na_data, "caminho_banco", return_value=Path(self._tmp.name) / "vazio.db"), \

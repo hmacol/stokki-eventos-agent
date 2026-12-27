@@ -9,10 +9,19 @@ import sqlite3
 from datetime import date, timedelta
 
 ORDEM_SITUACAO = ("ATRASADO", "EM_RISCO", "NO_PRAZO", "SEM_DATA")
+# Atrasado antigo: a data devida passou ha mais que isso. Na tela fica numa aba propria, pra nao esconder os recentes
+# (26/12/2026: 173 dos 296 atrasados eram pedidos que a Stokki listava como abertos havia mais de um mes).
+DIAS_ATRASADO_ANTIGO = 30
+_ANTIGO = "s.situacao = 'ATRASADO' AND s.data_vigente < ?"
 
 
-def listar(conn: sqlite3.Connection, filtros: dict | None = None) -> list[dict]:
-    """Pedidos abertos; sem o filtro `situacao`, so os ATRASADO e EM_RISCO. Filtro vazio e ignorado."""
+def _corte_antigo(hoje: date) -> str:
+    return (hoje - timedelta(days=DIAS_ATRASADO_ANTIGO)).isoformat()
+
+
+def listar(conn: sqlite3.Connection, filtros: dict | None = None, hoje: date | None = None) -> list[dict]:
+    """Pedidos abertos; sem o filtro `situacao`, so os ATRASADO e EM_RISCO. Filtro vazio e ignorado.
+    `antigos` (com `hoje`): True traz so os atrasados antigos, False tira eles; sem a chave vem tudo."""
     filtros = filtros or {}
     situacoes = [filtros["situacao"]] if filtros.get("situacao") else list(ORDEM_SITUACAO[:2])
     onde = [f"s.situacao IN ({', '.join('?' * len(situacoes))})"]
@@ -23,6 +32,9 @@ def listar(conn: sqlite3.Connection, filtros: dict | None = None) -> list[dict]:
             valores.append(filtros[filtro])
     if filtros.get("so_sensiveis"):
         onde.append("s.sensivel = 1")
+    if filtros.get("antigos") is not None:
+        onde.append(_ANTIGO if filtros["antigos"] else f"NOT ({_ANTIGO})")
+        valores.append(_corte_antigo(hoje))
     ordem = " ".join(f"WHEN '{nivel}' THEN {i}" for i, nivel in enumerate(ORDEM_SITUACAO))
     cursor = conn.execute(
         "SELECT s.*, d.data_original, d.retroativa, d.entrada_em FROM agente_situacoes s "
@@ -39,12 +51,15 @@ def listar(conn: sqlite3.Connection, filtros: dict | None = None) -> list[dict]:
     return itens
 
 
-def contar(conn: sqlite3.Connection) -> dict:
+def contar(conn: sqlite3.Connection, hoje: date | None = None) -> dict:
+    """Com `hoje`, os atrasados antigos saem de ATRASADO e sao contados em ATRASADO_ANTIGO."""
     contagem = dict.fromkeys(ORDEM_SITUACAO, 0)
-    contagem["sensiveis_em_risco"] = 0
-    for nivel, total, sensiveis in conn.execute(
-            "SELECT situacao, COUNT(*), SUM(sensivel) FROM agente_situacoes GROUP BY situacao"):
-        contagem[nivel] = total
+    contagem["sensiveis_em_risco"] = contagem["ATRASADO_ANTIGO"] = 0
+    for nivel, total, sensiveis, antigos in conn.execute(
+            f"SELECT s.situacao, COUNT(*), SUM(s.sensivel), SUM({_ANTIGO}) FROM agente_situacoes s GROUP BY s.situacao",
+            (_corte_antigo(hoje) if hoje else "",)):   # sem `hoje` nenhuma data e menor que o corte vazio
+        contagem[nivel] = total - antigos
+        contagem["ATRASADO_ANTIGO"] += antigos
         if nivel == "EM_RISCO":
             contagem["sensiveis_em_risco"] = sensiveis
     return contagem

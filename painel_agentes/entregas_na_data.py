@@ -5,6 +5,7 @@ Camada fina sobre agente_logistica (consulta, datas, sensiveis, ficha); quem cal
 A ficha do topo de /consulta/pedido/<codigo> tambem sai daqui (ficha_da_tela, templates/_ficha_agente.html).
 Rotas por `registrar(app, ...)`, chamado no fim de painel_agentes.py:
   GET  /entregas-na-data                                 (aba, situacao, embarcador, regiao, data, so_sensiveis, q)
+       aba = pedidos (padrao) | antigos (atrasados ha mais de 30 dias) | sensiveis
   POST /api/entregas-na-data/data-devida/<codigo_base>   ({"data": "AAAA-MM-DD", "motivo": "..."})
   POST /api/entregas-na-data/sensiveis                   ({"tipo", "documento", "nome", "motivo"})
   POST /api/entregas-na-data/sensiveis/<id>/desmarcar
@@ -99,12 +100,18 @@ def conectar() -> sqlite3.Connection:
     return banco.conectar(caminho_banco())
 
 
+def _hoje() -> date:
+    """Dia do corte dos atrasados antigos (os testes fixam)."""
+    return date.today()
+
+
 def contar_menu() -> dict:
-    """Numero do menu, que esta em toda pagina: so le, e sem tabela ou com o banco travado conta zero."""
+    """Numero do menu, que esta em toda pagina: so le, e sem tabela ou com o banco travado conta zero.
+    Atrasado antigo nao conta: tem aba propria."""
     try:
         conn = abrir(caminho_banco())
         try:
-            c = consulta.contar(conn)
+            c = consulta.contar(conn, _hoje())
         finally:
             conn.close()
     except sqlite3.Error as e:
@@ -194,7 +201,8 @@ def _filtros(args) -> dict:
     return f
 
 
-def _dados_pedidos(conn: sqlite3.Connection, filtros: dict, agora: datetime) -> dict:
+def _dados_pedidos(conn: sqlite3.Connection, filtros: dict, agora: datetime, antigos: bool = False) -> dict:
+    filtros = {**filtros, "antigos": antigos}
     vigentes = {r[0]: r[1] for r in conn.execute(
         "SELECT s.codigo_base, d.data_vigente FROM agente_situacoes s "
         "JOIN agente_datas_devidas d ON d.codigo_base = s.codigo_base")}
@@ -204,7 +212,7 @@ def _dados_pedidos(conn: sqlite3.Connection, filtros: dict, agora: datetime) -> 
             f"SELECT DISTINCT {coluna} FROM agente_situacoes WHERE {coluna} != '' ORDER BY {coluna}")]
 
     return {"itens": [_linha(i, vigentes.get(i["codigo_base"], i["data_vigente"]), agora)
-                      for i in consulta.listar(conn, filtros)],
+                      for i in consulta.listar(conn, filtros, _hoje())],
             "regioes": distintos("regiao"), "embarcadores": distintos("embarcador_nome")}
 
 
@@ -441,13 +449,16 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
     @app.route("/entregas-na-data")
     @requer_auth(niveis=NIVEIS_VER)
     def entregas_na_data():
-        aba = "sensiveis" if request.args.get("aba") == "sensiveis" else "pedidos"
+        aba = request.args.get("aba") if request.args.get("aba") in ("antigos", "sensiveis") else "pedidos"
         filtros = _filtros(request.args)
+        if aba == "antigos":
+            filtros["situacao"] = ""   # a aba ja e so de atrasados
         agora = datetime.now()
         conn = conectar()
         try:
-            dados = _dados_sensiveis(conn) if aba == "sensiveis" else _dados_pedidos(conn, filtros, agora)
-            contagem = consulta.contar(conn)
+            dados = (_dados_sensiveis(conn) if aba == "sensiveis"
+                     else _dados_pedidos(conn, filtros, agora, antigos=aba == "antigos"))
+            contagem = consulta.contar(conn, _hoje())
             indicador = consulta.indicador(conn, agora.date())
             apurado = _momento(consulta.ultima_apuracao(conn))
         finally:
@@ -455,7 +466,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
         retrato = _momento_do_retrato(carregar_retrato_stokki(caminho_banco())[1], agora)
         return render_template(
             "entregas_na_data.html", aba=aba, filtros=filtros, contagem=contagem, indicador=indicador,
-            situacoes=SITUACOES, tipos=TIPOS,
+            situacoes=SITUACOES, tipos=TIPOS, dias_antigo=consulta.DIAS_ATRASADO_ANTIGO,
             apurado=apurado, apurado_idade=_idade(apurado, agora) if apurado else "",
             retrato=retrato, retrato_idade=_idade(retrato, agora) if retrato else "",
             pode_data=g.nivel_acesso in NIVEIS_DATA, pode_sensivel=g.nivel_acesso in NIVEIS_SENSIVEL,

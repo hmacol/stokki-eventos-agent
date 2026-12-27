@@ -157,8 +157,9 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              /consulta/pedido/<código>. Spec em
                                              docs/superpowers/specs/2026-12-25-agente-logistica-design.md e plano em
                                              docs/superpowers/plans/2026-12-25-agente-logistica-etapa1-enxergar.md.
-                                             Construído no ramo agente-logistica, SEM push e SEM deploy: timer não
-                                             instalado na VPS e a rotina nunca rodou em dado real. O tour guiado
+                                             Em produção desde 26/12/2026, timer ligado. Atrasado há mais de 30
+                                             dias (consulta.DIAS_ATRASADO_ANTIGO) fica na aba "Atrasados antigos",
+                                             fora da lista principal e do número do menu. O tour guiado
                                              (spec 6.5) e a aba "Perguntar ao agente" (spec 6.6) NÃO foram construídos.
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
@@ -910,9 +911,8 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
  xx:10/25/40/55              vigia-pedidos                   python -m vigia.vigiar (só lê o banco)
  xx:12/27/42/57              agente-apurar                   python -m agente_logistica.apurar (só lê o banco e
                                                              grava nas tabelas do agente; chave
-                                                             agente_logistica.apurar, padrão ligada; UNIT NOVA:
-                                                             infra/stokki-agente-apurar.*, ainda NÃO instalada
-                                                             na VPS — só no deploy, a pedido do Hugo)
+                                                             agente_logistica.apurar, padrão ligada; unit
+                                                             infra/stokki-agente-apurar.*, na VPS desde 26/12)
  a cada 1 min                galpao3d-coletar                python -m galpao3d.coletar (Galpão 3D: Stokki só se a
                                                              trava estiver livre e sem fila, 40 shows/rodada max;
                                                              Vuupt rotas de hoje; dia útil 03:50-18:30 todo min,
@@ -2513,7 +2513,7 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
                            registrar(app, ...): GET /entregas-na-data e POSTs /api/entregas-na-data/... (corrigir
                            data devida: total/operador/logistica; marcar, desmarcar e decidir sugestão de cliente
                            sensível: também atendimento; leitura só vê). Menu da área Entregas com contador
-                           (atrasados + em risco) e tela em acesso_telas.TELAS. Também monta a ficha do topo de
+                           (atrasados de até 30 dias + em risco) e tela em acesso_telas.TELAS. Também monta a ficha do topo de
                            /consulta/pedido/<código> (ficha_da_tela, templates/_ficha_agente.html).
                            Testes: test_entregas_na_data.py.
  menu_fixadas.py           Telas fixadas no menu por login (15/12): tabela
@@ -2561,7 +2561,8 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
                               aba ?aba=fechamento = _vigia_fechamento.html,
                               batimento com botão Tratar)
    /entregas-na-data          entregas_na_data.html (pedidos em risco de perder a data
-                              devida, percentual entregue na data; aba ?aba=sensiveis =
+                              devida, percentual entregue na data; aba ?aba=antigos =
+                              atrasados há mais de 30 dias; aba ?aba=sensiveis =
                               clientes sensíveis e sugestões; ver: total, operador,
                               logistica, atendimento, leitura)
    /clientes-agenda           clientes_agenda.html (só nível total: autoriza
@@ -3223,7 +3224,7 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    datas.py      grava a data (a original nunca muda), eventos que mudam a vigente e correção manual.
    situacao.py   regra pura: NO_PRAZO, EM_RISCO (perdeu um marco de horário), ATRASADO ou SEM_DATA.
    sensiveis.py  marca de cliente sensível (embarcador ou destinatário) e sugestões.
-   consulta.py   leituras da tela Entregas na data (lista, contagem, % na data).
+   consulta.py   leituras da tela Entregas na data (lista, contagem, % na data; separa os atrasados antigos).
    ficha.py      tudo o que o sistema sabe de um pedido, para /consulta/pedido (só SELECT).
    banco.py      tabelas (seção 15).
    test_*.py     testes.
