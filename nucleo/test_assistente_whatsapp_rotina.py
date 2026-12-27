@@ -44,7 +44,7 @@ class Base(base.Base):
             p.start()
             self.addCleanup(p.stop)
 
-    def _listar(self, cfg, grupo_id, desde):
+    def _listar(self, cfg, grupo_id, desde, **opcoes):
         self.lidos.append(grupo_id)
         brutas = self.gateway[grupo_id]
         return None if brutas is None else [m for m in brutas if m["timestamp"] >= desde.timestamp()]
@@ -98,6 +98,13 @@ class TestRodada(Base):
         n = self.rodar()
         self.assertEqual(set(self.lidos), {GRUPO, GRUPO_EMB})
         self.assertEqual(n, {"grupos_lidos": 2, "mensagens": 2, "erros": 0, "NAO_E_AJUDA": 1, "SEM_ESPERA": 1})
+
+    def test_mensagem_da_propria_conta_e_ignorada(self):
+        for grupo in (GRUPO, GRUPO_EMB):
+            self.bruta(grupo)["direction"] = "outgoing"
+        n = self.rodar()
+        self.assertEqual(n, {"grupos_lidos": 2, "mensagens": 0, "erros": 0})
+        self.assertEqual(self.cursores(), {})
 
     def test_cursor_vai_ate_a_ultima_mensagem_lida_e_nao_ate_agora(self):
         self.bruta(GRUPO, minutos=-3)

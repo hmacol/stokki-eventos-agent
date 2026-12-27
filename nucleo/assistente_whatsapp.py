@@ -566,6 +566,7 @@ def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = Fal
                         n["erros"] += 1
                         logger.warning("grupo %s: o gateway nao devolveu as mensagens", gid)
                         continue
+                    novas = [m for m in novas if not m["propria"]]   # o que saiu da conta nao e tratado aqui
                     n["grupos_lidos"] += 1
                     n["mensagens"] += len(novas)
                     if modo_teste:

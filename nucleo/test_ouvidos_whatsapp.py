@@ -18,7 +18,8 @@ from unittest import mock
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 
-from nucleo import banco, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
+import notificar_whatsapp  # noqa: E402
+from nucleo import banco, casos_whatsapp as cw, espera_cliente as ec, grupos_embarcadores as ge  # noqa: E402
 from nucleo import grupos_motoristas as gm, ouvidos_whatsapp as ov  # noqa: E402
 
 AGORA = datetime(2026, 12, 25, 10, 0, 0)
@@ -44,11 +45,12 @@ def _bruta(wa_id="W1", author="5511999990000@c.us", quando=AGORA, **extra):
 def _listar(*mensagens):
     chamadas = []
 
-    def f(cfg, chat_id, desde):
+    def f(cfg, chat_id, desde, **opcoes):
         chamadas.append(desde)
+        f.opcoes.append(opcoes)
         return list(mensagens)
 
-    f.chamadas = chamadas
+    f.chamadas, f.opcoes = chamadas, []
     return f
 
 
@@ -161,6 +163,11 @@ class TestLeitura(Base):
     def test_lid_nao_resolvido_no_limite(self):
         self.assertEqual([w for w, _ in self._lid_no_meio(timedelta(minutes=2))], ["W1", "W2", "W3"])
 
+    def test_ler_novas_pede_tambem_as_enviadas(self):
+        listar = _listar(_bruta("W1", direction="outgoing"))
+        self.assertEqual([m["propria"] for m in self.ler(listar)], [True])
+        self.assertEqual(listar.opcoes, [{"incluir_enviadas": True}])
+
     def test_mesma_mensagem_nao_volta(self):
         listar = _listar(_bruta("W1"))
         primeira = self.ler(listar)
@@ -199,7 +206,7 @@ class TestLeitura(Base):
 
     def test_cursor_nao_anda_quando_o_gateway_falha(self):
         ov.avancar_cursor(self.conn, "g1@g.us", AGORA)
-        self.assertIsNone(self.ler(lambda cfg, chat_id, desde: None, agora=AGORA + timedelta(minutes=5)))
+        self.assertIsNone(self.ler(lambda cfg, chat_id, desde, **opcoes: None, agora=AGORA + timedelta(minutes=5)))
         self.assertEqual(self.cursor(), "2026-12-25 10:00:00")
 
     def test_ler_janela_none_na_falha_do_gateway(self):
@@ -254,7 +261,7 @@ class TestEquipe(unittest.TestCase):
         self.assertFalse(ov.eh_da_equipe("5511999990000", {}))
 
 
-class TestGruposDeMotoristas(Base):
+class _BaseMotoristas(Base):
     def _motorista(self, nome, agent_id, grupo_id, telefone="(11) 99999-0000", cpf="11111111111"):
         agora = banco.agora()
         cur = self.conn.execute(
@@ -273,6 +280,8 @@ class TestGruposDeMotoristas(Base):
         self.conn.commit()
         return cur.lastrowid
 
+
+class TestGruposDeMotoristas(_BaseMotoristas):
     def grupos(self, config=CONFIG):
         return ov.grupos_de_motoristas(self.conn, config, AGORA)
 
@@ -378,6 +387,131 @@ class TestGruposDeEmbarcadores(Base):
                                  (_config(""), ["e1@g.us", "e2@g.us"]), (_config("", ""), ["e1@g.us", "e2@g.us"]),
                                  (_config("", "e2@g.us"), ["e2@g.us"]), (_config(None, "e2@g.us"), [])):
             self.assertEqual([g["grupo_id"] for g in self.grupos(config)], esperado, config)
+
+
+class TestGruposLidos(_BaseMotoristas):
+    def lidos(self, *sombra, envio_real=False, config=CONFIG, **assistente):
+        config = dict(config, assistente_whatsapp=dict(assistente, grupos_sombra=list(sombra)))
+        return ov.grupos_lidos(self.conn, config, AGORA, envio_real)
+
+    def test_motorista_sem_rota_entra(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self.assertEqual(self.lidos("g1@g.us"), [{
+            "grupo_id": "g1@g.us", "grupo_nome": "FRESHLOG + ANA", "papel": "MOTORISTA", "agent_ids": [1],
+            "telefones": {"1199990000"}, "motorista": {"cpf": "11111111111", "nome": "ANA", "agent_id": 1},
+            "sender_ids": []}])
+
+    def test_motorista_sem_cadastro_ativo_fica_de_fora(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self.conn.execute("UPDATE motoristas SET ativo = 0")
+        self.conn.commit()
+        self.assertEqual(self.lidos("g1@g.us"), [])
+
+    def test_grupo_de_dois_motoristas_fica_com_o_primeiro(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        self._motorista("BIA", 2, "g1@g.us", telefone="11888880000", cpf="22222222222")
+        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING"):
+            r = self.lidos("g1@g.us")
+        self.assertEqual([g["motorista"]["nome"] for g in r], ["ANA"])
+
+    def test_embarcador_entra_sem_acionamento(self):
+        ge.confirmar(self.conn, 22, "e1@g.us", "Grupo", "hugo")
+        ge.confirmar(self.conn, 11, "e1@g.us", "Grupo", "hugo")
+        self.assertEqual(self.lidos("e1@g.us"), [{
+            "grupo_id": "e1@g.us", "grupo_nome": "Grupo", "papel": "EMBARCADOR", "agent_ids": [],
+            "telefones": set(), "motorista": None, "sender_ids": [11, 22]}])
+
+    def test_tratativas_entra(self):
+        r = self.lidos("t@g.us", tratativas={"grupo_id": "t@g.us"})
+        self.assertEqual([(g["grupo_id"], g["papel"]) for g in r], [("t@g.us", "TRATATIVAS")])
+        self.assertEqual(self.lidos("t@g.us"), [])
+        self.assertEqual(self.lidos(tratativas={"grupo_id": "t@g.us"}), [])   # configurado, fora da sombra
+
+    def test_envio_real_le_o_tratativas_fora_do_piloto(self):
+        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
+        for config, piloto in ((CONFIG, ["e1@g.us"]), (_config("5511900000000"), [])):
+            r = self.lidos(envio_real=True, config=config, grupos_piloto=piloto, tratativas={"grupo_id": "t@g.us"})
+            self.assertEqual([g["papel"] for g in r if g["grupo_id"] == "t@g.us"], ["TRATATIVAS"], config)
+
+    def test_sombra_so_le_a_lista_dela(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
+        self.assertEqual([g["grupo_id"] for g in self.lidos("g1@g.us")], ["g1@g.us"])
+        self.assertEqual(self.lidos(), [])
+        # sem vinculo nao entra, mesmo citado na lista
+        self.assertEqual(self.lidos("outro@g.us"), [])
+        # o filtro do envio real nao vale na sombra
+        self.assertEqual(len(self.lidos("g1@g.us", "e1@g.us", grupos_piloto=["e1@g.us"])), 2)
+
+    def test_envio_real_usa_o_filtro_do_piloto(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
+        ids = lambda **kw: [g["grupo_id"] for g in self.lidos(envio_real=True, **kw)]
+        self.assertEqual(ids(), ["g1@g.us", "e1@g.us"])
+        self.assertEqual(ids(grupos_piloto=["e1@g.us"]), ["e1@g.us"])
+        self.assertEqual(ids(config=_config("5511900000000")), [])
+
+    def test_motorista_vence_embarcador(self):
+        self._motorista("ANA", 1, "g1@g.us")
+        ge.confirmar(self.conn, 11, "g1@g.us", "A", "hugo")
+        with self.assertLogs("nucleo.ouvidos_whatsapp", "WARNING"):
+            r = self.lidos("g1@g.us")
+        self.assertEqual([g["papel"] for g in r], ["MOTORISTA"])
+
+
+class TestPapelDaMensagem(Base):
+    CONFIG = {"assistente_whatsapp": {"numeros_equipe": ["5511977776666"]}}
+    MOTORISTA = {"papel": "MOTORISTA", "telefones": {"1199990000"}}
+    EMBARCADOR = {"papel": "EMBARCADOR", "telefones": set()}
+    TRATATIVAS = {"papel": "TRATATIVAS", "telefones": set()}
+
+    def papel(self, grupo, de="5511999990000", propria=False, wa_id="W1"):
+        msg = {"wa_id": wa_id, "de": de, "propria": propria}
+        return ov.papel_da_mensagem(self.conn, msg, grupo, self.CONFIG)
+
+    def test_propria_registrada_no_envio_e_do_assistente(self):
+        self.conn.execute(notificar_whatsapp._SCHEMA)
+        self.conn.execute("INSERT INTO notificacoes_whatsapp (criado_em, origem, tipo, situacao, id_mensagem) "
+                          "VALUES ('x', 'o', 't', 'enviado', 'W1')")
+        self.assertEqual(self.papel(self.MOTORISTA, propria=True), "ASSISTENTE")
+
+    def test_propria_registrada_no_caso_e_do_assistente(self):
+        cw.garantir_tabelas(self.conn)
+        self.conn.execute("INSERT INTO assistente_eventos (caso_id, quando, tipo, papel, wa_id) "
+                          "VALUES (1,'x','ACAO','ASSISTENTE','W1')")
+        self.assertEqual(self.papel(self.MOTORISTA, propria=True), "ASSISTENTE")
+
+    def test_propria_gravada_no_caso_como_equipe_continua_equipe(self):
+        cw.garantir_tabelas(self.conn)
+        self.conn.execute("INSERT INTO assistente_eventos (caso_id, quando, tipo, papel, wa_id) "
+                          "VALUES (1,'x','MENSAGEM','EQUIPE','W1')")
+        self.assertEqual(self.papel(self.MOTORISTA, propria=True), "EQUIPE")
+
+    def test_propria_sem_registro_e_da_equipe(self):
+        self.assertEqual(self.papel(self.MOTORISTA, propria=True), "EQUIPE")   # tabelas nem existem
+        self.conn.execute(notificar_whatsapp._SCHEMA)
+        self.conn.execute("INSERT INTO notificacoes_whatsapp (criado_em, origem, tipo, situacao, id_mensagem) "
+                          "VALUES ('x', 'o', 't', 'enviado', '')")
+        self.assertEqual(self.papel(self.EMBARCADOR, propria=True, wa_id=""), "EQUIPE")
+
+    def test_numero_da_equipe(self):
+        for grupo in (self.MOTORISTA, self.EMBARCADOR):
+            self.assertEqual(self.papel(grupo, de="5511977776666"), "EQUIPE")
+
+    def test_grupo_de_motorista(self):
+        self.assertEqual(self.papel(self.MOTORISTA), "MOTORISTA")
+        self.assertEqual(self.papel(self.MOTORISTA, de="5511888880000"), "OUTRO")
+
+    def test_grupo_de_embarcador(self):
+        self.assertEqual(self.papel(self.EMBARCADOR), "EMBARCADOR")
+
+    def test_tratativas_e_sempre_equipe(self):
+        for de in ("5511999990000", ""):
+            self.assertEqual(self.papel(self.TRATATIVAS, de=de), "EQUIPE")
+
+    def test_sem_telefone_e_outro(self):
+        for grupo in (self.MOTORISTA, self.EMBARCADOR):
+            self.assertEqual(self.papel(grupo, de=""), "OUTRO")
 
 
 if __name__ == "__main__":

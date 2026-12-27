@@ -9,7 +9,8 @@ so e gravado quando quem chama pede (guardar_texto). Transacoes curtas; a rede (
 sempre injetavel) fica fora de transacao.
 
 Config (secao assistente_whatsapp): grupos_piloto (vazio = todos os vinculados em que o envio e
-real, ver notificar_whatsapp.envio_real_no_grupo) e numeros_equipe.
+real, ver notificar_whatsapp.envio_real_no_grupo), grupos_sombra (o que se le sem envio real;
+vazio = nenhum), tratativas.grupo_id e numeros_equipe.
 """
 import json
 import logging
@@ -148,7 +149,7 @@ def eh_da_equipe(de: str, config: dict) -> bool:
 
 
 def eh_do_motorista(de: str, grupo: dict) -> bool:
-    """`grupo` e um item de grupos_de_motoristas (telefones ja em DDD + 8 digitos)."""
+    """`grupo` e um item de grupos_de_motoristas ou de grupos_lidos (telefones ja em DDD + 8 digitos)."""
     return bool(de) and _ddd_e_8(de) in grupo["telefones"]
 
 
@@ -211,6 +212,80 @@ def grupos_de_embarcadores(conn, config: dict, agora: datetime) -> list[dict]:
     return _no_piloto(config, list(saida.values()))
 
 
+def grupos_lidos(conn, config: dict, agora: datetime, envio_real: bool) -> list[dict]:
+    """Todos os grupos vinculados (motorista com cadastro ativo no app, com ou sem rota; embarcador
+    com ou sem acionamento) e o Tratativas. Sem envio_real so os de grupos_sombra (vazio = nenhum);
+    com envio_real vale o filtro do piloto, menos para o Tratativas, que entra sempre (a resposta da
+    equipe precisa ser lida). Comita; nao chamar com transacao aberta."""
+    ge.garantir_tabela(conn)
+    saida: dict[str, dict] = {}
+
+    def incluir(grupo_id, grupo_nome, papel, **extra):
+        if grupo_id in saida:
+            logger.warning("Grupo %s: de %s e de %s, lido so como o primeiro", grupo_id,
+                           saida[grupo_id]["papel"], papel)
+            return
+        saida[grupo_id] = {"grupo_id": grupo_id, "grupo_nome": grupo_nome, "papel": papel, "agent_ids": [],
+                           "telefones": set(), "motorista": None, "sender_ids": [], **extra}
+
+    pessoas = {p["principal_id"]: p for p in atu.pessoas(conn)}
+    for pid, vinculo in sorted(gm._vinculos(conn).items()):
+        pessoa = pessoas.get(pid)
+        if not pessoa or not pessoa["agent_ids"]:
+            continue
+        marcas = ",".join("?" * len(pessoa["agent_ids"]))
+        motorista = conn.execute(f"SELECT cpf, nome, agent_id FROM motoristas WHERE agent_id IN ({marcas}) "
+                                 "AND ativo = 1 ORDER BY cpf LIMIT 1", pessoa["agent_ids"]).fetchone()
+        if motorista:
+            incluir(vinculo["grupo_id"], vinculo["grupo_nome"], "MOTORISTA", agent_ids=pessoa["agent_ids"],
+                    telefones={_ddd_e_8(t) for t in gm._chaves_telefone(pessoa)}, motorista=dict(motorista))
+
+    embarcadores: dict[str, dict] = {}   # grupo economico: varios remetentes no mesmo grupo
+    for r in conn.execute("SELECT sender_id, grupo_id, grupo_nome FROM embarcadores_grupos_whatsapp "
+                          "ORDER BY grupo_id, sender_id"):
+        grupo = embarcadores.setdefault(r["grupo_id"], {"grupo_nome": r["grupo_nome"], "sender_ids": []})
+        grupo["sender_ids"].append(r["sender_id"])
+    for grupo_id, grupo in embarcadores.items():
+        incluir(grupo_id, grupo["grupo_nome"], "EMBARCADOR", sender_ids=grupo["sender_ids"])
+
+    tratativas = str((_config(config).get("tratativas") or {}).get("grupo_id") or "").strip()
+    if tratativas:
+        incluir(tratativas, "Tratativas", "TRATATIVAS")
+
+    if envio_real:
+        fixos = [g for g in saida.values() if g["papel"] == "TRATATIVAS"]
+        return _no_piloto(config, [g for g in saida.values() if g["papel"] != "TRATATIVAS"]) + fixos
+    sombra = {str(g).strip() for g in _config(config).get("grupos_sombra") or []}
+    return [g for g in saida.values() if g["grupo_id"] in sombra]
+
+
+# ── Quem escreveu ──────────────────────────────────────────────────────────────
+
+def _saiu_do_sistema(conn, wa_id: str) -> bool:
+    """O wa_id esta no registro de envio ou num evento de caso com papel ASSISTENTE (fala digitada a mao
+    e gravada como EQUIPE nao conta). Tabela ausente = sem registro."""
+    for tabela, filtro in (("notificacoes_whatsapp", "id_mensagem = ?"),
+                           ("assistente_eventos", "wa_id = ? AND papel = 'ASSISTENTE'")):
+        existe = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (tabela,)).fetchone()
+        if existe and conn.execute(f"SELECT 1 FROM {tabela} WHERE {filtro}", (wa_id,)).fetchone():
+            return True
+    return False
+
+
+def papel_da_mensagem(conn, msg: dict, grupo: dict, config: dict) -> str:
+    """Um de casos_whatsapp.PAPEIS; `grupo` e um item de grupos_lidos. Mensagem que saiu da conta do
+    gateway e do assistente se o sistema a registrou; senao alguem da equipe digitou a mao."""
+    if msg["propria"]:
+        return "ASSISTENTE" if msg["wa_id"] and _saiu_do_sistema(conn, msg["wa_id"]) else "EQUIPE"
+    if eh_da_equipe(msg["de"], config) or grupo["papel"] == "TRATATIVAS":
+        return "EQUIPE"
+    if not msg["de"]:
+        return "OUTRO"
+    if grupo["papel"] == "MOTORISTA":
+        return "MOTORISTA" if eh_do_motorista(msg["de"], grupo) else "OUTRO"
+    return "EMBARCADOR"
+
+
 # ── Leitura ────────────────────────────────────────────────────────────────────
 
 def _normalizadas(brutas: list[dict], grupo_id: str) -> list[dict]:
@@ -227,8 +302,8 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               listar=integracao_openwa.listar_mensagens,
               resolver=integracao_openwa.telefone_do_lid) -> list[dict] | None:
     """Mensagens ainda nao tratadas desde o cursor (no maximo JANELA_MAX_MIN atras), da mais
-    antiga pra mais nova. None quando o gateway nao respondeu. NAO avanca o cursor: quem consome
-    chama avancar_cursor depois de tratar e registrar. Mensagem cujo '@lid' nao foi resolvido
+    antiga pra mais nova, inclusive as da propria conta (`propria`). None quando o gateway nao respondeu. NAO avanca o
+    cursor: quem consome chama avancar_cursor depois de tratar e registrar. Mensagem cujo '@lid' nao foi resolvido
     segura a leitura (ela e as seguintes voltam na proxima rodada) so enquanto tem menos de
     MIN_ESPERA_LID minutos; depois sai com de="" (remetente desconhecido)."""
     garantir_tabelas(conn)
@@ -236,7 +311,7 @@ def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
     cursor = conn.execute("SELECT ate FROM ouvidos_cursor WHERE grupo_id = ?", (grupo_id,)).fetchone()
     if cursor:
         desde = max(desde, ec._ler(cursor["ate"]) or desde)
-    brutas = listar(cfg_openwa, grupo_id, desde)
+    brutas = listar(cfg_openwa, grupo_id, desde, incluir_enviadas=True)
     if brutas is None:
         return None
     novas = []
