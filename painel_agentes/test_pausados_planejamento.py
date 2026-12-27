@@ -57,6 +57,8 @@ class TestRoteirizarSelecionados(unittest.TestCase):
             mock.patch("registro_dia_fixo.DB_PATH", self.db),
             mock.patch.object(pr, "_carregar_config", return_value={}),
             mock.patch.object(pr.rascunhos_rota, "listar_rascunhos_do_dia", return_value=[]),
+            # rascunhos vivos de outro dia (regra 23 do Mudar data): nunca o dados.db de verdade
+            mock.patch.object(pr.rascunhos_rota, "service_ids_em_rascunho_vivo", return_value=set()),
             mock.patch.object(pr, "VuuptClient"),
             mock.patch.object(pr, "listar_pool_not_assigned", return_value=brutos),
             mock.patch.object(pr.rascunhos_rota, "referencia_para_rascunho_manual", return_value={"lote_id": 1}),

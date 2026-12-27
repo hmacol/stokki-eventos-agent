@@ -284,6 +284,7 @@ URL_BASE_STOKKI = "https://freshlog.stokki.com.br"
 URL_STORE_EXCEL = f"{URL_BASE_STOKKI}/pt-br/administrator/inventory/outbound/create/store"
 URL_BUSCA_DESTINO = f"{URL_BASE_STOKKI}/pt-br/address/search/{{client_id}}/Destination"
 URL_CADASTRO_ENDERECO = f"{URL_BASE_STOKKI}/pt-br/administrator/client/transport/address/store"
+URL_TABELA_ENDERECOS = f"{URL_BASE_STOKKI}/pt-br/administrator/client/transport/address/table"
 _HEADERS_AJAX = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json, text/javascript, */*; q=0.01"}
 
 
@@ -329,12 +330,73 @@ def _achar_id(dados) -> str:
     return ""
 
 
+def _numero_endereco(numero) -> str:
+    """Número do endereço pra comparar: só letras e dígitos, em maiúsculas (' 276 ' = '276')."""
+    return re.sub(r"[^0-9A-Z]", "", str(numero or "").upper())
+
+
+def _cadastros_do_destinatario(page, client_id: str, termos: list[str], doc: str) -> list[dict] | None:
+    """Cadastros de destino deste CPF/CNPJ no cliente da Stokki: [{id, cep, numero}].
+    A busca por documento (address/search) devolve um só, o mais antigo, e o mesmo CPF pode
+    ter vários endereços (PS-47368, 21/12/2026: 4 cadastros, 2 em SP e 2 no Guarujá). A
+    tabela de endereços traz o cadastro inteiro nos data-* do botão Editar, mas busca por
+    nome/e-mail, não por documento: procura por cada termo (e-mail, nome, primeiro nome --
+    pessoa física que nós cadastramos fica com o nome partido em nome/sobrenome e não casa
+    pelo nome inteiro) e fica só com as linhas do mesmo documento.
+    None = a tabela não respondeu a nenhum termo."""
+    cadastros: dict[str, dict] = {}
+    respondeu = False
+    for termo in dict.fromkeys(t.strip() for t in termos if t and t.strip()):
+        params = {"draw": "1", "start": "0", "length": "100", "search[value]": "", "search[regex]": "false",
+                  "order[0][column]": "0", "order[0][dir]": "asc",
+                  "client": client_id, "type": "Destination", "type_account": "", "state": "", "input_search": termo}
+        for i, col in enumerate(("name", "client", "type", "personality", "email", "city", "state", "country",
+                                 "situation", "action")):
+            params.update({f"columns[{i}][data]": col, f"columns[{i}][name]": "", f"columns[{i}][searchable]": "true",
+                           f"columns[{i}][orderable]": "true" if col in ("name", "type", "personality", "email") else "false",
+                           f"columns[{i}][search][value]": "", f"columns[{i}][search][regex]": "false"})
+        try:
+            r = page.context.request.get(URL_TABELA_ENDERECOS, params=params, headers=_HEADERS_AJAX, timeout=30000)
+        except Exception as e:
+            logger.warning(f"   tabela de endereços da Stokki falhou ({e})")
+            continue
+        dados = _json_ou_none(r) if r.ok else None
+        if not isinstance(dados, dict):
+            logger.warning(f"   tabela de endereços da Stokki não respondeu (HTTP {r.status})")
+            continue
+        respondeu = True
+        for linha in dados.get("aaData") or []:
+            attrs = {k: html_mod.unescape(v) for k, v in re.findall(r'data-([a-z_]+)="([^"]*)"', str((linha or {}).get("action") or ""))}
+            if attrs.get("id") and ep._so_digitos(attrs.get("cpf") or attrs.get("cnpj")) == doc:
+                cadastros[attrs["id"]] = {"id": attrs["id"], "cep": ep._so_digitos(attrs.get("zip")),
+                                          "numero": _numero_endereco(attrs.get("number"))}
+    return list(cadastros.values()) if respondeu else None
+
+
+def _cadastro_no_endereco(cadastros: list[dict] | None, cep: str, numero: str) -> str:
+    """id do cadastro mais novo com o mesmo CEP e número ('' se nenhum)."""
+    ids = [int(c["id"]) for c in cadastros or [] if c["cep"] == cep and c["numero"] == numero and c["id"].isdigit()]
+    return str(max(ids)) if ids else ""
+
+
 def _resolver_destinatario(page, client_id: str, envio: dict, token_csrf: str) -> tuple[str, str]:
-    """(destination_id, erro). Procura pelo CNPJ/CPF (com e sem pontuação);
-    se não existir, cadastra o endereço do pedido no cliente da Stokki.
-    Nunca procura pelo nome: filiais têm a mesma razão social e CNPJs diferentes, e a
-    busca devolvia o cadastro (e o endereço) de outra loja (Vila Zaira, 14/12/2026)."""
+    """(destination_id, erro). Procura pelo CNPJ/CPF (com e sem pontuação); achado, usa o
+    cadastro desse documento com o mesmo CEP + número da planilha, e sem nenhum assim
+    cadastra o endereço da planilha (nunca altera o cadastro que existe). Planilha sem CEP
+    ou número: fica o cadastro achado. Documento sem cadastro: cadastra.
+    Nunca reaproveita cadastro de outro documento: filiais têm a mesma razão social e CNPJs
+    diferentes, e a busca devolvia o cadastro (e o endereço) de outra loja (Vila Zaira, 14/12/2026)."""
     doc = ep._so_digitos(envio.get("destinatario_doc"))
+    extra = {}
+    try:
+        extra = json.loads(envio.get("itens_json") or "{}").get("destinatario") or {}
+    except Exception:
+        pass
+    nome = (envio.get("destinatario_nome") or "")[:120]
+    cep = ep._so_digitos(envio.get("destinatario_cep"))
+    numero = _numero_endereco(extra.get("destinatario_numero"))
+    termos = [extra.get("destinatario_email") or "", nome, nome.split(" ", 1)[0]]
+    achado = ""
     for busca in (ep.formatar_documento(doc), doc):
         if not busca:
             continue
@@ -344,19 +406,21 @@ def _resolver_destinatario(page, client_id: str, envio: dict, token_csrf: str) -
         except Exception as e:
             return "", f"busca de destinatário falhou: {e}"
         if r.ok:
-            dest_id = _achar_id(_json_ou_none(r))
-            if dest_id:
-                logger.info(f"   destinatário {doc} encontrado na Stokki (id {dest_id}, busca '{busca}')")
-                return dest_id, ""
-    extra = {}
-    try:
-        extra = json.loads(envio.get("itens_json") or "{}").get("destinatario") or {}
-    except Exception:
-        pass
-    nome = (envio.get("destinatario_nome") or "")[:120]
+            achado = _achar_id(_json_ou_none(r))
+            if achado:
+                break
+    if achado:
+        if len(cep) != 8 or not numero:
+            logger.info(f"   destinatário {doc} encontrado na Stokki (id {achado}; planilha sem CEP/número pra conferir)")
+            return achado, ""
+        igual = _cadastro_no_endereco(_cadastros_do_destinatario(page, client_id, termos, doc), cep, numero)
+        if igual:
+            logger.info(f"   destinatário {doc} encontrado na Stokki (id {igual}, mesmo CEP e número da planilha)")
+            return igual, ""
+        logger.info(f"   destinatário {doc} tem cadastro na Stokki (id {achado}) em outro endereço -- "
+                    f"cadastrando o da planilha (CEP {cep}, nº {numero})")
     partes_nome = nome.split(" ", 1)
     pj = len(doc) == 14
-    cep = ep._so_digitos(envio.get("destinatario_cep"))
     uf = (envio.get("destinatario_uf") or "").upper()
     campos = {
         "_token": token_csrf, "client_id": client_id, "page": "create", "type_address": "Destination",
@@ -380,7 +444,11 @@ def _resolver_destinatario(page, client_id: str, envio: dict, token_csrf: str) -
     if not r.ok:
         return "", f"a Stokki recusou o cadastro do destinatário {nome}: {_erros_da_resposta(r)}"
     dest_id = _achar_id(_json_ou_none(r))
-    if not dest_id:
+    if not dest_id and achado:
+        # cadastrou sem devolver id e o documento já tinha outro cadastro: a busca por
+        # documento devolveria o antigo, então acha o novo pelo endereço na tabela
+        dest_id = _cadastro_no_endereco(_cadastros_do_destinatario(page, client_id, termos, doc), cep, numero)
+    if not dest_id and not achado:
         # cadastrou mas não devolveu id reconhecível: procura de novo
         try:
             r2 = page.context.request.get(URL_BUSCA_DESTINO.format(client_id=client_id), params={"search": ep.formatar_documento(doc)},

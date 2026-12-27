@@ -54,6 +54,19 @@ class ClienteMarketplace:
             raise SemConexaoMarketplace(f"HTTP {r.status_code}")
         return r.status_code, corpo
 
+    def atualizar_oferta(self, oferta: dict) -> None:
+        """Empurra a oferta (com a lista de elegíveis) pra página pública, na hora: quem confirma a
+        reserva do link divulgado em grupos entra na lista antes de escolher (nucleo/divulgacao_rota.py)."""
+        try:
+            r = requests.post(f"{self.url_base}/api/sync/ofertas/upsert", json={"ofertas": [oferta]},
+                              headers={"X-Sync-Secret": self.sync_secret}, timeout=self.timeout)
+        except requests.RequestException as e:
+            logger.warning("marketplace upsert rascunho=%s: sem conexão (%s)", oferta.get("rascunho_id"), e)
+            raise SemConexaoMarketplace(str(e)) from e
+        if r.status_code != 200:
+            logger.error("marketplace upsert rascunho=%s: HTTP %s %s", oferta.get("rascunho_id"), r.status_code, r.text[:200])
+            raise SemConexaoMarketplace(f"HTTP {r.status_code}")
+
     def escolher(self, rascunho_id: int, agent_id: int) -> tuple[int, dict]:
         return self._post("/api/sync/ofertas/escolher", rascunho_id, agent_id)
 

@@ -222,6 +222,27 @@
   ];
   var envio = null;          // {id, chave}
   var enviados = {};         // tipo -> true
+  // Veio do link de uma rota divulgada em grupo, com a rota reservada (?rota=<link>&k=<chave>):
+  // o cadastro criado segura a reserva e, no fim, a pagina volta pra rota.
+  var URL_RESERVA = "{{ url_for('divulgacao_cadastro', token='ROTA') }}";
+  var URL_ROTA = "{{ url_for('divulgacao_pagina', token='ROTA') }}";
+  var reserva = null;
+  if (!ATUALIZAR) {
+    try {
+      var q = new URLSearchParams(location.search);
+      if (/^\d+-[0-9a-f]+$/.test(q.get('rota') || '') && q.get('k')) {
+        localStorage.setItem('cm_reserva', JSON.stringify({rota: q.get('rota'), k: q.get('k')}));
+      }
+      reserva = JSON.parse(localStorage.getItem('cm_reserva') || 'null');
+    } catch (e) { reserva = null; }
+  }
+  function segurarReserva() {
+    if (!(reserva && envio)) { return; }
+    chamar('POST', URL_RESERVA.replace('ROTA', reserva.rota), {k: reserva.k, cadastro_id: envio.id, chave_envio: envio.chave}).then(function (r) {
+      // 409 = a reserva ja tinha acabado: o cadastro segue, so nao ha mais rota guardada.
+      if (r.status === 409 || r.status === 404) { apagar('cm_reserva'); reserva = null; }
+    });
+  }
 
   function $(id) { return document.getElementById(id); }
   function url(base, id) { return base.replace('/0/', '/' + id + '/'); }
@@ -387,6 +408,7 @@
         envio = {id: r.j.id, chave: r.j.chave_envio};
         guardar('cm_envio', JSON.stringify(envio));
         enviados = {};
+        segurarReserva();
       }
       montarDocs();
       mostrar('tela-3');
@@ -540,6 +562,11 @@
 
   function fim(nome, liberado) {
     apagar('cm_envio'); apagar('cm_campos');
+    if (reserva) {              // a pagina da rota mostra o cadastro recebido e a rota guardada
+      apagar('cm_reserva');
+      location.replace(URL_ROTA.replace('ROTA', reserva.rota));
+      return;
+    }
     $('msg-fim').textContent = liberado
       ? 'Cadastro feito, ' + (nome || '') + '! Você já está liberado pra receber rotas. ' +
         'Em instantes chega no seu WhatsApp o que fazer a seguir.'
@@ -563,6 +590,7 @@
       if (r.ok && r.j.enviado) { esperarResultado(salvo, r.j.primeiro_nome); return; }
       if (r.ok) {
         envio = salvo;
+        segurarReserva();
         enviados = r.j.documentos || {};
         montarDocs();
         mostrar('tela-3');

@@ -19,6 +19,7 @@ import * as api from '../../src/api';
 import * as fila from '../../src/fila';
 import * as gps from '../../src/gps';
 import * as local from '../../src/local';
+import * as ofertasContagem from '../../src/ofertasContagem';
 import { carregarRotas } from '../../src/rotasStore';
 import { Deslizar } from '../../src/deslizar';
 import { CarregamentoRota } from '../../src/carregamentoRota';
@@ -58,6 +59,14 @@ function rotuloRetorno(p: Parada): string | null {
   return `Reagendada para ${p.reagendado_para.slice(11, 16) || p.reagendado_para}`;
 }
 
+/** " · 21/12 às 14:00" (ou só a data) do agendamento combinado com o cliente. */
+function textoAgendado(p: Parada): string {
+  const a = p.agendado_para ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}/.test(a)) return '';
+  const hora = a.slice(11, 16);
+  return ` · ${a.slice(8, 10)}/${a.slice(5, 7)}${hora && hora !== '00:00' ? ` às ${hora}` : ''}`;
+}
+
 export default function DetalheRota() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const rotaId = Number(id);
@@ -74,7 +83,7 @@ export default function DetalheRota() {
 
   const carregar = useCallback(async () => {
     try {
-      const r = await carregarRotas();
+      const r = await carregarRotas(rotaId);
       setOffline(r.offline);
       setRota(r.rotas.find((x) => x.id === rotaId) ?? null);
     } catch (e) {
@@ -184,6 +193,23 @@ export default function DetalheRota() {
     }
   };
 
+  // Rota que ele escolheu numa oferta (piloto): desiste até iniciar, e ela volta a ser oferta pros outros.
+  const escolhida = ofertasContagem.minhas().find((o) => o.rota_id === rota?.id && o.pode_desistir);
+  const desistir = () => {
+    if (!escolhida) return;
+    Alert.alert('Desistir desta rota?', 'A rota volta a ficar disponível para os outros motoristas e a operação é avisada.', [
+      { text: 'Voltar', style: 'cancel' },
+      { text: 'Desistir', style: 'destructive', onPress: async () => {
+        try {
+          const r = await api.cancelarOferta(escolhida.rascunho_id);
+          ofertasContagem.definir(r.abertas.length);
+          ofertasContagem.definirMinhas(r.minhas);
+          router.back();
+        } catch (e) { Alert.alert('Não deu', e instanceof api.ErroRede ? 'Sem conexão. Desistir precisa de sinal.' : (e as Error).message); }
+      } },
+    ]);
+  };
+
   const passoParada = async (p: Parada, tipo: 'DESLOCAMENTO' | 'CHEGADA') => {
     await registrarPasso(p, tipo);
     await carregar();
@@ -288,6 +314,7 @@ export default function DetalheRota() {
     const retorno = rotuloRetorno(p);
     return (
       <>
+        {p.agendado ? <Text style={[s.avisoParada, { color: cores.alerta, fontWeight: '700' }]}>📅 PEDIDO AGENDADO{textoAgendado(p)} — entregue só dentro do combinado.</Text> : null}
         {p.nivel_dificuldade && p.nivel_dificuldade >= 3 ? <Text style={[s.avisoParada, { color: cores.alerta }]}>⚠ Entrega demorada — reserve mais tempo aqui.</Text> : null}
         {retorno && ehPendente(p) ? <Text style={[s.avisoParada, { color: cores.alerta, fontWeight: '700' }]}>{retorno}{p.tentativas > 0 ? ` · ${p.tentativas}ª tentativa feita` : ''}</Text> : null}
         {p.motivo_texto ? <Text style={[s.avisoParada, { color: cores.perigo }]}>Motivo: {p.motivo_texto}</Text> : null}
@@ -413,8 +440,11 @@ export default function DetalheRota() {
         {rota.status === 'PLANEJADA' && !recusando ? (
           <View style={{ marginTop: 14 }}>
             <Deslizar titulo="Aceitar rota" icone="checkmark" onConfirmar={async () => { await acaoRota('aceitar', 'ACEITA'); }} desabilitado={ocupado} />
-            <Pressable onPress={() => setRecusando(true)} style={{ marginTop: 10 }}><Text style={s.link}>Não posso fazer esta rota (recusar)</Text></Pressable>
+            {escolhida ? null : <Pressable onPress={() => setRecusando(true)} style={{ marginTop: 10 }}><Text style={s.link}>Não posso fazer esta rota (recusar)</Text></Pressable>}
           </View>
+        ) : null}
+        {escolhida && (rota.status === 'PLANEJADA' || rota.status === 'ACEITA') ? (
+          <Pressable onPress={desistir} style={{ marginTop: 10 }}><Text style={s.link}>Desistir desta rota</Text></Pressable>
         ) : null}
         {recusando ? (
           <View style={{ marginTop: 12 }}>

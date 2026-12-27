@@ -74,6 +74,22 @@ class TestCarregarRetrato(unittest.TestCase):
             self.assertEqual(ps.carregar_retrato_stokki(db), ({"PS-40001": "Open"}, "19/10 22:18"))
             self.assertEqual(ps.carregar_retrato_stokki(Path(d) / "vazio.db"), ({}, None))
 
+    def test_padrao_puro_em_espera_nao_barra_mas_outro_embarcador_barra(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "dados.db"
+            conn = vigia_banco.conectar(db)
+            for cod, emb, st in (("PS-1", "PADRAO PURO LTDA", "On hold"), ("PS-2", "OUTRO LTDA", "On hold"),
+                                 ("PS-3", "PADRAO PURO LTDA", "Separating")):
+                conn.execute("INSERT INTO vigia_stokki_abertos (codigo, embarcador, status_stokki, primeira_vez_em, "
+                             "ultima_vez_em) VALUES (?, ?, ?, '2026-12-21 08:00:00', '2026-12-21 08:00:00')",
+                             (cod, emb, st))
+            conn.commit()
+            conn.close()
+            retrato, _ = ps.carregar_retrato_stokki(db)
+            self.assertEqual(retrato, {"PS-2": "On hold", "PS-3": "Separating"})
+            prontos, nao = ps.separar_prontos([{"code": "#PS-1"}, {"code": "#PS-2"}], retrato, chave="code")
+            self.assertEqual(([p["code"] for p in prontos], [n["code"] for n in nao]), (["#PS-1"], ["#PS-2"]))
+
 
 if __name__ == "__main__":
     unittest.main()

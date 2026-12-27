@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-push-ofertas.service 2 min depois de cada rodada terminar
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

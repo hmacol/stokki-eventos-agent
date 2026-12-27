@@ -141,7 +141,7 @@ export default function RegistroParada() {
     });
 
   const carregar = useCallback(async () => {
-    const r = await carregarRotas();
+    const r = await carregarRotas(rotaId);
     const rota = r.rotas.find((x) => x.id === rotaId);
     const achada = rota?.paradas.find((p) => p.id === paradaId) ?? null;
     setParada(achada);

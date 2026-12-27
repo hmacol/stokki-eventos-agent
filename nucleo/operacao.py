@@ -240,6 +240,7 @@ def montar_parada(conn: sqlite3.Connection, p: sqlite3.Row, mapa_nf: dict | None
             d["janela_inicio"] = d["janela_inicio"] or ped["horario_inicio"]
             d["janela_fim"] = d["janela_fim"] or ped["horario_fim"]
             d["destinatario_nome"] = d["destinatario_nome"] or ped["destinatario_nome"]
+    d["agendado"], d["agendado_para"] = _agendamento_da_parada(conn, p)
     d["comprovantes"] = [
         {"id": c["id"], "tipo": c["tipo"], "uuid": c["uuid"], "capturado_em": c["capturado_em"],
          "validacao": c["resultado_validacao"]}
@@ -256,6 +257,28 @@ def montar_parada(conn: sqlite3.Connection, p: sqlite3.Row, mapa_nf: dict | None
     d["nf"] = nf_pedido.nf_do_codigo(p["codigo"], mapa_nf) if p["codigo"] else ""
     d["grupo_baixa"] = chave_grupo_baixa(conn, d)
     return d
+
+
+def _agendamento_da_parada(conn: sqlite3.Connection, p) -> tuple[bool, str | None]:
+    """Pedido agendado de verdade (Hugo, 20/12): data do cliente ou da equipe (EQUIPE/DIA_FIXO).
+    Data so AUTOMATICA (pedido que passou do corte) nao conta, senao quase toda parada viraria
+    "agendada". Sem tabela de origem no banco, a data conta como do cliente (regra de
+    roteirizacao/registro_dia_fixo.py). Retorna (agendado, "YYYY-MM-DD HH:MM" | None)."""
+    if not p["codigo"]:
+        return False, None
+    ped = conn.execute("SELECT agendamento_inicio FROM nucleo_pedidos WHERE codigo = ?", (p["codigo"],)).fetchone()
+    inicio = str(ped["agendamento_inicio"] or "").strip() if ped else ""
+    if len(inicio) < 10:
+        return False, None
+    if _tem_tabela(conn, "agendamentos_origem"):
+        import pedidos_dedicados   # tardio: fica na raiz do repo, fora do pacote nucleo
+        codigo = pedidos_dedicados.normalizar_codigo(p["codigo"])
+        origens = {r[0] for r in conn.execute(
+            "SELECT origem FROM agendamentos_origem WHERE data = ? AND (codigo = ? OR (service_id != 0 AND service_id = ?))",
+            (inicio[:10], codigo, p["service_id"] or 0))}
+        if "AUTOMATICO" in origens and not origens & {"EQUIPE", "DIA_FIXO"}:
+            return False, None
+    return True, inicio[:16].replace("T", " ")
 
 
 def _so_alnum(txt) -> str:
@@ -672,9 +695,11 @@ def aceitar_rota(conn: sqlite3.Connection, rota_id: int, agent_id: int, ocorrido
 
 
 def recusar_rota(conn: sqlite3.Connection, rota_id: int, agent_id: int, motivo: str | None,
-                 ocorrido_em: str | None = None, uuid: str | None = None) -> dict:
+                 ocorrido_em: str | None = None, uuid: str | None = None, exigir_liberada: bool = True) -> dict:
+    """`exigir_liberada=False`: desistência de rota escolhida (nucleo/desistencia_oferta.py), que vale antes do dia da rota."""
     rota = rota_do_motorista(conn, rota_id, agent_id)
-    _exigir_liberada(rota)
+    if exigir_liberada:
+        _exigir_liberada(rota)
     if rota["status"] not in (banco.ROTA_PLANEJADA, banco.ROTA_ACEITA):
         raise OperacaoInvalida(f"Rota já está {rota['status'].lower()} -- não dá mais pra recusar.", 409)
     motivo = (motivo or "").strip()[:500] or None
@@ -1202,11 +1227,17 @@ def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
             abertas.append(item)
         elif o["status"] == "ESCOLHIDA" and o["escolhido_por"] == agent_id:
             item["aplicada"] = o["aplicado_em"] is not None
+            # Rascunho ja enviado: o app tira a escolhida das "Proximas rotas" quando a rota entra na lista dele.
+            rota = ofertas_rota_enviada.rota_do_rascunho(conn, o["rascunho_id"])
+            if rota is not None and rota["status"] != banco.ROTA_CANCELADA and ofertas_rota_enviada.deixou_a_rota(conn, rota, agent_id):
+                continue        # a equipe trocou o motorista, ou ele recusou/desistiu depois de enviada
+            item["rota_id"] = rota["id"] if rota else None
             minhas.append(item)
     return {"abertas": sem_aceite["abertas"] + abertas, "minhas": sem_aceite["minhas"] + minhas}
 
 
-def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id: int, marketplace=None) -> dict:
+def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id: int, marketplace=None,
+                    ignorar_reserva: bool = False) -> dict:
     """Escolha de oferta pelo app.
 
     Com `marketplace` (nucleo/marketplace_remoto.ClienteMarketplace --
@@ -1230,6 +1261,13 @@ def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id:
         raise OperacaoInvalida("Essa rota não está disponível pra você.", 404)
     if not _onda_aberta(elegibilidade, _agora_utc_iso()):
         raise OperacaoInvalida("Essa rota ainda não está liberada pra você -- tente de novo em alguns minutos.", 403)
+    # Rota divulgada em grupos e reservada pelo link (nucleo/divulgacao_rota.py): enquanto a reserva
+    # vale, so quem reservou confirma (ignorar_reserva).
+    if not ignorar_reserva:
+        from nucleo import divulgacao_rota
+        reservada = divulgacao_rota.motivo_reservada(conn, rascunho_id)
+        if reservada:
+            raise OperacaoInvalida(reservada, 409)
     # Teto de escolhas por dia (Hugo, 03/09) -- espelho de
     # confirmacao_motoristas/app.py::_tentar_escolher.
     vagas = elegibilidade.get("vagas_restantes") or 1

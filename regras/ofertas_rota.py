@@ -35,6 +35,28 @@ STATUS_ESCOLHIDA = "ESCOLHIDA"
 STATUS_CANCELADA = "CANCELADA"
 
 
+# "Hugo Maçol Sousa (TESTE)": o Hugo confere no app toda oferta publicada (pedido de 23/12).
+AGENT_ID_USUARIO_TESTE = 28438
+
+
+def incluir_usuario_teste(elegiveis: list[dict], visivel_a_partir_de: str) -> list[dict]:
+    """Devolve `elegiveis` com o usuário de teste na onda 0 (vê na hora), sem duplicar.
+    Se o catálogo já o traz elegível, a entrada dele vai pra onda 0 (senão esperaria a onda dele abrir);
+    se não traz, entra mesmo assim: ele só precisa ver a oferta."""
+    saida, achou = [], False
+    for e in elegiveis:
+        if e.get("agent_id") == AGENT_ID_USUARIO_TESTE:
+            e, achou = {**e, "onda": 0, "visivel_a_partir_de": visivel_a_partir_de}, True
+        saida.append(e)
+    if not achou:
+        saida.append({
+            "agent_id": AGENT_ID_USUARIO_TESTE, "telefone_ultimos4": None, "cpf": None,
+            "onda": 0, "visivel_a_partir_de": visivel_a_partir_de, "vagas_restantes": 1,
+            "rotas_curta": 0, "rotas_longa": 0, "prioridade_rodizio": False,
+        })
+    return saida
+
+
 def _conectar():
     _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(_DB_PATH)
@@ -263,6 +285,27 @@ def buscar_por_rascunho(rascunho_id: int) -> dict | None:
     try:
         linha = conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (rascunho_id,)).fetchone()
         return dict(linha) if linha else None
+    finally:
+        conn.close()
+
+
+def mudar_data_oferta(rascunho_id: int, nova_data: str) -> dict | None:
+    """Mudar data do rascunho (Hugo, 22/12): se o motorista ja escolheu a
+    rota pelo app (ESCOLHIDA), a data da oferta acompanha e sincronizado_em
+    volta pra NULL, pro proximo push_ofertas_vps reenviar. Devolve a linha;
+    oferta aberta, cancelada ou inexistente fica intacta e devolve None."""
+    conn = _conectar()
+    try:
+        cur = conn.execute(
+            "UPDATE ofertas_rota SET data_alvo = ?, sincronizado_em = NULL "
+            "WHERE rascunho_id = ? AND status = 'ESCOLHIDA'",
+            (nova_data, rascunho_id),
+        )
+        conn.commit()
+        if not cur.rowcount:
+            return None
+        linha = conn.execute("SELECT * FROM ofertas_rota WHERE rascunho_id = ?", (rascunho_id,)).fetchone()
+        return dict(linha)
     finally:
         conn.close()
 

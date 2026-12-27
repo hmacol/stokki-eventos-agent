@@ -78,6 +78,10 @@ def casar_opcao_stokki(opcoes_stokki: list, transp: dict) -> str:
     if not alvo:
         return ""
     cand = [(v, t) for v, t in opcoes_stokki if v and _norm(t) == alvo]
+    if cand:
+        # Nome IGUAL repetido (22/12, CLIENTE RETIRA da Padrão Puro: #stkkt-827 do cliente e
+        # #stkkt-61 global, mesmo CNPJ): a Stokki lista primeiro a do próprio cliente. Vale a 1ª.
+        return str(cand[0][0])
     if not cand:
         cand = [(v, t) for v, t in opcoes_stokki if v and len(_norm(t)) >= 4 and (alvo in _norm(t) or _norm(t) in alvo)]
     return str(cand[0][0]) if len(cand) == 1 else ""

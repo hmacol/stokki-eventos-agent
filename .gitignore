@@ -52,3 +52,5 @@ verificador_botoes/relatorios/
 aula_portal/saida/
 # ... e da aula da equipe (aula_equipe/gravar.py); vao pra dados/aula_equipe/ na VPS
 aula_equipe/saida/
+# ... e do video animado do fluxo PE -> entrega (aula_fluxo/gerar.py); vai pra dados/aula/ na VPS
+aula_fluxo/saida/

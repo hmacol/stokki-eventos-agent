@@ -134,6 +134,9 @@ class ColunaDaPlanilha(unittest.TestCase):
         self.assertEqual(te.casar_opcao_stokki(ops, {"nome": "RAPIDA SA"}), "10")
         self.assertEqual(te.casar_opcao_stokki(ops, {"nome": "Outra"}), "")
         self.assertEqual(te.casar_opcao_stokki([("10", "Rapida SA"), ("11", "Rapida SA Filial")], {"nome": "Rapida"}), "")
+        # nome igual repetido (caso CLIENTE RETIRA, 22/12): fica a 1ª da lista
+        dup = [("62", "OUTRA"), ("827", "CLIENTE RETIRA"), ("61", "CLIENTE RETIRA")]
+        self.assertEqual(te.casar_opcao_stokki(dup, {"nome": "Cliente Retira"}), "827")
 
 
 if __name__ == "__main__":
