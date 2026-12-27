@@ -127,6 +127,19 @@ class TestApurar(unittest.TestCase):
         self.assertEqual(r["por_situacao"], {"NO_PRAZO": 2, "SEM_DATA": 1})
         self.assertEqual(self._data("PS-1")["retroativa"], 1)
 
+    def test_coleta_que_ja_estava_acompanhada_sai_na_rodada_seguinte(self):
+        # producao 26/12: a primeira apuracao gravou 4 coletas antes de elas sairem do acompanhamento
+        coleta = "COLETA QUATRO ESTRELAS 10-11-2026"
+        self._pedido(coleta, 60, "EM_ROTA", criado="2026-11-10 07:00:00")
+        self.conn.commit()
+        with mock.patch.object(fatos, "_nao_e_pedido", return_value=False):
+            apurar.rodar(self.conn, self.agora)
+        self.assertIsNotNone(self._situacao(coleta))
+        resumo = apurar.rodar(self.conn, self.agora + timedelta(minutes=15))
+        self.assertIsNone(self._situacao(coleta))
+        self.assertEqual((self._desfecho(coleta)["desfecho"], resumo["erros"]), ("SEM_REGISTRO", 0))
+        self.assertIsNotNone(self._situacao("PS-1"))
+
     def test_pedido_novo_depois_da_primeira_carga_nao_e_retroativo(self):
         apurar.rodar(self.conn, self.agora)
         self._novo_pedido("PS-50")

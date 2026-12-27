@@ -3220,6 +3220,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    apurar.py     rotina de 15 min (python -m agente_logistica.apurar; --resumo só calcula, não grava):
                  garante a data devida, aplica os eventos, grava a situação e fecha com desfecho quem saiu.
    fatos.py      lê núcleo, vigia, retrato da Stokki e portal e devolve um dict por pedido-base.
+                 Coleta no cliente e lançamento manual (código começando por "COLETA" ou "LANC-") ficam
+                 fora: não são pedido.
    data_devida.py regra pura (data do cliente, dia fixo da região, 3º dia útil na Grande SP ou sem data).
    datas.py      grava a data (a original nunca muda), eventos que mudam a vigente e correção manual.
    situacao.py   regra pura: NO_PRAZO, EM_RISCO (perdeu um marco de horário), ATRASADO ou SEM_DATA.

@@ -141,6 +141,18 @@ class TestFatos(unittest.TestCase):
         self.assertEqual(f["service_id"], 101)
         self.assertNotIn("PS-1-R1", self._por_base())
 
+    def test_coleta_e_lancamento_manual_nao_sao_pedido_acompanhado(self):
+        coleta = "COLETA QUATRO ESTRELAS 11-11-2026"   # servico que a Fresh cria na rota, sem pedido na Stokki
+        self._pedido(coleta, 60, "EM_ROTA")
+        self._parada(coleta, self._rota(HOJE, iniciada="2026-11-11 08:00:00"))
+        self._pedido("coleta avulsa 7", 61)
+        self._pedido("LANC-CRISTIANO-031126-PS42982-R1", 62, "EM_ROTA")   # lancamento manual, mesmo citando um pedido
+        self._pedido("LANC-R1-111226-01", 63, "INSUCESSO")
+        self.conn.commit()
+        bases = self._por_base()
+        self.assertEqual([b for b in bases if not b.startswith("PS-")], [])
+        self.assertIn("PS-11", bases)
+
     def test_codigo_combinado_vira_duas_linhas(self):
         self.assertLessEqual({"PS-2", "PS-3"}, set(self._por_base()))
 

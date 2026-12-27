@@ -50,11 +50,19 @@ def coletar(conn: sqlite3.Connection, agora: datetime, *, ajustes_cliente: dict 
     por_base: dict[str, list[dict]] = {}
     for f in coletar_fatos(conn, agora.date()):
         for base in codigos_base(f["codigo"]):
-            por_base.setdefault(base, []).append(f)
+            if not _nao_e_pedido(base):
+                por_base.setdefault(base, []).append(f)
 
     dados = _carregar(conn, agora.date())
     montados = (_montar(conn, base, fatos, dados, ajustes_cliente, catalogo) for base, fatos in por_base.items())
     return [m for m in montados if m]
+
+
+def _nao_e_pedido(base: str) -> bool:
+    """Servico da rota sem pedido na Stokki nem data devida ao cliente: a coleta que a Fresh faz no cliente
+    ("COLETA QUATRO ESTRELAS 23-12-2026") e o lancamento manual ("LANC-CRISTIANO-031126-PS42982"). Ficam fora
+    do acompanhamento (Hugo, 26/12/2026)."""
+    return base.upper().startswith(("COLETA", "LANC-"))
 
 
 def _carregar_catalogo(conn: sqlite3.Connection) -> CatalogoTransportadoras | None:
