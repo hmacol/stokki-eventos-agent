@@ -262,7 +262,7 @@ class TestPedido(Base):
         self.baixar("PS-100", recebedor="Maria 11 97777-6666")
         r = fer.consultar_pedido(self.ctx(), "PS-100")
         self.assertEqual(r["observacoes"], "Tel.[omitido] ou [omitido]. Cobrar R$ [omitido] na entrega, "
-                                           "nota de [omitido]; cobrar [omitido] pedido 123")
+                                           "nota de [omitido]; cobrar [omitido] pedido [omitido]")
         self.assertEqual(r["recebedor"], "Maria [omitido]")
 
     def test_nivel_provisorio_e_marcado(self):
@@ -485,9 +485,9 @@ class TestFronteira(Base):
         self.limpar({
             "cobrar 1500.00": f"cobrar {x}", "98765.43": x, "valor 1500": f"valor {x}", "500,00/1000,00": x,
             "pagar 1.500,00/1.800,00": f"pagar {x}", "cobrar 1500,00/2": f"cobrar {x}/{x}",
-            "28/12-1500,00": f"28/12-{x}", "cobrar 1500,00 pedido 123": f"cobrar {x} pedido 123",
+            "28/12-1500,00": f"28/12-{x}", "cobrar 1500,00 pedido 123": f"cobrar {x} pedido {x}",
             "cobrar 1500,00 notas em anexo": f"cobrar {x} notas em anexo", "taxa 80,00 pallet": f"taxa {x} pallet",
-            "descarga 150,00 caixa": f"descarga {x} caixa", "Cobrar 1.500,00 NF 1234": f"Cobrar {x} NF 1234",
+            "descarga 150,00 caixa": f"descarga {x} caixa", "Cobrar 1.500,00 NF 1234": f"Cobrar {x} NF {x}",
             "cobrar 1.500,00 dia 28/12": f"cobrar {x} dia 28/12", "1.500,00/2.000,00": x,
             "valores 1500 e 2000": f"valores {x} e {x}", "cobrar 1500/2000": f"cobrar {x}",
             "valor 1500/2000": f"valor {x}", "frete 1500": f"frete {x}", "total 1500": f"total {x}",
@@ -503,7 +503,7 @@ class TestFronteira(Base):
             # ate 3 palavras entre o anuncio e o primeiro numero
             "valor da nota: 1500": f"valor da nota: {x}", "cobrar do cliente 1500": f"cobrar do cliente {x}",
             "valor total da nota fiscal 1500": f"valor total da nota fiscal {x}",
-            "cobrar 1.500,00 NF 1234": f"cobrar {x} NF 1234", "valor-1500": f"valor-{x}",
+            "cobrar 1.500,00 NF 1234": f"cobrar {x} NF {x}", "valor-1500": f"valor-{x}",
             "receber na doca 3": f"receber na doca {x}", "taxa de entrega no dia 5": f"taxa de entrega no dia {x}",
             # faixa so isenta depois de "receber"
             "valor de 10 a 20": f"valor de {x} a {x}", "taxa de 10 a 20": f"taxa de {x} a {x}",
@@ -518,10 +518,34 @@ class TestFronteira(Base):
             # excecao so depois de "receber" e "total", ate 3 digitos e sem outro numero em seguida
             "cobrar 1500 notas": f"cobrar {x} notas", "cobrar do cliente 3 caixas": f"cobrar do cliente {x} caixas",
             "taxa 80 pallet": f"taxa {x} pallet", "valor 2 kg": f"valor {x} kg", "frete 10 caixas": f"frete {x} caixas",
-            "receber 1500 notas": f"receber {x} notas", "receber 2 notas 123": f"receber {x} notas 123",
-            "total 5 cx 10": f"total {x} cx 10", "receber 10 a 20 reais": f"receber {x} a {x} reais",
+            "receber 1500 notas": f"receber {x} notas", "receber 2 notas 123": f"receber {x} notas {x}",
+            "total 5 cx 10": f"total {x} cx {x}", "receber 10 a 20 reais": f"receber {x} a {x} reais",
             "receber R$ 10 a 20": f"receber R$ {x} a {x}", "total de 1200 caixas": f"total de {x} caixas",
-            "total de 8 às 12": f"total de {x} às {x}", "valor a receber 3 caixas": f"valor a receber {x} caixas"})
+            "total de 8 às 12": f"total de {x} às {x}",
+            # alcance: todo numero ate 3 palavras depois do anuncio sai, e cada numero devolve o saldo
+            "R$ 80/90": f"R$ {x}/{x}", "cobrar 3 caixas, 1500": f"cobrar {x} caixas, {x}",
+            "cobrar 2 pallets e 1500": f"cobrar {x} pallets e {x}",
+            "pagar 2 volumes / 1500": f"pagar {x} volumes / {x}",
+            "frete 10 caixas, 1500": f"frete {x} caixas, {x}", "taxa 2 kg e 80": f"taxa {x} kg e {x}",
+            "cobrar 2 horas e 150": f"cobrar {x} horas e {x}", "receber 1500 notas, 2000": f"receber {x} notas, {x}",
+            "cobrar 3 notas 1500": f"cobrar {x} notas {x}", "cobrar 2 x 1500": f"cobrar {x} x {x}",
+            "valor 1 500": f"valor {x} {x}", "receber 2 notas: 1500": f"receber {x} notas: {x}",
+            "Cobrar 1.500,00 dia 28/12": f"Cobrar {x} dia 28/12",
+            "valor 1 a b c 2 d e f 3 g h i j 4": f"valor {x} a b c {x} d e f {x} g h i j 4",
+            "cobrar 28/12 14h 1500": f"cobrar 28/12 14h {x}", "cobrar 1500, receber 350": f"cobrar {x}, receber {x}",
+            # a quebra de linha zera o saldo: o numero logo depois ainda sai
+            "valor\n1500": f"valor\n{x}", "Valor:\n1500": f"Valor:\n{x}", "cobrar\n1500": f"cobrar\n{x}",
+            "valor\r\n (1500)": f"valor\r\n ({x})",
+            # numero colado em letra e hifen so fica quando e codigo de pedido (1 a 4 maiusculas)
+            "cobrar do cliente-1500": f"cobrar do cliente-{x}", "valor da nota-1500": f"valor da nota-{x}",
+            "cobrar cliente–1500": f"cobrar cliente-{x}", "valor ps-1500": f"valor ps-{x}",
+            "valor NOTAS-1500": f"valor NOTAS-{x}", "TAXA-80": f"TAXA-{x}", "valor 2PS-1500": f"valor {x}PS-{x}",
+            "valor PS-1-R2 1500": f"valor PS-1-R2 {x}",
+            # "receber" e "total" dentro de alcance aberto por palavra sempre dinheiro reabrem, mas sem excecao
+            "valor a receber 3 caixas": f"valor a receber {x} caixas", "valor total 12 volumes": f"valor total {x} volumes",
+            "frete a receber de 8 a 12": f"frete a receber de {x} a {x}", "valor a receber 350": f"valor a receber {x}",
+            "cobrar frete, receber 2 pallets": f"cobrar frete, receber {x} pallets",
+            "R$ a receber 2 pallets": f"R$ a receber {x} pallets"})
         self.assertIsNone(fer._sem_contato_nem_dinheiro("  "))
 
     def test_limpeza_nao_estraga_formato_seguro(self):
@@ -538,10 +562,19 @@ class TestFronteira(Base):
                       "receber das 8h às 12h", "receber 14:00", "receber 3 caixas", "PS-46954-R1",
                       "receber 1 caixa", "receber até 14.30h", "Doca 3 – fundos",
                       # anuncio que nao alcanca: 4 palavras, outra linha, codigo, hora; quantidade depois de receber/total
-                      "valor da nota fiscal anexa 5", "valor\n1500",
+                      "valor da nota fiscal anexa 5",
                       "cobrar do cliente\ndoca 3",
                       "receber 3 notas", "total de 12 volumes", "receber 2 pallets", "total 15 kg",
-                      "receber 3 caixas e 2 pallets", "receber das 8 às 12", "valor do pedido PS-46954", "taxa 14:30", "frete 14h"):
+                      "receber 3 caixas e 2 pallets", "receber das 8 às 12", "valor do pedido PS-46954", "taxa 14:30",
+                      "frete 14h",
+                      # alcance: a 4a palavra e a palavra depois da quebra de linha fecham; codigo de pedido e formato
+                      # protegido gastam saldo como palavra; o ultimo anuncio e o que vale
+                      "cobrar frete do pedido PS-46954", "valor\ndoca 3", "taxa de entrega paga pelo cliente doca 3",
+                      "receber dia 28/12 3 caixas", "receber 28/12 das 8h às 12h doca 3", "valor pedido PS-1-R2",
+                      "valor PE-123", "cobrar 28/12 14h 10:00 30/12 5", "valor PS-1 PS-2 PS-3 da doca 4",
+                      "total a receber 15 kg", "receber 3 caixas\n2 pallets",
+                      # o alcance sempre dinheiro ja fechou: "receber" abre outro, com excecao
+                      "valor da nota fiscal anexa, receber 3 caixas"):
             with self.subTest(texto):
                 self.assertEqual(fer._sem_contato_nem_dinheiro(texto), texto)
 
@@ -561,7 +594,8 @@ class TestFronteira(Base):
         hostis = {"R$: e 1 e": lambda n: "R$:" * (n // 7) + "1 e " * (n // 7), "R$:": lambda n: "R$:" * (n // 3),
                   "(": lambda n: "(" * n, "valor": lambda n: "valor " * (n // 6), "1 ": lambda n: "1 " * (n // 2),
                   "1-": lambda n: "1-" * (n // 2), "cobrar de": lambda n: "cobrar de " * (n // 10) + "1500",
-                  "9": lambda n: "9" * n, "a1": lambda n: "a1" * (n // 2)}
+                  "9": lambda n: "9" * n, "a1": lambda n: "a1" * (n // 2),
+                  "cobrar 1": lambda n: "cobrar 1 " * (n // 9), "valor\\n": lambda n: "valor\n" * (n // 6)}
         for nome, gerar in hostis.items():
             for tamanho in (2000, 32000):
                 with self.subTest(nome, tamanho=tamanho):

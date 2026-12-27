@@ -109,12 +109,13 @@ _COM_CIFRAO = re.compile(rf"R\$\s*({_NUMERO})", re.IGNORECASE)
 _EM_REAIS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO})\s*rea(?:is|l)\b", re.IGNORECASE)
 _DUAS_CASAS = re.compile(rf"(?<!\d)(?<!\d[.,])({_NUMERO}(?<=[.,]\d\d))(?!\d)"
                          r"(?!\s*(?:%|(?:kg|g|l|ml|cm|mm|m|km|t|ton)\b))", re.IGNORECASE)
-_PEDACO = re.compile(rf"(?P<cifrao>R\$)|(?P<numero>{_NUMERO})|(?P<palavra>(?:(?!R\$)[^\W\d_])+)|(?P<linha>[\r\n])",
-                     re.IGNORECASE)
+_PEDACO = re.compile(rf"(?P<cifrao>R\$)|(?P<numero>{_NUMERO})|(?P<palavra>(?:(?!R\$)[^\W\d_])+)|(?P<linha>[\r\n])"
+                     rf"|{_PROTEGIDO}", re.IGNORECASE)
 _SEMPRE_DINHEIRO = {"valor", "valores", "cobrar", "pagar", "pagamento", "preço", "preco", "frete", "taxa"}
-_ALCANCE = 3   # palavras entre o anuncio e o numero, sem contar "de"
-_PROXIMO_DA_LISTA = re.compile(r"\s*(?:[,/]|\b(?:e|ou|a|às|as|até|ate)\b)[\s,/]*(?:(?:e|ou)\s+)?(?=\d)", re.IGNORECASE)
-_SEM_NUMERO_DEPOIS = rf"(?!(?:(?![\r\n,/]){_SEPARADOR})*\d)"   # depois de "," ou "/" o numero ja e o proximo da lista
+_AMBIGUAS = {"receber", "total"}   # so depois delas a quantidade, a medida e a hora por extenso ficam
+_ALCANCE = 3   # saldo de palavras que o anuncio alcanca, sem contar "de"; cada numero devolve o saldo
+_CODIGO_PEDIDO = re.compile(r"(?<!\d)[A-Z]{1,4}-\d+(?:-[A-Z]\d+)*")   # "PS-46954", "PS-1-R2"; so maiusculas
+_SEM_NUMERO_DEPOIS = rf"(?!(?:(?![\r\n,/]){_SEPARADOR})*\d)"   # com "," ou "/" no meio o numero nao vem direto
 _HORA_OU_MEDIDA = re.compile(r"(?:\s*(?:h|hs|hrs|horas?|min|minutos|kg|g|cm|mm|m|l|cx|vol|un)\b|:\d\d)"
                              + _SEM_NUMERO_DEPOIS, re.IGNORECASE)
 _QUANTIDADE = r"\s*(?:caixa|volume|unidade|pallet|palete|nota|nf|via|pedido|pessoa|dia){}\b" + _SEM_NUMERO_DEPOIS
@@ -136,41 +137,41 @@ def _fim_do_que_nao_e_dinheiro(numero: str, texto: str, fim: int, aceita_faixa: 
 
 
 def _anunciados(texto: str) -> list[tuple[int, int]]:
-    """O primeiro numero ate 3 palavras depois de "valor", "receber" etc., na mesma linha, e os seguintes da mesma
-    lista. Uma passada so: cada numero e visto uma vez, por mais anuncios que cheguem nele. So "receber" e "total"
-    aceitam hora, medida e quantidade; faixa, so "receber"."""
-    trechos, posicao, anterior_anuncia = [], 0, False
-    nenhum = {"sempre": -1, "receber": -1, "total": -1}
-    falta = dict(nenhum)   # quantas palavras cada anuncio ainda alcanca; negativo = nao alcanca
+    """Os numeros ao alcance de "valor", "receber", "R$" etc. Uma passada so, da esquerda para a direita: o anuncio
+    abre o alcance com saldo de 3 palavras ("de" nao gasta; formato protegido e codigo de pedido gastam como
+    palavra; quebra de linha zera o saldo) e todo numero, omitido ou nao, devolve o saldo. So "receber" e "total"
+    deixam ficar hora, medida e quantidade (faixa, so "receber"), e so fora de alcance aberto por "valor", "R$" etc."""
+    trechos, posicao, quem, saldo, fica_ate = [], 0, None, 0, 0   # quem abriu o alcance; None = fechado
     while pedaco := _PEDACO.search(texto, posicao):
         posicao = pedaco.end()
-        if pedaco["linha"]:
-            falta = dict(nenhum)
-        elif pedaco["cifrao"]:
-            falta["sempre"], anterior_anuncia = _ALCANCE, True
-        elif pedaco["palavra"]:
-            palavra = pedaco["palavra"].lower()
-            if palavra != "de":
-                falta = {quem: n - 1 for quem, n in falta.items()}
-            quem = "sempre" if palavra in _SEMPRE_DINHEIRO else palavra
-            anterior_anuncia = quem in falta
-            if anterior_anuncia:
-                falta[quem] = _ALCANCE
-        elif max(falta.values()) >= 0:
-            inicio = pedaco.start()
-            if not anterior_anuncia and inicio > 1 and texto[inicio - 1] == "-" and texto[inicio - 2].isalpha():
-                continue   # "PS-46954" nao e numero solto
-            aceita = falta["sempre"] < 0
-            numero = pedaco
-            while numero:
-                fim = _fim_do_que_nao_e_dinheiro(numero.group(), texto, numero.end(), falta["total"] < 0) if aceita else None
-                if fim is None:
-                    fim = numero.end()
-                    trechos.append(numero.span())
-                posicao = fim
-                proximo = _PROXIMO_DA_LISTA.match(texto, fim)
-                numero = proximo and _PEDACO.match(texto, proximo.end())
-            falta = dict(nenhum)
+        palavra = (pedaco["palavra"] or "").lower()
+        if pedaco["cifrao"] or palavra in _SEMPRE_DINHEIRO or palavra in _AMBIGUAS:
+            # vale o mais restrito: "receber" dentro do alcance de "valor" reabre, mas continua sem excecao
+            quem, saldo = palavra if palavra in _AMBIGUAS and quem != "sempre" else "sempre", _ALCANCE
+        elif quem is None:
+            continue
+        elif pedaco["linha"]:
+            saldo = 0   # o numero logo depois ainda e alcancado; uma palavra fecha
+        elif pedaco["numero"]:
+            saldo = _ALCANCE
+            if pedaco.start() < fica_ate:
+                continue   # o fim da faixa ("receber de 8 às 12") fica junto com o comeco
+            fim = None
+            if quem != "sempre":
+                fim = _fim_do_que_nao_e_dinheiro(pedaco.group(), texto, posicao, quem == "receber")
+            if fim is None:
+                trechos.append(pedaco.span())
+            else:
+                fica_ate = fim
+        else:   # palavra, codigo de pedido ou formato protegido
+            codigo = _CODIGO_PEDIDO.match(texto, pedaco.start()) if palavra else None
+            if codigo:
+                posicao = codigo.end()   # o codigo fica inteiro
+            elif palavra == "de":
+                continue
+            if saldo == 0:
+                quem = None
+            saldo -= 1
     return trechos
 
 
