@@ -2243,6 +2243,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            ao embarcador, ordem final por base (retorno e parcial só com a palavra do embarcador
                            ou a orientação da equipe, citada em oração inteira),
                            horário 7h-19h e teto por caso. Funções puras; ainda sem quem chame. Teste: test_travas_assistente.py.
+ ferramentas_assistente.py Ferramentas do agente do assistente (27/12). Consultas: motorista, rota, pedido, ofertas e
+                           despesas, só do dono do grupo do caso; pedido sai sem telefone nem dinheiro; negada devolve
+                           {"recusado": motivo}. Nível, horário e dias saem da mesma planilha e ajustes do planejamento.
+                           Ainda sem quem chame. Teste: test_ferramentas_consulta.py.
  interprete_whatsapp.py    A IA que lê a mensagem e devolve só a ficha (motorista e embarcador); não decide nem envia.
                            Testes: test_assistente_whatsapp_*.py, test_ouvidos_whatsapp.py, test_interprete_whatsapp.py.
  grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).
