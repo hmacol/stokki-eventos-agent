@@ -34,6 +34,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from typing import Iterator
 
 from bs4 import BeautifulSoup
@@ -423,6 +424,23 @@ def _extrair_blocos_endereco(soup: BeautifulSoup) -> dict:
     return resultado
 
 
+_NOMES_UF = {
+    "AC": "Acre", "AL": "Alagoas", "AP": "Amapá", "AM": "Amazonas", "BA": "Bahia", "CE": "Ceará",
+    "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MT": "Mato Grosso",
+    "MS": "Mato Grosso do Sul", "MG": "Minas Gerais", "PA": "Pará", "PB": "Paraíba", "PR": "Paraná",
+    "PE": "Pernambuco", "PI": "Piauí", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte",
+    "RS": "Rio Grande do Sul", "RO": "Rondônia", "RR": "Roraima", "SC": "Santa Catarina",
+    "SP": "São Paulo", "SE": "Sergipe", "TO": "Tocantins",
+}
+
+
+def _sem_acento(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().strip().lower()
+
+
+_UF_POR_NOME = {_sem_acento(nome): uf for uf, nome in _NOMES_UF.items()}
+
+
 def _parsear_bloco_address(tag) -> dict | None:
     """
     Parseia uma tag <address> do Stokki para um dict estruturado.
@@ -482,6 +500,16 @@ def _parsear_bloco_address(tag) -> dict | None:
             resultado["cidade"] = m_cidade.group(1).strip()
             resultado["uf"] = m_cidade.group(2).strip()
             resultado["cep"] = (m_cidade.group(3) or "").strip()
+            continue
+
+        # "Cidade - Estado por extenso, CEP": o cadastro feito pelo envio por
+        # planilha grava o estado por extenso (PS-47556, 22/12)
+        m_extenso = re.match(r"^(.+)\s*[-–]\s*([^,\d]+?)\s*,?\s*([\d.\-]+)?$", linha)
+        uf_extenso = _UF_POR_NOME.get(_sem_acento(m_extenso.group(2))) if m_extenso else None
+        if uf_extenso and not resultado["cidade"]:
+            resultado["cidade"] = m_extenso.group(1).strip()
+            resultado["uf"] = uf_extenso
+            resultado["cep"] = (m_extenso.group(3) or "").strip()
             continue
 
         # Tudo mais é endereço (logradouro, número, complemento)

@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block titulo %}{{ cad.titulo }}{% endblock %}
+
+{% block estilo_extra %}
+<style>
+  main { max-width: 1200px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitulo { color: var(--texto-suave); font-size: 13px; margin: 0 0 18px; }
+  .barra { display: flex; justify-content: space-between; align-items: center; margin: 0 0 14px; gap: 12px; flex-wrap: wrap; }
+  .barra input[type=search] { padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; font-size: 13px; min-width: 240px; }
+  .tabela-wrap { overflow-x: auto; background: var(--superficie); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; min-width: 640px; }
+  th, td { text-align: left; padding: 10px 14px; font-size: 13px; border-bottom: 1px solid var(--borda); vertical-align: top; }
+  th { color: var(--texto-suave); font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.4px; }
+  tr:last-child td { border-bottom: none; }
+  td.longo { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sim { color: #15803D; font-weight: 700; }
+  .nao { color: var(--texto-suave); }
+  .btn { padding: 8px 14px; border: none; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; background: var(--primaria); }
+  .btn.sec { background: transparent; color: var(--primaria); border: 1px solid var(--borda); }
+  .btn.perigo { background: transparent; color: var(--erro); border: 1px solid var(--borda); }
+  .acoes { display: flex; gap: 6px; white-space: nowrap; }
+  dialog { border: none; border-radius: 12px; padding: 22px; width: min(520px, 94vw); max-height: 90vh; overflow-y: auto; }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog h2 { margin: 0 0 14px; font-size: 16px; }
+  dialog label.campo { display: block; font-size: 12px; color: var(--texto-suave); margin: 12px 0 4px; }
+  dialog input[type=text], dialog select, dialog textarea { width: 100%; padding: 8px; border: 1px solid var(--borda); border-radius: 6px; font-size: 13px; box-sizing: border-box; font-family: inherit; }
+  dialog .marcar { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; }
+  dialog .dica { font-size: 12px; color: var(--texto-suave); margin: 4px 0 0; }
+  dialog .rodape { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .erro-form { color: var(--erro); font-size: 12px; margin-top: 10px; min-height: 16px; }
+  .hist-item { border-bottom: 1px solid var(--borda); padding: 8px 0; font-size: 12px; }
+  .hist-item pre { margin: 4px 0 0; white-space: pre-wrap; color: var(--texto-suave); }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<h1>{{ cad.titulo }}</h1>
+<p class="subtitulo">{{ cad.descricao }}</p>
+
+<div class="barra">
+  <input type="search" id="busca" placeholder="Buscar…" oninput="pintar()">
+  {% if cad.pode_criar %}<button class="btn" onclick="abrirForm()">+ Novo</button>{% endif %}
+</div>
+
+<div class="tabela-wrap">
+  <table>
+    <thead><tr id="cabecalho"></tr></thead>
+    <tbody id="corpo"><tr><td colspan="99" style="text-align:center;padding:30px;color:var(--texto-suave)">Carregando…</td></tr></tbody>
+  </table>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" onsubmit="return false">
+    <h2 id="dlg-titulo"></h2>
+    <div id="campos"></div>
+    <div class="erro-form" id="erro-form"></div>
+    <div class="rodape">
+      <button type="button" class="btn sec" onclick="document.getElementById('dlg').close()">Cancelar</button>
+      <button type="button" class="btn" onclick="salvar()">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-hist">
+  <h2>Histórico de alterações</h2>
+  <div id="hist-corpo"></div>
+  <div class="rodape"><button type="button" class="btn sec" onclick="document.getElementById('dlg-hist').close()">Fechar</button></div>
+</dialog>
+
+<script>
+const CAD = {{ cad|tojson }};
+const URLS = {{ urls|tojson }};
+let itens = [], editando = null;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function celula(campo, valor) {
+  if (campo.tipo === "sim_nao") return `<td>${valor ? '<span class="sim">Sim</span>' : '<span class="nao">Não</span>'}</td>`;
+  if (valor === null || valor === undefined || valor === "") return '<td class="nao">—</td>';
+  const longo = campo.tipo === "multilinha" || campo.tipo === "json";
+  return `<td class="${longo ? "longo" : ""}" ${longo ? `title="${esc(valor)}"` : ""}>${esc(valor)}</td>`;
+}
+
+function pintar() {
+  const q = document.getElementById("busca").value.trim().toLowerCase();
+  document.getElementById("cabecalho").innerHTML =
+    CAD.campos.map(c => `<th>${esc(c.rotulo)}</th>`).join("") + "<th></th>";
+  const vis = itens.map((it, i) => [it, i]).filter(([it]) =>
+    !q || CAD.campos.some(c => String(it[c.nome] ?? "").toLowerCase().includes(q)));
+  document.getElementById("corpo").innerHTML = vis.length ? vis.map(([it, i]) => `
+    <tr>${CAD.campos.map(c => celula(c, it[c.nome])).join("")}
+      <td class="acoes">
+        <button class="btn sec" onclick="abrirForm(${i})">Editar</button>
+        <button class="btn sec" onclick="verHistorico(${i})">Histórico</button>
+        ${CAD.pode_excluir ? `<button class="btn perigo" onclick="excluir(${i})">Excluir</button>` : ""}
+      </td></tr>`).join("")
+    : `<tr><td colspan="99" style="text-align:center;padding:30px;color:var(--texto-suave)">Nada por aqui.</td></tr>`;
+}
+
+async function carregar() {
+  const r = await fetch(URLS.lista, { credentials: "same-origin" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { document.getElementById("corpo").innerHTML = `<tr><td colspan="99">${esc(j.erro || "Falha ao carregar.")}</td></tr>`; return; }
+  itens = j.itens;
+  pintar();
+}
+
+function campoHtml(c, valor, bloqueado) {
+  const id = "f-" + c.nome, dis = bloqueado ? "disabled" : "";
+  const rotulo = `<label class="campo" for="${id}">${esc(c.rotulo)}${c.obrigatorio ? " *" : ""}</label>`;
+  const dica = c.dica ? `<p class="dica">${esc(c.dica)}</p>` : "";
+  if (c.tipo === "sim_nao") {
+    return `<div class="marcar"><input type="checkbox" id="${id}" ${valor ? "checked" : ""} ${dis}><label for="${id}">${esc(c.rotulo)}</label></div>${dica}`;
+  }
+  if (c.tipo === "opcoes") {
+    const ops = (valor && !c.opcoes.includes(valor) ? [valor, ...c.opcoes] : c.opcoes);
+    return rotulo + `<select id="${id}" ${dis}>${c.obrigatorio ? "" : '<option value=""></option>'}${ops.map(o => `<option ${o === valor ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>` + dica;
+  }
+  if (c.tipo === "multilinha" || c.tipo === "json") {
+    return rotulo + `<textarea id="${id}" rows="3" ${dis}>${esc(valor ?? "")}</textarea>` + dica;
+  }
+  return rotulo + `<input type="text" id="${id}" value="${esc(valor ?? "")}" ${dis}>` + dica;
+}
+
+function abrirForm(i) {
+  editando = i === undefined ? null : itens[i];
+  document.getElementById("dlg-titulo").textContent = (editando ? "Editar: " : "Novo: ") + CAD.titulo;
+  document.getElementById("campos").innerHTML = CAD.campos.filter(c => c.editavel).map(c =>
+    campoHtml(c, editando ? editando[c.nome] : null, !!editando && c.nome === CAD.chave)).join("");
+  document.getElementById("erro-form").textContent = "";
+  document.getElementById("dlg").showModal();
+}
+
+async function enviar(url, corpo) {
+  const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, j };
+}
+
+async function salvar() {
+  const corpo = {};
+  CAD.campos.filter(c => c.editavel).forEach(c => {
+    const el = document.getElementById("f-" + c.nome);
+    if (!el || el.disabled) return;
+    corpo[c.nome] = c.tipo === "sim_nao" ? el.checked : el.value;
+  });
+  if (editando) corpo.chave_original = editando[CAD.chave];
+  const { ok, j } = await enviar(URLS.salvar, corpo);
+  if (!ok) { document.getElementById("erro-form").textContent = j.erro || "Falha ao salvar."; return; }
+  document.getElementById("dlg").close();
+  carregar();
+}
+
+async function excluir(i) {
+  const it = itens[i];
+  if (!confirm("Excluir este registro? A exclusão fica no histórico.")) return;
+  const { ok, j } = await enviar(URLS.excluir, { chave: it[CAD.chave] });
+  if (!ok) { alert(j.erro || "Falha ao excluir."); return; }
+  carregar();
+}
+
+async function verHistorico(i) {
+  const it = itens[i];
+  const r = await fetch(URLS.historico + "?chave=" + encodeURIComponent(it[CAD.chave]), { credentials: "same-origin" });
+  const j = await r.json().catch(() => ({}));
+  const h = j.historico || [];
+  document.getElementById("hist-corpo").innerHTML = h.length ? h.map(x => `
+    <div class="hist-item"><b>${esc(x.acao)}</b> por ${esc(x.usuario || "—")} em ${esc(x.em)}
+      ${x.antes ? `<pre>Antes: ${esc(JSON.stringify(x.antes))}</pre>` : ""}
+      ${x.depois ? `<pre>Depois: ${esc(JSON.stringify(x.depois))}</pre>` : ""}</div>`).join("")
+    : '<p class="dica">Sem alterações feitas por esta tela.</p>';
+  document.getElementById("dlg-hist").showModal();
+}
+
+carregar();
+</script>
+{% endblock %}

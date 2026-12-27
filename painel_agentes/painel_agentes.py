@@ -79,7 +79,7 @@ from laboratorio_rotas import buscar_dados_laboratorio
 from planejamento_rotas import (
     buscar_dados_planejamento, buscar_pool_e_agendados, sincronizar_pool_agora, gerar_romaneio_pdf,
     carregar_documentos_do_rascunho, roteirizar_selecionados, incrementar_rascunhos_com_selecionados,
-    alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, avisar_escala_motoristas, avisar_escala_motoristas, cancelar_pedido, reagendar_pedido,
+    alocar_motoristas_rascunhos, desalocar_motoristas_rascunhos, avisar_escala_motoristas, avisar_escala_motoristas, cancelar_pedido, verificar_duplicados, reagendar_pedido,
     reagendar_pedidos, checar_reagendamento_dia_fixo, editar_endereco_pedido, editar_endereco_pedidos,
     editar_nivel_horario_pedido, dias_atendimento_pedido, editar_transportadora_pedidos, listar_transportadoras_terceiros,
     marcar_dedicados, remover_dedicados,
@@ -147,6 +147,19 @@ import compras
 def _carregar_config() -> dict:
     with open(_RAIZ / "config.yaml", encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def _adicionar_e_avisar(token, route_id, ids):
+    """Inclui pedidos na rota enviada (Vuupt) e avisa o motorista por push (agrupado, atras da chave)."""
+    import edicao_rota
+    resultado = edicao_rota.adicionar_pedidos(token, route_id, ids, position="end")
+    if resultado.get("ok"):
+        try:
+            from nucleo import push_motorista
+            push_motorista.avisar(route_id, "pedido_entrou", quantidade=len(ids) - len(resultado.get("falharam") or []))
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning("push pedido_entrou da rota %s nao agendado", route_id)
+    return resultado
 
 
 app = Flask(__name__)
@@ -1465,6 +1478,8 @@ def planejamento():
         motivos_exclusao=MOTIVOS_EXCLUSAO,
         # selo "sem carro" recalculado no card depois de trocar motorista/carro
         agentes_sem_carro=sorted(veiculos_regras.AGENTES_SEM_CARRO),
+        # botao "Divulgar em grupos" no card da rota OFERTADA (24/12)
+        divulgacao_grupos=chaves_sistema.ligado(_carregar_config(), "api_motorista.divulgacao_rotas.ativo"),
         # corte da roteirizacao: todos veem, so "total" (administrador) edita
         corte=corte_roteirizacao.detalhe_corte(),
         pode_editar_corte=g.nivel_acesso == "total",
@@ -1988,6 +2003,8 @@ def api_retornos():
     try:
         motoristas = retornos.listar_pendentes(
             conn, date.today(), agent_ids_excluir=retornos.agent_ids_lalamove(_carregar_config()))
+        # A caixa de alguns embarcadores so traz a NF: vai ao lado do PS (21/12).
+        nf_pedido.anotar_nf([p for m in motoristas for p in m["pedidos"]], conn=conn)
     finally:
         conn.close()
     return jsonify({"motoristas": motoristas, "motivos": retornos.motivos_validos()})
@@ -2061,6 +2078,8 @@ def retornos_descarga(descarga_id: int):
     conn = retornos.conectar()
     try:
         d = retornos.detalhar_descarga(conn, descarga_id)
+        if d:
+            nf_pedido.anotar_nf(d["itens"], conn=conn)
     finally:
         conn.close()
     return jsonify(d) if d else (jsonify({"erro": "descarga não encontrada"}), 404)
@@ -4035,6 +4054,27 @@ def pedidos_canhoto_vuupt(checklist_id):
     return send_file(caminho, mimetype="application/pdf")
 
 
+@app.route("/pedidos/canhoto/abrir/<codigo>")
+@requer_auth(niveis=_NIVEIS_LEITURA_CANHOTO)
+def pedidos_canhoto_abrir(codigo):
+    """Link direto pro canhoto do pedido entregue: redireciona pro primeiro que existir (Vuupt, manual,
+    app). So procura no clique, pra nao consultar a Vuupt ao montar a lista."""
+    codigo = codigo.strip().lstrip("#").upper()
+    if not _RE_CODIGO_CANHOTO.fullmatch(codigo):
+        abort(404)
+    from nucleo import banco as nucleo_banco
+    conn = nucleo_banco.conectar()
+    try:
+        itens = acoes_pedidos.comprovantes(
+            codigo, token=_carregar_config().get("vuupt_api", {}).get("token", ""), conn=conn)
+    finally:
+        conn.close()
+    for item in itens:
+        if not item["rotulo"].startswith("Foto do insucesso"):
+            return redirect(item["url"])
+    return f"Nenhum canhoto encontrado para {codigo}.", 404
+
+
 @app.route("/pedidos/canhoto/manual/<codigo>.pdf")
 @requer_auth(niveis=_NIVEIS_LEITURA_CANHOTO)
 def pedidos_canhoto_manual(codigo):
@@ -4090,6 +4130,17 @@ def api_torre_notificar_ocorrencia():
     return jsonify(resultado)
 
 
+@app.route("/api/planejamento/duplicados")
+@requer_auth(niveis=("total", "operador", "logistica", "leitura", "atendimento"))
+def api_duplicados_pool():
+    """Pedidos do pool com outra copia (original/reentrega), pra janela de aprovacao."""
+    try:
+        return jsonify({"grupos": verificar_duplicados(_parse_data_param())})
+    except Exception as e:
+        logging.getLogger(__name__).exception("Falha ao verificar duplicados do pool")
+        return jsonify({"erro": str(e)}), 500
+
+
 @app.route("/api/planejamento/pool")
 @requer_auth(niveis=("total", "operador", "logistica", "leitura", "atendimento"))
 def api_pool():
@@ -4115,6 +4166,7 @@ def api_pool():
         return jsonify({"erro": str(e)}), 500
     return jsonify({
         "pool": resultado["pool"],
+        "em_rota_de_outro_dia": resultado.get("em_rota_de_outro_dia", []),
         "pool_retiradas": resultado.get("pool_retiradas", []),
         "retrato_stokki_em": resultado.get("retrato_stokki_em"),
         # {codigo base: "Em separação"...} pras paradas já em rota (o selo da rota, Hugo 09/11): o
@@ -4732,6 +4784,175 @@ def api_despublicar_oferta():
     return jsonify({"ok": True, "rascunho": _rascunho_ou_404(rascunho_id)})
 
 
+def _divulgacao_grupos(acao):
+    """Janela "Divulgar em grupos" do card da rota OFERTADA (Hugo, 24/12; nucleo/divulgacao_rota.py).
+    `acao(divulgacao_rota, conn, config, usuario, body)` devolve o dict da resposta; recusa vira 400 com o motivo."""
+    from nucleo import banco as nucleo_banco, divulgacao_rota
+    from nucleo.operacao import OperacaoInvalida
+    config = _carregar_config()
+    if not divulgacao_rota.ligada(config):
+        return jsonify({"erro": "Divulgação em grupos desligada (api_motorista.divulgacao_rotas.ativo). Ligue na tela Liberações."}), 400
+    body = request.get_json(force=True, silent=True) or {}
+    conn = nucleo_banco.conectar()
+    try:
+        return jsonify({"ok": True, **acao(divulgacao_rota, conn, config, session.get("usuario") or g.nivel_acesso, body)})
+    except OperacaoInvalida as e:
+        return jsonify({"erro": e.mensagem}), e.codigo
+    except (KeyError, TypeError, ValueError) as e:
+        return jsonify({"erro": f"Pedido incompleto: {e}"}), 400
+    finally:
+        conn.close()
+
+
+@app.route("/api/planejamento/divulgar-rota/previa", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_previa():
+    """Mensagem, link, situacao da reserva e os grupos em que o WhatsApp da Fresh Log esta
+    (`grupos` None = o gateway nao respondeu; a mensagem ainda pode ser copiada)."""
+    def acao(dv, conn, config, usuario, body):
+        return {**dv.previa(conn, config, int(body["rascunho_id"])), "grupos": dv.grupos(conn, config)}
+    return _divulgacao_grupos(acao)
+
+
+@app.route("/api/planejamento/divulgar-rota/carro", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_carro():
+    """Popup "Qual carro divulgar?" (Hugo, 24/12): sem `tipo` so le; com `tipo` grava o carro desta publicacao.
+    A mensagem dos grupos e a pagina do link passam a mostrar esse carro e o valor dele."""
+    def acao(dv, conn, config, usuario, body):
+        rascunho_id = int(body["rascunho_id"])
+        if body.get("tipo"):
+            dv.definir_carro(conn, rascunho_id, str(body["tipo"]), usuario)
+        return dv.carros(conn, rascunho_id)
+    return _divulgacao_grupos(acao)
+
+
+NIVEIS_APROVACOES_DECIDIR = ("total", "operador", "logistica")
+NIVEIS_APROVACOES_VER = NIVEIS_APROVACOES_DECIDIR + ("leitura", "atendimento")
+
+
+@app.route("/aprovacoes")
+@requer_auth(niveis=NIVEIS_APROVACOES_VER)
+def aprovacoes_oferta():
+    """Pagina Aprovacoes (Hugo, 25/12; nucleo/escolha_oferta.py): fila de quem pegou rota ofertada e
+    espera a equipe confirmar ou recusar. O aviso do grupo da equipe traz o link com ?rota=<rascunho>.
+    Motorista fixo nao entra na fila: e confirmado sozinho pelo timer."""
+    return render_template("aprovacoes_oferta.html", pode_decidir=g.nivel_acesso in NIVEIS_APROVACOES_DECIDIR)
+
+
+@app.route("/api/aprovacoes")
+@requer_auth(niveis=NIVEIS_APROVACOES_VER)
+def api_aprovacoes():
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    chave = (_carregar_config().get("google_maps") or {}).get("api_key")
+    conn = nucleo_banco.conectar()
+    try:
+        return jsonify(escolha_oferta.fila_aprovacoes(conn, api_key=chave))
+    finally:
+        conn.close()
+
+
+@app.route("/api/aprovacoes/recusar", methods=["POST"])
+@requer_auth(niveis=NIVEIS_APROVACOES_DECIDIR)
+@exige_mesma_origem
+def api_aprovacoes_recusar():
+    """Recusar o motorista que pegou a rota: ela volta a ser oferta pros outros, ele sai da lista de
+    quem pode pegar e e avisado (push e WhatsApp) pelo timer. Recusa volta com o motivo."""
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    from nucleo.marketplace_remoto import ClienteMarketplace
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        rascunho_id = int(body["rascunho_id"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Pedido incompleto: rascunho_id"}), 400
+    conn = nucleo_banco.conectar()
+    try:
+        r = escolha_oferta.recusar(conn, rascunho_id, session.get("usuario") or g.nivel_acesso,
+                                   marketplace=ClienteMarketplace.do_config(_carregar_config()))
+    finally:
+        conn.close()
+    return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
+
+
+@app.route("/api/aprovacoes/confirmar", methods=["POST"])
+@app.route("/api/planejamento/confirmar-motorista-oferta", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_confirmar_motorista_oferta():
+    """ "Confirmar motorista" no card da rota que um motorista pegou pela oferta (Hugo, 24/12;
+    nucleo/escolha_oferta.py): grava a confirmacao. O comunicado de rota confirmada (push e WhatsApp)
+    sai pelo timer stokki-divulgacao-rotas, em ate 1 minuto. Recusa volta com o motivo."""
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        rascunho_id = int(body["rascunho_id"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Pedido incompleto: rascunho_id"}), 400
+    conn = nucleo_banco.conectar()
+    try:
+        r = escolha_oferta.confirmar(conn, rascunho_id, session.get("usuario") or g.nivel_acesso)
+    finally:
+        conn.close()
+    return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
+
+
+@app.route("/api/aprovacoes/reenviar", methods=["POST"])
+@app.route("/api/planejamento/reenviar-comunicado-oferta", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_reenviar_comunicado_oferta():
+    """ "Reenviar comunicado" no card (Hugo, 25/12): reabre o canal do comunicado de rota confirmada
+    que nao saiu (ex.: telefone errado no cadastro, ja corrigido). O timer manda em ate 1 minuto."""
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        rascunho_id = int(body["rascunho_id"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Pedido incompleto: rascunho_id"}), 400
+    conn = nucleo_banco.conectar()
+    try:
+        r = escolha_oferta.reenviar(conn, rascunho_id, session.get("usuario") or g.nivel_acesso)
+    finally:
+        conn.close()
+    return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
+
+
+@app.route("/api/planejamento/divulgar-rota/enviar", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_enviar():
+    """Poe a rota na fila de envio dos grupos marcados; o timer stokki-divulgacao-rotas manda, um por vez."""
+    def acao(dv, conn, config, usuario, body):
+        grupos = body["grupos"]
+        if not isinstance(grupos, list) or not grupos:
+            raise ValueError("marque pelo menos um grupo")
+        return dv.pedir_envio(conn, config, int(body["rascunho_id"]), grupos, usuario)
+    return _divulgacao_grupos(acao)
+
+
+@app.route("/api/planejamento/divulgar-rota/grupo", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_grupo():
+    """Marca (ou desmarca) um grupo do WhatsApp como grupo de motoristas."""
+    def acao(dv, conn, config, usuario, body):
+        dv.marcar_grupo(conn, str(body["grupo_id"]), str(body.get("nome") or ""), bool(body["ativo"]), usuario)
+        return {}
+    return _divulgacao_grupos(acao)
+
+
+@app.route("/api/planejamento/divulgar-rota/liberar", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_divulgar_rota_liberar():
+    """Solta a reserva que esta valendo (do link ou de cadastro novo); a fila anda na rodada seguinte."""
+    def acao(dv, conn, config, usuario, body):
+        return {"liberada": dv.liberar_pela_equipe(conn, int(body["rascunho_id"]), usuario)}
+    return _divulgacao_grupos(acao)
+
+
 @app.route("/api/planejamento/despublicar-ofertas-lote", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))
 @exige_mesma_origem
@@ -5199,7 +5420,7 @@ def _cancelar_finalizacao_da_parada(parada_id, motivo, origem="ACOMPANHAMENTO"):
                 conn, parada_id, usuario, str(body.get("motivo") or ""),
                 vuupt=torre_controle.VuuptClient(token),
                 duplicar=_duplicar,
-                adicionar=lambda route_id, ids: edicao_rota.adicionar_pedidos(token, route_id, ids, position="end"),
+                adicionar=lambda route_id, ids: _adicionar_e_avisar(token, route_id, ids),
                 ja_duplicado=lambda sid: (fp.buscar_novo_code(sid) or "outro serviço") if fp.ja_duplicado(sid) else None,
                 marcar_duplicado=fp.marcar_duplicado)
             codigo = conn.execute("SELECT codigo FROM nucleo_paradas WHERE id = ?", (parada_id,)).fetchone()["codigo"]
@@ -6082,8 +6303,17 @@ def consulta_rota(rota_id):
 def consulta_pedido(codigo):
     from nucleo import consulta as nucleo_consulta
     detalhe = nucleo_consulta.detalhar_pedido(codigo)
+    # Ficha do agente de logistica (data devida, situacao...); leitura nunca derruba a consulta.
+    try:
+        ficha = _entregas_na_data_web.ficha_da_tela(codigo, request.args.get("base") or "",
+                                                    nivel=g.nivel_acesso, telas=g.telas_liberadas)
+    except Exception:
+        logging.getLogger(__name__).exception("Consulta: falha ao montar a ficha de %s", codigo)
+        ficha = None
     if not detalhe:
-        abort(404)
+        if not ficha:
+            abort(404)
+        detalhe = {"codigo": ficha["codigo"], "pedido": None, "paradas": [], "so_ficha": True}   # so a Stokki conhece
     nf_pedido.anotar_nf([detalhe], "codigo", "nf")
     # Retorno conferido no galpão (tela /retornos); leitura nunca derruba a consulta.
     try:
@@ -6095,7 +6325,7 @@ def consulta_pedido(codigo):
     except Exception:
         logging.getLogger(__name__).exception("Consulta: falha ao ler retornos de %s", codigo)
         no_galpao = []
-    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao)
+    return render_template("consulta_pedido.html", d=detalhe, no_galpao=no_galpao, ficha=ficha)
 
 
 # ── Pedidos: tabela de todos, estilo Serviços da Vuupt (Hugo, 09/11) ─────────
@@ -6832,6 +7062,57 @@ def api_cancelar_e_notificar():
         return jsonify({"ok": False, "erro": resultado["erro"]})
     aviso = aviso_rota_cancelada.avisar(rascunho, motivo, session.get("usuario") or g.nivel_acesso, config)
     return jsonify({"ok": True, "aviso": aviso})
+
+
+def _corpo_mudanca_data():
+    """(corpo, rascunho_id, nova_data) dos endpoints de Mudar data; ValueError se faltar ou nao converter."""
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        raise ValueError("corpo JSON ausente")
+    try:
+        return body, int(body["rascunho_id"]), datetime.strptime(str(body["nova_data"]), "%Y-%m-%d").date()
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"Informe rascunho_id e nova_data (AAAA-MM-DD): {e}")
+
+
+@app.route("/api/planejamento/checar-mudanca-data", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_checar_mudanca_data():
+    """Janela "Mudar data" (Hugo, 22/12): ao escolher o dia, avisos de dia fixo, agendamento,
+    escolha pelo app, publicacao e rodizio do novo dia (mudar_data_rota.checar). So le."""
+    import mudar_data_rota
+    try:
+        _, rascunho_id, nova_data = _corpo_mudanca_data()
+    except ValueError as e:
+        return jsonify({"erro": str(e)}), 400
+    return jsonify(mudar_data_rota.checar(rascunho_id, nova_data.isoformat(), config=_carregar_config()))
+
+
+@app.route("/api/planejamento/mudar-data", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+@bloqueia_planejamento_passado
+def api_mudar_data():
+    """Botao "Mudar data" do card (Hugo, 22/12): rascunho muda direto; rota enviada e cancelada
+    na Vuupt, muda de dia, recebe o motorista escolhido, e reenviada e avisa (mudar_data_rota.mudar).
+    Recusa de negocio volta 200 com {"ok": False, "erro"}, como cancelar-e-notificar."""
+    import mudar_data_rota
+    try:
+        body, rascunho_id, nova_data = _corpo_mudanca_data()
+    except ValueError as e:
+        return jsonify({"erro": str(e)}), 400
+    try:
+        agent_id, vehicle_id = (int(body[c]) if body.get(c) not in (None, "") else None
+                                for c in ("agent_id", "vehicle_id"))
+    except (TypeError, ValueError) as e:
+        return jsonify({"erro": f"agent_id/vehicle_id inválido: {e}"}), 400
+    resultado = mudar_data_rota.mudar(
+        rascunho_id, nova_data, usuario=session.get("usuario") or g.nivel_acesso, config=_carregar_config(),
+        motivo=str(body.get("motivo") or ""), motorista=str(body.get("motorista") or ""),
+        agent_id=agent_id, vehicle_id=vehicle_id, motorista_nome=body.get("motorista_nome") or None,
+        avisar_embarcadores=body.get("avisar_embarcadores") is True)
+    return jsonify(resultado)
 
 
 @app.route("/api/planejamento/cancelar-pedido", methods=["POST"])
@@ -9354,6 +9635,23 @@ demandas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_
 import cadastro_produtos
 cadastro_produtos.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
                             niveis=_NIVEIS_WMS_ADMIN)
+
+# ── Entregas na data: pedidos em risco de perder a data devida (agente de logistica) ─
+import entregas_na_data as _entregas_na_data_web
+_entregas_na_data_web.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem)
+
+# ── Cadastros por tela (20/12): tabelas que antes eram preenchidas direto no banco ─
+import cadastros_tabelas
+import cadastros_definicoes
+cadastros_tabelas.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            usuario_atual=lambda: session.get("usuario") or session.get("nivel_acesso") or "",
+                            cadastros=cadastros_definicoes.CADASTROS)
+
+# Clientes: nivel, horario e dias de varios destinatarios de uma vez (25/12)
+import clientes_cadastro
+clientes_cadastro.registrar(app, requer_auth=requer_auth, exige_mesma_origem=exige_mesma_origem,
+                            usuario_atual=_usuario_da_sessao,
+                            caminho_planilha=lambda: _carregar_config().get("complexidade_entrega", {}).get("planilha", ""))
 
 
 if __name__ == "__main__":

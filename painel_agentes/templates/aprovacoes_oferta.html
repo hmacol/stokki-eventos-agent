@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block titulo %}Aprovações{% endblock %}
+{% block estilo_extra %}
+<style>
+  /* Aprovações (Hugo, 25/12): fila de quem pegou rota ofertada e espera a equipe. Aberta pelo link do
+     aviso do grupo, quase sempre no celular: uma coluna, um card por rota, botões no polegar. */
+  .aprov { max-width: 620px; margin: 0 auto; }
+  .aprov h1 { font-size: 22px; margin: 0; }
+  .aprov .sub { color: var(--texto-suave); font-size: 14px; margin: 2px 0 14px; }
+  .aprov-abas { display: flex; background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; padding: 3px; gap: 2px; margin-bottom: 14px; }
+  .aprov-abas button { flex: 1; min-height: 42px; border: none; border-radius: 8px; background: transparent; color: var(--texto-suave); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .aprov-abas button[aria-selected="true"] { background: var(--fundo); color: var(--texto); box-shadow: inset 0 -3px 0 var(--acento); }
+  .aprov-card { background: var(--superficie); border: 1px solid var(--borda); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .aprov-card.destaque { border: 2px solid var(--acento); box-shadow: 0 4px 14px rgba(14,165,117,.18); }
+  .aprov-quando { font-size: 12.5px; color: var(--texto-suave); margin-bottom: 6px; }
+  .aprov-nome { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+  .aprov-linha { font-size: 14px; color: var(--texto-suave); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .aprov-linha b { color: var(--texto); font-weight: 600; }
+  .aprov-selo { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; margin: 7px 6px 0 0; }
+  .aprov-selo.novo { background: var(--rodando-bg); color: var(--rodando-texto); }
+  .aprov-selo.conhecido, .aprov-selo.sim { background: var(--sucesso-bg); color: var(--acento-texto); }
+  .aprov-selo.nao { background: var(--erro-bg); color: var(--erro-texto); }
+  .aprov-rota { background: var(--fundo); border-radius: 8px; padding: 9px 11px; margin-top: 10px; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+  .aprov-rota strong { font-size: 15px; }
+  .aprov-acoes { display: flex; gap: 8px; margin-top: 12px; }
+  .aprov-acoes button { flex: 1; min-height: 46px; border-radius: 10px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; border: 1px solid transparent; }
+  .aprov-acoes button:disabled { opacity: .6; cursor: wait; }
+  .aprov-ok { flex: 2 !important; background: var(--acento); color: #fff; }
+  .aprov-nao { background: var(--superficie); color: var(--erro-texto); border-color: var(--erro) !important; }
+  .aprov-neutro { background: var(--superficie); color: var(--texto); border-color: var(--borda) !important; }
+  .aprov-atalhos { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 14px; }
+  .aprov-atalhos a { color: var(--acento-texto); font-weight: 600; text-decoration: none; padding: 4px 0; }
+  .aprov-atalhos a:hover { text-decoration: underline; }
+  .aprov-envio { font-size: 13px; color: var(--texto-suave); margin-top: 8px; }
+  .aprov-vazio { background: var(--superficie); border: 1px dashed var(--borda); border-radius: 12px; padding: 22px 16px; text-align: center; color: var(--texto-suave); font-size: 14px; line-height: 1.5; }
+  .aprov-erro { background: var(--erro-bg); color: var(--erro-texto); border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="aprov">
+  <h1>Aprovações</h1>
+  <p class="sub" id="aprov-sub">Carregando...</p>
+  <div class="aprov-erro" id="aprov-erro" role="alert" hidden></div>
+  <div class="aprov-abas" role="tablist">
+    <button type="button" role="tab" id="aba-pendentes" aria-selected="true" data-aba="pendentes">Esperando</button>
+    <button type="button" role="tab" id="aba-resolvidas" aria-selected="false" data-aba="resolvidas">Resolvidas</button>
+  </div>
+  <div id="aprov-lista" aria-live="polite"></div>
+</div>
+<script>
+(function() {
+  const PODE_DECIDIR = {{ pode_decidir | tojson }};
+  const URL_PLANEJAMENTO = {{ url_for('planejamento') | tojson }};
+  const ROTA_DO_LINK = Number(new URLSearchParams(location.search).get("rota")) || null;
+  const SITUACAO = { enviado: "enviado", sem_app: "sem notificação ativa no app", desligado: "canal desligado",
+    numero_sem_whatsapp: "número sem WhatsApp", sem_telefone: "sem telefone", nao_enviado: "não enviado",
+    falhou: "falhou", indeterminado: "falhou", desfeita: "não saiu: a escolha foi desfeita" };
+  let dados = { pendentes: [], resolvidas: [] }, aba = "pendentes", ocupado = false, primeira = true;
+
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const dataHora = (s) => s ? `${s.slice(8, 10)}/${s.slice(5, 7)} às ${s.slice(11, 16)}` : "";
+  const brl = (v) => "R$ " + Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const digitos = (t) => String(t || "").replace(/\D/g, "");
+
+  function motoristaHtml(i) {
+    const partes = [i.veiculo ? `<b>${esc(i.veiculo)}</b>` : "", esc(i.telefone || "sem telefone no cadastro")].filter(Boolean).join(" · ");
+    const selo = i.fixo ? `<span class="aprov-selo conhecido">Motorista fixo</span>`
+      : i.rotas_feitas > 0 ? `<span class="aprov-selo conhecido">${i.rotas_feitas} rota${i.rotas_feitas === 1 ? "" : "s"} feita${i.rotas_feitas === 1 ? "" : "s"} com a Fresh Log</span>`
+      : `<span class="aprov-selo novo">Primeira rota com a Fresh Log</span>`;
+    return `<div class="aprov-nome">${esc(i.motorista)}</div><div class="aprov-linha">${partes}</div>${selo}`;
+  }
+
+  function rotaHtml(i) {
+    const linhas = [`<strong>${esc(i.dia)}${i.saida ? ` · saída ${esc(i.saida)}` : ""}</strong>`,
+      [i.entregas, i.regiao, i.km ? `${Math.round(i.km)} km` : ""].filter(Boolean).map(esc).join(" · ")];
+    if (i.valor != null) linhas.push(`Valor: ${brl(i.valor)}`);
+    if (i.pagamento) linhas.push(`Pagamento: ${esc(i.pagamento)}`);
+    return `<div class="aprov-rota">${linhas.join("<br>")}</div>`;
+  }
+
+  function atalhosHtml(i) {
+    const tel = digitos(i.telefone);
+    const links = [`<a href="${URL_PLANEJAMENTO}?data=${encodeURIComponent(i.data_alvo)}">Ver rota no Planejamento</a>`];
+    if (tel) links.push(`<a href="tel:+55${tel.replace(/^55/, "")}">Ligar</a>`, `<a href="https://wa.me/55${tel.replace(/^55/, "")}" target="_blank" rel="noopener">WhatsApp</a>`);
+    return `<div class="aprov-atalhos">${links.join("")}</div>`;
+  }
+
+  function pendenteHtml(i) {
+    const acoes = PODE_DECIDIR ? `<div class="aprov-acoes">
+        <button type="button" class="aprov-nao" data-acao="recusar" data-rota="${i.rascunho_id}" data-nome="${esc(i.motorista)}">Recusar</button>
+        <button type="button" class="aprov-ok" data-acao="confirmar" data-rota="${i.rascunho_id}" data-nome="${esc(i.motorista)}">Confirmar</button></div>` : "";
+    return `<article class="aprov-card${i.rascunho_id === ROTA_DO_LINK ? " destaque" : ""}" data-card="${i.rascunho_id}">
+      <div class="aprov-quando">Pegou em ${esc(dataHora(i.escolhido_em))} · ${i.pelo_link ? "pelo link do grupo" : "pelo app"}</div>
+      ${motoristaHtml(i)}${rotaHtml(i)}${acoes}${atalhosHtml(i)}</article>`;
+  }
+
+  function resolvidaHtml(i) {
+    const recusada = !!i.recusado_em;
+    const situacao = (v, motivo) => v == null ? "saindo em até 1 minuto" : esc((SITUACAO[v] || v) + (motivo ? ` (${motivo})` : ""));
+    const quem = recusada ? `Recusado por ${esc(i.recusado_por || "equipe")} em ${esc(dataHora(i.recusado_em))}`
+      : i.automatico ? `Confirmado sozinho em ${esc(dataHora(i.confirmado_em))}: motorista fixo não passa por aprovação`
+      : `Confirmado por ${esc(i.confirmado_por || "equipe")} em ${esc(dataHora(i.confirmado_em))}`;
+    const reenviar = PODE_DECIDIR && !recusada && i.comunicado && i.whatsapp !== "enviado" && i.whatsapp !== "desfeita";
+    return `<article class="aprov-card${i.rascunho_id === ROTA_DO_LINK ? " destaque" : ""}" data-card="${i.rascunho_id}">
+      <span class="aprov-selo ${recusada ? "nao" : "sim"}" style="margin-top:0">${recusada ? "Recusado" : "Confirmado"}</span>
+      <div class="aprov-quando" style="margin-top:6px">${quem}</div>
+      ${motoristaHtml(i)}${rotaHtml(recusada ? { ...i, pagamento: null } : i)}
+      <div class="aprov-envio">${recusada ? "Aviso de rota não confirmada" : "Comunicado de rota confirmada"}: push ${situacao(i.push)} · WhatsApp ${situacao(i.whatsapp, i.whatsapp_motivo)}</div>
+      ${reenviar ? `<div class="aprov-acoes"><button type="button" class="aprov-neutro" data-acao="reenviar" data-rota="${i.rascunho_id}" data-nome="${esc(i.motorista)}" title="Tenta de novo só o que não saiu. Se o telefone estava errado, corrija no cadastro do motorista antes.">Reenviar comunicado</button></div>` : ""}
+      ${atalhosHtml(i)}</article>`;
+  }
+
+  function desenhar() {
+    const n = dados.pendentes.length;
+    document.getElementById("aprov-sub").textContent = n === 0 ? "Ninguém esperando confirmação." : n === 1 ? "1 motorista esperando confirmação." : `${n} motoristas esperando confirmação.`;
+    document.getElementById("aba-pendentes").textContent = `Esperando (${n})`;
+    document.getElementById("aba-resolvidas").textContent = `Resolvidas (${dados.resolvidas.length})`;
+    document.querySelectorAll(".aprov-abas button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.aba === aba)));
+    const lista = document.getElementById("aprov-lista");
+    if (aba === "pendentes") {
+      lista.innerHTML = dados.pendentes.map(pendenteHtml).join("") || `<div class="aprov-vazio">Ninguém esperando aprovação.<br>Motorista fixo é confirmado sozinho; os outros aparecem aqui quando pegam uma rota ofertada.</div>`;
+    } else {
+      lista.innerHTML = dados.resolvidas.map(resolvidaHtml).join("") || `<div class="aprov-vazio">Nenhuma rota confirmada ou recusada de hoje em diante.</div>`;
+    }
+  }
+
+  function mostrarErro(texto) {
+    const el = document.getElementById("aprov-erro");
+    el.textContent = texto || "";
+    el.hidden = !texto;
+  }
+
+  async function carregar() {
+    if (ocupado) return;
+    try {
+      const resp = await fetch(BASE_PATH + "/api/aprovacoes", { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(resp.status === 401 ? "Sua sessão acabou. Entre de novo no painel." : "Não deu pra carregar a fila. Tente recarregar a página.");
+      dados = await resp.json();
+      mostrarErro("");
+      if (primeira) {
+        primeira = false;
+        // o link do aviso aponta pra uma rota: se ela ja foi resolvida, abre na aba certa
+        if (ROTA_DO_LINK && !dados.pendentes.some((i) => i.rascunho_id === ROTA_DO_LINK) && dados.resolvidas.some((i) => i.rascunho_id === ROTA_DO_LINK)) aba = "resolvidas";
+        dados.pendentes.sort((a, b) => (b.rascunho_id === ROTA_DO_LINK) - (a.rascunho_id === ROTA_DO_LINK));
+        desenhar();
+        // pendente do link ja e o primeiro card; resolvida pode estar no fim da lista
+        const alvo = aba === "resolvidas" && document.querySelector(`[data-card="${ROTA_DO_LINK}"]`);
+        if (alvo) alvo.scrollIntoView({ block: "center" });
+        return;
+      }
+      dados.pendentes.sort((a, b) => (b.rascunho_id === ROTA_DO_LINK) - (a.rascunho_id === ROTA_DO_LINK));
+      desenhar();
+    } catch (e) {
+      mostrarErro(e.message);
+    }
+  }
+
+  const ACOES = {
+    confirmar: { url: "/api/aprovacoes/confirmar", fazendo: "Confirmando...", falha: "Não deu pra confirmar",
+      pergunta: (nome) => `Confirmar ${nome} nesta rota?\nEle recebe o comunicado de rota confirmada por push e WhatsApp em até 1 minuto.` },
+    recusar: { url: "/api/aprovacoes/recusar", fazendo: "Recusando...", falha: "Não deu pra recusar",
+      pergunta: (nome) => `Recusar ${nome} nesta rota?\nA rota volta a ser oferta para os outros motoristas, e ele é avisado por push e WhatsApp de que não foi confirmada. Ele não pega essa rota de novo.` },
+    reenviar: { url: "/api/aprovacoes/reenviar", fazendo: "Reenviando...", falha: "Não deu pra reenviar", pergunta: null },
+  };
+
+  document.getElementById("aprov-lista").addEventListener("click", async (ev) => {
+    const botao = ev.target.closest("button[data-acao]");
+    if (!botao || ocupado) return;
+    const acao = ACOES[botao.dataset.acao];
+    if (acao.pergunta && !confirm(acao.pergunta(botao.dataset.nome))) return;
+    const texto = botao.textContent;
+    ocupado = true;
+    botao.closest(".aprov-card").querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    botao.textContent = acao.fazendo;
+    try {
+      const resp = await fetch(BASE_PATH + acao.url, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rascunho_id: Number(botao.dataset.rota) }) });
+      const corpo = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(corpo.erro || "tente de novo em instantes.");
+      mostrarErro("");
+    } catch (e) {
+      mostrarErro(`${acao.falha}: ${e.message}`);
+      botao.textContent = texto;
+    }
+    ocupado = false;
+    carregar();
+  });
+
+  document.querySelector(".aprov-abas").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-aba]");
+    if (!b) return;
+    aba = b.dataset.aba;
+    desenhar();
+  });
+
+  carregar();
+  setInterval(carregar, 60000);
+})();
+</script>
+{% endblock %}

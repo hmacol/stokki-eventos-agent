@@ -69,6 +69,7 @@ GRUPO_ROTAS = "Rotas FRESHLOG"
 # Pagina do link (Hugo, 19/11): coleta sempre na base; pagamento ainda sem regra no sistema.
 LOCAL_COLETA = ("Base Freshlog - Rua Zilda, 288, Portão Lateral Ouro Grosso, Casa Verde Alta, "
                 "São Paulo-SP, 02545-000")
+BAIRRO_COLETA = "Casa Verde Alta, São Paulo"   # o que a mensagem dos grupos diz da coleta (nucleo/divulgacao_rota.py)
 TEXTO_PAGAMENTO = "Alinhar no WhatsApp."
 JANELA_TARDE = "12:00"   # entrega com janela abrindo a partir daqui ganha alerta na pagina
 MAX_MENSAGEM = 200
@@ -130,6 +131,21 @@ def candidatas(conn: sqlite3.Connection, cfg: dict, agora: datetime) -> list[tup
         if _recusou(conn, rota):
             saida.append((rota, MOTIVO_RECUSA))
     return saida
+
+
+def deixou_a_rota(conn: sqlite3.Connection, rota, agent_id: int) -> bool:
+    """A rota que ele escolheu nao e mais dele: a equipe trocou o motorista, ou ele recusou/desistiu depois de enviada."""
+    return rota["agent_id"] not in (None, agent_id) or _recusou(conn, rota)
+
+
+def ofertar_por_desistencia(conn: sqlite3.Connection, rota, config: dict | None) -> bool:
+    """Quem tinha escolhido a rota desistiu depois de enviada (nucleo/desistencia_oferta.py, 24/12): abre
+    pros outros na hora, em qualquer data, sem esperar o dia da rota. False = nao abriu (chave desligada,
+    ou rota que ja teve oferta: e uma linha por rota). Sem commit."""
+    if not _tem_tabela(conn) or not config_ofertas(config)["ativo"] or oferta_da_rota(conn, rota["id"]):
+        return False
+    gmaps_key = ((config or {}).get("google_maps") or {}).get("api_key", "")
+    return publicar(conn, rota, MOTIVO_RECUSA, motoristas_com_app(conn, rota), montar_resumo(conn, rota, gmaps_key))
 
 
 # ── Resumo, valor e elegiveis ─────────────────────────────────────────────────
@@ -444,12 +460,15 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
             continue
         resumo = json.loads(o["resumo_json"] or "{}")
         rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (o["rota_id"],)).fetchone()
+        if minha and o["status"] == APLICADA and rota and deixou_a_rota(conn, rota, agent_id):
+            continue
         valor = valor_aproximado(conn, rota, tipo) if rota else None
         if valor is not None:
             resumo["valor_aproximado"] = _brl(valor)
         item = {"rascunho_id": ID_BASE + o["rota_id"], "data_alvo": o["data_rota"], "resumo": resumo, "status": o["status"]}
         if minha:
             item["aplicada"] = o["status"] == APLICADA
+            item["rota_id"] = o["rota_id"]
             saida["minhas"].append(item)
         else:
             saida["abertas"].append(item)
@@ -573,7 +592,7 @@ def texto_disponivel(oferta, valor: float | None, link: str) -> str:
     linhas = [f"Rota disponível {dia}", f"{n} entrega{'s' if n != 1 else ''}"
               + (f", saída {resumo['saida']}" if resumo.get("saida") else "")]
     if valor is not None:
-        linhas.append(f"Valor aprox. {_brl(valor)}")
+        linhas.append(f"Valor: {_brl(valor)}")
     fim = f"Veja e pegue: {link}"
     sobra = MAX_MENSAGEM - len("\n".join(linhas + [fim])) - 1
     regiao = str(resumo.get("regiao") or "")
@@ -583,10 +602,12 @@ def texto_disponivel(oferta, valor: float | None, link: str) -> str:
 
 
 def texto_escolhida(oferta, rota, nome_escolheu: str, nome_original: str) -> str:
-    """Aviso pra equipe: alguem escolheu, falta confirmar no card (a troca na Vuupt vai sozinha)."""
+    """Aviso pra equipe: alguem escolheu, falta confirmar no card (a troca na Vuupt vai sozinha).
+    Rota sem motorista original (nome_original vazio) nao leva o "que era de"."""
     dia = f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}"
     nome_rota = _cortar(str(rota["nome"] or f"rota {oferta['rota_id']}").split(" - ")[-1], 20)
-    return _cortar(f"{_cortar(nome_escolheu, 40)} quer a rota {nome_rota} de {dia}, que era de {_cortar(nome_original, 40)}.\n"
+    era = f", que era de {_cortar(nome_original, 40)}" if nome_original else ""
+    return _cortar(f"{_cortar(nome_escolheu, 40)} quer a rota {nome_rota} de {dia}{era}.\n"
                    "Confirme no card da rota, no planejamento.", MAX_MENSAGEM)
 
 
@@ -651,7 +672,8 @@ def enviar_avisos(conn: sqlite3.Connection, config: dict, cfg: dict, modo_teste:
                                      link_da_oferta(cfg, o["id"]))
             tipo, coluna, grupo = "rota_disponivel", "aviso_grupo_em", destino_rotas
         else:
-            texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]), _nome(conn, o["agent_original"]))
+            texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]),
+                                    _nome(conn, o["agent_original"]) if o["agent_original"] else "")
             tipo, coluna, grupo = "rota_escolhida", "aviso_escolha_em", None   # sempre o grupo interno
         situacao = despachar(config, "ofertas_rota_enviada", tipo, texto, f"{tipo}:{o['id']}:{o['escolhido_por'] or 0}",
                              modo_teste=modo_teste, grupo_id=grupo)
@@ -669,6 +691,13 @@ def enviar_avisos(conn: sqlite3.Connection, config: dict, cfg: dict, modo_teste:
 # Depois do aviso no grupo, a rota que ninguem pegou vai por WhatsApp particular,
 # nesta ordem: quem esta perto de terminar a rota de hoje, fixos, esporadicos.
 
+def motorista_fixo(conn: sqlite3.Connection, agent_id) -> bool:
+    """FIXO em bd_motoristas.POSICAO; qualquer outro valor, ou sem cadastro, e esporadico."""
+    cadastro = conn.execute("SELECT POSICAO FROM bd_motoristas WHERE CAST(AGENT_ID_VUUPT AS INTEGER) = ? ORDER BY id LIMIT 1",
+                            (agent_id,)).fetchone()
+    return bool(cadastro) and str(cadastro["POSICAO"] or "").strip().upper() == "FIXO"
+
+
 def etapa_do_motorista(conn: sqlite3.Connection, agent_id: int, hoje: date) -> str:
     """PERTO_DO_FIM: rota de hoje concluida, ou em andamento com ate 2 paradas pendentes.
     Senao FIXO (bd_motoristas.POSICAO) ou ESPORADICO (qualquer outro valor, ou sem cadastro)."""
@@ -681,9 +710,7 @@ def etapa_do_motorista(conn: sqlite3.Connection, agent_id: int, hoje: date) -> s
                                  (rota["id"], *_PARADA_ABERTA)).fetchone()[0]
         if pendentes <= PERTO_DO_FIM_PARADAS:
             return ETAPAS[0]
-    cadastro = conn.execute("SELECT POSICAO FROM bd_motoristas WHERE CAST(AGENT_ID_VUUPT AS INTEGER) = ? ORDER BY id LIMIT 1",
-                            (agent_id,)).fetchone()
-    return "FIXO" if cadastro and str(cadastro["POSICAO"] or "").strip().upper() == "FIXO" else "ESPORADICO"
+    return "FIXO" if motorista_fixo(conn, agent_id) else "ESPORADICO"
 
 
 def _telefone(conn: sqlite3.Connection, motorista) -> str:
@@ -703,7 +730,7 @@ def texto_particular(oferta, nome: str, valor: float | None, link: str) -> str:
     partes = [f"Olá, {primeiro}! Rota disponível {dia}: {n} entrega{'s' if n != 1 else ''}"
               + (f", saída {resumo['saida']}" if resumo.get("saida") else "") + "."]
     if valor is not None:
-        partes.append(f"Valor aprox. {_brl(valor)}.")
+        partes.append(f"Valor: {_brl(valor)}.")
     fim = f"Veja e pegue: {link}"
     sobra = MAX_MENSAGEM - len(" ".join(partes + [fim])) - 2
     regiao = str(resumo.get("regiao") or "")

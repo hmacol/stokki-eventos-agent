@@ -26,6 +26,8 @@ function useRedesenho(aparencia: string): boolean {
 function corDoPino(p: Parada): string {
   if (p.situacao === 'ENTREGUE' || p.situacao === 'PARCIAL') return cores.sucesso;
   if (p.situacao === 'INSUCESSO') return cores.perigo;
+  // Pedido agendado ainda por fazer: laranja, pro motorista notar no mapa.
+  if (p.agendado && ehPendente(p)) return cores.alerta;
   return cores.primaria;
 }
 
@@ -42,7 +44,7 @@ export function PinoParada({ parada, coordenada, selecionado, onPress }: {
   const tamanho = andamento ? 40 : 30;
   // Reagendada ainda por fazer: o numero segue a ordem planejada, o selo avisa.
   const volta = !!parada.reagendado_para && ehPendente(parada);
-  const redesenhar = useRedesenho(`${parada.situacao}|${selecionado}|${volta}`);
+  const redesenhar = useRedesenho(`${parada.situacao}|${selecionado}|${volta}|${cor}`);
   return (
     <Marker
       coordinate={coordenada}
@@ -59,7 +61,7 @@ export function PinoParada({ parada, coordenada, selecionado, onPress }: {
             s.circulo,
             { width: tamanho, height: tamanho, borderRadius: tamanho / 2, backgroundColor: cor },
             andamento && { borderColor: cores.acentoLogo, borderWidth: 3 },
-            selecionado && { borderColor: cores.alerta, borderWidth: 4 },
+            selecionado && { borderColor: cor === cores.alerta ? cores.primariaEscura : cores.alerta, borderWidth: 4 },
           ]}
         >
           <Text style={[s.numero, andamento && { fontSize: 16 }]}>{parada.ordem}</Text>

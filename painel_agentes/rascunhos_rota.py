@@ -40,6 +40,7 @@ sys.path.insert(0, str(_RAIZ / "roteirizacao"))
 
 from nucleo import eventos_freshhub, prontidao_stokki  # noqa: E402  (plano 1.2 do sistema novo)
 from nucleo import pool as nucleo_pool  # noqa: E402  (id sintetico do pedido sem servico na Vuupt)
+from regras import trava_classificacao  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,12 @@ def _conectar() -> sqlite3.Connection:
         conn.execute("ALTER TABLE rascunhos_rota ADD COLUMN oferta_agendada_em TEXT")
     if "oferta_agendada_erro" not in colunas_rota:
         conn.execute("ALTER TABLE rascunhos_rota ADD COLUMN oferta_agendada_erro TEXT")
+
+    # Migração 22/12: "Mudar data da rota" -- de que dia a rota veio, quem mudou, quando e por quê
+    # (só a última mudança; a seguinte sobrescreve).
+    for coluna in ("adiada_de", "adiada_motivo", "adiada_por", "adiada_em"):
+        if coluna not in colunas_rota:
+            conn.execute(f"ALTER TABLE rascunhos_rota ADD COLUMN {coluna} TEXT")
 
     conn.commit()
     return conn
@@ -464,20 +471,32 @@ def lote_ativo(data_alvo: date) -> str | None:
         conn.close()
 
 
+def rascunho_vivo_por_service_id(a_partir_de: date) -> dict[int, dict]:
+    """{service_id: {"rascunho_id", "data_alvo", "nome"}} dos pedidos que já estão num rascunho que a
+    tela mostra (lote ativo da data + rotas ENVIADAS de qualquer lote), em toda data de `a_partir_de`
+    em diante. Pedido em mais de um rascunho fica com o primeiro (data mais cedo, ordem da tela)."""
+    conn = _conectar()
+    try:
+        datas = [r["data_alvo"] for r in conn.execute(
+            "SELECT DISTINCT data_alvo FROM rascunhos_rota WHERE data_alvo >= ? AND status != ? "
+            "ORDER BY data_alvo",
+            (a_partir_de.isoformat(), STATUS_DESCARTADO))]
+    finally:
+        conn.close()
+    vivos: dict[int, dict] = {}
+    for d in datas:
+        for r in listar_rascunhos_do_dia(date.fromisoformat(d)):
+            for p in r["paradas"]:
+                vivos.setdefault(p["service_id"], {"rascunho_id": r["id"], "data_alvo": d, "nome": r["nome"]})
+    return vivos
+
+
 def service_ids_em_rascunho_vivo(a_partir_de: date) -> set[int]:
     """Pedidos que já estão num rascunho que a tela mostra (lote ativo da data + rotas ENVIADAS de
     qualquer lote), em toda data de `a_partir_de` em diante. É o que a geração automática das 16h
     não pode replanejar (Hugo, 01/12: "o plano das 16h não deveria substituir nada" -- naquele dia
     o lote novo repetiu 103 pedidos de rotas enviadas e escondeu 3 rascunhos em edição)."""
-    conn = _conectar()
-    try:
-        datas = [r["data_alvo"] for r in conn.execute(
-            "SELECT DISTINCT data_alvo FROM rascunhos_rota WHERE data_alvo >= ? AND status != ?",
-            (a_partir_de.isoformat(), STATUS_DESCARTADO))]
-    finally:
-        conn.close()
-    return {p["service_id"] for d in datas for r in listar_rascunhos_do_dia(date.fromisoformat(d))
-            for p in r["paradas"]}
+    return set(rascunho_vivo_por_service_id(a_partir_de))
 
 
 def buscar_rascunho(rascunho_id: int) -> dict | None:
@@ -922,6 +941,29 @@ def _recusar_se_retornando(service_ids) -> None:
         raise ValueError("Pedido retornando ao galpão: só entra em rota depois do recebimento em /retornos.")
 
 
+def _recusar_se_ja_em_rota(paradas: list[dict]) -> None:
+    """Pedido que ja e parada de um rascunho vivo de hoje em diante (inclusive da propria rota) nao entra
+    em outra (regra 27 do Mudar data: tela aberta antes de uma mudanca). Falha ao ler as rotas nao barra
+    (so loga)."""
+    try:
+        vivos = rascunho_vivo_por_service_id(date.today())
+    except sqlite3.Error as e:
+        logger.warning(f"nao checou pedido ja em rota ({e}); seguindo")
+        return
+    achados = []
+    for p in paradas:
+        vivo = vivos.get(p.get("service_id"))
+        if vivo:
+            pedido = str(p.get("codigo") or "").lstrip("#") or f"pedido {p.get('service_id')}"
+            dia = date.fromisoformat(vivo["data_alvo"]).strftime("%d/%m")
+            achados.append(f"{pedido} ({dia}, {vivo['nome']})")
+    if not achados:
+        return
+    texto = "; ".join(achados[:5]) + (f" e mais {len(achados) - 5}" if len(achados) > 5 else "")
+    tire = "Tire o pedido de lá" if len(achados) == 1 else "Tire os pedidos de lá"
+    raise ValueError(f"Já em rota: {texto}. {tire} antes de colocar em outra rota.")
+
+
 def adicionar_parada(rascunho_id: int, parada: dict, ordem: int | None = None):
     """`parada` já vem no formato processado (mesmas chaves de
     _parada_de_servico/planejamento_rotas._servico_para_pool: service_id,
@@ -931,6 +973,8 @@ def adicionar_parada(rascunho_id: int, parada: dict, ordem: int | None = None):
     tela repassa o item do pool tal como já foi carregado no GET
     /planejamento, sem precisar bater na VUUPT de novo."""
     _recusar_se_retornando([parada.get("service_id")])
+    _recusar_se_ja_em_rota([parada])
+    trava_classificacao.recusar([parada], _carregar_config, DB_PATH)
     conn = _conectar()
     try:
         if ordem is None:
@@ -995,6 +1039,11 @@ def trocar_motorista(rascunho_id: int, agent_id: int | None, vehicle_id: int | N
         resultado = edicao_rota.trocar_motorista_veiculo(token, rascunho["vuupt_route_id"], agent_id, vehicle_id)
         if not resultado["ok"]:
             raise ValueError(resultado["erro"])
+        if str(agent_id or "") != str(rascunho["agent_id"] or ""):   # so o carro mudou: nao avisa
+            if rascunho["agent_id"]:
+                _avisar_push(rascunho["vuupt_route_id"], "motorista_saiu", agent_id=rascunho["agent_id"])
+            if agent_id:
+                _avisar_push(rascunho["vuupt_route_id"], "motorista_entrou", agent_id=agent_id)
         logger.info(f"Rota {rascunho['vuupt_route_id']} (rascunho {rascunho_id}): motorista/carro "
                     f"{rascunho['agent_id']}/{rascunho['vehicle_id']} -> {agent_id}/{vehicle_id}")
     try:
@@ -1173,6 +1222,8 @@ def criar_rascunho_com_paradas(data_alvo: date, lote_id: str, particao: str, tip
     vazia e arrastar um por um. `paradas` no mesmo formato processado
     de adicionar_parada (itens do pool, tal como carregados no GET)."""
     _recusar_se_retornando([p.get("service_id") for p in paradas])
+    _recusar_se_ja_em_rota(paradas)
+    trava_classificacao.recusar(paradas, _carregar_config, DB_PATH)
     conn = _conectar()
     try:
         nome = f"Planejamento - {data_alvo.strftime('%d/%m/%Y')} - #{_proximo_numero_ordem(conn, data_alvo)}"
@@ -1283,6 +1334,82 @@ def duplicar_rascunho(rascunho_id: int) -> int:
         raise
     finally:
         conn.close()
+
+
+_PADRAO_NOME_AUTOMATICO = re.compile(r"^Planejamento - \d{2}/\d{2}/\d{4} - #\d+$")
+
+
+def validar_nova_data(data_atual: str, nova_data: date, hoje: date | None = None) -> None:
+    """Recusa (ValueError) novo dia anterior a hoje ou igual ao dia atual da rota (`data_atual` ISO)."""
+    hoje = hoje or date.today()
+    if nova_data < hoje:
+        raise ValueError("O novo dia não pode ser anterior a hoje.")
+    atual = date.fromisoformat(data_atual)
+    if nova_data == atual:
+        raise ValueError(f"A rota já é de {atual:%d/%m}.")
+
+
+def mudar_data(rascunho_id: int, nova_data: date, usuario: str, motivo: str | None = None,
+               hoje: date | None = None) -> dict:
+    """Troca o dia de um rascunho em edição (RASCUNHO/ERRO_ENVIO): data, hora de saída (a mesma no
+    novo dia), lote do destino, nome automático renumerado e histórico (adiada_*). Publicação
+    agendada é retirada (vira aviso); lançamento da Lalamove mantém a hora no novo dia. Numa só
+    transação; a foto do plano (rascunhos_plano_original) não muda. Recusa = ValueError."""
+    from roteirizacao_dados import hora_saida_de_start_at, start_at_na_hora, start_at_rota
+    conn = _conectar()
+    try:
+        row = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (rascunho_id,)).fetchone()
+        if not row:
+            raise ValueError("Rota não encontrada.")
+        rascunho = dict(row)
+        if rascunho["status"] not in (STATUS_RASCUNHO, STATUS_ERRO_ENVIO):
+            raise ValueError(f"Só rota em edição muda de dia por aqui (status={rascunho['status']}).")
+        validar_nova_data(rascunho["data_alvo"], nova_data, hoje)
+        _recusar_se_lalamove_com_corrida(rascunho)
+
+        hora = hora_saida_de_start_at(rascunho["start_at"])
+        start_at = start_at_na_hora(nova_data, hora) if hora is not None else start_at_rota(nova_data)
+        lote_id = _lote_ativo_id(conn, nova_data) or f"{nova_data.isoformat()}-{uuid.uuid4().hex[:8]}"
+        nome_antigo = rascunho["nome"] or ""
+        nome = nome_antigo
+        if _PADRAO_NOME_AUTOMATICO.match(nome_antigo):
+            nome = f"Planejamento - {nova_data:%d/%m/%Y} - #{_proximo_numero_ordem(conn, nova_data)}"
+        elif conn.execute("SELECT 1 FROM rascunhos_rota WHERE lote_id = ? AND status != ? AND nome = ?",
+                          (lote_id, STATUS_DESCARTADO, nome_antigo)).fetchone():
+            nome = _nome_copia(conn, nome_antigo, lote_id)
+
+        avisos = []
+        if rascunho.get("oferta_agendada_em"):
+            avisos.append("A publicação agendada foi retirada: agende de novo no novo dia.")
+        lancar_em = rascunho.get("lalamove_lancar_em")
+        if lancar_em:
+            lancar_em = f"{nova_data.isoformat()} {lancar_em.split()[-1]}"
+            conn.execute("UPDATE rascunhos_rota SET lalamove_lancar_tentativas = 0 WHERE id = ?", (rascunho_id,))
+
+        conn.execute("""
+            UPDATE rascunhos_rota
+            SET data_alvo = ?, start_at = ?, lote_id = ?, nome = ?,
+                oferta_agendada_em = NULL, oferta_agendada_erro = NULL, lalamove_lancar_em = ?,
+                adiada_de = ?, adiada_motivo = ?, adiada_por = ?, adiada_em = datetime('now','localtime')
+            WHERE id = ?
+        """, (nova_data.isoformat(), start_at, lote_id, nome, lancar_em,
+              rascunho["data_alvo"], motivo, usuario, rascunho_id))
+        _tocar(conn, rascunho_id)
+        paradas = [dict(p) for p in conn.execute(
+            "SELECT * FROM rascunhos_parada WHERE rascunho_id = ? ORDER BY ordem", (rascunho_id,))]
+        conn.commit()
+        logger.info(f"Rascunho {rascunho_id} mudou de dia: {rascunho['data_alvo']} -> {nova_data.isoformat()} "
+                    f"por {usuario}.")
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    config = _carregar_config()
+    _avisar_freshhub(f"roteirizado, rascunho {rascunho_id} (mudou de dia)", lambda: eventos_freshhub.roteirizados(
+        config, paradas, rascunho_id=rascunho_id, rota_nome=nome, data_alvo=nova_data.isoformat()))
+    return {"de": rascunho["data_alvo"], "para": nova_data.isoformat(), "nome_antigo": nome_antigo,
+            "nome": nome, "avisos": avisos}
 
 
 def descartar_rascunho(rascunho_id: int, *, permitir_enviado: bool = False):
@@ -1675,6 +1802,20 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
         _avisar_freshhub("nao_aprontou", lambda: eventos_freshhub.nao_aprontaram(
             config, nao_prontas, contexto={"rascunho_id": rascunho_id, "rota_nome": rascunho["nome"],
                                            "origem": "envio"}))
+    # Trava de classificacao (26/12): parada de cliente (CNPJ) sem nivel volta ao pool; a tela diz quem saiu.
+    presas = trava_classificacao.retidos(paradas, config, DB_PATH)
+    saiu["codigos_sem_classificacao"] = {p["codigo"]: p["nome"] for p in presas}
+    if presas:
+        for p in presas:
+            remover_parada(rascunho_id, p["service_id"])
+        paradas = [p for p in paradas if p["codigo"] not in saiu["codigos_sem_classificacao"]]
+        logger.info(f"Rascunho {rascunho_id}: {len(presas)} parada(s) de cliente sem classificacao voltaram "
+                    f"ao pool: {trava_classificacao.descrever(presas)}")
+    if not paradas and presas:
+        mensagem = (f"Nada enviado: cliente (CNPJ) sem classificação: {trava_classificacao.descrever(presas)}. "
+                    f"{trava_classificacao.COMO_LIBERAR}")
+        marcar_erro_envio(rascunho_id, mensagem)
+        return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
     # O nucleo manda (Hugo, 04/12, PS-45879): pedido que o nucleo fechou (virou retirada, cancelado) sai do
     # rascunho aqui, com o motivo na tela. Sem isto o servico ja cancelado derrubava a rota inteira na Vuupt.
     fechados = _fechados_no_nucleo(paradas)
@@ -2211,6 +2352,7 @@ def preparar_cancelamento_de_parada(rascunho_id: int, service_id: int, token: st
         return {"ok": True}
     if not resultado["ok"]:
         return {"ok": False, "erro": resultado["erro"]}
+    _avisar_push(route_id, "rota_cancelada" if resultado["rota_cancelada"] else "pedido_saiu")
     if resultado["rota_cancelada"]:
         descartar_rascunho(rascunho_id, permitir_enviado=True)
         return {"ok": True}
@@ -2270,6 +2412,8 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     rascunho = _rascunho_enviado(rascunho_id)
     service_id = parada["service_id"]
     _recusar_se_retornando([service_id])
+    _recusar_se_ja_em_rota([parada])
+    trava_classificacao.recusar([parada], _carregar_config, DB_PATH)
     retrato, _ = prontidao_stokki.carregar_retrato_stokki()
     situacao = prontidao_stokki.situacao_nao_pronta(parada.get("codigo"), retrato,
                                                     prontidao_stokki.STATUS_STOKKI_BARRA_ROTA)
@@ -2319,6 +2463,7 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     if resultado["falharam"]:  # qualquer recusa (mesmo item sem id) conta
         raise ValueError(f"A Vuupt recusou incluir o pedido {parada.get('codigo')} na rota #{route_id} "
                          f"(já está em outra rota ou o status não permite).")
+    _avisar_push(route_id, "pedido_entrou")
 
     conn = _conectar()
     try:
@@ -2386,6 +2531,8 @@ def reordenar_rota_enviada(rascunho_id: int, ordem_service_ids: list[int], token
         raise ValueError("A rota ainda não chegou ao sistema dos motoristas. Tente de novo em 1 minuto.")
     reordenar_paradas(rascunho_id, nova)
     logger.info(f"Rota {route_id} (rascunho {rascunho_id}): ordem das paradas alterada por {usuario}")
+    if nova != anterior:
+        _avisar_push(route_id, "ordem")
 
     retorno = {"ok": True, "rascunho_id": rascunho_id, "vuupt_route_id": route_id}
     if not conferencia["mandar_vuupt"]:
@@ -2452,6 +2599,15 @@ def retornando_se_cancelamento_falhou(preparo: dict, service_id: int, erro: str,
     return _aviso_retornando_nao_gravado(codigo, preparo.get("motorista_nome"))
 
 
+def _avisar_push(route_id, tipo: str, agent_id=None) -> None:
+    """Push "sua rota mudou" ao motorista (agrupado em 30 s; nunca levanta, atras da chave)."""
+    try:
+        from nucleo import push_motorista
+        push_motorista.avisar(route_id, tipo, agent_id=agent_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Rota {route_id}: push {tipo} nao agendado: {e}")
+
+
 def aplicar_efeitos_pos_remocao(*, rascunho: dict | None, resultado: dict, vuupt_route_id: int,
                                 service_id: int, codigo: str, agent_id, motorista_nome,
                                 motivo: str, observacao: str, usuario: str,
@@ -2463,6 +2619,7 @@ def aplicar_efeitos_pos_remocao(*, rascunho: dict | None, resultado: dict, vuupt
     Devolve {"retornando": bool, "parada_removida": dict | None}."""
     import expedicao
 
+    _avisar_push(vuupt_route_id, "rota_cancelada" if resultado["rota_cancelada"] else "pedido_saiu")
     retornando = False
     aviso = None
     if resultado["rota_iniciada"]:

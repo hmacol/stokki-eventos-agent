@@ -152,8 +152,27 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              (tabela vigia_decisoes; POST /api/vigia/decisao e .../desfazer; histórico em
                                              tratativas VIGIA_DECISAO). Abre pra total, operador, logistica, atendimento (agem) e
                                              leitura (só vê). A Torre mostra UMA linha por equipe (vencido sem decisão válida).
+ Entregas na data (agente de logística) .... agente_logistica/ (etapa 1 "Enxergar": data devida e situação de cada pedido;
+                                             pacote na seção 14) + tela /entregas-na-data + ficha em
+                                             /consulta/pedido/<código>. Spec em
+                                             docs/superpowers/specs/2026-12-25-agente-logistica-design.md e plano em
+                                             docs/superpowers/plans/2026-12-25-agente-logistica-etapa1-enxergar.md.
+                                             Em produção desde 26/12/2026, timer ligado. Atrasado há mais de 30
+                                             dias (consulta.DIAS_ATRASADO_ANTIGO) fica na aba "Atrasados antigos",
+                                             fora da lista principal e do número do menu. O tour guiado
+                                             (spec 6.5) e a aba "Perguntar ao agente" (spec 6.6) NÃO foram construídos.
  Clientes que exigem agendamento (AGENDA) .. regras/clientes_agendamento.py; fila em
                                              marcar_clientes_agenda.py + tela /clientes-agenda
+ Nivel/horario/dias dos clientes (25/12) .... painel_agentes/clientes_cadastro.py + templates/cadastro_clientes.html;
+                                             /cadastros/clientes (total, operador, logistica). Revisao em lote; grava
+                                             em ajustes_complexidade_cliente (mesma do botao direito do Planejamento).
+Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
+                                             /cadastros/<slug>: motivos-ocorrencia, corte-roteirizacao, checklists-modelo,
+                                             tarifas-motorista (so nivel total, area Cadastros do menu). Historico de quem mudou em
+                                             cadastros_historico. Cadastro novo = definicao + TELAS + AREAS_MENU.
+                                             Tabelas SEM leitor no codigo (nao tem tela, tela nao controlaria nada): clientes_bloqueados,
+                                             ufs_nao_atendidos, padroes_nf_provisoria, remetentes_ignorados, embarcadores_excecao_aberto,
+                                             classificacoes_pedidos, roteirizacao_config (conferido 20/12).
  Quem usa o portal / importa por lá ........ painel_agentes/adesao_portal.py (tela /adesao-portal)
  Conta do embarcador no portal (criar, PIN) tela /embarcadores do painel (só total) ou portal_cliente/gerenciar_clientes.py
  Telas liberadas por usuário (personalizado) painel_agentes/acesso_telas.py (tela /acessos)
@@ -436,6 +455,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              data na Vuupt + fecha a pausa -> CRIADO | EM_ESPERA_CLIENTE; sem Stokki)
  Chat/chamados ............................. portal_cliente/chamados.py
  API do app do motorista ................... nucleo/api_motorista.py (+ nucleo/operacao.py)
+ Push "sua rota mudou" (motorista) ...... nucleo/push_motorista.py (chave api_motorista.push_rota_mudou.ativo)
  Cadastro de motorista pelo link ........... app.freshhub.com.br/motorista/cadastro (nucleo/api_motorista.py +
                                              nucleo/templates/cadastro_motorista.html) -> nucleo/cadastro_motorista_link.py
                                              (agente e veículo na Vuupt via nucleo/vuupt_agentes.py, linha em
@@ -453,6 +473,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              pagamento (tarifas lidas de regras/tarifa_motorista.TARIFAS_PADRAO; datas de
                                              pagamento ficam no texto do template), app e obrigatoriedades. Pública, vale
                                              mesmo com o link de cadastro desligado; linkada no passo 1 do cadastro.
+ Política de privacidade do app (Play) .... app.freshhub.com.br/motorista/privacidade (nucleo/api_motorista.py rota
+                                             /privacidade + nucleo/templates/privacidade_motorista.html). Pública; contato
+                                             atendimento@freshlogbr.com; razão social/CNPJ opcionais em
+                                             config.yaml > privacidade_motorista.{razao_social, cnpj, contato_email}.
+ Ficha da Google Play (app motoristas) ... docs/play_store/ficha_play_store.md (textos da loja, declarações, Data safety,
+                                             acesso do revisor, teste fechado) + docs/play_store/arte/ (ícone 512, destaque
+                                             1024x500 e 5 capturas). Rascunho pra colar no Play Console; o .aab fica fora do repo.
  Atualização cadastral de motorista ........ tela /motoristas (selos de pendência, "Copiar link", bloco WhatsApp) ->
                                              link pessoal app.freshhub.com.br/motorista/atualizar/<token>
                                              (nucleo/atualizacao_motorista.py + nucleo/api_motorista.py +
@@ -543,7 +570,13 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              e-mail 1x/h. Sombra: comparar_pool.py --fonte freshhub (coluna fonte
                                              em nucleo_reconciliacoes_pool, chave rodado_em+fonte); portão da 1.2 =
                                              3 dias úteis em 0 na fonte freshhub, aí fonte_pool: freshhub (Hugo).
-   Prontidão na Stokki (plano 1.2) ......... nucleo/prontidao_stokki.py (retrato vigia_stokki_abertos; era de
+   Trava de classificação (26/12) .......... regras/trava_classificacao.py: pedido de CNPJ sem nível (nem
+                                             BD_CLIENTES nem ajuste manual) não entra em rota (criador diário,
+                                             incremento, planejamento manual e envio do rascunho); CPF é nível 1.
+                                             Aviso no grupo de logística (notificar_whatsapp.avisar_sem_classificacao).
+                                             Retidos na tabela pedidos_sem_classificacao (a parada não guarda o
+                                             documento). Libera classificando (Cadastros > Clientes ou botão direito).
+  Prontidão na Stokki (plano 1.2) ......... nucleo/prontidao_stokki.py (retrato vigia_stokki_abertos; era de
                                              planejamento_rotas): rascunhos_rota.enviar_rascunho tira da rota a
                                              parada EM ESPERA (On hold / fila da Estação; volta ao pool) e
                                              incrementar_rotas (botão) não encaixa pedido nessa situação. Desde
@@ -630,6 +663,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                              24/11: a Stokki mudou o endereco (.../listing/table) e a linha virou JSON --
                                              stokki/listagem.py devolve no formato antigo e explica o 422 (maximo 100 por
                                              pagina; 'Sent'/'Canceled'/'all' nao listam mais). Teste: stokki/test_listagem.py
+ Endereço do destino na página do pedido ... stokki/pedidos.py (_parsear_bloco_address): "Cidade - UF, CEP" e tambem
+                                             "Cidade - Estado por extenso, CEP" (o cadastro do envio por planilha grava
+                                             o estado por extenso; sem isso cidade/UF/CEP saiam vazios na Vuupt, 22/12).
+                                             Teste: stokki/test_endereco_destino.py
  Horários das rotinas ...................... infra/*.timer  (+ infra/sequencia_*.sh)
  Homologação (bancada do legado) ........... homologacao/ (guarda só com FRESH_AMBIENTE=homolog,
                                              pth_guarda.py, gerar_config.py, vps/*.sh) + infra/homolog/
@@ -800,12 +837,6 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  03:00                       backup-gcs                      backup_dados_gcs.py
  xx:22 (toda hora)           backup-horario                  backup_dados_gcs.py --horario
  dom 05:30                   ensaio-restauracao              ensaiar_restauracao_backup.py
- 03:30                       batimento-rota-nf               roteirizacao/batimento_rota.py --batimento nf (tira da
-                                                             rota pedido sem NF no romaneio; volta ao pool; avisa
-                                                             e-mail + WhatsApp grupo_logistica_id)
- 03:35                       batimento-rota-prontidao        roteirizacao/batimento_rota.py --batimento prontidao
-                                                             (tira Aberto/Separação/Conferência/Espera, pelo retrato
-                                                             da Stokki; trava >50% e retrato >12h)
  03:50                       volumes-conferidos              roteirizacao/atualizar_volumes_conferidos.py --data hoje
                                                              (só LÊ a Stokki: volume conferido pelo galpão de cada
                                                              pedido das rotas do dia -> tabela volumes_conferidos;
@@ -878,6 +909,10 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                                              confirmada até 07h do próximo dia útil -> grupo
                                                              Alertas do /atendimento, 1x por retorno; feriado pula)
  xx:10/25/40/55              vigia-pedidos                   python -m vigia.vigiar (só lê o banco)
+ xx:12/27/42/57              agente-apurar                   python -m agente_logistica.apurar (só lê o banco e
+                                                             grava nas tabelas do agente; chave
+                                                             agente_logistica.apurar, padrão ligada; unit
+                                                             infra/stokki-agente-apurar.*, na VPS desde 26/12)
  a cada 1 min                galpao3d-coletar                python -m galpao3d.coletar (Galpão 3D: Stokki só se a
                                                              trava estiver livre e sem fila, 40 shows/rodada max;
                                                              Vuupt rotas de hoje; dia útil 03:50-18:30 todo min,
@@ -924,7 +959,8 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  14h todo dia                pedir-confirmacao-presenca      nucleo/pedir_confirmacao_presenca.py (aviso no grupo Rotas FRESHLOG pedindo
                                                              confirmar presenca de amanha na aba Agenda do app; com
                                                              disponibilidade_confirmacao.exigir=true no config, quem nao
-                                                             confirmou fica fora da alocacao de amanha: regras/disponibilidade_motoristas.py)
+                                                             confirmou fica fora da alocacao de amanha, e da de hoje ate
+                                                             as 12h: regras/disponibilidade_motoristas.py)
  a cada 15 min               sincronizar-confirmacoes        roteirizacao/sincronizar_respostas_confirmacao.py
  a cada 15 min               sincronizar-lalamove            nucleo/sincronizar_lalamove.py
  07-22h a cada 15 min        cancelar-cancelados-stokki      roteirizacao/cancelar_cancelados_stokki.py (cancelado
@@ -1113,7 +1149,7 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
                                linha na tela = vale o config. Erro de banco = vale o
                                config + warning. Tabelas notificacoes_controle,
                                _excecao, _param (piloto), _historico. TIPOS = os 17
-                               tipos da tela (inclui ciencia_dedicado). Evento barrado (NAO) é consumido: não
+                               tipos da tela (inclui ciencia_dedicado e rota_adiada, que nasce em PILOTO). Evento barrado (NAO) é consumido: não
                                sai depois ao ligar. Exceções: insucesso,
                                agendamento, redespacho, convite e faltas ficam
                                pendentes (pendência de estado), e "piloto sem
@@ -1328,6 +1364,7 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                                área antes de propor refatoração.
  docs/revisoes/                Relatórios de code review antes de deploy.
  docs/superpowers/             Specs e planos de setembro/2026.
+ docs/play_store/              Ficha, Data safety e arte da Google Play (app dos motoristas).
  README.md                     Desatualizado (2 linhas).
  requirements.txt              Dependências Python.
  config.yaml                   SEGREDOS. Gitignored. Nunca commitar/colar.
@@ -1469,6 +1506,7 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  transportadoras.py         Tipo (ENTREGA/RETIRADA/TERCEIROS) e endereço de
                             redespacho; resolver_por_endereco.
  complexidade_entrega.py    Nível 1-4 por destinatário -> skill "{Carga}-{Nível}".
+trava_classificacao.py     CNPJ sem nível não entra em rota (ver "Trava de classificação").
  alteracoes_entrega.py      Registro (tabela alteracoes_entrega_portal) do endereço/data/horário
                             que o cliente altera no portal; endereco_vigente, houve_alteracao_desde.
  categoria_cliente.py       Categoria do destinatário pelo CNAE (restaurante,
@@ -1491,8 +1529,11 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                             pipeline._lancado_em_da_linha); sem hora ou data antiga, cai no inicio da rodada.
                             No pool do /planejamento (planejamento_rotas.html, badgesPedidoHtml) o card leva o selo HOJE (verde)
                             ou AGENDADO p/ DD/MM (laranja), mesmas cores da legenda do filtro; dentro de rota nao muda.
-                            Data automatica + dia fixo da regiao + dias do cliente: pipeline.ajustar_dia_fixo_e_dias_do_cliente
+                            Data automatica + dia fixo da regiao + dias do cliente: regras/data_entrega.ajustar_dia_fixo_e_dias_do_cliente
                             repete os dois ate servirem aos dois (ate 14 dias depois do dia da regiao; senao vale o da regiao, com aviso no log).
+ data_entrega.py            Regra pura da data de entrega, saida do pipeline.py para ser usada sem importar o pipeline:
+                            ajustar_dia_fixo_e_dias_do_cliente e proximo_dia_de_rota (corte + dia fixo + dias do
+                            cliente; usado por agente_logistica/). Teste: test_data_entrega.py.
  feriados.py                Calendário de feriados (nacionais, Carnaval, Corpus
                             Christi, 09/07, 25/01; móveis pela Páscoa) e as
                             funções de dia útil usadas por rota do dia, dia
@@ -1524,7 +1565,8 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  confirmacao_rotas.py       Estado da confirmação de rota pelo motorista.
  ofertas_rota.py            Marketplace de rotas.
  prioridade_ofertas.py      Ondas de prioridade das ofertas. FIXO vê antes do esporádico (02/11).
- resumo_oferta.py           Resumo da rota exibido ao motorista.
+ resumo_oferta.py           Resumo da rota exibido ao motorista. total_paradas conta endereços diferentes, não pedidos
+                            (contar_enderecos; Hugo, 24/12). Testes: test_resumo_oferta.py.
  tarifa_motorista.py        Remuneração por rota/veículo.
  km_cobrado.py              Qual km entra na franquia.
  test_*.py                  Testes.
@@ -1684,6 +1726,9 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                            retido (selo "Retornando — no carro de {motorista}" no pool) ate
                            a /retornos receber; pool, rascunho e incremento pulam. Chave =
                            service_id (codigo pode ser combinado). Marcar 2x mantem 1 ativo.
+ duplicados_pool.py        Botao "Verificar duplicados" do pool (25/12): mesmo pedido
+                           (original/reentregas) pra aprovacao na tela; nao cancela
+                           sozinho. GET /api/planejamento/duplicados.
  conferir_pool.py          Antes do rascunho (sequência da tarde): pedido do
                            pool já entregue (Stokki Enviado + outro serviço
                            entregue na Vuupt ou Lalamove COMPLETED) é
@@ -1700,9 +1745,6 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
                           (03h50) -> tabela volumes_conferidos; a capa do romaneio mostra
                           essas caixas; a lotação (normalizada ÷ capacidade do veículo)
                           fica só no log do romaneio, o motorista não vê.
-batimento_rota.py         Dois batimentos das rotas do dia antes do romaneio (nf | prontidao): tira o pedido da
-                          Vuupt (edicao_rota.tirar_pedido) e aplica rascunhos_rota.aplicar_efeitos_pos_remocao
-                          (pool, auditoria, romaneio). Só rota não iniciada. Testes: test_batimento_rota.py.
 documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  avisar_motoristas_rotas.py  Texto WhatsApp/e-mail + confirmações.
  sincronizar_respostas_confirmacao.py  Puxa respostas da página pública.
@@ -1937,7 +1979,122 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  relatorios_financeiro.py  Cópia dos relatórios Rotas/Serviços da Vuupt.
 
  App do motorista
- api_motorista.py          API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
+ push_motorista.py         Push (Expo) "sua rota mudou" (19/12): painel mexeu em rota ENVIADA (tirar/incluir pedido,
+                           trocar motorista, ordem) -> rascunhos_rota._avisar_push / painel_agentes._adicionar_e_avisar
+                           chamam avisar(route_id, tipo); agrupa 30 s por rota (memoria do painel) e manda UM aviso a
+                           motoristas.push_token (so quem tem o APK 1.3.1). Atras da chave
+                           api_motorista.push_rota_mudou.ativo (desligada: grava DESLIGADO). Registro em
+                           nucleo_push_enviados (ENVIADO|SEM_TOKEN|ERRO|DESLIGADO); DeviceNotRegistered apaga o token.
+                           NAO avisa: checklist de carregamento do app, mudanca direta na Vuupt.
+ push_ofertas.py           Push (Expo) "rota aberta pra voce" (23/12): quando uma oferta passa a aparecer na aba Ofertas do
+                           motorista (mesma lista do app, operacao.listar_ofertas: rascunho publicado com ondas + rota
+                           enviada sem aceite). Um aviso por motorista e por publicacao (republicar avisa de novo); varias
+                           novas vao num push so; o toque abre a aba Ofertas (data.tela=ofertas). Timer
+                           infra/stokki-push-ofertas.* (2 min). Chave api_motorista.push_ofertas.ativo (desligada: nada
+                           registra). Tabela nucleo_push_ofertas. App: faixa na tela inicial (rotas.tsx) e contador na aba
+                           (src/ofertasContagem.ts, confere /ofertas a cada 60 s) -- vao por OTA.
+                           ABERTO A TODO MOTORISTA COM LOGIN desde 24/12 (oferta_detalhe.ABERTO_A_TODOS; False volta tudo
+                           pro usuario de teste, agent 28438, oferta_detalhe.PILOTO): alarme sonoro no app com rota
+                           nova (src/alarmeOferta.ts + assets/alarme-oferta.wav; tres toques com 1 s de pausa, abrir a aba Ofertas cala), "Ver rota completa" (app/oferta/[id].tsx:
+                           valor, texto de pedagio e descarga, endereco de cada parada e mapa; API
+                           GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com valor e link
+                           direto (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_motoristas: uma vez por publicacao
+                           e motorista que ve a oferta, depois do push). O WhatsApp so vai a todos com
+                           api_motorista.rota_sem_aceite.forcar_destino_whatsapp VAZIA no config (envio real); com
+                           numero de teste ou sem a chave, so o usuario de teste recebe (senao o numero de teste levava
+                           uma copia por motorista). Teto de 60/dia (teto_mensagens); canal fora ou desligado para a rodada.
+                           Valor da oferta de rascunho: km refeito pelas ruas, base -> paradas -> base (o km_estimado do
+                           roteirizador e linha reta e sem a volta); a volta entra quando ha parada fora da Grande SP
+                           (regras/km_cobrado). Km e desenho do caminho guardados em nucleo_ofertas_trajeto (por assinatura
+                           dos pontos); o app desenha a linha no mapa da rota completa.
+                           Tela inicial do app (rotas.tsx, 24/12): so hoje e os dias a frente, hoje no topo; a rota
+                           escolhida nas Ofertas entra no dia dela ("minhas" de GET /api/ofertas, com rota_id quando o
+                           rascunho ja virou rota, pra nao duplicar) e ganha bolinha verde na Agenda (disponibilidade.tsx).
+                           Rota de ontem aceita ou em rota fica no topo ("Em andamento"). O que passou: botao
+                           "Rotas passadas" -> app/historico.tsx (30 dias; so abre rota iniciada ou concluida, porque o
+                           servidor nao barra aceitar/iniciar rota de data passada). src/rotasStore.carregarRotas(rotaId)
+                           busca sozinha a rota que esta fora da janela (ontem ate +27 dias).
+                           Desistir de rota escolhida (todo motorista desde 24/12; nucleo/desistencia_oferta.py, chamado pelo
+                           POST /api/ofertas/<id>/cancelar): vale tambem depois de a escolha chegar ao planejamento,
+                           ate iniciar a rota. Rascunho nao enviado: fica sem motorista, volta pra OFERTADA e a oferta
+                           reabre com criado_em novo (aviso de rota nova sai de novo, menos pra quem desistiu). Rota ja
+                           enviada: vira recusa e abre na hora como oferta de rota enviada, em qualquer data
+                           (ofertas_rota_enviada.ofertar_por_desistencia; nada escreve na Vuupt, a equipe confirma a
+                           troca; nao abre com rota_sem_aceite desligada nem em rota que ja teve oferta). E-mail a
+                           equipe (email.email_atendimento, senao email_responsavel). App: botao Desistir no cartao da
+                           escolhida, na rota completa e na tela da rota (campo pode_desistir). Pra todos: a escolhida
+                           some de "Escolhidas por voce" quando a rota trocou de motorista ou foi recusada.
+ divulgacao_rota.py        Divulgar a rota OFERTADA em grupos de WhatsApp de motoristas de fora (24/12). So oferta de
+                           rascunho ("Publicar para motoristas"); rota enviada sem aceite segue com o aviso proprio.
+                           Painel: botao "Divulgar em grupos" no card OFERTADA do Planejamento (janela com a mensagem,
+                           Copiar mensagem, grupos marcados e situacao por grupo, reserva/fila e "Liberar reserva";
+                           POST /api/planejamento/divulgar-rota/{carro,previa,enviar,grupo,liberar} em painel_agentes.py).
+                           Antes da janela, popup "Qual carro divulgar?" (divulgacao_carros, por publicacao): a mensagem
+                           e a pagina do link saem com esse carro e o valor dele (sem tarifa = sem valor), mais o
+                           bairro da coleta (BAIRRO_COLETA em ofertas_rota_enviada.py). Sem carro escolhido nao envia.
+                           Contador de aberturas do link (divulgacao_visitas): a pagina manda um id aleatorio do
+                           navegador na carga; a janela mostra "N abriram o link" e as reservas feitas, e o card
+                           da rota tambem, mesmo depois de escolhida (contadores -> rascunho.divulgacao).
+                           A equipe marca quais grupos do numero sao de motoristas (divulgacao_grupos); o pedido de
+                           envio vai pra fila (divulgacao_envios, um por grupo e por publicacao; nao repete) e o timer
+                           infra/stokki-divulgacao-rotas.* (1 min) manda por notificar_whatsapp.despachar, origem
+                           divulgacao_rota, teto api_motorista.divulgacao_rotas.teto_grupos (padrao 30/dia).
+                           Link publico /motorista/r/<oferta>-<hmac> (api_motorista.secret_key; base em
+                           api_motorista.divulgacao_rotas.link), pagina nucleo/templates/divulgacao_rota.html: rota
+                           completa (endereco e mapa, sem cliente nem pedido) e "Quero esta rota" = reserva de 15 min
+                           (divulgacao_reservas; um por vez; 3 por conexao). Na reserva: CPF + PIN na pagina, "Abrir
+                           no app" (app/reserva/[token].tsx -> POST /api/divulgacao/<token>/confirmar-app) ou cadastro
+                           pelo link (/motorista/cadastro?rota=&k=: a rota fica guardada, status CADASTRO, 40 min pra
+                           enviar e depois sem prazo; o timer confirma quando o motorista ganha login com agente; a
+                           equipe e avisada 1x no grupo interno e pode liberar). Reservada por outro: fila com nome +
+                           WhatsApp (divulgacao_fila); reserva que vence chama o proximo por 5 min e o timer avisa por
+                           WhatsApp particular (trava api_motorista.rota_sem_aceite.forcar_destino_whatsapp). Ja
+                           escolhida: pagina de agradecimento com convite ao cadastro, sem endereco.
+                           Confirmar = entrar em agent_ids_elegiveis da oferta, empurrar a oferta pra pagina publica
+                           (marketplace_remoto.atualizar_oferta) e escolher pelo caminho de sempre
+                           (operacao.escolher_oferta, ignorar_reserva=True). Enquanto ha reserva, a escolha pelo app
+                           responde 409 com o motivo; a pagina publica antiga do marketplace NAO conhece a reserva.
+                           Chave api_motorista.divulgacao_rotas.ativo (/liberacoes; desligada: botao some, link 503,
+                           timer nao faz nada). --modo-teste so imprime. Testes: nucleo/test_divulgacao_rota.py e
+                           painel_agentes/test_divulgar_grupos_tela.py.
+ escolha_oferta.py         Motorista pegou a rota ofertada (rascunho publicado; app, link dos grupos ou pagina de
+                           escolha), 24/12: (1) aviso no grupo de alertas da equipe (notificar_whatsapp.despachar, origem
+                           escolha_oferta; um por rota e motorista dentro da janela do canal); (2) o card da rota no
+                           Planejamento mostra quem pegou e o botao "Confirmar motorista" (POST
+                           /api/planejamento/confirmar-motorista-oferta; planejamento_rotas._escolhas_oferta); (3) so
+                           depois do clique o motorista recebe o comunicado de rota confirmada, por push ("Rota
+                           confirmada", abre a aba Ofertas) e WhatsApp (avisar_motorista_oferta(confirmada=True): vai pro
+                           numero dele, sem o desvio de piloto, origem rota_confirmada_motorista com teto proprio
+                           api_motorista.rota_confirmada.teto_diario, padrao 60). Tabela ofertas_escolhas (uma linha por
+                           rascunho, agente e hora da escolha). Envios pelo timer stokki-divulgacao-rotas (1 min;
+                           divulgacao_rota.main chama rodar daqui, sem depender da chave da divulgacao); o clique so
+                           grava. Envio que falha tenta de novo por 30 min; escolha desfeita antes do envio nao comunica.
+                           WhatsApp que nao saiu (ex.: numero_sem_whatsapp por telefone errado): botao "Reenviar
+                           comunicado" no card (POST /api/planejamento/reenviar-comunicado-oferta -> reenviar; reabre
+                           so o canal que nao saiu, uma tentativa na rodada seguinte).
+                           25/12: MOTORISTA FIXO (bd_motoristas.POSICAO; ofertas_rota_enviada.motorista_fixo) NAO PASSA
+                           POR APROVACAO: o timer confirma sozinho (confirmado_por = "regra do motorista fixo") e o
+                           aviso da equipe so informa. Os outros caem na PAGINA APROVACOES (/aprovacoes, endpoint
+                           aprovacoes_oferta, templates/aprovacoes_oferta.html; menu Rotas com contador
+                           aprovacoes_oferta em contadores_menu.py; tela propria no /acessos): fila "Esperando" com
+                           Confirmar e Recusar, e "Resolvidas" com a situacao dos envios e o Reenviar. APIs: GET
+                           /api/aprovacoes (fila_aprovacoes), POST /api/aprovacoes/confirmar, /recusar e /reenviar. O
+                           aviso da equipe leva o link <painel>/aprovacoes?rota=<rascunho> (base em
+                           painel_agentes.url_base). RECUSAR (recusar): a rota volta a ser oferta (escolha ainda nao
+                           aplicada: operacao.cancelar_escolha_oferta; ja aplicada: desistencia_oferta._rascunho), o
+                           recusado sai de agent_ids_elegiveis (aqui e na pagina publica), nao pega de novo pelo link
+                           dos grupos (foi_recusado em divulgacao_rota.confirmar) e recebe push + WhatsApp de "rota
+                           nao confirmada" pelo timer. Nao recusa quem ja foi confirmado nem rota ja enviada
+                           (Planejamento). Republicar a rota recalcula os elegiveis: o recusado volta a poder pegar.
+                           DATA DE PAGAMENTO POR POSICAO (oferta_detalhe.proximo_pagamento(data, fixo)): esporadico =
+                           proximo dia 11 ou 26 depois da rota; fixo fecha por periodo (rota de 10 a 24 paga no dia
+                           11 do mes seguinte; de 25 a 9, no dia 26 seguinte ao fim do periodo); nos dois rola pro
+                           dia util. Vale no app (lista e rota completa), no WhatsApp de rota nova e no comunicado de
+                           rota confirmada. MENSAGEM DOS GRUPOS E PAGINA DO LINK NAO MOSTRAM DATA DE PAGAMENTO (Hugo, 25/12): na
+                           pagina ela so aparece depois do cadastro enviado (esporadico) ou da rota confirmada (ai se sabe quem e).
+                           So rota de hoje em diante. Nao cobre a oferta de rota ja enviada (ofertas_rota_enviada.py tem
+                           o Confirmar/Recusar dela). Testes: nucleo/test_escolha_oferta.py.
+ api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/
                            {abrir (CPF), dados, concluir}; documentos sobem pelo POST /api/cadastro/<id>/
@@ -1948,6 +2105,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            GET /api/app-versao (sem login; APK_VERSAO_ATUAL None = sem aviso).
  operacao.py               Regras: aceitar/iniciar, eventos, checklist,
                            comprovantes, GPS, ofertas, disponibilidade, pedágios.
+                           Pedido agendado no app (20/12): montar_parada devolve em cada parada
+                           agendado (bool) e agendado_para ("YYYY-MM-DD HH:MM"), por
+                           _agendamento_da_parada: nucleo_pedidos.agendamento_inicio conta como
+                           agendado se a data é do cliente ou da equipe (agendamentos_origem
+                           EQUIPE/DIA_FIXO, ou sem linha); data só AUTOMATICA (passou do corte)
+                           NÃO marca. No app (app_motorista/): selo "AGENDADO" no cartão
+                           (src/mapa/CartaoParada.tsx), aviso com data/hora na parada
+                           (app/rota/[id].tsx, textoAgendado) e pino laranja no mapa
+                           (src/mapa/PinoParada.tsx). Campos opcionais em src/tipos.ts (API
+                           antiga não manda). Só chega ao motorista com OTA publicada.
  auth_motorista.py         Login CPF+PIN, tokens, troca de PIN (POST /api/trocar-pin).
  motoristas_cli.py         CLI de usuários do app (importar-planilha --pin-inicial
                            e resetar-pin marcam trocar_pin=1).
@@ -2010,12 +2177,17 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            auth.registrar_plataforma). O servidor não manda push nenhum. Avisa: nova_rota,
                            rota_alterada, rota_cancelada (rotas de hoje/amanhã; baixa do próprio motorista não conta;
                            só depois de ficar igual por 2 rodadas; quem acabou de virar 'web' não recebe o passado) e
-                           chamado (equipe respondeu no chat de Ajuda e ele não leu em 3 min). Canal próprio em
+                           chamado (equipe respondeu no chat de Ajuda e ele não leu em 3 min). Rota adiada (22/12,
+                           "Mudar data" com o motorista mantido): registrar_adiamento grava a rota cancelada em
+                           avisos_app_adiamentos e, no lugar de rota_cancelada, sai rota_adiada ("adiada para DD/MM",
+                           qualquer dia de destino; reenvio falho = desfazer_adiamento, volta a cancelada;
+                           para_data ilegível = log e rota_cancelada). Canal próprio em
                            notificar_whatsapp (origem motorista_aviso_app, teto avisos_app_motoristas.teto_diario=40) com
                            trava avisos_app_motoristas.forcar_destino_whatsapp (ausente = DESLIGADO, número = piloto,
-                           "" = real). Sem flag mostra o que avisaria; --exemplos [NUMERO] manda os 4 textos de teste;
+                           "" = real). Sem flag mostra o que avisaria; --exemplos [NUMERO] manda os 5 textos de teste;
                            --real roda conforme a trava. Timer infra/stokki-avisos-app-whatsapp.* (5 min, NAO habilitado
-                           até o OK do Hugo). Tabelas avisos_app_motoristas / avisos_app_rotas / avisos_app_chamados.
+                           até o OK do Hugo). Tabelas avisos_app_motoristas / avisos_app_rotas / avisos_app_chamados /
+                           avisos_app_adiamentos.
  vuupt_agentes.py          Cliente da Vuupt p/ criar/ligar/apagar agente e veículo
                            (POST /users, /vehicles) e gerar e-mail nome@freshhub.com.br.
  templates/cadastro_motorista.html  Página pública do link: 3 passos pelo celular (dados,
@@ -2133,6 +2305,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            aplicar_efeitos_pos_remocao: helper unico dos efeitos de tirar
                            pedido de rota enviada (Planejamento e Torre); rascunho volta a
                            RASCUNHO se a rota cancela.
+                           Pedido já em rota (22/12, _recusar_se_ja_em_rota): parada de rascunho vivo de
+                           hoje em diante não entra em outra rota (arrastar do Pool, Criar rota, incluir em
+                           enviada); mover parada e duplicar não passam por ela.
                            Card da rota enviada editavel (10/11): motorista/carro, incluir
                            pedido, tirar com motivo (trocar-motorista, adicionar-parada,
                            remover-parada); GET /api/planejamento/veiculos = lista do
@@ -2169,6 +2344,26 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (Aguardando Fresh Log). Tela Notificações, tipo
                            rota_cancelada: sem linha + forcar_destino = piloto
                            (não abre conversa; prévia do texto no próprio grupo).
+ mudar_data_rota.py        Botão "Mudar data" do card (22/12; POST /api/planejamento/mudar-data,
+                           janela consulta POST /api/planejamento/checar-mudanca-data: dia fixo,
+                           agendados, escolha pelo app, publicação e aviso de rodízio do carro no
+                           novo dia com parada no Centro Expandido, só avisa; só lê). Rascunho/publicada:
+                           rascunhos_rota.mudar_data (dia, hora, lote, nome, colunas adiada_*);
+                           publicação retirada; oferta escolhida pelo app acompanha a data. Enviada:
+                           valida tudo ANTES da Vuupt (motivo, dia, motorista manter/outro/ofertar,
+                           Lalamove, trava de carro), cancelar_rota_enviada, muda o dia, aplica o
+                           motorista, confirmar_envio_rascunhos e, com ofertar, ofertar_pela_equipe.
+                           Reenvio falho: rota em Pendentes de envio do novo dia, erro no card e
+                           (motorista mantido) desfazer_adiamento. Depois do reenvio a rota antiga é
+                           espelhada na hora (sincronizar_vuupt.espelhar_rota_agora, só leitura): some
+                           do app sem esperar o :15/:45. "Outro" com o mesmo motorista conta como
+                           manter (adiamento e oferta escolhida acompanham), com o carro novo. Depois do
+                           cancelamento, se a data mudou, o aviso da equipe (aviso_rota_adiada) sai sempre;
+                           data que não mudou = recusa sem aviso. Clique duplo: 2º pedido recusado.
+ aviso_rota_adiada.py      Aviso da rota enviada que mudou de dia: grupo "Rotas canceladas" do
+                           /atendimento ("Rota adiada", desfecho do reenvio, quem saiu) e, só com a
+                           caixa "Avisar embarcadores", conversa no chat do portal (RESPONDIDO).
+                           Tela Notificações, tipo rota_adiada: nasce em PILOTO (prévia no grupo).
  expedicao.py              Tela de expedição e PDF do romaneio.
  consulta_expedicao.py     Consulta de 1 pedido (Vuupt + Stokki ao vivo, só
                            leitura): deveria estar no galpão? Não grava nada.
@@ -2257,6 +2452,15 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            e assinatura em dados/retornos/<id>/ (+GCS best-effort),
                            divergência, alerta no grupo "Alertas" (cria se faltar).
                            Tabelas retornos_descargas, retornos_recebidos,
+ clientes_cadastro.py       Cadastros > Clientes (25/12): uma linha por documento sem zeros a esquerda (clientes usa 14
+                           digitos ate em CPF; ajustes/nucleo usam 11 ou 14) e grava em todas as formas. So os campos
+                           alterados; reduzir dias realoca os pedidos. Historico em cadastros_historico.
+                           Testes: test_clientes_cadastro.py.
+cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Campo/Cadastro (dataclasses), salvar/excluir/
+                           listar/historico validados (obrigatorio, opcoes do CHECK, numero com virgula, JSON, chave repetida),
+                           registrar(app, ...) cria pagina + 4 APIs por cadastro. Pagina compartilhada templates/cadastro_tabela.html.
+                           corte-roteirizacao: so o valor HH:MM muda (sem criar/excluir). Motivos, checklists e tarifas: sem excluir
+                           (checklist some com Ativo desmarcado). Testes: test_cadastros_tabelas.py.
  pedidos_parados_classificacoes.py  Cadastro das classificações (17/12): tabela
                            pedidos_parados_classificacoes (semeada com as 11 de antes) diz
                            quais existem, se criam demanda, título e equipe sugerida;
@@ -2278,6 +2482,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            retornos_encerrados (08/12): baixa administrativa sem descarga (sai da lista e
                            do alerta das 07h); encerrar_retornos_antigos.py (raiz) lista/encerra os
                            retornos fora da janela cujo pedido foi entregue depois (--aplicar grava).
+                           NF ao lado do PS (21/12): /api/retornos e /retornos/descarga/<id> anotam `nf`
+                           (nucleo/nf_pedido); a caixa de alguns embarcadores (Dourado) so traz a NF.
+                           Busca por NF ou PS na lista de motoristas (21/12): filtro no navegador sobre o
+                           que /api/retornos ja devolveu; a conferencia abre no pedido achado.
  pagamentos_pontuais.py    Pagamentos pontuais (18/11): a logística pede ao financeiro um
                            Adiantamento, uma Descarga ou um Frete avulso (tela /financeiro/pagamentos, menu
                            Motoristas; níveis total, atendimento, logistica). Motoristas = ativos
@@ -2318,6 +2526,14 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            (+GCS best-effort), tabela demandas_anexos; criar_de_sistema pro
                            Encaminhar de Pedidos Parados (origem pedidos_parados, não duplica).
  contadores_menu.py        Badges do menu lateral ('demandas' é por usuário).
+ entregas_na_data.py       Tela "Entregas na data" (agente de logística): camada fina sobre agente_logistica
+                           (consulta, datas, sensiveis, ficha); quem calcula é a apuração de 15 min. Rotas por
+                           registrar(app, ...): GET /entregas-na-data e POSTs /api/entregas-na-data/... (corrigir
+                           data devida: total/operador/logistica; marcar, desmarcar e decidir sugestão de cliente
+                           sensível: também atendimento; leitura só vê). Menu da área Entregas com contador
+                           (atrasados de até 30 dias + em risco) e tela em acesso_telas.TELAS. Também monta a ficha do topo de
+                           /consulta/pedido/<código> (ficha_da_tela, templates/_ficha_agente.html).
+                           Testes: test_entregas_na_data.py.
  menu_fixadas.py           Telas fixadas no menu por login (15/12): tabela
                            painel_menu_fixadas (usuario, rota) no dados.db; a estrela de
                            cada bloco chama POST /api/menu/fixar (caminho comum em
@@ -2362,6 +2578,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
    /vigia                     vigia_pedidos.html (lista do vigia, só leitura;
                               aba ?aba=fechamento = _vigia_fechamento.html,
                               batimento com botão Tratar)
+   /entregas-na-data          entregas_na_data.html (pedidos em risco de perder a data
+                              devida, percentual entregue na data; aba ?aba=antigos =
+                              atrasados há mais de 30 dias; aba ?aba=sensiveis =
+                              clientes sensíveis e sugestões; ver: total, operador,
+                              logistica, atendimento, leitura)
    /clientes-agenda           clientes_agenda.html (só nível total: autoriza
                               AGENDA na BD_CLIENTES; alimentada por
                               marcar_clientes_agenda.py)
@@ -2428,6 +2649,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                               /registros-hoje, /registro/apagar, /pedidos-parados/foto/<id>
    /historico-tratativas      historico_tratativas.html
    /consulta (+/rota, /pedido) consulta*.html
+                              (a ficha do pedido leva no topo _ficha_agente.html: data devida,
+                              situação, Stokki, vigia, chamados, tratativas; abre também o
+                              pedido que o núcleo não tem)
    /pedidos (+/exportar.csv)  pedidos_tabela.html (todos os pedidos em tabela, estilo
                               Serviços da Vuupt; lê só o núcleo; colunas visíveis no localStorage;
                               uma linha por pedido, tentativas no selo "N tentativas";
@@ -2578,6 +2802,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            moldura de celular com a tela num iframe: ("celular",) nos roteiros).
                            Vídeos: 1 Retornos (em pé), 2 Coletas (deitado). Saída em
                            aula_equipe/saida/ (gitignored) -> scp pra dados/aula_equipe/ na VPS.
+../aula_fluxo/             Vídeo ANIMADO (21/12) do fluxo PE -> recebimento -> PS -> separação ->
+                           conferência -> roteirização -> entrega, pro cliente: `py -3.11 -m aula_fluxo.gerar`.
+                           Não grava tela: cena.html é desenhada por render(t) e fotografada quadro a
+                           quadro (20 fps, sincronia exata com a fala); narração de aula_portal.narracao.
+                           Saída aula_fluxo/saida/fluxo.mp4 + fluxo.jpg (gitignored) -> scp pra dados/aula/
+                           como do-pedido-a-entrega.mp4/.jpg; item MESCLADO à mão no aula.json da VPS
+                           (não está no roteiro do aula_portal). 21/12: aula.json da VPS reordenado à mão
+                           pela jornada (1 este vídeo, 2 primeiro acesso, 3 regiões, 4 PE, 5 enviar...,
+                           16 cotação oculta); `aula_portal.gravar --manifesto` desfaz essa ordem, e os
+                           fechos "No próximo vídeo" gravados seguem a ordem antiga.
  auth_cliente.py           CNPJ + PIN, grupos econômicos. Conta criada com
                            PIN padrão (clientes_portal.trocar_pin=1) só
                            abre /trocar-pin até o cliente trocar.
@@ -2652,6 +2886,11 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            pedidos e 60 s de pedidos novos por ciclo; chave desligada =
                            não abre sessão).
                            Fluxo Cross: converte pro item XD e enfileira a troca de NF.
+                           Destinatário do pedido de planilha (_resolver_destinatario, 22/12):
+                           CPF/CNPJ achado na Stokki usa o cadastro dele com o MESMO CEP +
+                           número da planilha (lista na tabela client/transport/address/table
+                           por e-mail/nome, a busca por documento só devolve o mais antigo);
+                           nenhum igual = cadastra o da planilha. Nunca edita cadastro.
  trocas_nf.py              Fila trocas_nf_pendentes (portal, importador por e-mail,
                            virada); o worker troca 3x com 10 min entre tentativas,
                            depois ERRO + e-mail só pra equipe.
@@ -2998,6 +3237,23 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    consulta.py leitura pra Torre (uma exceção "Vigia" por equipe) e tela /vigia: listar (aba Todos os abertos),
                lista_acao (aba Não entregues, inclui ENTREGUE_NAO_EXPEDIDO do batimento), decidir/desfazer.
 
+ agente_logistica/         Agente de logística, etapa 1 "Enxergar": data devida e situação de cada pedido aberto.
+                           Uma linha por pedido-base (a reentrega -R1 cai na do original). Não chama
+                           Stokki/Vuupt e não envia nada.
+   apurar.py     rotina de 15 min (python -m agente_logistica.apurar; --resumo só calcula, não grava):
+                 garante a data devida, aplica os eventos, grava a situação e fecha com desfecho quem saiu.
+   fatos.py      lê núcleo, vigia, retrato da Stokki e portal e devolve um dict por pedido-base.
+                 Coleta no cliente e lançamento manual (código começando por "COLETA" ou "LANC-") ficam
+                 fora: não são pedido.
+   data_devida.py regra pura (data do cliente, dia fixo da região, 3º dia útil na Grande SP ou sem data).
+   datas.py      grava a data (a original nunca muda), eventos que mudam a vigente e correção manual.
+   situacao.py   regra pura: NO_PRAZO, EM_RISCO (perdeu um marco de horário), ATRASADO ou SEM_DATA.
+   sensiveis.py  marca de cliente sensível (embarcador ou destinatário) e sugestões.
+   consulta.py   leituras da tela Entregas na data (lista, contagem, % na data; separa os atrasados antigos).
+   ficha.py      tudo o que o sistema sabe de um pedido, para /consulta/pedido (só SELECT).
+   banco.py      tabelas (seção 15).
+   test_*.py     testes.
+
  infra/                    Units e timers systemd, sequencia_*.sh,
                            Caddyfile-motorista.
 
@@ -3051,7 +3307,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              grupo_id, grupo_nome, como = telefone|nome|manual, confirmado_por/em,
                              nome_anterior, renomeado_em). Fora da bd_motoristas de propósito (não mexe no
                              espelho BD_MOTORISTAS.xlsx, que o freshhub lê).
-   rascunhos_rota, rascunhos_parada  painel_agentes/rascunhos_rota.py  (coluna turno: NULL = manha, TARDE)
+   rascunhos_rota, rascunhos_parada  painel_agentes/rascunhos_rota.py  (coluna turno: NULL = manha, TARDE;
+                             adiada_de/adiada_motivo/adiada_por/adiada_em = última mudança de data, 22/12)
    rascunho_envio_trava      painel_agentes/rascunhos_rota.py (27/11, pool-stokki): 1 linha por rascunho em
                              envio (rascunho_id PK, iniciado_em, processo); solta no fim; renovada pelo envio
                              vivo (heartbeat); velha após 15 min sem renovação.
@@ -3123,6 +3380,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              painel_agentes/torre_controle.py (fila tratada, rota
                              encerrada na torre, pedido fechado como entregue pelo painel)
    vigia_*                   vigia/banco.py (stokki_abertos, pedidos, historico, listagens, decisoes = o "Tratar" com data)
+   agente_datas_devidas, agente_datas_historico, agente_situacoes,
+   agente_situacoes_historico, agente_desfechos,
+   clientes_sensiveis, clientes_sensiveis_sugestoes
+                             agente_logistica/banco.py (criadas em conectar())
    geocache                  geocodificacao.py
    trajeto_cache             painel_agentes/trajeto_painel.py (assinatura dos pontos -> desenho + km)
    stokki_sessao_uso         stokki/sessao_uso.py

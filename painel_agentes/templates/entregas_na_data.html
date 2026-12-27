@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block titulo %}Entregas na data{% endblock %}
+{% block estilo_extra %}
+<style>
+  main { max-width: 1400px; }
+  .cabecalho-pagina { margin-bottom: 14px; }
+  .cabecalho-pagina h1 { font-size: 21px; margin: 0; letter-spacing: -0.2px; }
+  .cabecalho-pagina p { margin: 5px 0 0; color: var(--texto-suave); font-size: 12.5px; line-height: 1.45; }
+  .abas { display: flex; gap: 6px; margin: 0 0 16px; border-bottom: 1px solid var(--borda); }
+  .abas a { padding: 8px 14px; text-decoration: none; color: var(--texto-suave); font-weight: 700; font-size: 13px;
+            border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .abas a.ativa { color: var(--texto); border-bottom-color: var(--acento-real); }
+  .cards { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+  .card { display: block; text-decoration: none; color: var(--texto); background: var(--superficie);
+          border: 1px solid var(--borda); border-radius: 10px; padding: 10px 14px; min-width: 150px; }
+  .card.ativo { outline: 2px solid var(--acento-real); }
+  .card .rotulo { font-size: 11px; color: var(--texto-suave); font-weight: 700; text-transform: uppercase; }
+  .card .numeros { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  .card.critico { border-left: 4px solid var(--erro); }
+  .indicador { font-size: 13px; color: var(--texto-suave); margin: 0 0 16px; }
+  .indicador b { color: var(--texto); }
+  form.filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; background: var(--superficie);
+                 border: 1px solid var(--borda); border-radius: 10px; padding: 14px 16px; margin: 0 0 16px; }
+  .campo { display: flex; flex-direction: column; gap: 4px; }
+  .campo label { font-size: 11px; color: var(--texto-suave); font-weight: 700; text-transform: uppercase; }
+  .campo input, .campo select, .campo textarea, td input { padding: 7px 10px; border: 1px solid var(--borda); border-radius: 6px;
+                 font: inherit; font-size: 13px; background: var(--fundo); color: var(--texto); box-sizing: border-box; }
+  form.filtros .campo input, form.filtros .campo select { height: 34px; min-width: 150px; }
+  form.filtros .campo.largo { flex: 1 1 220px; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; height: 34px; }
+  html.tema-escuro input[type=date] { color-scheme: dark; }
+  td input { width: 100%; min-width: 230px; }
+  .botao.neutro { background: var(--texto-suave); }
+  html.tema-escuro .botao.neutro { color: #0B0E14; }
+  .tabela-wrap { position: relative; overflow-x: auto; background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; }
+  .tabela-wrap table { width: 100%; border-collapse: collapse; min-width: 980px; }
+  .tabela-wrap.menor table { min-width: 720px; }
+  .tabela-wrap th { text-align: left; padding: 10px 12px; color: var(--texto-suave); font-size: 12px; font-weight: 600; }
+  .tabela-wrap td { text-align: left; padding: 10px 12px; font-size: 13px; border-top: 1px solid var(--borda); vertical-align: top; }
+  .menorzinho { font-size: 12px; color: var(--texto-suave); margin-top: 2px; }
+  .nq { white-space: nowrap; }
+  .estrela { color: var(--laranja-texto); font-size: 14px; }
+  .pilula { display: inline-block; padding: 3px 9px; border-radius: 100px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .pilula.ATRASADO { background: var(--erro-bg); color: var(--erro-texto); }
+  .pilula.EM_RISCO { background: var(--rodando-bg); color: var(--laranja-texto); }
+  .pilula.NO_PRAZO { background: var(--sucesso-bg); color: var(--acento-texto); }
+  .pilula.SEM_DATA { background: var(--nunca-bg); color: var(--texto-suave); }
+  .acoes-linha { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: 12.5px; white-space: nowrap; }
+  .acoes-linha.lado { flex-direction: row; gap: 12px; }
+  .acoes-linha a, .link { color: var(--acento-texto); font: inherit; font-weight: 600; font-size: 12.5px; background: none; border: 0; padding: 0;
+                          cursor: pointer; text-decoration: underline; }
+  .link:disabled { opacity: 0.55; cursor: default; }
+  .vazio { padding: 34px 20px; text-align: center; color: var(--texto-suave); font-size: 13px; }
+  .legenda { font-size: 12px; color: var(--texto-suave); margin: 10px 0 0; }
+  h2.secao { font-size: 15px; margin: 22px 0 8px; }
+  .msg-ok { background: var(--sucesso-bg); color: var(--acento-texto); border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; margin-bottom: 14px; }
+  .msg-erro { color: var(--erro-texto); font-size: 13px; font-weight: 600; }
+  .msg-erro:empty { display: none; }
+  dialog#dlg-data { border: 1px solid var(--borda); border-radius: 12px; padding: 20px 22px; max-width: 440px; width: calc(100% - 32px);
+                    background: var(--superficie); color: var(--texto); }
+  dialog#dlg-data::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog#dlg-data h3 { margin: 0 0 4px; font-size: 16px; }
+  dialog#dlg-data .campo { margin: 12px 0; }
+  dialog#dlg-data .rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  @media (max-width: 700px) { .card { min-width: calc(50% - 5px); box-sizing: border-box; } }
+</style>
+{% endblock %}
+
+{% block conteudo %}
+<div class="cabecalho-pagina">
+  <h1>Entregas na data</h1>
+  <p>Pedidos em aberto que já perderam ou podem perder a data devida ao cliente.
+    {% if apurado %}Apurado em {{ apurado.strftime('%d/%m %H:%M') }} ({{ apurado_idade }}){% else %}Ainda sem apuração{% endif %}
+    · {% if retrato %}retrato da Stokki de {{ retrato.strftime('%d/%m %H:%M') }} ({{ retrato_idade }}){% else %}sem retrato da Stokki{% endif %}.</p>
+</div>
+
+<nav class="abas">
+  <a href="{{ url_for('entregas_na_data') }}" class="{{ 'ativa' if aba == 'pedidos' }}">Pedidos</a>
+  <a href="{{ url_for('entregas_na_data', aba='antigos') }}" class="{{ 'ativa' if aba == 'antigos' }}">Atrasados antigos ({{ contagem.ATRASADO_ANTIGO }})</a>
+  <a href="{{ url_for('entregas_na_data', aba='sensiveis') }}" class="{{ 'ativa' if aba == 'sensiveis' }}">Clientes sensíveis</a>
+</nav>
+
+<div class="msg-ok" id="msg-ok" role="status" hidden></div>
+
+{% if aba != 'sensiveis' %}
+{% if aba == 'antigos' %}
+<p class="indicador">Pedidos com a data devida vencida há mais de {{ dias_antigo }} dias e ainda abertos. Ficam fora da aba Pedidos e do número do menu.</p>
+{% else %}
+<div class="cards">
+  {% for chave, _, rotulo in situacoes %}
+  <a class="card{% if chave == 'ATRASADO' and contagem[chave] %} critico{% endif %}{% if filtros.situacao == chave %} ativo{% endif %}"
+     {% if filtros.situacao == chave %}aria-current="true"{% endif %} href="{{ url_for('entregas_na_data', situacao=chave) }}">
+    <div class="rotulo">{{ rotulo }}</div><div class="numeros">{{ contagem[chave] }}</div>
+  </a>
+  {% endfor %}
+</div>
+<p class="indicador">Entregues na data, últimos 7 dias:
+  {% if not indicador.base and not indicador.base_vigente %}sem pedidos na janela{% else %}
+  {% if indicador.base %}<b>{{ indicador.pct_original }}%</b> na data original ({{ indicador.base }} pedido{{ 's' if indicador.base != 1 }}){% else %}sem pedidos na janela pela data original{% endif %}
+  · {% if indicador.base_vigente %}<b>{{ indicador.pct_vigente }}%</b> contando as mudanças de data ({{ indicador.base_vigente }} pedido{{ 's' if indicador.base_vigente != 1 }}){% else %}sem pedidos na janela contando as mudanças de data{% endif %}{% endif %}</p>
+{% endif %}
+
+<form class="filtros" method="get" action="{{ url_for('entregas_na_data') }}">
+  {% if aba == 'antigos' %}<input type="hidden" name="aba" value="antigos">{% endif %}
+  {% if filtros.situacao %}<input type="hidden" name="situacao" value="{{ filtros.situacao }}">{% endif %}
+  <div class="campo largo"><label for="f-q">Buscar</label>
+    <input type="search" id="f-q" name="q" value="{{ filtros.q }}" placeholder="Pedido ou destinatário"></div>
+  <div class="campo"><label for="f-emb">Embarcador</label>
+    <input type="text" id="f-emb" name="embarcador" value="{{ filtros.embarcador }}" list="lista-emb" placeholder="Todos" autocomplete="off">
+    <datalist id="lista-emb">{% for e in embarcadores %}<option value="{{ e }}"></option>{% endfor %}</datalist></div>
+  <div class="campo"><label for="f-reg">Região</label>
+    <select id="f-reg" name="regiao"><option value="">Todas</option>
+      {% for r in regioes %}<option value="{{ r }}"{% if r == filtros.regiao %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></div>
+  <div class="campo"><label for="f-data">Data devida</label>
+    <input type="date" id="f-data" name="data" value="{{ filtros.data }}" min="2020-01-01"></div>
+  <label class="check"><input type="checkbox" name="so_sensiveis" value="1"{% if filtros.so_sensiveis %} checked{% endif %}> Só sensíveis</label>
+  <button type="submit" class="botao">Filtrar</button>
+  {% if filtros.values() | select | list %}<a class="botao neutro" href="{{ url_for('entregas_na_data', aba='antigos' if aba == 'antigos' else none) }}">Limpar</a>{% endif %}
+</form>
+
+<div class="tabela-wrap">
+  {% if itens %}
+  <table>
+    <thead><tr><th>Situação</th><th>Pedido</th><th>Cliente</th><th>Devida</th><th>Motivo</th><th>Falta</th>
+      <th><span class="oculto-acessivel">Ações</span></th></tr></thead>
+    <tbody>
+    {% for it in itens %}
+      <tr data-pedido="{{ it.codigo_base }}">
+        <td><span class="pilula {{ it.situacao }}">{{ it.rotulo }}</span></td>
+        <td class="nq"><b>{{ it.codigo }}</b>{% if it.sensivel %} <span class="estrela" title="Cliente sensível">★</span>{% endif %}
+          {% if it.retroativa %}<div class="menorzinho">anterior ao acompanhamento</div>{% endif %}</td>
+        <td>{{ it.destinatario or 'Destinatário não informado' }}<div class="menorzinho">{{ it.embarcador or '' }}</div></td>
+        <td>{% if it.sem_data %}{{ it.motivo }}{% if it.idade %}<div class="menorzinho nq">aberto {{ it.idade }}</div>{% endif %}{% else %}<span class="nq">{{ it.devida }}</span>{% endif %}
+          {% if it.original %}<div class="menorzinho nq">original {{ it.original }}</div>{% endif %}
+          {% if it.planejado %}<div class="menorzinho nq">planejado para {{ it.planejado }}</div>{% endif %}
+          {% if it.corrigida %}<div class="menorzinho">data corrigida; a situação muda na próxima apuração</div>{% endif %}</td>
+        <td>{% if it.sem_data %}—{% else %}{{ it.motivo or '—' }}{% endif %}
+          {% if it.stokki_desconhecida %}<div class="menorzinho">situação na Stokki desconhecida ({% if retrato %}retrato de {{ retrato_idade }}{% else %}sem retrato{% endif %})</div>
+          {% elif it.stokki %}<div class="menorzinho">na Stokki: {{ it.stokki }}</div>{% endif %}</td>
+        <td>{{ it.falta or '—' }}{% if it.prazo %}<div class="menorzinho">{{ it.prazo }}</div>{% endif %}</td>
+        <td><div class="acoes-linha">
+          <a href="{{ url_for('consulta_pedido', codigo=it.codigo, base=it.codigo_base) }}">ficha</a>
+          <a href="{{ url_for('vigia_pedidos', aba='abertos', busca=it.codigo) }}">ver no Vigia</a>
+          {% if pode_data %}<button type="button" class="link" data-corrigir="{{ it.codigo_base }}" data-vigente="{{ it.vigente or '' }}">corrigir data</button>{% endif %}
+        </div></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif filtros.values() | select | list %}<div class="vazio">Nenhum pedido com esses filtros.</div>
+  {% elif aba == 'antigos' %}<div class="vazio">Nenhum pedido atrasado há mais de {{ dias_antigo }} dias.</div>
+  {% else %}<div class="vazio">Nenhum pedido atrasado ou em risco.</div>{% endif %}
+</div>
+{% if itens | selectattr('sensivel') | list %}<p class="legenda">★ cliente sensível</p>{% endif %}
+
+{% if pode_data %}
+<dialog id="dlg-data" aria-labelledby="dlg-titulo">
+  <form id="form-data">
+    <h3 id="dlg-titulo">Corrigir data devida</h3>
+    <div class="menorzinho" id="dlg-sub"></div>
+    <div class="campo"><label for="d-data">Nova data</label><input type="date" id="d-data" required min="{{ data_min }}" max="{{ data_max }}"></div>
+    <div class="campo"><label for="d-motivo">Motivo</label>
+      <textarea id="d-motivo" rows="3" required placeholder="Ex.: cliente pediu para receber na quinta"></textarea></div>
+    <div class="msg-erro" id="d-msg" role="alert"></div>
+    <div class="rodape"><button type="button" class="botao neutro" id="d-cancelar">Cancelar</button>
+      <button type="submit" class="botao">Salvar data</button></div>
+  </form>
+</dialog>
+{% endif %}
+
+{% else %}
+<div class="msg-erro" id="s-msg" role="alert"></div>
+
+<h2 class="secao">Sugestões esperando resposta ({{ sugestoes | length }})</h2>
+<div class="tabela-wrap menor">
+  {% if sugestoes %}
+  <table>
+    <thead><tr><th>Cliente</th><th>Por que foi sugerido</th><th>Pedido</th><th>Desde</th>
+      {% if pode_sensivel %}<th>Motivo da marca (opcional)</th><th><span class="oculto-acessivel">Ações</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for s in sugestoes %}
+      <tr><td><b>{{ s.nome or 'Sem nome' }}</b><div class="menorzinho">{{ s.tipo }} · {{ s.documento }}</div></td>
+        <td>{{ s.sinal }}</td><td class="nq">{{ s.codigo or '—' }}</td><td class="nq">{{ s.quando }}</td>
+        {% if pode_sensivel %}
+        <td><input type="text" id="mot-{{ s.id }}" placeholder="{{ s.sinal }}" aria-label="Motivo da marca de {{ s.nome or s.documento }}"></td>
+        <td><div class="acoes-linha lado"><button type="button" class="link" data-decidir="{{ s.id }}" data-aceitar="1">aceitar</button>
+          <button type="button" class="link" data-decidir="{{ s.id }}">dispensar</button></div></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="vazio">Nenhuma sugestão pendente.</div>{% endif %}
+</div>
+
+<h2 class="secao">Clientes marcados ({{ marcados | length }})</h2>
+<div class="tabela-wrap menor">
+  {% if marcados %}
+  <table>
+    <thead><tr><th>Cliente</th><th>Motivo</th><th>Marcado por</th>{% if pode_sensivel %}<th><span class="oculto-acessivel">Ações</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for m in marcados %}
+      <tr><td><span class="estrela" aria-hidden="true">★</span> <b>{{ m.nome or 'Sem nome' }}</b><div class="menorzinho">{{ m.tipo }} · {{ m.documento }}</div></td>
+        <td>{{ m.motivo }}</td><td>{{ m.marcado_por }}<div class="menorzinho">em {{ m.quando }}</div></td>
+        {% if pode_sensivel %}<td><button type="button" class="link" data-desmarcar="{{ m.id }}" data-nome="{{ m.nome or m.documento }}">desmarcar</button></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="vazio">Nenhum cliente marcado como sensível.</div>{% endif %}
+</div>
+
+{% if pode_sensivel %}
+<h2 class="secao">Marcar um cliente</h2>
+<form class="filtros" id="form-marcar">
+  <div class="campo"><label for="m-tipo">Tipo</label>
+    <select id="m-tipo">{% for v, r in tipos %}<option value="{{ v }}">{{ r }}</option>{% endfor %}</select></div>
+  <div class="campo"><label for="m-doc">CNPJ ou CPF</label><input type="text" id="m-doc" required inputmode="numeric"></div>
+  <div class="campo largo"><label for="m-nome">Nome</label><input type="text" id="m-nome" required></div>
+  <div class="campo largo"><label for="m-motivo">Motivo</label><input type="text" id="m-motivo" required placeholder="Ex.: reclamou de atraso duas vezes"></div>
+  <button type="submit" class="botao">Marcar</button>
+  <div class="msg-erro" id="m-msg" role="alert" style="flex-basis:100%"></div>
+</form>
+{% endif %}
+{% endif %}
+
+<script>
+(function () {
+  const API = BASE_PATH + '/api/entregas-na-data';
+  const CHAVE = 'entregas_na_data_ok';
+  const aviso = document.getElementById('msg-ok');
+  const guardado = sessionStorage.getItem(CHAVE);
+  if (guardado) { sessionStorage.removeItem(CHAVE); aviso.textContent = guardado; aviso.hidden = false; }
+
+  // Grava e recarrega com a mensagem; recusa ou "nada mudou" aparece em `alvo`, sem recarregar.
+  async function enviar(caminho, corpo, alvo, botao, sucesso) {
+    alvo.textContent = '';
+    botao.disabled = true;
+    try {
+      const r = await fetch(API + caminho, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.mudou !== false) { sessionStorage.setItem(CHAVE, sucesso); location.reload(); return; }
+      alvo.textContent = r.ok ? j.mensagem : (j.erro || (r.status === 403
+        ? 'Seu usuário não tem permissão para fazer isso.' : 'Não consegui gravar agora. Tente de novo em instantes.'));
+    } catch (e) { alvo.textContent = 'Falha de rede. Tente de novo.'; }
+    botao.disabled = false;
+  }
+  const campo = id => document.getElementById(id);
+
+  const dlg = campo('dlg-data');
+  if (dlg) {
+    let codigo = '';
+    document.querySelectorAll('[data-corrigir]').forEach(b => b.addEventListener('click', () => {
+      codigo = b.dataset.corrigir;
+      const v = b.dataset.vigente;
+      campo('dlg-sub').textContent = codigo + ' · ' + (v ? 'data devida atual: ' + v.slice(8, 10) + '/' + v.slice(5, 7) : 'sem data devida');
+      campo('d-data').value = v;
+      campo('d-motivo').value = '';
+      campo('d-msg').textContent = '';
+      dlg.showModal();
+    }));
+    campo('d-cancelar').addEventListener('click', () => dlg.close());
+    campo('form-data').addEventListener('submit', e => {
+      e.preventDefault();
+      enviar('/data-devida/' + encodeURIComponent(codigo), { data: campo('d-data').value, motivo: campo('d-motivo').value },
+        campo('d-msg'), e.submitter, 'Data devida de ' + codigo + ' corrigida.');
+    });
+  }
+
+  const msg = campo('s-msg');
+  document.querySelectorAll('[data-decidir]').forEach(b => b.addEventListener('click', () => {
+    const aceitar = b.dataset.aceitar === '1';
+    enviar('/sugestoes/' + b.dataset.decidir, { aceitar, motivo: campo('mot-' + b.dataset.decidir).value }, msg, b,
+      aceitar ? 'Cliente marcado como sensível. A estrela aparece nos pedidos dele na próxima apuração.' : 'Sugestão dispensada.');
+  }));
+  document.querySelectorAll('[data-desmarcar]').forEach(b => b.addEventListener('click', () => {
+    if (confirm('Desmarcar ' + b.dataset.nome + ' como cliente sensível?'))
+      enviar('/sensiveis/' + b.dataset.desmarcar + '/desmarcar', {}, msg, b, 'Cliente desmarcado.');
+  }));
+  const marcar = campo('form-marcar');
+  if (marcar) marcar.addEventListener('submit', e => {
+    e.preventDefault();
+    enviar('/sensiveis', { tipo: campo('m-tipo').value, documento: campo('m-doc').value, nome: campo('m-nome').value, motivo: campo('m-motivo').value },
+      campo('m-msg'), e.submitter, 'Cliente marcado como sensível. A estrela aparece nos pedidos dele na próxima apuração.');
+  });
+})();
+</script>
+{% endblock %}

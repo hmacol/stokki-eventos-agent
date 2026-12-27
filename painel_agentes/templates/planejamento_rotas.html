@@ -1525,6 +1525,37 @@
     align-items: center; justify-content: center;
   }
   .modal-overlay-reagendar.aberto { display: flex; }
+  .modal-reagendar.modal-duplicados { width: 640px; max-width: calc(100vw - 24px); max-height: calc(100vh - 48px); overflow-y: auto; }
+  .modal-duplicados .grupo-duplicado { border: 1px solid var(--borda); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 12.5px; }
+  .modal-duplicados .copia-duplicada { display: grid; grid-template-columns: 20px 130px 1fr auto; gap: 8px; align-items: center; margin-top: 4px; }
+  .modal-duplicados h3 { margin: 10px 0 8px; font-size: 12px; text-transform: uppercase; color: var(--texto-suave); }
+  .modal-duplicados summary { cursor: pointer; font-weight: 600; font-size: 12.5px; margin: 10px 0 8px; }
+  .modal-duplicados .acoes button:disabled { opacity: 0.5; cursor: default; }
+  /* Janela "Divulgar em grupos" (24/12): mensagem a esquerda, grupos de motoristas a direita */
+  .modal-reagendar.modal-divulgar { width: 880px; max-height: calc(100vh - 48px); overflow-y: auto; }
+  .modal-divulgar .divulgar-colunas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .modal-divulgar h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--texto-suave); }
+  .modal-divulgar .divulgar-mensagem { background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 12px 14px;
+    font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 10px; font-family: inherit; }
+  .modal-divulgar .divulgar-lista { border: 1px solid var(--borda); border-radius: 8px; max-height: 300px; overflow-y: auto; }
+  .modal-divulgar .divulgar-lista label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--borda);
+    font-size: 13px; cursor: pointer; }
+  .modal-divulgar .divulgar-lista label:last-child { border-bottom: none; }
+  .modal-divulgar .divulgar-lista small { display: block; font-size: 11.5px; color: var(--texto-suave); font-weight: 400; }
+  .modal-divulgar .divulgar-situacao { background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 9px 12px;
+    font-size: 12.5px; margin: 0 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .modal-divulgar .divulgar-situacao[hidden] { display: none; }
+  .modal-divulgar .divulgar-cabeca { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .modal-divulgar .divulgar-link { background: none; border: none; padding: 2px 0; color: var(--acento-texto); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .modal-divulgar .divulgar-link[hidden] { display: none; }
+  .modal-divulgar .nota { font-size: 12px; color: var(--texto-suave); margin: 8px 0 0; }
+  @media (max-width: 760px) { .modal-divulgar .divulgar-colunas { grid-template-columns: 1fr; } }
+  .modal-divulgar-carro .divulgar-carros { border: 1px solid var(--borda); border-radius: 8px; }
+  .modal-divulgar-carro .divulgar-carros label { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border-bottom: 1px solid var(--borda); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .modal-divulgar-carro .divulgar-carros label:last-child { border-bottom: none; }
+  .modal-divulgar-carro .divulgar-carros small { margin-left: auto; font-size: 11.5px; font-weight: 400; color: var(--texto-suave); }
+  .modal-divulgar-carro .nota { font-size: 12px; color: var(--texto-suave); margin: 8px 0 0; }
   .modal-reagendar {
     background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px;
     box-shadow: 0 6px 20px rgba(0,0,0,0.18);
@@ -2329,6 +2360,111 @@
   </div>
 </div>
 
+<div class="modal-overlay-reagendar" id="modal-divulgar-grupos">
+  <div class="modal-reagendar modal-divulgar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-divulgar">
+    <h2 id="titulo-modal-divulgar" tabindex="-1" style="outline:none;">Divulgar a rota</h2>
+    <p class="subtitulo">A mesma mensagem vai pra cada grupo marcado, com o link da rota. Quando alguém escolher, o link passa a mostrar que a rota já foi escolhida.</p>
+    <div class="divulgar-situacao" id="divulgar-situacao" hidden>
+      <span id="divulgar-situacao-texto"></span>
+      <button type="button" class="divulgar-link" id="divulgar-liberar">Liberar reserva</button>
+    </div>
+    <div class="divulgar-colunas">
+      <div>
+        <h3>Mensagem</h3>
+        <pre class="divulgar-mensagem" id="divulgar-mensagem">Carregando...</pre>
+        <button type="button" class="cancelar" id="divulgar-copiar" style="padding:7px 14px; border-radius:6px; font-size:12.5px; cursor:pointer;">Copiar mensagem</button>
+        <span id="divulgar-copiada" role="status" style="margin-left:8px; font-size:12.5px; font-weight:600; color:var(--acento-texto);"></span>
+        <p class="nota">Use o copiar pra colar em grupo que não está na lista ao lado.</p>
+      </div>
+      <div>
+        <div class="divulgar-cabeca">
+          <h3 id="divulgar-titulo-lista">Grupos de motoristas</h3>
+          <button type="button" class="divulgar-link" id="divulgar-todos">Marcar todos</button>
+        </div>
+        <div class="divulgar-lista" id="divulgar-lista"></div>
+        <p class="nota" id="divulgar-nota-lista"></p>
+        <button type="button" class="divulgar-link" id="divulgar-gerenciar">Escolher quais grupos são de motoristas</button>
+      </div>
+    </div>
+    <p class="nota">O envio sai um grupo por vez, com intervalo entre eles. Grupo que já recebeu esta rota não recebe de novo.</p>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="divulgar-fechar">Fechar</button>
+      <button type="button" class="confirmar" id="divulgar-enviar" disabled>Marque um grupo</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay-reagendar" id="modal-divulgar-carro">
+  <div class="modal-reagendar modal-divulgar-carro" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-divulgar-carro">
+    <h2 id="titulo-modal-divulgar-carro">Qual carro divulgar?</h2>
+    <p class="subtitulo" id="divulgar-carro-rota"></p>
+    <div class="divulgar-carros" id="divulgar-carros" role="radiogroup" aria-labelledby="titulo-modal-divulgar-carro"></div>
+    <p class="nota">A mensagem dos grupos e a página do link saem com este carro e com o valor dele. Carro sem tarifa cadastrada sai sem valor.</p>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="divulgar-carro-cancelar">Cancelar</button>
+      <button type="button" class="confirmar" id="divulgar-carro-continuar">Continuar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay-reagendar" id="modal-mudar-data">
+  <div class="modal-reagendar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-mudar-data">
+    <h2 id="titulo-modal-mudar-data">Mudar data da rota</h2>
+    <div class="campo-reagendar">
+      <label for="mudar-data-dia">Novo dia</label>
+      <input type="date" id="mudar-data-dia" style="width:100%;">
+    </div>
+    <div class="subtitulo" id="mudar-data-avisos" aria-live="polite"></div>
+    <div class="subtitulo" id="mudar-data-aviso-rodizio" aria-live="polite"></div>
+    <div id="mudar-data-campos-enviada">
+      <div class="campo-reagendar">
+        <label>Motorista</label>
+        <div id="mudar-data-opcao-manter">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; margin-bottom:4px; cursor:pointer;">
+            <input type="radio" name="mudar-data-motorista" value="manter"> Manter <span id="mudar-data-nome-manter"></span>
+          </label>
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; cursor:pointer;">
+          <input type="radio" name="mudar-data-motorista" value="outro"> Direcionar para outro
+        </label>
+        <div id="mudar-data-outro" style="margin:4px 0 6px 22px;" hidden>
+          <select id="mudar-data-select-motorista" aria-label="Motorista" style="margin-bottom:6px;"></select>
+          <select id="mudar-data-select-veiculo" aria-label="Carro"></select>
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; cursor:pointer;">
+          <input type="radio" name="mudar-data-motorista" value="ofertar"> Ofertar para motoristas
+        </label>
+      </div>
+      <div class="campo-reagendar">
+        <label for="mudar-data-motivo">Motivo (obrigatório)</label>
+        <textarea id="mudar-data-motivo" maxlength="300" rows="2"></textarea>
+      </div>
+      <div class="campo-reagendar">
+        <label style="display:flex; align-items:center; gap:6px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="mudar-data-avisar-embarcadores"> Avisar embarcadores
+        </label>
+      </div>
+    </div>
+    <p class="subtitulo" id="mudar-data-erro" role="alert" style="color:var(--erro-texto); margin:0;"></p>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="botao-mudar-data-cancelar">Cancelar</button>
+      <button type="button" class="confirmar" id="botao-mudar-data-confirmar">Mudar data</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay-reagendar" id="modal-duplicados">
+  <div class="modal-reagendar modal-duplicados" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-duplicados">
+    <h2 id="titulo-modal-duplicados">Pedidos duplicados no pool</h2>
+    <p class="subtitulo">Mesmo pedido mais de uma vez (original e reentregas). Excluir cancela o pedido na VUUPT; a Stokki não muda.</p>
+    <div id="duplicados-lista"></div>
+    <div class="acoes">
+      <button type="button" class="cancelar" id="botao-fechar-duplicados">Fechar</button>
+      {% if pode_editar %}<button type="button" class="confirmar insucesso" id="botao-excluir-duplicados" disabled>Excluir marcados (0)</button>{% endif %}
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay-reagendar" id="modal-reagendar">
   <div class="modal-reagendar" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-reagendar">
     <h2 id="titulo-modal-reagendar">Agendar / reagendar pedido</h2>
@@ -2958,6 +3094,8 @@
         <button type="button" class="botao-mini botao-colapsar-coluna" data-coluna="pool" aria-label="Colapsar a coluna do pool" title="Colapsar a coluna — clique na faixa pra reabrir">«</button>
       </span>
     </h2>
+    {# Mudar data (regra 23, 22/12): quem ficou fora do pool por já estar em rota de outro dia #}
+    <div id="fora-pool-outro-dia" hidden style="font-size:12px;color:var(--texto-suave);margin:0 0 8px;"></div>
     {# Ajuda do pool (15/09): era um title de 900 caracteres no botão "?"
        -- não abre no toque e o leitor de tela lia tudo como nome do botão. #}
     <div class="ajuda-pool" id="ajuda-pool" hidden>
@@ -2966,6 +3104,7 @@
       <p><strong>Mapa:</strong> "Não alocados" mostra o pool em vermelho; "Alocados" e "Enviadas" mostram ou escondem as rotas; "Futuros" mostra os agendados pra depois (escondidos por padrão); "Em separação" mostra os que ainda não estão prontos na Stokki (escondidos por padrão). "Selecionar área" laça só o que está aparecendo no mapa: cada clique é um vértice, duplo clique conclui, Esc cancela.</p>
     </div>
     <button id="botao-atualizar-pool" type="button" class="botao" style="width:100%;margin-bottom:10px;">Atualizar (buscar novos pedidos)</button>
+    <button id="botao-verificar-duplicados" type="button" class="botao" style="width:100%;margin-bottom:10px;">Verificar duplicados</button>
     <div class="seletor-visao" id="seletor-visao" role="group" aria-label="Visão do pool">
       Visão:
       <button type="button" class="botao-mini" data-visao="classica" aria-pressed="true">Clássica</button>
@@ -3180,6 +3319,7 @@
   const RASCUNHOS = {{ dados.rascunhos | tojson }};
   const POOL = {{ dados.pool | tojson }};
   const POOL_RETIRADAS = {{ (dados.pool_retiradas or []) | tojson }};
+  const EM_ROTA_DE_OUTRO_DIA = {{ (dados.em_rota_de_outro_dia or []) | tojson }};
   const BASE = {{ dados.base | tojson }};
   const MOTORISTAS = {{ dados.motoristas | tojson }};
   const LALAMOVE = {{ dados.lalamove | tojson }};
@@ -3195,6 +3335,7 @@
   // nunca "faltam carro" (regras/veiculos.AGENTES_SEM_CARRO)
   const MOTIVOS_EXCLUSAO = {{ (motivos_exclusao or []) | tojson }};
   const AGENTES_SEM_CARRO = new Set({{ (agentes_sem_carro or []) | tojson }});
+  const DIVULGACAO_GRUPOS = {{ (divulgacao_grupos or false) | tojson }};
   const STATUS_PODE_SAIR = new Set(["not_assigned", "assigned", "accepted"]);
   const ROTULO_STATUS_VUUPT = {
     not_assigned: "sem motorista", assigned: "atribuído", accepted: "aceito",
@@ -3369,6 +3510,10 @@
     if (p.tipo_area) {
       partes.push(`<span class="badge-fora-area">⚠ ${ROTULO_TIPO_AREA[p.tipo_area] || "Fora de área"}</span>`);
     }
+    // trava de classificação (26/12): CNPJ sem nível não entra em rota
+    if (p.sem_classificacao) {
+      partes.push(`<span class="badge-fora-area" title="Cliente (CNPJ) sem classificação: não entra em rota. Botão direito &gt; Nível / horário de atendimento, ou Cadastros &gt; Clientes.">⚠ Classificar cliente</span>`);
+    }
     if (p.situacao_stokki) partes.push(badgeSeparacaoHtml(p));
     // Corte da roteirização (28/11): no pool, o pedido que sai hoje leva o selo verde HOJE e o
     // agendado pra depois o selo laranja AGENDADO (mesmas cores da legenda do filtro).
@@ -3376,7 +3521,7 @@
     const corteHhmm = (document.getElementById("corte-roteirizacao") || { dataset: {} }).dataset.corte || "";
     const aposCorte = corteHhmm ? ` Pedido lançado depois das ${corteHhmm} (ou com data do cliente) vai pra agendamento.` : "";
     const agendadoDepois = !!p.agendado_para && p.agendado_para > DATA_ALVO_ISO;
-    const foraDaRotaAutomatica = p.tipo_area || p.dedicado || p.cliente_fechado || p.segurado || p.pausado_cliente || p.retornando || p.fora_dia_fixo;
+    const foraDaRotaAutomatica = p.tipo_area || p.dedicado || p.cliente_fechado || p.segurado || p.pausado_cliente || p.retornando || p.fora_dia_fixo || p.sem_classificacao;
     if (noPool && !agendadoDepois && !foraDaRotaAutomatica) {
       partes.push(`<span class="selo-corte selo-corte-hoje" title="Finaliza hoje: pode ser roteirizado normalmente.${escaparHtml(aposCorte)}">HOJE · roteirizável</span>`);
     }
@@ -3533,14 +3678,15 @@
   }
 
   // Seletor de carro do card (10/11): o valor é o vehicle_id do rascunho;
-  // trocar aqui vale só pra essa rota (o cadastro do motorista não muda)
-  function montarSelectVeiculo(rascunho) {
+  // trocar aqui vale só pra essa rota (o cadastro do motorista não muda).
+  // semRodizio: janela Mudar data -- o rodizio_no_dia da lista é do dia da página, não do novo dia
+  function montarSelectVeiculo(rascunho, semRodizio = false) {
     const atual = rascunho.vehicle_id || null;
     const opcoes = ['<option value="">Sem carro</option>'];
     const lista = VEICULOS || [];
     lista.forEach(v => {
       const dono = v.dono ? ` — ${v.dono}` : "";
-      const rodizio = v.rodizio_no_dia ? " (rodízio no dia)" : "";
+      const rodizio = !semRodizio && v.rodizio_no_dia ? " (rodízio no dia)" : "";
       opcoes.push(`<option value="${v.vehicle_id}" ${v.vehicle_id === atual ? "selected" : ""}>${escaparHtml(v.placa || `Carro ${v.vehicle_id}`)}${escaparHtml(dono)}${rodizio}</option>`);
     });
     // carro atual fora da lista (genérico, excluído ou lista ainda carregando)
@@ -3869,6 +4015,7 @@
           ${rascunho.selo_tarde ? `<span class="selo-tarde" title="Rota da tarde: sai da base neste horário, perto da janela tardia">${escaparHtml(rascunho.selo_tarde)}</span>` : ""}
           ${rascunho.carregamento ? `<span class="selo-carregamento ${escaparHtml(rascunho.carregamento.cor)}" title="${escaparHtml((rascunho.carregamento.detalhes || []).join(" · "))}">${escaparHtml(rascunho.carregamento.texto)}</span>` : ""}
           <span id="sem-carro-${rascunho.id}">${seloSemCarroHtml(rascunho)}</span>
+          ${historicoAdiadaHtml(rascunho)}
         </span>
         <button type="button" class="botao-colapsar">${colapsada ? "▸" : "▾"}</button>
       </div>
@@ -3879,6 +4026,8 @@
       <div id="status-${rascunho.id}">${statusHtml(rascunho)}</div>
       <div id="confirmacao-${rascunho.id}">${confirmacaoMotoristaHtml(rascunho)}${chegadaCarregamentoHtml(rascunho)}</div>
       <div id="oferta-${rascunho.id}">${ofertaHtml(rascunho)}</div>
+      ${divulgacaoHtml(rascunho)}
+      ${escolhaOfertaHtml(rascunho)}
       ${/* title também no contêiner: select desligado pode não mostrar o próprio */""}
       <div class="linha-motorista-veiculo" ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>
         <select data-rascunho-id="${rascunho.id}" class="select-motorista" aria-label="Motorista" ${travaMotorista ? "disabled" : ""} ${tituloTravaMotorista ? `title="${escaparHtml(tituloTravaMotorista)}"` : ""}>${montarSelectMotorista(rascunho)}</select>
@@ -3897,10 +4046,12 @@
         ${rascunho.paradas.length ? `<button type="button" class="botao-publicar-oferta" data-rascunho-id="${rascunho.id}" ${rascunho.agent_id ? "hidden" : ""} title="Publica a rota (sem revelar endereços) pro grupo de motoristas elegível escolher. Você pode agendar o dia e a hora da publicação.">Publicar para motoristas</button>` : ""}
         <button type="button" class="botao-enviar" data-rascunho-id="${rascunho.id}">Confirmar e enviar</button>
         <button type="button" class="botao-descartar perigo" data-rascunho-id="${rascunho.id}">Descartar</button>`}
+        ${(ofertada && PODE_EDITAR && DIVULGACAO_GRUPOS) ? `<button type="button" class="botao-divulgar-grupos" data-rascunho-id="${rascunho.id}" title="Manda a mensagem da rota, com o link da rota completa, aos grupos de WhatsApp de motoristas; também dá pra copiar a mensagem">Divulgar em grupos</button>` : ""}
         ${(ofertada && PODE_EDITAR) ? `<button type="button" class="botao-despublicar-oferta perigo" data-rascunho-id="${rascunho.id}" title="Tira a rota do marketplace -- volta a ser rascunho editável (se ninguém já tiver escolhido)">Despublicar</button>` : ""}
         ${(enviada && PODE_EDITAR) ? `<button type="button" class="botao-cancelar-rota perigo" data-rascunho-id="${rascunho.id}" title="Cancela essa rota na VUUPT -- só funciona se o motorista ainda não iniciou o deslocamento; a rota volta a ser rascunho editável, pronta pra ajustar e reenviar">Cancelar rota</button>` : ""}
         ${(enviada && PODE_EDITAR) ? `<button type="button" class="botao-cancelar-notificar perigo" data-rascunho-id="${rascunho.id}" title="Cancela a rota na VUUPT (mesma regra do Cancelar rota) e avisa o grupo Rotas canceladas do Atendimento e os embarcadores dos pedidos, pelo chat do portal">Cancelar e notificar</button>` : ""}
         ${(enviada && PODE_EDITAR) ? botoesOfertaEnviadaHtml(rascunho) : ""}
+        ${PODE_EDITAR ? `<button type="button" class="botao-mudar-data" data-rascunho-id="${rascunho.id}" title="${enviada ? "Cancela a rota na VUUPT (só se o motorista ainda não saiu), leva para outro dia com as mesmas paradas e reenvia: mantém, troca ou oferta o motorista e avisa o grupo Rotas canceladas" : ofertada ? "Leva a rota para outro dia com as mesmas paradas; a publicação para motoristas é retirada e precisa ser feita de novo no novo dia" : "Leva a rota para outro dia com as mesmas paradas, ordem, carro e hora de saída; continua em edição"}">Mudar data</button>` : ""}
         ${PODE_EDITAR ? `<button type="button" class="botao-duplicar" data-rascunho-id="${rascunho.id}">Duplicar rota</button>` : ""}
         <button type="button" class="botao-imprimir" data-rascunho-id="${rascunho.id}">Imprimir rota</button>
       </div>
@@ -3909,6 +4060,66 @@
     rascunho.paradas.forEach(p => ul.appendChild(criarLiParada(p, { emRota: !bloqueada && PODE_EDITAR, enviada, edicaoEnviada })));
     renumerarRotaEl(ul, rascunho.id);
     return div;
+  }
+
+  function divulgacaoHtml(rascunho) {
+    // Contador do link divulgado em grupos (Hugo, 24/12): fica no card mesmo depois de a rota ser escolhida
+    const d = rascunho.divulgacao;
+    if (!d) return "";
+    const partes = [
+      d.grupos ? `Divulgada em ${d.grupos} grupo${d.grupos === 1 ? "" : "s"}` : "Link divulgado",
+      d.abriram ? `${d.abriram} ${d.abriram === 1 ? "abriu" : "abriram"} o link` : "ninguém abriu o link ainda",
+    ];
+    if (d.reservaram) partes.push(`${d.reservaram} ${d.reservaram === 1 ? "reserva feita" : "reservas feitas"}`);
+    return `<div class="oferta-resumo" title="Navegadores que abriram a página da rota pelo link e reservas feitas nesta publicação.">${partes.join(" · ")}</div>`;
+  }
+
+  // Motorista pegou a rota pela oferta (Hugo, 24/12): a equipe confirma no card e só então ele recebe o
+  // comunicado de rota confirmada, por push e WhatsApp (nucleo/escolha_oferta.py; sai pelo timer, em até 1 min)
+  const SITUACAO_COMUNICADO = { enviado: "enviado", sem_app: "sem notificação ativa no app", desligado: "canal desligado",
+    numero_sem_whatsapp: "número sem WhatsApp", sem_telefone: "sem telefone", nao_enviado: "não enviado",
+    falhou: "falhou", indeterminado: "falhou", desfeita: "não saiu: a escolha foi desfeita" };
+  function escolhaOfertaHtml(rascunho) {
+    const e = rascunho.escolha_oferta;
+    if (!e) return "";
+    const dataHora = (s) => s ? escaparHtml(`${s.slice(8, 10)}/${s.slice(5, 7)} às ${s.slice(11, 16)}`) : "";
+    const quem = `<strong>${escaparHtml(e.motorista)}</strong>${e.telefone ? ` (${escaparHtml(String(e.telefone))})` : ""}`;
+    if (!e.confirmado_em) {
+      return `<div class="oferta-resumo">${quem} pegou esta rota pela oferta${e.escolhido_em ? ` em ${dataHora(e.escolhido_em)}` : ""} e ainda não foi avisado.
+        ${PODE_EDITAR ? `<button type="button" class="botao-confirmar-motorista-oferta" data-rascunho-id="${rascunho.id}" title="Ele recebe o comunicado de rota confirmada por push e WhatsApp, em até 1 minuto">Confirmar motorista</button>` : ""}</div>`;
+    }
+    const situacao = (v, motivo) => v == null ? "saindo em até 1 minuto"
+      : escaparHtml((SITUACAO_COMUNICADO[v] || v) + (motivo ? ` (${motivo})` : ""));
+    // WhatsApp que nao saiu (telefone errado, canal fora, teto): depois de corrigir, a equipe manda de novo
+    const reenviar = PODE_EDITAR && e.comunicado && e.whatsapp !== "enviado" && e.whatsapp !== "desfeita";
+    return `<div class="oferta-resumo">${quem} confirmado nesta rota${e.confirmado_por ? ` por ${escaparHtml(e.confirmado_por)}` : ""} em ${dataHora(e.confirmado_em)}.
+      Comunicado ao motorista: push ${situacao(e.push)} · WhatsApp ${situacao(e.whatsapp, e.whatsapp_motivo)}
+      ${reenviar ? `<button type="button" class="botao-reenviar-comunicado-oferta" data-rascunho-id="${rascunho.id}" title="Tenta de novo só o que não saiu. Se o telefone estava errado, corrija no cadastro do motorista antes.">Reenviar comunicado</button>` : ""}</div>`;
+  }
+
+  async function reenviarComunicadoOferta(rascunhoId, botao) {
+    const texto = botao.textContent;
+    botao.disabled = true; botao.textContent = "Reenviando...";
+    try {
+      await postJSON("/api/planejamento/reenviar-comunicado-oferta", { rascunho_id: rascunhoId });
+      location.reload();
+    } catch (e) {
+      alert(`Não deu pra reenviar: ${e.message}`);
+      botao.disabled = false; botao.textContent = texto;
+    }
+  }
+
+  async function confirmarMotoristaOferta(rascunhoId, botao) {
+    if (!confirm("Confirmar esse motorista?\nEle recebe o comunicado de rota confirmada por push e WhatsApp em até 1 minuto.")) return;
+    const texto = botao.textContent;
+    botao.disabled = true; botao.textContent = "Confirmando...";
+    try {
+      await postJSON("/api/planejamento/confirmar-motorista-oferta", { rascunho_id: rascunhoId });
+      location.reload();
+    } catch (e) {
+      alert(`Não deu pra confirmar: ${e.message}`);
+      botao.disabled = false; botao.textContent = texto;
+    }
   }
 
   function ofertaHtml(rascunho) {
@@ -3925,7 +4136,9 @@
       `${r.total_caixas} caixa(s)`,
     ];
     if (r.peso_kg != null) {
-      partes.push(`~${r.peso_kg} kg${r.peso_paradas_com_dado < r.total_paradas ? ` (peso parcial, ${r.peso_paradas_com_dado} de ${r.total_paradas} pedidos)` : ""}`);
+      // total_paradas conta endereços (Hugo, 24/12); os pedidos são a soma dos níveis
+      const pedidos = Object.values(r.paradas_por_nivel || {}).reduce((a, b) => a + b, 0) || r.total_paradas;
+      partes.push(`~${r.peso_kg} kg${r.peso_paradas_com_dado < pedidos ? ` (peso parcial, ${r.peso_paradas_com_dado} de ${pedidos} pedidos)` : ""}`);
     }
     if (r.bairros && r.bairros.length) partes.push(`Bairros: ${escaparHtml(r.bairros.join(", "))}`);
     return `<div class="oferta-resumo">🛒 <strong>Publicada</strong> — aguardando escolha (${rascunho.oferta.qtd_elegiveis} motorista(s) elegível/eis)<br>${partes.join(" · ")}</div>`;
@@ -5909,10 +6122,12 @@
       const resp = await postJSON("/api/planejamento/roteirizar-selecionados",
         { data_alvo: DATA_ALVO_ISO, service_ids: ids, modelo_forcado: modeloForcado || null,
           max_paradas_por_rota: maxParadasPorRota });
-      if (resp.pedidos_indisponiveis || resp.pedidos_pausados) {
+      const semClassificacao = resp.sem_classificacao || [];
+      if (resp.pedidos_indisponiveis || resp.pedidos_pausados || semClassificacao.length) {
         let msg = `${resp.rotas_criadas} rota(s) criada(s) com ${resp.pedidos_roteirizados} pedido(s).`;
         if (resp.pedidos_indisponiveis) msg += ` ${resp.pedidos_indisponiveis} pedido(s) ficaram de fora (já em rascunho ou não estão mais disponíveis na VUUPT).`;
         if (resp.pedidos_pausados) msg += ` ${resp.pedidos_pausados} pedido(s) em espera a pedido do cliente ficaram de fora.`;
+        if (semClassificacao.length) msg += `\n\nFicaram no pool por cliente (CNPJ) sem classificação: ${semClassificacao.join(", ")}`;
         alert(msg);
       }
       // depois do reload: abre direto nas rotas em rascunho (aba Rotas no
@@ -5995,6 +6210,7 @@
       if (linhas) msg += `\n${linhas}`;
       if (resp.orfaos.length) msg += `\n\n${resp.orfaos.length} pedido(s) ficaram no pool (sem rascunho compatível): ${resp.orfaos.join(", ")}`;
       if (resp.pedidos_indisponiveis) msg += `\n\n${resp.pedidos_indisponiveis} pedido(s) já estavam em rascunho.`;
+      if (resp.sem_classificacao?.length) msg += `\n\nFicaram no pool por cliente (CNPJ) sem classificação: ${resp.sem_classificacao.join(", ")}`;
       alert(msg);
       location.reload();
     } catch (e) {
@@ -6570,6 +6786,229 @@
     }
   }
 
+  // ── "Divulgar em grupos" (Hugo, 24/12): mensagem da rota com o link publico nos grupos de WhatsApp de
+  // motoristas que a equipe marcou; o envio vai pra fila do timer (um grupo por vez). ──
+  const divulgar = { rascunhoId: null, dados: null, gerenciando: false, marcados: new Set() };
+
+  function situacaoGrupoDivulgacao(envio) {
+    if (!envio) return "ainda não recebeu esta rota";
+    const hora = (envio.quando || "").slice(11, 16);
+    if (envio.situacao === "ENVIADO") return `recebeu esta rota às ${hora}`;
+    if (envio.situacao === "PENDENTE") return "na fila de envio";
+    return `não enviado: ${envio.motivo || "motivo não informado"}`;
+  }
+
+  function desenharDivulgar() {
+    const d = divulgar.dados;
+    const lista = document.getElementById("divulgar-lista");
+    const nota = document.getElementById("divulgar-nota-lista");
+    const enviar = document.getElementById("divulgar-enviar");
+    document.getElementById("divulgar-mensagem").textContent = d.texto;
+    // reserva pelo link, rota guardada pra cadastro novo e fila
+    const sit = document.getElementById("divulgar-situacao");
+    const partes = [];
+    if (d.reserva) {
+      partes.push(d.reserva.status === "CADASTRO"
+        ? `Guardada para cadastro novo: ${d.reserva.nome || "sem nome"}${d.reserva.ate ? ` (até ${d.reserva.ate} pra terminar o cadastro)` : " (cadastro enviado, sem prazo)"}`
+        : `Reservada pelo link até ${d.reserva.ate}${d.reserva.origem === "FILA" ? " (chamado da fila)" : ""}`);
+    }
+    if (d.fila) partes.push(`${d.fila} na fila`);
+    // contador do link (Hugo, 24/12): navegadores que abriram a página e reservas feitas nesta publicação
+    partes.unshift(d.abriram ? `${d.abriram} ${d.abriram === 1 ? "abriu" : "abriram"} o link` : "Ninguém abriu o link ainda",
+                   ...(d.reservaram ? [`${d.reservaram} ${d.reservaram === 1 ? "reserva feita" : "reservas feitas"}`] : []));
+    sit.hidden = false;
+    document.getElementById("divulgar-situacao-texto").textContent = partes.join(" · ");
+    document.getElementById("divulgar-liberar").hidden = !d.reserva;
+
+    document.getElementById("divulgar-titulo-lista").textContent = divulgar.gerenciando ? "Grupos do WhatsApp da Fresh Log" : "Grupos de motoristas";
+    document.getElementById("divulgar-gerenciar").textContent = divulgar.gerenciando ? "Voltar pra divulgação" : "Escolher quais grupos são de motoristas";
+    document.getElementById("divulgar-todos").hidden = divulgar.gerenciando;
+    lista.innerHTML = "";
+    if (d.grupos === null) {
+      lista.innerHTML = `<label style="cursor:default">O WhatsApp não respondeu agora e a lista de grupos não veio. Feche e abra de novo em instantes, ou use Copiar mensagem.</label>`;
+      nota.textContent = "";
+      enviar.disabled = true; enviar.textContent = "Sem lista de grupos";
+      return;
+    }
+    const grupos = divulgar.gerenciando ? d.grupos : d.grupos.filter(g => g.marcado);
+    if (!grupos.length) {
+      lista.innerHTML = `<label style="cursor:default">${divulgar.gerenciando ? "O WhatsApp da Fresh Log não está em nenhum grupo." : "Nenhum grupo marcado como grupo de motoristas ainda. Use o botão abaixo pra escolher."}</label>`;
+    }
+    for (const g of grupos) {
+      const envio = d.envios[g.id];
+      const jaFoi = envio && (envio.situacao === "ENVIADO" || envio.situacao === "PENDENTE");
+      const linha = document.createElement("label");
+      const caixa = document.createElement("input");
+      caixa.type = "checkbox";
+      if (divulgar.gerenciando) {
+        caixa.checked = g.marcado;
+        caixa.addEventListener("change", async () => {
+          caixa.disabled = true;
+          try {
+            await postJSON("/api/planejamento/divulgar-rota/grupo", { grupo_id: g.id, nome: g.nome, ativo: caixa.checked });
+            g.marcado = caixa.checked;
+            if (!g.marcado) divulgar.marcados.delete(g.id);
+          } catch (e) { alert(`Não deu pra marcar o grupo: ${e.message}`); caixa.checked = g.marcado; }
+          caixa.disabled = false;
+        });
+      } else {
+        caixa.checked = !jaFoi && divulgar.marcados.has(g.id);
+        caixa.disabled = !!jaFoi;
+        caixa.addEventListener("change", () => {
+          if (caixa.checked) divulgar.marcados.add(g.id); else divulgar.marcados.delete(g.id);
+          rotuloEnviarDivulgar();
+        });
+      }
+      const texto = document.createElement("span");
+      texto.style.cssText = "flex:1; min-width:0; font-weight:600;";
+      texto.textContent = g.nome;
+      const detalhe = document.createElement("small");
+      detalhe.textContent = divulgar.gerenciando ? (g.marcado ? "grupo de motoristas" : "não recebe divulgação") : situacaoGrupoDivulgacao(envio);
+      texto.appendChild(detalhe);
+      linha.append(caixa, texto);
+      lista.appendChild(linha);
+    }
+    nota.textContent = divulgar.gerenciando
+      ? "Marque só os grupos de motoristas. Os outros grupos do número nunca recebem divulgação de rota."
+      : "Aparecem aqui os grupos em que o WhatsApp da Fresh Log já está e que a equipe marcou como grupo de motoristas.";
+    rotuloEnviarDivulgar();
+  }
+
+  function rotuloEnviarDivulgar() {
+    const enviar = document.getElementById("divulgar-enviar");
+    const n = divulgar.gerenciando ? 0 : divulgar.marcados.size;
+    enviar.disabled = n === 0;
+    enviar.textContent = divulgar.gerenciando ? "Volte pra divulgação pra enviar" : n === 0 ? "Marque um grupo" : n === 1 ? "Enviar pra 1 grupo" : `Enviar pra ${n} grupos`;
+  }
+
+  async function carregarDivulgar() {
+    const d = await postJSON("/api/planejamento/divulgar-rota/previa", { rascunho_id: divulgar.rascunhoId });
+    divulgar.dados = d;
+    const podem = (d.grupos || []).filter(g => g.marcado && !(d.envios[g.id] && ["ENVIADO", "PENDENTE"].includes(d.envios[g.id].situacao))).map(g => g.id);
+    divulgar.marcados = new Set(podem.filter(id => divulgar.marcados.has(id)));
+    desenharDivulgar();
+  }
+
+  // Popup "Qual carro divulgar?" (Hugo, 24/12): vem antes da janela de divulgação, que só abre com o carro escolhido
+  async function abrirCarroDivulgar(rascunhoId) {
+    const rascunho = RASCUNHOS.find(r => r.id === rascunhoId);
+    let d;
+    try {
+      d = await postJSON("/api/planejamento/divulgar-rota/carro", { rascunho_id: rascunhoId });
+    } catch (e) {
+      alert(`Não deu pra abrir a divulgação: ${e.message}`);
+      return;
+    }
+    divulgar.rascunhoId = rascunhoId;
+    const entregas = rascunho && ((rascunho.oferta && rascunho.oferta.resumo.total_paradas)
+      || new Set(rascunho.paradas.map(p => String(p.endereco || "").trim().replace(/\s+/g, " ").toLowerCase())).size);   // endereços, não pedidos (Hugo, 24/12)
+    document.getElementById("divulgar-carro-rota").textContent = rascunho
+      ? `Rota de ${rascunho.data_alvo.slice(8, 10)}/${rascunho.data_alvo.slice(5, 7)} · ${entregas} entrega${entregas === 1 ? "" : "s"}`
+      : "";
+    const lista = document.getElementById("divulgar-carros");
+    const marcado = d.escolhido || d.da_rota;
+    lista.innerHTML = "";
+    for (const c of d.carros) {
+      const linha = document.createElement("label");
+      const opcao = document.createElement("input");
+      opcao.type = "radio";
+      opcao.name = "divulgar-carro";
+      opcao.value = c.codigo;
+      opcao.checked = c.codigo === marcado;
+      const nome = document.createElement("span");
+      nome.textContent = c.nome;
+      linha.append(opcao, nome);
+      const notas = [c.codigo === d.da_rota ? "carro da rota" : "", c.tem_valor ? "" : "sem tarifa: sai sem valor"].filter(Boolean);
+      if (notas.length) {
+        const nota = document.createElement("small");
+        nota.textContent = notas.join(" · ");
+        linha.appendChild(nota);
+      }
+      lista.appendChild(linha);
+    }
+    document.getElementById("modal-divulgar-carro").classList.add("aberto");
+  }
+
+  document.getElementById("divulgar-carro-cancelar").addEventListener("click", () => document.getElementById("modal-divulgar-carro").classList.remove("aberto"));
+  document.getElementById("divulgar-carro-continuar").addEventListener("click", async (ev) => {
+    const escolhido = document.querySelector('input[name="divulgar-carro"]:checked');
+    if (!escolhido) { alert("Escolha o carro que vai na divulgação."); return; }
+    ev.target.disabled = true;
+    try {
+      await postJSON("/api/planejamento/divulgar-rota/carro", { rascunho_id: divulgar.rascunhoId, tipo: escolhido.value });
+      document.getElementById("modal-divulgar-carro").classList.remove("aberto");
+      await abrirDivulgarGrupos(divulgar.rascunhoId);
+    } catch (e) { alert(`Não deu pra gravar o carro: ${e.message}`); }
+    ev.target.disabled = false;
+  });
+
+  async function abrirDivulgarGrupos(rascunhoId) {
+    const modal = document.getElementById("modal-divulgar-grupos");
+    const rascunho = RASCUNHOS.find(r => r.id === rascunhoId);
+    divulgar.rascunhoId = rascunhoId;
+    divulgar.gerenciando = false;
+    // a janela abre sem grupo selecionado (Hugo, 24/12): com dezenas de grupos marcados, um clique mandava pra todos
+    divulgar.marcados = new Set();
+    document.getElementById("titulo-modal-divulgar").textContent =
+      `Divulgar a rota${rascunho ? ` de ${rascunho.data_alvo.slice(8, 10)}/${rascunho.data_alvo.slice(5, 7)}` : ""}`;
+    document.getElementById("divulgar-mensagem").textContent = "Carregando...";
+    document.getElementById("divulgar-lista").innerHTML = "";
+    document.getElementById("divulgar-copiada").textContent = "";
+    document.getElementById("divulgar-situacao").hidden = true;
+    try {
+      await carregarDivulgar();
+      modal.classList.add("aberto");
+      // depois do foco automático do diálogo, que iria pro "Enviar" (Enter mandaria aos grupos e, no celular,
+      // a janela abriria rolada até o fim): o foco fica no título
+      setTimeout(() => document.getElementById("titulo-modal-divulgar").focus(), 50);
+    } catch (e) {
+      alert(`Não deu pra abrir a divulgação: ${e.message}`);
+    }
+  }
+
+  document.getElementById("divulgar-fechar").addEventListener("click", () => document.getElementById("modal-divulgar-grupos").classList.remove("aberto"));
+  document.getElementById("divulgar-gerenciar").addEventListener("click", () => { divulgar.gerenciando = !divulgar.gerenciando; desenharDivulgar(); });
+  document.getElementById("divulgar-todos").addEventListener("click", () => {
+    const d = divulgar.dados;
+    (d.grupos || []).filter(g => g.marcado && !(d.envios[g.id] && ["ENVIADO", "PENDENTE"].includes(d.envios[g.id].situacao)))
+      .forEach(g => divulgar.marcados.add(g.id));
+    desenharDivulgar();
+  });
+  document.getElementById("divulgar-copiar").addEventListener("click", async () => {
+    const aviso = document.getElementById("divulgar-copiada");
+    try {
+      await navigator.clipboard.writeText(divulgar.dados.texto);
+      aviso.textContent = "Mensagem copiada";
+    } catch (e) {
+      aviso.textContent = "Não deu pra copiar sozinho: selecione o texto e copie.";
+    }
+  });
+  document.getElementById("divulgar-liberar").addEventListener("click", async (ev) => {
+    if (!confirm("Soltar a reserva desta rota? Quem reservou perde a vez e a rota vai pro próximo da fila, ou volta a ficar disponível.")) return;
+    ev.target.disabled = true;
+    try {
+      await postJSON("/api/planejamento/divulgar-rota/liberar", { rascunho_id: divulgar.rascunhoId });
+      await carregarDivulgar();
+    } catch (e) { alert(`Não deu pra liberar: ${e.message}`); }
+    ev.target.disabled = false;
+  });
+  document.getElementById("divulgar-enviar").addEventListener("click", async (ev) => {
+    const botao = ev.target;
+    botao.disabled = true;
+    botao.textContent = "Colocando na fila...";
+    try {
+      const r = await postJSON("/api/planejamento/divulgar-rota/enviar", { rascunho_id: divulgar.rascunhoId, grupos: [...divulgar.marcados] });
+      const partes = [`${r.na_fila} grupo(s) na fila de envio. O envio começa em até 1 minuto, um grupo por vez.`];
+      if (r.ja_recebeu) partes.push(`${r.ja_recebeu} já tinha(m) recebido esta rota e não recebe(m) de novo.`);
+      if (r.fora_da_lista) partes.push(`${r.fora_da_lista} não está(ão) marcado(s) como grupo de motoristas e ficou(aram) de fora.`);
+      alert(partes.join("\n"));
+      await carregarDivulgar();
+    } catch (e) {
+      alert(`Não deu pra divulgar: ${e.message}`);
+      rotuloEnviarDivulgar();
+    }
+  });
+
   async function despublicarOferta(rascunhoId, botao) {
     if (!confirm("Tirar essa rota do marketplace e voltar a editar?")) return;
     const original = botao.textContent;
@@ -6751,15 +7190,19 @@
       : "") + (pendentesTecnico.length
       ? ` -- ${pendentesTecnico.length} pedido(s) ficaram no rascunho sem serviço (falha técnica ou outro envio), NÃO foram enviados: ${pendentesTecnico.map(([c, m]) => `${c} (${m})`).join("; ")}`
       : "");
+    const semClassificacao = Object.entries(resultado.codigos_sem_classificacao || {});
+    const avisoSemClassificacao = semClassificacao.length
+      ? ` -- ${semClassificacao.length} pedido(s) de cliente sem classificação voltaram pro pool, NÃO foram enviados: ${semClassificacao.map(([c, n]) => `${c} (${n})`).join("; ")}`
+      : "";
     if (resultado.ok) {
       let msg = `Enviada à VUUPT (rota #${resultado.vuupt_route_id})`;
       if (resultado.codigos_removidos && resultado.codigos_removidos.length) {
         msg += ` -- ${resultado.codigos_removidos.length} pedido(s) já estavam em outra rota e voltaram pro pool: ${resultado.codigos_removidos.join(", ")}`;
       }
-      msg += avisoNaoProntos + avisoFechados + avisoSemServico;
+      msg += avisoNaoProntos + avisoFechados + avisoSemServico + avisoSemClassificacao;
       if (statusEl) statusEl.innerHTML = `<div class="status-envio ok">${escaparHtml(msg)}</div>`;
     } else if (statusEl) {
-      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
+      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico + (resultado.ok === false && (resultado.erro || "").includes("sem classificação") ? "" : avisoSemClassificacao))}</div>`;
     }
   }
 
@@ -6856,6 +7299,10 @@
       const fechadosTodas = linhasSemServico("codigos_fechados").map(l => l.replace(/ -- (\w+)$/, (_, s) => ` -- ${MOTIVO_FECHADO_TODAS[s] || s}`));
       if (fechadosTodas.length) {
         alert(`Atenção: ${fechadosTodas.length} pedido(s) saíram da rota e NÃO foram enviados:\n${fechadosTodas.join("\n")}`);
+      }
+      const semClassificacaoTodas = linhasSemServico("codigos_sem_classificacao");
+      if (semClassificacaoTodas.length) {
+        alert(`Atenção: ${semClassificacaoTodas.length} pedido(s) de cliente sem classificação voltaram pro pool, NÃO foram enviados:\n${semClassificacaoTodas.join("\n")}`);
       }
       const recusados = linhasSemServico("codigos_sem_servico");
       if (recusados.length) {
@@ -7041,6 +7488,317 @@
       botaoOrigem.disabled = false; botaoOrigem.textContent = textoOriginal;
     }
   }
+
+  // "Mudar data" do card (Hugo, 22/12; spec docs/superpowers/specs/2026-12-22-mudar-data-rota-design.md):
+  // rascunho só pede o novo dia; rota enviada pede também o motorista (manter / outro / ofertar),
+  // o motivo e a caixa "Avisar embarcadores", que nasce desmarcada toda vez que a janela abre.
+  function diaMesBr(iso) {
+    return iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}` : "";
+  }
+
+  // Mudar data (regra 23, 22/12): linha no topo do pool com quem ficou fora por já estar em rota de
+  // outro dia (código, dia e rota no title), pra ninguém procurar um pedido que "sumiu"
+  function foraPoolOutroDiaHtml(lista) {
+    if (!lista || !lista.length) return "";
+    const detalhe = lista.map(p => `${String(p.codigo || "").replace(/^#/, "")} (${diaMesBr(p.data_alvo)}, ${p.rota || ""})`).join("; ");
+    return `<span title="${escaparHtml(detalhe)}">${escaparHtml(lista.length)} pedido(s) fora do Pool: já estão em rota de outro dia</span>`;
+  }
+
+  function renderizarForaPoolOutroDia(lista) {
+    const el = document.getElementById("fora-pool-outro-dia");
+    if (!el) return;
+    el.innerHTML = foraPoolOutroDiaHtml(lista);
+    el.hidden = !el.innerHTML;
+  }
+
+  // "Adiada de 22/12: motivo" (enviada) ou "Veio de 22/12" (rascunho), só a última mudança
+  function historicoAdiadaHtml(rascunho) {
+    if (!rascunho.adiada_de) return "";
+    const texto = rascunho.adiada_motivo
+      ? `Adiada de ${diaMesBr(rascunho.adiada_de)}: ${rascunho.adiada_motivo}` : `Veio de ${diaMesBr(rascunho.adiada_de)}`;
+    const titulo = rascunho.adiada_por ? ` title="por ${escaparHtml(rascunho.adiada_por)}"` : "";
+    return `<span class="selo-tarde selo-adiada"${titulo}>${escaparHtml(texto)}</span>`;
+  }
+
+  // linhas (texto puro) do que a checagem do novo dia achou: nenhuma trava o botão
+  function avisosChecagemMudarData(r, diaDaRota) {
+    if (!r.ok) return [r.erro || "A checagem do novo dia falhou."];
+    const linhas = [];
+    const fora = r.fora_do_dia || [];
+    if (fora.length) linhas.push(`${fora.length} pedido(s) de região com dia fixo ficam fora do dia de visita: ${fora.map(p => p.codigo).join(", ")}`);
+    const agendados = r.agendados || [];
+    if (agendados.length) linhas.push(`${agendados.length} pedido(s) com agendamento para outra data: ${agendados.map(p => `${p.codigo} (${diaMesBr(p.data)})`).join(", ")}`);
+    if (r.escolhida_pelo_app) linhas.push(`${r.motorista_nome || "Um motorista"} escolheu esta rota pelo app para ${diaMesBr(diaDaRota)}`);
+    if (r.publicada) linhas.push("Esta rota está publicada para motoristas: a publicação será retirada");
+    return linhas;
+  }
+
+  // texto do alert depois que a data mudou (mesmo formato de aviso do cancelarENotificar).
+  // enviadaNaTela: a janela abriu para rota enviada (a tela pode estar desatualizada)
+  function textoResultadoMudarData(resp, enviadaNaTela = false) {
+    const linhas = [`Rota mudou de ${diaMesBr(resp.de)} para ${diaMesBr(resp.para)}.`, `Nome: ${resp.nome}`];
+    if (enviadaNaTela && resp.tipo === "rascunho") {
+      linhas.push(`Atenção: a rota não estava mais enviada. Mudou só o dia; ela está em Pendentes de envio de ${diaMesBr(resp.para)}.`);
+    }
+    if (resp.tipo === "enviada") {
+      const reenvio = resp.reenvio || {};
+      linhas.push(reenvio.ok
+        ? `Reenviada à VUUPT.${reenvio.aviso ? `\n${reenvio.aviso}` : ""}`
+        : `O reenvio FALHOU: ${reenvio.erro || "sem detalhe"}\nA rota está em Pendentes de envio de ${diaMesBr(resp.para)}.`);
+      const sairam = Object.entries(resp.sairam || {});
+      if (sairam.length) linhas.push(`\nSaíram da rota (voltaram ao pool):\n${sairam.map(([codigo, motivo]) => `• ${codigo}: ${motivo}`).join("\n")}`);
+      if (resp.oferta) linhas.push(resp.oferta.ok ? "Oferta aberta para os motoristas." : `Oferta: ${resp.oferta.erro}`);
+      const aviso = resp.aviso || { grupo: false, embarcadores: [] };
+      const embarcadores = (aviso.embarcadores || []).map(e => `• ${e.nome} (${e.codigos.length}): ${e.aviso}`);
+      const falhou = `FALHOU o aviso no grupo Rotas canceladas -- avise o Atendimento.${aviso.erro ? ` Erro: ${aviso.erro}` : ""}`;
+      linhas.push(`\n${aviso.grupo ? "Aviso postado no grupo Rotas canceladas." : falhou}\n\nEmbarcadores:\n${embarcadores.join("\n") || "(rota sem pedidos)"}`);
+    }
+    if ((resp.avisos || []).length) linhas.push(`\nAvisos:\n${resp.avisos.map(a => `• ${a}`).join("\n")}`);
+    linhas.push(`\nAbrindo o planejamento de ${diaMesBr(resp.para)}.`);
+    return linhas.join("\n");
+  }
+
+  // Rodízio no novo dia (regra 24): a última checagem desta abertura da janela ({ dia, resp }),
+  // pra recalcular o aviso ao trocar motorista/carro sem chamar o servidor de novo
+  let checagemMudarData = null;
+  // regra 28: conta as aberturas da janela; resposta de checagem de outra abertura (outra rota) é descartada
+  let aberturaMudarData = 0;
+
+  // carro que vai na rota: rascunho e "Manter" = o atual; "Direcionar para outro" = o escolhido; "Ofertar" = nenhum
+  function carroDaRotaMudarData(r) {
+    if (r.status !== "ENVIADO") return Number(r.vehicle_id) || null;
+    const escolha = document.querySelector('input[name="mudar-data-motorista"]:checked');
+    const motorista = escolha ? escolha.value : "";
+    if (motorista === "manter") return Number(r.vehicle_id) || null;
+    if (motorista === "outro") return Number(document.getElementById("mudar-data-select-veiculo").value) || null;
+    return null;
+  }
+
+  // mesma regra do confirmarRodizio do card, com o rodízio do NOVO dia: só avisa, não trava
+  function avisoRodizioMudarData(resp, vehicleId, dia) {
+    if (!resp || !resp.ok || !resp.tem_centro_expandido || !vehicleId) return "";
+    if (!(resp.carros_em_rodizio || []).includes(vehicleId)) return "";
+    const veiculo = (VEICULOS || []).find(v => v.vehicle_id === vehicleId);
+    const placa = veiculo && veiculo.placa ? veiculo.placa : "do carro escolhido";
+    return `A placa ${placa} está no rodízio em ${diaMesBr(dia)} e a rota tem parada no Centro Expandido.`;
+  }
+
+  function mostrarAvisoRodizioMudarData(r) {
+    const texto = checagemMudarData
+      ? avisoRodizioMudarData(checagemMudarData.resp, carroDaRotaMudarData(r), checagemMudarData.dia) : "";
+    document.getElementById("mudar-data-aviso-rodizio").innerHTML = texto ? `<div>${escaparHtml(texto)}</div>` : "";
+  }
+
+  async function checarMudancaData(r) {
+    const campoDia = document.getElementById("mudar-data-dia");
+    const caixa = document.getElementById("mudar-data-avisos");
+    const dia = campoDia.value;
+    caixa.innerHTML = "";
+    checagemMudarData = null;
+    mostrarAvisoRodizioMudarData(r);
+    if (!dia) return;
+    caixa.textContent = "Conferindo o novo dia...";
+    const abertura = aberturaMudarData;
+    let linhas, resp = null;
+    try {
+      resp = await postJSON("/api/planejamento/checar-mudanca-data", { rascunho_id: r.id, nova_data: dia });
+      linhas = avisosChecagemMudarData(resp, r.data_alvo || DATA_ALVO_ISO);
+    } catch (e) {
+      linhas = [`A checagem do novo dia falhou: ${e.message}`];
+    }
+    if (aberturaMudarData !== abertura) return;  // a janela abriu de novo (outra rota): esta resposta não vale mais
+    if (campoDia.value !== dia) return;  // trocou o dia no meio: vale a checagem do dia novo
+    caixa.innerHTML = linhas.map(l => `<div>${escaparHtml(l)}</div>`).join("");
+    checagemMudarData = { dia, resp };
+    mostrarAvisoRodizioMudarData(r);
+  }
+
+  function abrirMudarData(rascunhoId) {
+    const r = RASCUNHOS.find(x => x.id === rascunhoId);
+    if (!r) return;
+    aberturaMudarData++;
+    const modal = document.getElementById("modal-mudar-data");
+    const enviada = r.status === "ENVIADO";
+    const nome = (document.querySelector(`#card-rota-${rascunhoId} .titulo-rota .nome`)?.textContent || r.nome || "").trim();
+    document.getElementById("titulo-modal-mudar-data").textContent = `Mudar data da rota "${nome}" (${r.paradas.length} entregas)`;
+    const campoDia = document.getElementById("mudar-data-dia");
+    campoDia.min = new Date().toLocaleDateString("sv-SE");
+    campoDia.value = "";
+    document.getElementById("mudar-data-avisos").innerHTML = "";
+    checagemMudarData = null;
+    document.getElementById("mudar-data-aviso-rodizio").innerHTML = "";
+    document.getElementById("mudar-data-erro").textContent = "";
+    document.getElementById("mudar-data-campos-enviada").hidden = !enviada;
+    document.getElementById("mudar-data-motivo").value = "";
+    document.getElementById("mudar-data-avisar-embarcadores").checked = false;
+    // "Manter" só existe (e vem marcado) quando a rota tem motorista
+    const temMotorista = !!r.agent_id;
+    document.getElementById("mudar-data-opcao-manter").hidden = !temMotorista;
+    document.getElementById("mudar-data-nome-manter").textContent = temMotorista ? motoristaDaRota(r) : "";
+    const radios = document.querySelectorAll('input[name="mudar-data-motorista"]');
+    const blocoOutro = document.getElementById("mudar-data-outro");
+    radios.forEach(el => {
+      el.checked = temMotorista && el.value === "manter";
+      el.onchange = () => { blocoOutro.hidden = el.value !== "outro"; mostrarAvisoRodizioMudarData(r); };
+    });
+    blocoOutro.hidden = true;
+    const selectMotorista = document.getElementById("mudar-data-select-motorista");
+    const selectVeiculo = document.getElementById("mudar-data-select-veiculo");
+    selectMotorista.innerHTML = montarSelectMotorista({ agent_id: null });
+    selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: null }, true);
+    // escolher o motorista põe o carro do cadastro dele (dá pra trocar o carro depois)
+    selectMotorista.onchange = () => {
+      const m = MOTORISTAS.find(x => x.agent_id === Number(selectMotorista.value));
+      selectVeiculo.innerHTML = montarSelectVeiculo({ vehicle_id: m ? m.vehicle_id : null }, true);
+      mostrarAvisoRodizioMudarData(r);
+    };
+    selectVeiculo.onchange = () => mostrarAvisoRodizioMudarData(r);
+    campoDia.onchange = () => checarMudancaData(r);
+    const confirmar = document.getElementById("botao-mudar-data-confirmar");
+    const cancelar = document.getElementById("botao-mudar-data-cancelar");
+    confirmar.textContent = enviada ? "Mudar e enviar" : "Mudar data";
+    confirmar.disabled = cancelar.disabled = false;
+    confirmar.onclick = () => confirmarMudarData(r);
+    cancelar.onclick = () => modal.classList.remove("aberto");
+    modal.classList.add("aberto");
+  }
+
+  async function confirmarMudarData(r) {
+    const confirmar = document.getElementById("botao-mudar-data-confirmar");
+    const cancelar = document.getElementById("botao-mudar-data-cancelar");
+    if (confirmar.disabled) return;  // clique duplo: o pedido anterior ainda não respondeu
+    const erro = document.getElementById("mudar-data-erro");
+    erro.textContent = "";
+    const corpo = { rascunho_id: r.id, nova_data: document.getElementById("mudar-data-dia").value };
+    if (!corpo.nova_data) { erro.textContent = "Escolha o novo dia."; return; }
+    if (r.status === "ENVIADO") {
+      const motivo = document.getElementById("mudar-data-motivo").value.trim();
+      if (!motivo) { erro.textContent = "Informe o motivo da mudança de data."; return; }
+      const escolha = document.querySelector('input[name="mudar-data-motorista"]:checked');
+      const motorista = escolha ? escolha.value : "";
+      const outro = motorista === "outro";
+      const agentId = outro && document.getElementById("mudar-data-select-motorista").value
+        ? Number(document.getElementById("mudar-data-select-motorista").value) : null;
+      const vehicleId = outro && document.getElementById("mudar-data-select-veiculo").value
+        ? Number(document.getElementById("mudar-data-select-veiculo").value) : null;
+      const cadastro = MOTORISTAS.find(m => m.agent_id === agentId);
+      Object.assign(corpo, {
+        motivo, motorista, agent_id: agentId, vehicle_id: vehicleId,
+        motorista_nome: cadastro ? cadastro.nome : null,
+        avisar_embarcadores: document.getElementById("mudar-data-avisar-embarcadores").checked === true,
+      });
+    }
+    const textoOriginal = confirmar.textContent;
+    confirmar.disabled = cancelar.disabled = true;
+    confirmar.textContent = "Mudando...";
+    let resp;
+    try {
+      resp = await postJSON("/api/planejamento/mudar-data", corpo);
+    } catch (e) {
+      // postJSON: 400 com {"erro"} vira Error(erro); rede caída é TypeError e resposta que não é
+      // JSON (502/504 do Caddy, 500 em HTML) é SyntaxError -- o servidor pode ter cancelado na Vuupt
+      const semResposta = e instanceof TypeError || e instanceof SyntaxError;
+      resp = { ok: false, erro: semResposta
+        ? "Sem resposta do servidor. A rota pode já ter sido cancelada na Vuupt: recarregue a página para ver em que estado ela ficou antes de tentar de novo."
+        : e.message };
+    }
+    if (!resp.ok) {
+      const texto = resp.erro || "A data não mudou.";
+      // cancelou na Vuupt mas a data não mudou: a rota mudou de estado, a tela recarrega
+      if (texto.startsWith("A rota foi cancelada na Vuupt")) { alert(texto); location.reload(); return; }
+      erro.textContent = texto;
+      confirmar.disabled = cancelar.disabled = false;
+      confirmar.textContent = textoOriginal;
+      return;
+    }
+    alert(textoResultadoMudarData(resp, r.status === "ENVIADO"));
+    location.href = `${location.pathname}?data=${encodeURIComponent(resp.para)}`;
+  }
+
+  // "Verificar duplicados" (25/12): lista os pedidos do pool com outra cópia (original/reentrega)
+  // e só exclui o que for marcado. Nada vem marcado.
+  const SITUACAO_DUPLICADO = {
+    ABERTO: "em aberto, fora do pool", EM_ROTA: "em rota", ENTREGUE: "entregue",
+    INSUCESSO: "insucesso", RETIRADA: "para retirada",
+  };
+
+  function grupoDuplicadoHtml(g) {
+    const ref = g.copias.find(c => c.destinatario) || {};
+    const dia = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "";
+    return `<div class="grupo-duplicado">
+      <strong>${escaparHtml(g.base)}</strong> · ${escaparHtml(ref.remetente || "?")} → ${escaparHtml(ref.destinatario || "?")}
+      ${g.copias.map(c => `<label class="copia-duplicada">
+        <span>${c.no_pool && PODE_EDITAR ? `<input type="checkbox" value="${Number(c.service_id)}" data-codigo="${escaparHtml(c.codigo)}">` : ""}</span>
+        <span><a href="${BASE_PATH}/consulta/pedido/${encodeURIComponent(c.codigo)}" target="_blank" rel="noopener" title="Abrir a consulta do pedido">${escaparHtml(c.codigo)}</a>
+          ${c.situacao === "ENTREGUE" ? `<br><a href="${BASE_PATH}/pedidos/canhoto/abrir/${encodeURIComponent(c.codigo)}" target="_blank" rel="noopener">ver canhoto</a>` : ""}</span>
+        <span>${c.no_pool ? "<strong>no pool</strong>" : escaparHtml(SITUACAO_DUPLICADO[c.situacao] || c.situacao)}${c.motivo && !c.no_pool ? ": " + escaparHtml(c.motivo) : ""}</span>
+        <span>${c.agendado_para ? "agendado " + dia(c.agendado_para) : ""}</span>
+      </label>`).join("")}
+    </div>`;
+  }
+
+  function marcadosDuplicados() {
+    return Array.from(document.querySelectorAll("#duplicados-lista input:checked"));
+  }
+
+  async function abrirDuplicados(botao) {
+    const original = botao.textContent;
+    botao.disabled = true;
+    botao.textContent = "Verificando...";
+    try {
+      const data = new URLSearchParams(location.search).get("data");
+      const resp = await fetch(`${BASE_PATH}/api/planejamento/duplicados${data ? "?data=" + encodeURIComponent(data) : ""}`);
+      const dados = await resp.json();
+      if (!resp.ok) throw new Error(dados.erro || "Falha ao verificar");
+      const suspeitos = dados.grupos.filter(g => g.suspeito);
+      const normais = dados.grupos.filter(g => !g.suspeito);
+      document.getElementById("duplicados-lista").innerHTML =
+        `<h3>Suspeitos (${suspeitos.length})</h3>` +
+        (suspeitos.map(grupoDuplicadoHtml).join("") || "<p class='subtitulo'>Nenhum duplicado suspeito no pool.</p>") +
+        (normais.length ? `<details><summary>Reentregas normais (${normais.length}): as outras cópias só tiveram insucesso depois de coletadas</summary>
+          ${normais.map(grupoDuplicadoHtml).join("")}</details>` : "");
+      atualizarBotaoExcluirDuplicados();
+      document.getElementById("modal-duplicados").classList.add("aberto");
+    } catch (e) {
+      alert(`Falha ao verificar duplicados: ${e.message}`);
+    } finally {
+      botao.disabled = false;
+      botao.textContent = original;
+    }
+  }
+
+  function atualizarBotaoExcluirDuplicados() {
+    const botao = document.getElementById("botao-excluir-duplicados");
+    if (!botao) return;
+    const n = marcadosDuplicados().length;
+    botao.textContent = `Excluir marcados (${n})`;
+    botao.disabled = !n;
+  }
+
+  // mesmo endpoint do ×, um por vez: falha em um não impede os outros
+  async function excluirDuplicados(botao) {
+    const marcados = marcadosDuplicados();
+    const codigos = marcados.map(c => c.dataset.codigo);
+    if (!confirm(`Cancelar ${marcados.length} pedido(s) na VUUPT? Essa ação não pode ser desfeita.\n\n${codigos.join(", ")}`)) return;
+    botao.disabled = true;
+    const falhas = [];
+    for (let i = 0; i < marcados.length; i++) {
+      botao.textContent = `Cancelando ${i + 1}/${marcados.length}...`;
+      try {
+        await postJSON("/api/planejamento/cancelar-pedido", { service_id: Number(marcados[i].value), rascunho_id: null });
+      } catch (e) {
+        falhas.push(`• ${codigos[i]}: ${e.message}`);
+      }
+    }
+    if (falhas.length) alert(`${falhas.length} de ${marcados.length} pedido(s) não puderam ser cancelados:\n${falhas.join("\n")}`);
+    location.reload();
+  }
+
+  document.getElementById("botao-verificar-duplicados").addEventListener("click", e => abrirDuplicados(e.currentTarget));
+  document.getElementById("botao-fechar-duplicados").addEventListener("click",
+    () => document.getElementById("modal-duplicados").classList.remove("aberto"));
+  document.getElementById("duplicados-lista").addEventListener("change", atualizarBotaoExcluirDuplicados);
+  document.getElementById("botao-excluir-duplicados")?.addEventListener("click", e => excluirDuplicados(e.currentTarget));
 
   async function cancelarPedido(serviceId, rascunhoId, botaoOrigem) {
     // rascunhoId é null pro pool; pra parada em rota (rascunho ainda
@@ -8363,6 +9121,7 @@
       const elRetrato = document.getElementById("retrato-stokki");
       if (elRetrato) elRetrato.textContent = dados.retrato_stokki_em ? `· retrato de ${dados.retrato_stokki_em}` : "";
       if (dados.pool_retiradas !== undefined) renderizarRetiradas(dados.pool_retiradas);
+      if (dados.em_rota_de_outro_dia !== undefined) renderizarForaPoolOutroDia(dados.em_rota_de_outro_dia);
 
       // resumo dos agendados (por dia/região) vem já renderizado
       // do servidor -- mesmo partial do load da página, só troca o HTML
@@ -8601,6 +9360,7 @@
     inicializarSecoesPool();
     atualizarContagensSecoesPool();
     renderizarRetiradas(POOL_RETIRADAS);
+    renderizarForaPoolOutroDia(EM_ROTA_DE_OUTRO_DIA);
     // filtros persistem através dos reloads das ações (cancelar, criar
     // rota, enviar...) -- restaura ANTES das aplicações iniciais; a
     // busca é reaplicada mais abaixo, depois do listener dela existir
@@ -8878,6 +9638,8 @@
         cancelarRota([Number(e.target.dataset.rascunhoId)], e.target);
       } else if (e.target.classList.contains("botao-cancelar-notificar")) {
         cancelarENotificar(Number(e.target.dataset.rascunhoId), e.target);
+      } else if (e.target.classList.contains("botao-mudar-data")) {
+        abrirMudarData(Number(e.target.dataset.rascunhoId));
       } else if (e.target.classList.contains("botao-oferta-enviada")) {
         acaoOfertaEnviada(Number(e.target.dataset.rascunhoId), e.target.dataset.acao, e.target);
       } else if (e.target.classList.contains("botao-lancar-lalamove")) {
@@ -8892,6 +9654,12 @@
         postJSON("/api/planejamento/agendar-oferta", { rascunho_id: Number(e.target.dataset.rascunhoId), horario: "" })
           .then(() => location.reload())
           .catch(err => { alert(`Não deu pra cancelar: ${err.message}`); e.target.disabled = false; });
+      } else if (e.target.classList.contains("botao-divulgar-grupos")) {
+        abrirCarroDivulgar(Number(e.target.dataset.rascunhoId));
+      } else if (e.target.classList.contains("botao-confirmar-motorista-oferta")) {
+        confirmarMotoristaOferta(Number(e.target.dataset.rascunhoId), e.target);
+      } else if (e.target.classList.contains("botao-reenviar-comunicado-oferta")) {
+        reenviarComunicadoOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-despublicar-oferta")) {
         despublicarOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-fundir")) {

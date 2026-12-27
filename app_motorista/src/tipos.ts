@@ -77,6 +77,9 @@ export type Parada = {
   arrived_at: string | null;
   completed_at: string | null;
   reagendado_para: string | null;   // "YYYY-MM-DD HH:MM" ou "FIM" (depois das outras)
+  // Pedido agendado pelo cliente/equipe (20/12). Data automatica nao conta. API antiga nao manda.
+  agendado?: boolean;
+  agendado_para?: string | null;    // "YYYY-MM-DD HH:MM"
   tentativas: number;
   comprovantes: Comprovante[];
   // NFs do pedido (documentos_processados): um canhoto por NF (Hugo, 12/09).
@@ -185,7 +188,27 @@ export type Oferta = {
   data_alvo: string;
   status: string;
   aplicada?: boolean;
+  pagamento?: string | null;
+  rota_id?: number | null;           // escolhida cujo rascunho já virou rota enviada
+  valor_aproximado?: number | null;  // só piloto, na escolhida
+  saida?: string | null;
+  pode_desistir?: boolean;           // só piloto: desiste mesmo já confirmada, até iniciar a rota
   resumo: Record<string, unknown>;
+};
+
+export type OfertaDetalhe = {
+  rascunho_id: number;
+  data_alvo: string;
+  saida: string | null;
+  resumo: Record<string, unknown>;
+  valor_aproximado: number | null;
+  beneficios: string;
+  pagamento: string | null;
+  km?: number | null;
+  volta_conta?: boolean;
+  minha?: boolean;
+  caminho?: [number, number][];
+  paradas: { ordem: number; codigo: string | null; endereco: string | null; latitude: number | null; longitude: number | null }[];
 };
 
 export type LinhaExtrato = {

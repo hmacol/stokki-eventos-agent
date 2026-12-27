@@ -59,6 +59,27 @@ def _bairro_cidade(endereco: str) -> tuple[str | None, str | None]:
     return bairro, cidade
 
 
+def juntar_enderecos(paradas: list[dict]) -> list[dict]:
+    """Uma parada por endereço, na ordem da rota (fica a primeira de cada
+    um): é o que o motorista vê como entrega (Hugo, 24/12: rota com 8
+    pedidos pro mesmo endereço saía como "8 entregas" e listava o
+    endereço 8 vezes). Compara o texto do endereço sem ligar pra
+    maiúscula ou espaço sobrando; parada sem endereço fica sozinha."""
+    vistos, unicas = set(), []
+    for p in paradas:
+        chave = " ".join(str(p.get("endereco") or "").split()).casefold()
+        if chave and chave in vistos:
+            continue
+        vistos.add(chave)
+        unicas.append(p)
+    return unicas
+
+
+def contar_enderecos(paradas: list[dict]) -> int:
+    """Quantas entregas o motorista faz: endereços diferentes, não pedidos."""
+    return len(juntar_enderecos(paradas))
+
+
 def montar_resumo(paradas: list[dict], api_key: str | None = None) -> dict:
     """
     Resumo pronto pra publicar/exibir no marketplace:
@@ -66,7 +87,7 @@ def montar_resumo(paradas: list[dict], api_key: str | None = None) -> dict:
             "regiao": "ZONA SUL" | "Campinas, Sorocaba / VIAGEM" | "Zona não identificada",
             "cidades": [...],              # dedup, ordenado
             "bairros": [...],              # dedup, ordenado, best-effort
-            "total_paradas": int,
+            "total_paradas": int,          # endereços diferentes (contar_enderecos), não pedidos
             "paradas_por_nivel": {1: n, 2: n, 3: n, 4: n},
             "total_caixas": int,
             "peso_kg": float | None,       # None = nenhuma parada com peso conhecido ainda
@@ -96,7 +117,7 @@ def montar_resumo(paradas: list[dict], api_key: str | None = None) -> dict:
         "regiao": regiao,
         "cidades": sorted(cidades_por_chave.values(), key=str.upper),
         "bairros": sorted(bairros_por_chave.values(), key=str.upper),
-        "total_paradas": len(paradas),
+        "total_paradas": contar_enderecos(paradas),
         "paradas_por_nivel": dict(sorted(paradas_por_nivel.items())),
         "total_caixas": total_caixas,
         "peso_kg": round(peso_kg, 1) if peso_kg is not None else None,

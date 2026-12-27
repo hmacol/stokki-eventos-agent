@@ -65,6 +65,7 @@ class IncrementarRascunhosTestCase(unittest.TestCase):
         patches = [
             mock.patch.object(pr, "_carregar_config", return_value={"google_maps": {"api_key": ""}, "motoristas": {}}),
             mock.patch.object(rascunhos_rota, "listar_rascunhos_do_dia", side_effect=lambda d: self.rascunhos),
+            mock.patch.object(rascunhos_rota, "service_ids_em_rascunho_vivo", return_value=set()),
             mock.patch.object(rascunhos_rota, "adicionar_parada"),
             mock.patch.object(rascunhos_rota, "otimizar_sequencia"),
             mock.patch.object(pr, "carregar_tipos_carga_por_sender", return_value={SECO: "Seco", FRIO: "Refrigerado"}),
@@ -265,6 +266,7 @@ class AdicionarParadaRetornandoTestCase(unittest.TestCase):
                 mock.patch.object(pr, "VuuptClient"), \
                 mock.patch.object(pr, "listar_pool_not_assigned", return_value=servicos), \
                 mock.patch.object(rascunhos_rota, "listar_rascunhos_do_dia", return_value=[]), \
+                mock.patch.object(rascunhos_rota, "service_ids_em_rascunho_vivo", return_value=set()), \
                 mock.patch("pedidos_pausados_cliente.separar_pausados", side_effect=lambda s: (s, [])), \
                 mock.patch("datas_automaticas.marcar_datas_automaticas"), \
                 mock.patch("pedidos_retornando._ativos_ou_vazio", return_value=ativo):

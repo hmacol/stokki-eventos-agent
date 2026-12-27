@@ -84,7 +84,9 @@ class TestDataAutomaticaNoRascunho(_RodarCriador, unittest.TestCase):
         self.andar = mock.Mock(return_value=[])
         extras = [mock.patch.object(crd, "listar_rotas", listar_rotas),
                   mock.patch("datas_automaticas.andar_datas_automaticas", self.andar),
-                  mock.patch("rascunhos_rota.listar_rascunhos_do_dia", return_value=[])]
+                  mock.patch("rascunhos_rota.listar_rascunhos_do_dia", return_value=[]),
+                  # rascunhos vivos (geracao das 16h): nunca o dados.db de verdade
+                  mock.patch("rascunhos_rota.service_ids_em_rascunho_vivo", return_value=set())]
         # data futura: ninguem e elegivel pra 28/10 e o main termina cedo
         pool = [dict(_servico(1), scheduled_start="2026-11-10 03:00:00"),
                 dict(_servico(2), scheduled_start="2026-11-10 03:00:00")]

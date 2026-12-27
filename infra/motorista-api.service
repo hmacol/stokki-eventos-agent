@@ -6,7 +6,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/stokki-eventos
-ExecStart=/opt/stokki-eventos/venv/bin/waitress-serve --host=127.0.0.1 --port=8073 --call nucleo.api_motorista:criar_app
+ExecStart=/opt/stokki-eventos/venv/bin/waitress-serve --host=127.0.0.1 --port=8073 --trusted-proxy=127.0.0.1 --trusted-proxy-headers=x-forwarded-for --call nucleo.api_motorista:criar_app
 Restart=on-failure
 RestartSec=5
 User=www-data

@@ -281,6 +281,7 @@ SEM_DISPARO = {
     "convite_embarcador": "Sai dentro do timer de convites das 07h10 (embarcadores_stokki).",
     "consulta_transportadora": "Sai dentro do pipeline e do lembrete (consulta_transportadora); não tem disparo manual.",
     "rota_cancelada": "Sai no botão Cancelar e notificar do card da rota no Planejamento (mensagem no chat do portal).",
+    "rota_adiada": "Sai no botão Mudar data do card da rota no Planejamento, só com a caixa Avisar embarcadores marcada (mensagem no chat do portal).",
 }
 
 _TIPOS_COM_JA_RECEBEU = ("nfs_em_rota", "resumo_diario")   # chave "<sender_id>|<data>" em notificacoes_enviadas

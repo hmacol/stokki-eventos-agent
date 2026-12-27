@@ -115,10 +115,12 @@ from notificar_area_nao_atendida import (
 )
 from email_utils import notificacoes_automaticas_ativas
 from regras.complexidade_entrega import (
-    carregar_niveis, classificar_nivel, carregar_horarios,
+    carregar_niveis, carregar_horarios,
     carregar_ajustes_manuais, nivel_efetivo, horario_efetivo,
 )
 from regras.tipo_carga_embarcador import carregar_tipos_carga_por_sender, marcar_tipo_carga, TIPOS_CARGA_FRIA
+from regras import trava_classificacao
+import notificar_whatsapp
 from alocacao_motoristas import classificar_rota_viagem
 from zonas_sp import classificar_rota_zona
 from regras.tipo_veiculo import classificar_tipo_veiculo_com_folga
@@ -1077,19 +1079,22 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
         mapa_horarios = carregar_horarios(caminho_niveis)
         ajustes_manuais = carregar_ajustes_manuais()
         mapa_tipos_carga = carregar_tipos_carga_por_sender(DB_PATH)
-        cnpjs_pendentes_nivel = set()
+        # Trava de classificacao (26/12): CNPJ sem nivel nao entra em rota; o grupo e avisado.
+        servicos, sem_classificacao = trava_classificacao.separar(servicos, mapa_niveis, ajustes_manuais)
+        if sem_classificacao:
+            logger.warning(f"{len(sem_classificacao)} pedido(s) fora da rota por cliente (CNPJ) sem "
+                           f"classificação: {trava_classificacao.descrever(sem_classificacao)}")
+            notificar_whatsapp.avisar_sem_classificacao(
+                sem_classificacao, config, trava_classificacao.COMO_LIBERAR, modo_teste=modo_teste)
+        if not servicos:
+            resumo_etapas["Criação de rotas"] = {"status": "ok", "detalhe":
+                f"Nenhum pedido elegível: {len(sem_classificacao)} com cliente (CNPJ) sem classificação."}
+            return
         for s in servicos:
             cnpj_destino = (s.get("customer") or {}).get("code", "")
-            _, _, nivel_requer_revisao = classificar_nivel(cnpj_destino, mapa_niveis)
             s["_nivel_dificuldade"] = nivel_efetivo(cnpj_destino, mapa_niveis, ajustes_manuais)
             s["_horario_atendimento_inicio"], s["_horario_atendimento_fim"] = \
                 horario_efetivo(cnpj_destino, mapa_horarios, ajustes_manuais)
-            # ajuste manual (Hugo, 22/08, via tela de Planejamento) já resolveu a
-            # classificação -- não pendura mais o alerta de "precisa classificar
-            # na planilha" pra um CNPJ que já foi corrigido manualmente
-            doc_destino = "".join(c for c in (cnpj_destino or "") if c.isdigit())
-            if nivel_requer_revisao and doc_destino not in ajustes_manuais:
-                cnpjs_pendentes_nivel.add(cnpj_destino)
 
             marcar_tipo_carga(s, mapa_tipos_carga)  # + se é de cadastro (APENAS_CARGA_SECA, 23/09)
         _preparar_janelas(servicos, config)
@@ -1295,10 +1300,9 @@ def main(modo_teste: bool = False, gerar_rascunho: bool = False):
                       + (f" Rota(s) da tarde: {rotas_tarde} ({pedidos_tarde} pedido(s))." if rotas_tarde else "")
                       + (" Modelo do dia: " + "; ".join(f"{l}: {m}" for l, m in modelos_vencedores.items()) + "."
                          if modelos_vencedores else "")
-                      + (f" [ALERTA_NIVEL] {len(cnpjs_pendentes_nivel)} CNPJ(s) de destinatário sem "
-                         f"classificação de nível na planilha de complexidade — nível padrão (2) "
-                         f"aplicado provisoriamente, requer classificação manual."
-                         if cnpjs_pendentes_nivel else ""),
+                      + (f" {len(sem_classificacao)} pedido(s) fora da rota por cliente (CNPJ) sem "
+                         f"classificação: {trava_classificacao.descrever(sem_classificacao)}."
+                         if sem_classificacao else ""),
         }
 
         # informativa desde 14/12 (Hugo): rota sem motorista deixou de ser erro da rodada

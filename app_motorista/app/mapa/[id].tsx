@@ -59,7 +59,7 @@ export default function MapaRota() {
   // (rota por aceitar ou concluida) fica onde estava, ou na 1a.
   const carregar = useCallback(async () => {
     try {
-      const r = await carregarRotas();
+      const r = await carregarRotas(rotaId);
       const achada = r.rotas.find((x) => x.id === rotaId) ?? null;
       setOffline(r.offline);
       setRota(achada);

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { AppState, Platform, View } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useGlobalSearchParams, usePathname, useRouter, useSegments, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
@@ -38,16 +38,27 @@ function Guarda() {
   const { pronto, motorista } = useSessao();
   const router = useRouter();
   const segments = useSegments();
+  const caminho = usePathname();
+  const { k } = useGlobalSearchParams<{ k?: string }>();
+  // Link da reserva (rota divulgada nos grupos, 24/12) aberto sem login: depois de entrar, volta pra ela.
+  const reservaPendente = useRef<string | null>(null);
 
   useEffect(() => {
     if (!pronto) return;
     const emLogin = segments[0] === 'login';
     const emTrocaPin = segments[0] === 'trocar-pin';
     const emCadastro = segments[0] === 'cadastro';   // auto-cadastro: sem login
-    if (!motorista && !emLogin && !emCadastro) router.replace('/login');
+    if (!motorista && !emLogin && !emCadastro) {
+      if (segments[0] === 'reserva') reservaPendente.current = `${caminho}${k ? `?k=${encodeURIComponent(k)}` : ''}`;
+      router.replace('/login');
+    }
     // PIN provisório (cadastro/reset pela operação): não sai da troca sem trocar
     if (motorista?.trocar_pin && !emTrocaPin) router.replace('/trocar-pin');
-    else if (motorista && emLogin) router.replace('/(tabs)/rotas');
+    else if (motorista && emLogin) {
+      const destino = reservaPendente.current;
+      reservaPendente.current = null;
+      router.replace((destino ?? '/(tabs)/rotas') as Href);
+    }
   }, [pronto, motorista, segments, router]);
 
   // O Android fechou o app com a câmera aberta na parada: ao reabrir,
@@ -73,7 +84,12 @@ function Guarda() {
       if (st === 'active') void fila.processar();
     });
     const timer = setInterval(() => void fila.processar(), 60000);
+    // Toque no push de oferta abre a aba Ofertas.
+    const toque = Platform.OS === 'web' ? null : Notifications.addNotificationResponseReceivedListener((resp) => {
+      if ((resp.notification.request.content.data as { tela?: string } | undefined)?.tela === 'ofertas') router.push('/(tabs)/ofertas');
+    });
     return () => {
+      toque?.remove();
       sub.remove();
       clearInterval(timer);
     };
@@ -90,8 +106,12 @@ function Guarda() {
       <Stack.Screen name="meus-dados" options={{ title: 'Meus dados' }} />
       <Stack.Screen name="cadastro" options={{ headerShown: false }} />
       <Stack.Screen name="rota/[id]" options={{ title: 'Rota' }} />
+      <Stack.Screen name="historico" options={{ title: 'Rotas passadas' }} />
       <Stack.Screen name="parada/[id]" options={{ title: 'Parada' }} />
       <Stack.Screen name="mapa/[id]" options={{ title: 'Mapa da rota' }} />
+      <Stack.Screen name="oferta/[id]" options={{ title: 'Rota em oferta' }} />
+      <Stack.Screen name="reserva/[token]" options={{ title: 'Reserva da rota' }} />
+      <Stack.Screen name="+not-found" options={{ title: 'Fresh Log' }} />
       {/* Câmera própria (canhoto e baú): única tela que gira pra horizontal. */}
       <Stack.Screen name="camera" options={{ headerShown: false, orientation: 'all', gestureEnabled: false, animation: 'fade' }} />
     </Stack>

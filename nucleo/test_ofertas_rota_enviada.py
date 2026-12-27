@@ -18,7 +18,7 @@ from unittest import mock
 _RAIZ = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ))
 
-from nucleo import api_motorista, auth_motorista as auth, banco, ofertas_rota_enviada as ofertas, sincronizar_vuupt
+from nucleo import api_motorista, auth_motorista as auth, banco, oferta_detalhe, ofertas_rota_enviada as ofertas, sincronizar_vuupt
 
 PIN = "123456"
 ORIGINAL, OUTRO, TERCEIRO = 4242, 4343, 4444
@@ -294,14 +294,14 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         hoje = HOJE.isoformat()
         self.assertEqual(self.cli.get(f"/api/rotas?de={hoje}&ate={hoje}", headers=h).get_json()["rotas"], [])
         # quem recusou nao e elegivel: nao ve a oferta
-        self.assertEqual(self.cli.get("/api/ofertas", headers=h).get_json(), {"abertas": [], "minhas": []})
+        self.assertEqual(self.cli.get("/api/ofertas", headers=h).get_json(), {"abertas": [], "minhas": [], "piloto": True})
 
     def test_aviso_do_grupo_cabe_em_200_e_leva_link_valor_e_entregas(self):
         self._abrir()
         aviso = self.enviados[0]
         self.assertLessEqual(len(aviso["texto"]), 200)
         self.assertIn("2 entregas", aviso["texto"])
-        self.assertIn("Valor aprox. R$ ", aviso["texto"])
+        self.assertIn("Valor: R$ ", aviso["texto"])
         id_oferta = self._oferta()["id"]
         self.assertTrue(aviso["texto"].endswith(f"{ofertas.LINK_PADRAO}/{ofertas.token_oferta('segredo-de-teste', id_oferta)}"))
         oferta = {"data_rota": "2026-11-17", "resumo_json": '{"regiao": "%s", "total_paradas": 11, "saida": "06:00"}' % ("Campinas, " * 40)}
@@ -338,7 +338,9 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertEqual(self._rodar("05:50")["aplicadas"], 1)
         self.assertEqual(self._oferta()["status"], "APLICADA")
         self.assertTrue(self.cli.get("/api/ofertas", headers=h_outro).get_json()["minhas"][0]["aplicada"])
-        self.assertEqual(self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/cancelar", headers=h_outro).status_code, 409)
+        # com a desistencia fechada no piloto, escolha ja aplicada nao se cancela pelo app
+        with mock.patch.object(oferta_detalhe, "ABERTO_A_TODOS", False):
+            self.assertEqual(self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/cancelar", headers=h_outro).status_code, 409)
 
     def test_desistir_da_escolha_reabre_a_oferta(self):
         self._abrir()
@@ -511,7 +513,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         conn.close()
         o = self._oferta()
         self.assertEqual((o["status"], o["escolhido_por"]), ("ABERTA", None))
-        self.assertEqual(self.cli.get("/api/ofertas", headers=self._h(OUTRO)).get_json(), {"abertas": [], "minhas": []})
+        self.assertEqual(self.cli.get("/api/ofertas", headers=self._h(OUTRO)).get_json(), {"abertas": [], "minhas": [], "piloto": True})
         self.assertEqual(self.cli.post(url, headers=self._h(OUTRO)).status_code, 409)
         self.assertEqual(self.cli.post(url, headers=self._h(TERCEIRO)).status_code, 200)
 
@@ -532,6 +534,19 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertIn("Confirme no card da rota, no planejamento.", texto)
         self.assertNotIn("Vuupt", texto)
         self.assertLessEqual(len(texto), 200)
+
+    def test_aviso_da_escolha_de_rota_sem_motorista_original(self):
+        # mudar data com "ofertar": a rota e reenviada sem motorista e ofertada
+        self._sql("UPDATE nucleo_rotas SET agent_id = NULL, motorista_cpf = NULL WHERE id = ?", (self.rota_id,))
+        self._abrir()
+        r = self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/escolher", headers=self._h(OUTRO))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self._rodar("10:02")
+        texto = [e for e in self.enviados if e["tipo"] == "rota_escolhida"][0]["texto"]
+        self.assertIn(f"Motorista {OUTRO} quer a rota", texto)
+        self.assertNotIn("None", texto)
+        self.assertNotIn("que era de", texto)
+        self.assertIn("Confirme no card da rota, no planejamento.", texto)
 
     def test_grupo_primeiro_sem_aviso_no_grupo_ninguem_recebe_particular(self):
         # revisao 21/11: teto do dia ou canal em pausa no aviso do grupo nao conta como "ja avisado"
@@ -745,7 +760,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
         for trecho in ("Rua Zilda, 288", "Casa Verde Alta", "06:00", "janela a partir das 14:00", "Alinhar no WhatsApp.",
-                       "Valor aproximado", "Disponível", "freshlogmotorista://ofertas", "/cadastro"):
+                       "<dt>Valor</dt>", "Disponível", "freshlogmotorista://ofertas", "/cadastro"):
             self.assertIn(trecho, html)
         self.assertNotIn("Rua A, 1", html)                  # endereco de entrega nunca
         self.assertNotIn("PS-9001", html)

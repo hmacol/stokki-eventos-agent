@@ -51,6 +51,7 @@ TELAS = [
     ("torre", "Torre de Controle", "Entregas", [r"^/torre(/|$)", r"^/api/torre/"]),
     ("fluxo_tela", "Fluxo", "Consultas", [r"^/fluxo$"]),
     ("vigia_pedidos", "Vigia", "Entregas", [r"^/vigia$", r"^/api/batimento/", r"^/api/vigia/"]),
+    ("entregas_na_data", "Entregas na data", "Entregas", [r"^/entregas-na-data$", r"^/api/entregas-na-data/"]),
     ("canhotos_pendentes", "Canhotos pendentes", "Entregas", [r"^/canhotos-pendentes$", r"^/api/canhotos-pendentes$"]),
     ("ciencias_dedicado", "Ciências de dedicado", "Entregas", [r"^/ciencias-dedicado$", r"^/api/ciencias-dedicado/.*$"]),
     ("pedidos_parados", "Pedidos Parados", "Entregas", [r"^/pedidos-parados$", r"^/pedidos-parados/foto/", r"^/api/pedidos-parados/"]),
@@ -63,6 +64,7 @@ TELAS = [
     ("solicitacoes_portal", "Pedidos do portal", "Clientes", [r"^/solicitacoes-portal$", r"^/api/solicitacoes-portal"]),
     ("retornos_tela", "Retornos", "Galpão", [r"^/retornos(/|$)", r"^/api/retornos(/|$)"]),
     ("demandas", "Demandas", "", [r"^/demandas$", r"^/api/demandas(/|$)"]),
+    ("aprovacoes_oferta", "Aprovações de rota", "Rotas", [r"^/aprovacoes$", r"^/api/aprovacoes(/|$)"]),
     ("planejamento", "Planejamento", "Rotas", [r"^/planejamento(/|$)", r"^/api/planejamento/",
                                                   r"^/api/torre/(marcar-entregue|validar-lote-foto)$"]),
     ("mapa_rotas", "Mapa", "Rotas", [r"^/mapa-rotas$"]),
@@ -91,7 +93,12 @@ TELAS = [
                                      r"^/encerrar-tudo$"]),
     ("historico", "Execuções", "Sistema", [r"^/historico$", r"^/execucao/"]),
     ("clientes_agenda", "Clientes AGENDA", "Cadastros", [r"^/clientes-agenda$", r"^/api/clientes-agenda/"]),
+    ("cadastro_clientes", "Clientes", "Cadastros", [r"^/cadastros/clientes$", r"^/api/cadastros/clientes(/|$)"]),
     ("transportadoras", "Transportadoras", "Cadastros", [r"^/transportadoras$", r"^/api/transportadoras(/|$)"]),
+    ("cadastro_motivos_ocorrencia", "Motivos de ocorrência", "Cadastros", [r"^/cadastros/motivos-ocorrencia$", r"^/api/cadastros/motivos-ocorrencia(/|$)"]),
+    ("cadastro_corte_roteirizacao", "Corte da roteirização", "Cadastros", [r"^/cadastros/corte-roteirizacao$", r"^/api/cadastros/corte-roteirizacao(/|$)"]),
+    ("cadastro_checklists_modelo", "Modelos de checklist", "Cadastros", [r"^/cadastros/checklists-modelo$", r"^/api/cadastros/checklists-modelo(/|$)"]),
+    ("cadastro_tarifas_motorista", "Tarifas de motorista", "Cadastros", [r"^/cadastros/tarifas-motorista$", r"^/api/cadastros/tarifas-motorista(/|$)"]),
 ]
 PAGINAS = [t[0] for t in TELAS]
 

@@ -84,6 +84,32 @@ def _so_digitos(s) -> str:
     return "".join(c for c in str(s or "") if c.isdigit())
 
 
+class PorDocumento(dict):
+    """{documento: valor} da planilha, que acha o cliente mesmo com o documento
+    escrito sem (ou com mais) zeros a esquerda (26/12, Hugo). A forma exata
+    sempre vence. So a planilha: tolerar tambem nos ajustes manuais faria um
+    ajuste de outra forma passar por cima da linha exata da planilha (87
+    clientes em producao). So para leitura."""
+
+    def __init__(self, dados=(), combinar=max):
+        super().__init__(dados)
+        self._sem_zeros = {}
+        for doc, valor in self.items():
+            chave = str(doc).lstrip("0")
+            if chave:
+                self._sem_zeros[chave] = (combinar(self._sem_zeros[chave], valor)
+                                          if chave in self._sem_zeros else valor)
+
+    def __contains__(self, doc):
+        return super().__contains__(doc) or str(doc or "").lstrip("0") in self._sem_zeros
+
+    def __missing__(self, doc):
+        return self._sem_zeros[str(doc or "").lstrip("0")]
+
+    def get(self, doc, padrao=None):
+        return self[doc] if doc in self else padrao
+
+
 def _e_cnpj(doc: str) -> bool:
     """CNPJ tem 14 dígitos; CPF tem 11. Fora disso não dá pra afirmar."""
     return len(doc) == 14
@@ -239,7 +265,7 @@ def carregar_niveis(caminho: str | Path) -> dict[str, int]:
     logger.info(f"Complexidade de entrega carregada: {len(mapa)} documento(s) únicos "
                f"({len(ocorrencias)} documento(s) na planilha, "
                f"{sum(len(v) for v in ocorrencias.values())} linha(s) válida(s) no total).")
-    return mapa
+    return PorDocumento(mapa, combinar=max)
 
 
 def carregar_horarios(caminho: str | Path) -> dict[str, tuple[str, str]]:
@@ -308,7 +334,7 @@ def carregar_horarios(caminho: str | Path) -> dict[str, tuple[str, str]]:
         mapa[doc] = (inicio, fim)
 
     logger.info(f"Horário de atendimento carregado: {len(mapa)} documento(s) únicos.")
-    return mapa
+    return PorDocumento(mapa, combinar=lambda a, b: (min(a[0], b[0]), max(a[1], b[1])))
 
 
 def classificar_nivel(documento: str, mapa: dict[str, int]) -> tuple[int, bool, bool]:

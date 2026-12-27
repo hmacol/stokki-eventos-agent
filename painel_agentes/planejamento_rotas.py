@@ -82,7 +82,10 @@ from mapa_util import carregar_remetentes_por_sender_id
 from executor import buscar_ultima_execucao, progresso_execucao
 
 import rascunhos_rota
+from regras import trava_classificacao
 from nucleo.pool import eh_sem_servico, fonte_pool, listar_pool_not_assigned
+from nucleo import banco as nucleo_banco
+from roteirizacao import duplicados_pool
 
 logger = logging.getLogger(__name__)
 
@@ -776,6 +779,8 @@ def _servico_para_pool(servico: dict, remetentes_por_id: dict[int, str],
         # item do pool antes deste ponto (só criar_rotas_diarias.py faz
         # isso, e só pra pedido que já virou rascunho).
         "nivel_dificuldade": nivel_efetivo(documento, mapa_niveis or {}, ajustes_manuais or {}),
+        # trava de classificacao (26/12): CNPJ sem nivel nao entra em rota
+        "sem_classificacao": trava_classificacao.pendente(documento, mapa_niveis or {}, ajustes_manuais or {}),
         "volume_caixas": extrair_volume_caixas(servico),
         "horario_atendimento_inicio": horario_inicio,
         "horario_atendimento_fim": horario_fim,
@@ -1031,7 +1036,10 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
         sido colocado numa rota manualmente antes de ficar fora de área,
         ou por engano): o card continua mostrando o badge de alerta
         mesmo dentro da rota, e se for removido de volta pro pool, cai
-        na seção certa ("Fora da área") em vez de "Pra rotear hoje".
+        na seção certa ("Fora da área") em vez de "Pra rotear hoje";
+      - "em_rota_de_outro_dia": [{service_id, codigo, data_alvo, rota}] dos
+        not_assigned que ficaram fora do pool por estarem num rascunho vivo
+        de OUTRO dia (Mudar data, regra 23, 22/12), pra tela dizer quais são.
     """
     config = config or _carregar_config()
     token = config.get("vuupt_api", {}).get("token", "")
@@ -1039,6 +1047,10 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
 
     rascunhos_ativos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
     ids_em_rascunho = {p["service_id"] for r in rascunhos_ativos for p in r["paradas"]}
+    # Mudar data (regra 23, 22/12): pedido em rascunho vivo de OUTRO dia (hoje em diante) tambem
+    # fica fora do pool; a tela lista quais sao (em_rota_de_outro_dia)
+    em_outro_dia = {sid: r for sid, r in rascunhos_rota.rascunho_vivo_por_service_id(date.today()).items()
+                    if sid not in ids_em_rascunho}
 
     remetentes_por_id = carregar_remetentes_por_sender_id()
     vuupt = VuuptClient(token)
@@ -1057,6 +1069,9 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
     mapa_horarios = carregar_horarios(caminho_niveis)
     ajustes_manuais = carregar_ajustes_manuais()
     janelas_confirmadas = carregar_janelas_confirmadas(rascunhos_rota.DB_PATH)
+    _, retidos_pool = trava_classificacao.separar(servicos_brutos, mapa_niveis, ajustes_manuais,
+                                                  rascunhos_rota.DB_PATH)
+    ids_sem_classificacao = {s["id"] for s in retidos_pool}
 
     # Mesma classificação usada pelo pipeline automático pra excluir da
     # roteirização (roteirizacao/notificar_area_nao_atendida.py) -- aqui só
@@ -1143,6 +1158,7 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
     # pedido pra rotear ali). resumo_agendados/agendamentos/tipos_area
     # abaixo continuam calculados do jeito de sempre -- não são "o
     # Pool", e já eram os mesmos pra qualquer data_alvo antes desta trava.
+    em_rota_de_outro_dia: list[dict] = []
     if data_alvo < date.today():
         pool = []
     else:
@@ -1151,8 +1167,12 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
                                 mapa_niveis, mapa_horarios, ajustes_manuais, janelas_confirmadas,
                                 dedicados_por_id.get(s["id"]))
             for s in servicos_brutos
-            if s["id"] not in ids_em_rascunho
+            if s["id"] not in ids_em_rascunho and s["id"] not in em_outro_dia
         ]
+        em_rota_de_outro_dia = sorted(
+            ({"service_id": s["id"], "codigo": s.get("code", ""), "data_alvo": em_outro_dia[s["id"]]["data_alvo"],
+              "rota": em_outro_dia[s["id"]]["nome"]} for s in servicos_brutos if s["id"] in em_outro_dia),
+            key=lambda x: (x["data_alvo"], x["codigo"]))
         for p in pool:
             p["fora_dia_fixo"] = fora_dia_fixo.get(p["service_id"])
             p["cliente_fechado"] = cliente_fechado.get(p["service_id"])
@@ -1218,7 +1238,9 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
 
     return {
         "pool": pool,
+        "em_rota_de_outro_dia": em_rota_de_outro_dia,
         "pool_retiradas": pool_retiradas,
+        "ids_sem_classificacao": ids_sem_classificacao,
         "retrato_stokki_em": retrato_stokki_em,
         "retrato_stokki": retrato_stokki,
         "resumo_agendados": _resumo_pedidos_agendados(servicos_resumo),
@@ -1291,6 +1313,36 @@ def carregar_chegadas_carregamento(rascunho_ids: list[int], db_path=None) -> dic
     return chegadas
 
 
+def _contadores_divulgacao(rascunho_ids: list) -> dict:
+    """Contador do link divulgado em grupos, pro card da rota (Hugo, 24/12: fica no card mesmo depois
+    de escolhida). Nunca derruba a tela: qualquer erro deixa os cards sem a linha."""
+    try:
+        from nucleo import banco as nucleo_banco, divulgacao_rota
+        conn = nucleo_banco.conectar()
+        try:
+            return divulgacao_rota.contadores(conn, rascunho_ids)
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("planejamento: contador da divulgacao nao carregou (%s)", e)
+        return {}
+
+
+def _escolhas_oferta(rascunho_ids: list) -> dict:
+    """Quem pegou a rota pela oferta e se a equipe ja confirmou (Hugo, 24/12; nucleo/escolha_oferta.py),
+    pro card da rota. Nunca derruba a tela: qualquer erro deixa os cards sem a linha."""
+    try:
+        from nucleo import banco as nucleo_banco, escolha_oferta
+        conn = nucleo_banco.conectar()
+        try:
+            return escolha_oferta.situacao_dos_cards(conn, rascunho_ids)
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("planejamento: escolha de oferta nao carregou (%s)", e)
+        return {}
+
+
 def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
     """
     Retorna {"data_alvo", "rascunhos": [...], "pool": [...],
@@ -1349,6 +1401,12 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
         else:
             r["oferta"] = None
 
+    divulgacoes = _contadores_divulgacao([r["id"] for r in rascunhos])
+    escolhas = _escolhas_oferta([r["id"] for r in rascunhos])
+    for r in rascunhos:
+        r["divulgacao"] = divulgacoes.get(r["id"])
+        r["escolha_oferta"] = escolhas.get(r["id"])
+
     _badges_lote(rascunhos)
 
     pool_e_agendados = buscar_pool_e_agendados(data_alvo, config)
@@ -1382,6 +1440,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
             p["dedicado"] = dedicados_rascunho.get(p["service_id"])
             p["fora_dia_fixo"] = fora_dia_fixo_rascunho.get(p["service_id"])
             p["cliente_fechado"] = cliente_fechado_rascunho.get(p["service_id"])
+            p["sem_classificacao"] = p["service_id"] in pool_e_agendados["ids_sem_classificacao"]
             p["numero_nf"] = ", ".join(filter(None, (
                 nf_por_codigo_rascunho.get(c, "") for c in _codigos_base_lista(p["codigo"])
             )))
@@ -1434,6 +1493,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
         "data_alvo_iso": data_alvo.isoformat(),
         "rascunhos": rascunhos,
         "pool": pool_e_agendados["pool"],
+        "em_rota_de_outro_dia": pool_e_agendados["em_rota_de_outro_dia"],
         "pool_retiradas": pool_e_agendados["pool_retiradas"],
         "retrato_stokki_em": pool_e_agendados["retrato_stokki_em"],
         "resumo_agendados": pool_e_agendados["resumo_agendados"],
@@ -1503,17 +1563,26 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
 
     rascunhos_ativos = rascunhos_rota.listar_rascunhos_do_dia(data_alvo)
     ids_em_rascunho = {p["service_id"] for r in rascunhos_ativos for p in r["paradas"]}
+    # Mudar data (regra 23, 22/12): rascunho vivo de outro dia tambem conta como indisponivel
+    ids_planejados = ids_em_rascunho | rascunhos_rota.service_ids_em_rascunho_vivo(date.today())
 
     vuupt = VuuptClient(token)
     servicos_brutos = listar_pool_not_assigned(config, vuupt)
     por_id = {s["id"]: s for s in servicos_brutos}
 
-    selecionados = [por_id[sid] for sid in service_ids if sid in por_id and sid not in ids_em_rascunho]
+    selecionados = [por_id[sid] for sid in service_ids if sid in por_id and sid not in ids_planejados]
     indisponiveis = len(service_ids) - len(selecionados)
     # Em espera a pedido do cliente (27/10): pausado selecionado à mão também
     # fica de fora (a tela só marca o card); conta à parte de "indisponíveis".
     import pedidos_pausados_cliente
     selecionados, pausados = pedidos_pausados_cliente.separar_pausados(selecionados)
+    # Trava de classificacao (26/12): CNPJ sem nivel fica no pool.
+    caminho_niveis = config.get("complexidade_entrega", {}).get("planilha", "")
+    selecionados, sem_classificacao = trava_classificacao.separar(
+        selecionados, carregar_niveis(caminho_niveis), carregar_ajustes_manuais(), rascunhos_rota.DB_PATH)
+    if sem_classificacao and not selecionados:
+        raise ValueError(f"Cliente (CNPJ) sem classificação: {trava_classificacao.descrever(sem_classificacao)}. "
+                         f"{trava_classificacao.COMO_LIBERAR}")
     # Data automática não é agendamento do cliente (marca; não anda a data aqui).
     from datas_automaticas import marcar_datas_automaticas
     marcar_datas_automaticas(selecionados)
@@ -1559,6 +1628,7 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
         "rotas_criadas": len(rascunhos_novos),
         "pedidos_roteirizados": sum(len(r["sublote"]) for r in rascunhos_novos),
         "pedidos_indisponiveis": indisponiveis,
+        "sem_classificacao": [trava_classificacao.descrever([s]) for s in sem_classificacao],
         "pedidos_pausados": len(pausados),
         "pedidos_retornando": len(retornando),
     }
@@ -1659,6 +1729,8 @@ def incrementar_rascunhos_com_selecionados(data_alvo: date, paradas: list[dict],
                          "não entram. Crie ou roteirize uma rota primeiro.")
 
     ids_em_rascunho = {p["service_id"] for r in rascunhos for p in r["paradas"]}
+    # regra 26 (22/12): pedido em rota de outro dia (de hoje em diante) tambem fica de fora, como no Pool
+    ids_em_rascunho |= rascunhos_rota.service_ids_em_rascunho_vivo(date.today())
     novos = [p for p in paradas if p.get("service_id") not in ids_em_rascunho]
     indisponiveis = len(paradas) - len(novos)
     # Retornando (editar rota enviada, 10/11): volta como nao colocado, com o motivo.
@@ -1675,6 +1747,15 @@ def incrementar_rascunhos_com_selecionados(data_alvo: date, paradas: list[dict],
                 "pedidos_indisponiveis": indisponiveis, "rotas_afetadas": 0}
     if not novos:
         raise ValueError("Todos os pedidos selecionados já estão em algum rascunho. Atualize a página.")
+
+    # Trava de classificacao (26/12): quem esta retido continua no pool.
+    presas = trava_classificacao.retidos(novos, config, rascunhos_rota.DB_PATH)
+    sem_classificacao = [trava_classificacao.descrever([p]) for p in presas]
+    ids_presos = {p.get("service_id") for p in presas}
+    novos = [p for p in novos if p.get("service_id") not in ids_presos]
+    if not novos:
+        return {"alocados": [], "orfaos": [r["codigo"] for r in retornando_info], "retornando": retornando_info,
+                "sem_classificacao": sem_classificacao, "pedidos_indisponiveis": indisponiveis, "rotas_afetadas": 0}
 
     cfg_motoristas = config.get("motoristas", {})
     catalogo = CatalogoMotoristas.carregar(cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""))
@@ -2131,7 +2212,8 @@ def publicar_oferta_rascunho(rascunho_id: int) -> dict:
     priorizados = priorizar(elegiveis, data_alvo, rota_em_area_rodizio, contagem_alocacoes_dia, config)
 
     ofertas_rota.criar_ou_atualizar_oferta(
-        rascunho_id, data_alvo, resumo, [p.para_json() for p in priorizados],
+        rascunho_id, data_alvo, resumo,
+        ofertas_rota.incluir_usuario_teste([p.para_json() for p in priorizados], priorizados[0].visivel_a_partir_de),
     )
     rascunhos_rota.publicar_oferta(rascunho_id)
 
@@ -2251,6 +2333,16 @@ def limpar_disponibilidade_dia(agent_id: int, data_alvo: date) -> dict:
     padrão semanal (DIAS_DISPONIVEIS)."""
     removido = limpar_ajuste(agent_id, data_alvo)
     return {"removido": removido}
+
+
+def verificar_duplicados(data_alvo: date) -> list[dict]:
+    """Botao "Verificar duplicados" do pool: so le. A exclusao e o cancelar_pedido."""
+    pool = buscar_pool_e_agendados(data_alvo)["pool"]
+    conn = nucleo_banco.conectar()
+    try:
+        return duplicados_pool.verificar(conn, pool)
+    finally:
+        conn.close()
 
 
 def cancelar_pedido(service_id: int, rascunho_id: int | None = None, usuario: str = "") -> dict:
@@ -2540,7 +2632,7 @@ def reagendar_pedidos(itens: list[dict], data: str, hora_inicio: str, hora_fim: 
     return {"ok": True, "falhas": falhas}
 
 
-def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
+def checar_reagendamento_dia_fixo(service_ids: list[int], data: str, com_agendados: bool = False) -> dict:
     """
     Reagendamento pela equipe fora do dia de visita (Hugo, 03/10 -- spec
     dias fixos v2, 5.4): antes de salvar, a tela pergunta se o pedido vira
@@ -2551,19 +2643,24 @@ def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
     reta) ou é None quando não dá pra calcular -- o modal de dedicado abre
     vazio pra digitar. Pedido que não carrega da Vuupt fica de fora (nunca
     trava o reagendamento). Só lê: nada é gravado aqui.
+
+    com_agendados=True (mudar data do rascunho, Hugo 22/12): o resultado ganha
+    "agendados": [{service_id, codigo, data}] com os pedidos cujo agendamento
+    (scheduled_start) é de outro dia que não `data`.
     """
     try:
         alvo = date.fromisoformat(str(data))
     except ValueError:
         return {"ok": False, "erro": f"Data inválida: {data}"}
     if not service_ids:
-        return {"ok": True, "fora_do_dia": []}
+        return {"ok": True, "fora_do_dia": [], **({"agendados": []} if com_agendados else {})}
     import fora_dia_fixo
     import pedidos_dedicados
     config = _carregar_config()
     vuupt = VuuptClient(config.get("vuupt_api", {}).get("token", ""))
     tipos = fora_dia_fixo.carregar_tipos_carga(rascunhos_rota.DB_PATH)
     fora = []
+    agendados = []
     for sid in service_ids:
         try:
             if eh_sem_servico(sid):
@@ -2578,6 +2675,12 @@ def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
             continue
         if not servico:
             continue
+        if com_agendados:
+            agendada = fora_dia_fixo.data_agendada(servico)
+            if agendada and agendada != alvo:
+                codigos = pedidos_dedicados.codigos_do_servico(servico)
+                agendados.append({"service_id": int(sid), "codigo": codigos[0] if codigos else "",
+                                  "data": agendada.isoformat()})
         regra = regra_dia_fixo_do_servico(servico)
         if not regra or data_valida_na_regiao(regra, alvo):
             continue
@@ -2590,7 +2693,10 @@ def checar_reagendamento_dia_fixo(service_ids: list[int], data: str) -> dict:
         fora.append({"service_id": int(sid), "codigo": codigos[0] if codigos else "",
                      "regiao": regra.get("regiao") or regra["nome"], "dias": descricao_dias(regra),
                      "valor": valor})
-    return {"ok": True, "fora_do_dia": fora}
+    resultado = {"ok": True, "fora_do_dia": fora}
+    if com_agendados:
+        resultado["agendados"] = agendados
+    return resultado
 
 
 def _gravar_endereco_pedido(vuupt: VuuptClient, service_id: int, endereco: str,

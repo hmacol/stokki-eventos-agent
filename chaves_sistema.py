@@ -77,6 +77,8 @@ _ENVIO_REAL = {"escala_motoristas.envio_real", "notificacao_nfs_em_rota.envio_re
 _LINHAS = (
     (_G_MOT, "Rota ofertada aos motoristas", "api_motorista.rota_sem_aceite.ativo", False, "mensagem a motoristas"),
     (_G_MOT, "Rota ofertada: vale para todos", "api_motorista.rota_sem_aceite.todos", False, "mensagem a motoristas"),
+    (_G_MOT, "Divulgar rota em grupos de WhatsApp", "api_motorista.divulgacao_rotas.ativo", False,
+     "mensagem em grupos de motoristas de fora e página pública com os endereços da rota"),
     (_G_MOT, "Ponte app → Vuupt", "api_motorista.ponte_vuupt.ativo", False, "escreve na Vuupt"),
     (_G_MOT, "Ponte: vale para todos", "api_motorista.ponte_vuupt.todos", False, "escreve na Vuupt"),
     (_G_MOT, "Validação de fotos", "api_motorista.validacao_fotos.ativo", False, "motorista refaz a foto no app"),
@@ -84,6 +86,10 @@ _LINHAS = (
      "motorista não sai sem conferir"),
     (_G_MOT, "Chegada para carregamento obrigatória", "api_motorista.chegada_carregamento.trava", False,
      "motorista não inicia a rota sem informar a chegada"),
+    (_G_MOT, "Push: sua rota mudou", "api_motorista.push_rota_mudou.ativo", False,
+     "notificação no celular dos motoristas"),
+    (_G_MOT, "Push: oferta de rota aberta", "api_motorista.push_ofertas.ativo", False,
+     "notificação no celular dos motoristas"),
     (_G_MOT, "Cadastro por link", "cadastro_motorista_link.ativo", False,
      "cria agente e veículo na Vuupt e manda boas-vindas com PIN ao motorista"),
     (_G_MOT, "Escala do dia: envio real aos motoristas", "escala_motoristas.envio_real", False,
@@ -99,6 +105,7 @@ _LINHAS = (
      "motorista que não confirmou presença fica fora da alocação da rota de amanhã"),
     (_G_MOT, "Trava de motorista sem carro", "planejamento.trava_sem_carro", False,
      "o planejamento recusa enviar rota ou trocar para motorista sem carro cadastrado"),
+    (_G_MOT, "Agente de logística: apuração de entregas na data", "agente_logistica.apurar", True, None),
     (_G_POR, "Alterar entrega", "portal_cliente.alteracao_entrega.ativo", False, "cliente altera pedido"),
     (_G_POR, "Status do pedido pelo núcleo", "portal_cliente.status_nucleo.ativo", False,
      "muda o status que o cliente vê no acompanhamento"),
@@ -187,6 +194,8 @@ _DESCRICOES = {
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":
         "Botão Avisar motoristas do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia e de quem confirmou presença e ficou sem rota. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
+    "api_motorista.divulgacao_rotas.ativo":
+        "Botão \"Divulgar em grupos\" no card da rota publicada para motoristas, no planejamento: manda a mensagem da rota aos grupos de WhatsApp que a equipe marcou como de motoristas, com um link público. O link mostra a rota completa (endereço de cada parada e mapa, sem cliente nem pedido) e o botão \"Quero esta rota\", que reserva a rota por 15 minutos para o motorista entrar com CPF e PIN, abrir no app ou fazer o cadastro. Quem chega durante a reserva entra na fila e, se a rota voltar, é avisado por WhatsApp e tem 5 minutos. Desligada, o botão some, o link responde que está indisponível e nada é enviado.",
     "api_motorista.rota_sem_aceite.todos":
         "Desligada, só motoristas da ponte (agentes) recebem a oferta de rota; ligada, todos com login ativo.",
     "api_motorista.ponte_vuupt.ativo":
@@ -197,6 +206,10 @@ _DESCRICOES = {
         "Confere nitidez e NF das fotos de canhoto e pedágio no ato; foto reprovada faz o motorista refazer no app.",
     "api_motorista.checklist_carregamento.ativo":
         "Exige o checklist de carregamento (foto do baú) antes de iniciar a rota; só para os pilotos, ou todos se a lista de pilotos estiver vazia. Só ligue com todos os pilotos na versão do app de 15/12 (a anterior perde a foto se o Android fechar o app com a câmera aberta, e o motorista não consegue finalizar) e depois de testar a foto do baú num aparelho com rota real.",
+    "api_motorista.push_rota_mudou.ativo":
+        "Quando a equipe mexe numa rota já enviada pelo painel (tirar ou incluir pedido, trocar motorista, mudar a ordem das paradas), o motorista recebe uma notificação no celular com som, mesmo com o app fechado. Agrupa as mudanças de 30 s num aviso só. Só chega a quem já instalou o app 1.3.1. Desligada, nada é enviado (só fica registrado).",
+    "api_motorista.push_ofertas.ativo":
+        "Quando uma oferta de rota passa a aparecer pro motorista no app (publicada no planejamento, na vez da onda dele, ou rota enviada que ficou sem aceite), ele recebe uma notificação no celular e o toque abre a aba Ofertas. Um aviso por oferta e por motorista; republicar a rota avisa de novo. Só chega a quem já instalou o app 1.3.1. Desligada, nada é enviado nem registrado.",
     "api_motorista.chegada_carregamento.trava":
         "No app dos motoristas, a rota operada pelo app só pode ser iniciada depois do botão \"Cheguei para carregar\". Desligada, o botão aparece e registra, mas não trava. Só ligue com todos os motoristas na versão do app que tem o botão.",
     "cadastro_motorista_link.ativo":
@@ -206,9 +219,11 @@ _DESCRICOES = {
     "atualizacao_motoristas.renomear_grupos":
         "Permite renomear os grupos de WhatsApp dos motoristas; só renomeia de verdade com o WhatsApp ligado e sem destino de teste, senão fica só na prévia.",
     "disponibilidade_confirmacao.exigir":
-        "A rota de amanhã só aceita motorista que confirmou presença na aba Agenda do app (o pedido de confirmação sai às 14h no grupo Rotas FRESHLOG). Vale na alocação automática e no planejamento. Desligada, a escala segue normal e a confirmação só informa.",
+        "A rota de amanhã só aceita motorista que confirmou presença na aba Agenda do app (o pedido de confirmação sai às 14h no grupo Rotas FRESHLOG). Vale na alocação automática e no planejamento, e continua valendo para a rota de hoje até as 12h. Desligada, a escala segue normal e a confirmação só informa.",
     "planejamento.trava_sem_carro":
         "No planejamento, o envio da rota e a troca de motorista recusam motorista sem carro cadastrado. Desligada, só avisam; o selo \"sem carro\" do card aparece do mesmo jeito. Ligue depois que a lista de motoristas e carros estiver acertada.",
+    "agente_logistica.apurar":
+        "A cada 15 minutos calcula a data devida e a situação de cada pedido aberto (tela Entregas na data). Só lê o banco e grava nas tabelas do agente; não envia nada.",
     "cadastro_produtos.stokki_ativo":
         "O job de cadastro cria na Stokki os produtos do cadastro próprio que estão aprovados e os marca como já na Stokki. Desligada, os aprovados esperam.",
     "pix_motoristas.ativo":
