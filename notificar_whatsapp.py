@@ -923,7 +923,7 @@ def _alertar_se_canal_parou(conn, cfg: dict, config: dict) -> None:
                  config.get("email", {}))
 
 
-def _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora, dormir, grupo_id) -> str:
+def _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora, dormir, grupo_id, mencoes) -> str:
     cfg = _cfg(config)
     grupo_id = grupo_id or cfg.get("grupo_id")
     if not cfg.get("ativo") or not integracao_openwa.configurado(cfg) or not grupo_id:
@@ -943,7 +943,8 @@ def _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora,
             logger.info(f"WhatsApp nao enviado ({origem}): {motivo}.")
             return "nao_enviado"
         agora = _esperar_intervalo(conn, cfg, agora, dormir)
-        ok, id_mensagem = integracao_openwa.enviar_texto(cfg, grupo_id, texto)
+        ok, id_mensagem = integracao_openwa.enviar_texto(cfg, grupo_id, texto,
+                                                         **({"mencoes": mencoes} if mencoes else {}))
         if ok:
             _registrar(conn, agora, origem, tipo, assinatura, "enviado", None, id_mensagem)
             logger.info(f"WhatsApp enviado ({origem} -> {grupo_id}).")
@@ -958,12 +959,12 @@ def _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora,
 
 def despachar(config: dict, origem: str, tipo: str, texto: str, assinatura: str | None = None,
               modo_teste: bool = False, conn=None, agora: datetime | None = None,
-              dormir=time.sleep, grupo_id: str | None = None) -> str:
+              dormir=time.sleep, grupo_id: str | None = None, mencoes: list[str] | None = None) -> str:
     """Aplica as regras e envia. Devolve a situacao: desligado | modo_teste |
     nao_enviado | enviado | falhou. Nunca levanta excecao. `grupo_id` troca
-    o destino (padrao: whatsapp_notificacoes.grupo_id)."""
+    o destino (padrao: whatsapp_notificacoes.grupo_id). `mencoes`: numeros a marcar (integracao_openwa.enviar_texto)."""
     try:
-        return _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora, dormir, grupo_id)
+        return _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora, dormir, grupo_id, mencoes)
     except Exception as exc:
         logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
         return "falhou"
@@ -1873,13 +1874,13 @@ def avisar_espera(espera_id: int, etapa: str, grupo_id: str, grupo_nome: str, te
 
 def avisar_assistente(assinatura: str, grupo_id: str, grupo_nome: str, texto: str, config: dict,
                       modo_teste: bool = False, **kw) -> str:
-    """Mensagem do assistente que nao e de uma espera (pergunta da parada, audio, passagem para a
-    logistica). Mesmas situacoes e trava de avisar_espera; exige as chaves espera_cliente.ativo e
-    assistente_whatsapp.ativo. Assinatura assistente:<assinatura>. O texto sai sempre com o
+    """Mensagem do agente do assistente. Mesmas situacoes e trava de avisar_espera
+    (espera_cliente.forcar_destino_whatsapp), mas so exige a chave assistente_whatsapp.ativo; quem chama ja
+    conferiu assistente_whatsapp.envio_real. Assinatura assistente:<assinatura>. O texto sai sempre com o
     "Assistente Fresh Log" no fim. Nunca levanta."""
     try:
         from nucleo import espera_cliente  # import tardio: evita ciclo
-        if not (chaves_sistema.ligado(config, espera_cliente.CHAVE) and espera_cliente.assistente_ligado(config)):
+        if not espera_cliente.assistente_ligado(config):
             return "desligado"
         if not texto.endswith(espera_cliente.ASSINATURA):
             texto += espera_cliente.ASSINATURA

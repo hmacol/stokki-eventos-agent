@@ -244,18 +244,6 @@ class TestLeitura(Base):
         self.conn.rollback()
 
 
-class TestPerguntaPendente(Base):
-    def test_guardar_ler_e_apagar(self):
-        self.assertIsNone(ov.pergunta_pendente(self.conn, "g1@g.us"))
-        ov.guardar_pergunta(self.conn, "g1@g.us", 4242, 7, [11, 12], "duvida", "Pode deixar?", AGORA)
-        self.assertEqual(ov.pergunta_pendente(self.conn, "g1@g.us"), {
-            "grupo_id": "g1@g.us", "agent_id": 4242, "rota_id": 7, "paradas": [11, 12], "motivo": "duvida",
-            "pergunta": "Pode deixar?", "perguntado_em": AGORA})
-        self.assertFalse(self.conn.in_transaction)
-        ov.apagar_pergunta(self.conn, "g1@g.us")
-        self.assertIsNone(ov.pergunta_pendente(self.conn, "g1@g.us"))
-
-
 class TestEquipe(unittest.TestCase):
     def test_eh_da_equipe_ignora_nono_digito_e_ddi(self):
         config = {"assistente_whatsapp": {"numeros_equipe": ["+55 (11) 99999-0000"]}}
@@ -280,120 +268,6 @@ class _BaseMotoristas(Base):
         if grupo_id:
             gm.confirmar(self.conn, cur.lastrowid, grupo_id, f"FRESHLOG + {nome}", "nome", "hugo")
 
-    def _rota(self, agent_id, status=banco.ROTA_EM_ROTA, data=AGORA):
-        cur = self.conn.execute("INSERT INTO nucleo_rotas (data_rota, agent_id, status) VALUES (?,?,?)",
-                                (data.date().isoformat(), agent_id, status))
-        self.conn.commit()
-        return cur.lastrowid
-
-
-class TestGruposDeMotoristas(_BaseMotoristas):
-    def grupos(self, config=CONFIG):
-        return ov.grupos_de_motoristas(self.conn, config, AGORA)
-
-    def test_eh_do_motorista_casa_com_ddi_e_sem_nono_digito(self):
-        self._motorista("ANA", 1, "g1@g.us", telefone="(31) 98888-7777")
-        self._rota(1)
-        grupo = self.grupos()[0]
-        for de in ("5531988887777", "553188887777"):
-            self.assertTrue(ov.eh_do_motorista(de, grupo), de)
-        for de in ("5531988887778", "5511988887777", ""):
-            self.assertFalse(ov.eh_do_motorista(de, grupo), de)
-
-    def test_so_grupo_de_motorista_em_rota(self):
-        self._motorista("ANA", 1, "g1@g.us")
-        self._rota(1, status="PLANEJADA")
-        self._rota(1, data=AGORA - timedelta(days=1))
-        self.assertEqual(self.grupos(), [])
-        rota = self._rota(1)
-        self.assertEqual(self.grupos(), [{
-            "grupo_id": "g1@g.us", "grupo_nome": "FRESHLOG + ANA", "agent_id": 1, "rota_id": rota,
-            "telefones": {"1199990000"}, "motorista": {"cpf": "11111111111", "nome": "ANA", "agent_id": 1}}])
-
-    def test_pessoa_com_dois_agentes_usa_o_que_esta_em_rota(self):
-        self._motorista("ANA", 1, "g1@g.us")
-        self._motorista("ANA CARRO 2", 2, None)
-        self.conn.execute("UPDATE motoristas SET agent_id = 2")
-        self.conn.commit()
-        self._rota(2)
-        self.assertEqual([g["agent_id"] for g in self.grupos()], [2])
-
-    def test_sem_cadastro_no_app_ou_fora_do_fluxo_nao_aparece(self):
-        self._motorista("ANA", 1, "g1@g.us")
-        self._rota(1)
-        piloto = dict(CONFIG, espera_cliente={"ativo": True, "forcar_destino_whatsapp": "11999990000"})
-        self.assertEqual(self.grupos(piloto), [])
-        self.conn.execute("UPDATE motoristas SET ativo = 0")
-        self.conn.commit()
-        self.assertEqual(self.grupos(), [])
-
-    def test_grupos_piloto_restringe(self):
-        self._motorista("ANA", 1, "g1@g.us")
-        self._motorista("BIA", 2, "g2@g.us", telefone="11888880000", cpf="22222222222")
-        self._rota(1)
-        self._rota(2)
-        self.assertEqual(len(self.grupos()), 2)
-        config = dict(CONFIG, assistente_whatsapp={"grupos_piloto": ["g2@g.us"]})
-        self.assertEqual([g["grupo_id"] for g in self.grupos(config)], ["g2@g.us"])
-
-
-class TestGruposDeEmbarcadores(Base):
-    def setUp(self):
-        super().setUp()
-        ec.garantir_tabelas(self.conn)
-
-    def _espera(self, sender_id, estado="ABERTA", encerrada_ha=None):
-        encerrada = ec._txt(AGORA - timedelta(minutes=encerrada_ha)) if encerrada_ha is not None else None
-        cur = self.conn.execute(
-            "INSERT INTO esperas_cliente (sender_id, motivo, origem, estado, inicio_em, ciclo_em, criado_em, "
-            "atualizado_em, encerrada_em) VALUES (?,'nota','MOTORISTA',?,?,?,?,?,?)",
-            (sender_id, estado, *[ec._txt(AGORA)] * 4, encerrada))
-        self.conn.commit()
-        return cur.lastrowid
-
-    def grupos(self, config=CONFIG):
-        return ov.grupos_de_embarcadores(self.conn, config, AGORA)
-
-    def test_embarcador_so_com_acionamento(self):
-        ge.confirmar(self.conn, 11, "e1@g.us", "Emb A", "hugo")
-        self.assertEqual(self.grupos(), [])
-        aberta = self._espera(11)
-        r = self.grupos()
-        self.assertEqual((r[0]["grupo_id"], r[0]["grupo_nome"]), ("e1@g.us", "Emb A"))
-        self.assertEqual(r[0]["esperas"], [ec.detalhe(self.conn, aberta)])
-        self.conn.execute("DELETE FROM esperas_cliente")
-        self._espera(11, "ENCERRADA", encerrada_ha=31)
-        self.assertEqual(self.grupos(), [])
-        recente = self._espera(11, "ENCERRADA", encerrada_ha=10)
-        self.assertEqual([e["id"] for e in self.grupos()[0]["esperas"]], [recente])
-
-    def test_grupo_economico_junta_as_esperas_dos_remetentes(self):
-        ge.confirmar(self.conn, 11, "e1@g.us", "Grupo", "hugo")
-        ge.confirmar(self.conn, 22, "e1@g.us", "Grupo", "hugo")
-        ids = [self._espera(11), self._espera(22)]
-        r = self.grupos()
-        self.assertEqual(len(r), 1)
-        self.assertEqual([e["id"] for e in r[0]["esperas"]], ids)
-
-    def test_grupos_piloto_restringe(self):
-        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
-        ge.confirmar(self.conn, 22, "e2@g.us", "B", "hugo")
-        self._espera(11)
-        self._espera(22)
-        config = dict(CONFIG, assistente_whatsapp={"grupos_piloto": ["e2@g.us"]})
-        self.assertEqual([g["grupo_id"] for g in self.grupos(config)], ["e2@g.us"])
-
-    def test_so_le_grupo_em_que_o_envio_e_real(self):
-        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
-        ge.confirmar(self.conn, 22, "e2@g.us", "B", "hugo")
-        self._espera(11)
-        self._espera(22)
-        numero = "5511900000000"
-        for config, esperado in ((_config(numero), []), (_config(numero, ""), []), (_config(numero, "e2@g.us"), ["e2@g.us"]),
-                                 (_config(""), ["e1@g.us", "e2@g.us"]), (_config("", ""), ["e1@g.us", "e2@g.us"]),
-                                 (_config("", "e2@g.us"), ["e2@g.us"]), (_config(None, "e2@g.us"), [])):
-            self.assertEqual([g["grupo_id"] for g in self.grupos(config)], esperado, config)
-
 
 class TestGruposLidos(_BaseMotoristas):
     def lidos(self, *sombra, envio_real=False, config=CONFIG, **assistente):
@@ -406,6 +280,14 @@ class TestGruposLidos(_BaseMotoristas):
             "grupo_id": "g1@g.us", "grupo_nome": "FRESHLOG + ANA", "papel": "MOTORISTA", "agent_ids": [1],
             "telefones": {"1199990000"}, "motorista": {"cpf": "11111111111", "nome": "ANA", "agent_id": 1},
             "sender_ids": []}])
+
+    def test_eh_do_motorista_casa_com_ddi_e_sem_nono_digito(self):
+        self._motorista("ANA", 1, "g1@g.us", telefone="(31) 98888-7777")
+        grupo = self.lidos("g1@g.us")[0]
+        for de in ("5531988887777", "553188887777"):
+            self.assertTrue(ov.eh_do_motorista(de, grupo), de)
+        for de in ("5531988887778", "5511988887777", ""):
+            self.assertFalse(ov.eh_do_motorista(de, grupo), de)
 
     def test_motorista_sem_cadastro_ativo_fica_de_fora(self):
         self._motorista("ANA", 1, "g1@g.us")
@@ -469,6 +351,16 @@ class TestGruposLidos(_BaseMotoristas):
         self.assertEqual(ids(), ["g1@g.us", "e1@g.us"])
         self.assertEqual(ids(grupos_piloto=["e1@g.us"]), ["e1@g.us"])
         self.assertEqual(ids(config=_config("5511900000000")), [])
+
+    def test_envio_real_so_le_grupo_em_que_o_envio_e_real(self):
+        ge.confirmar(self.conn, 11, "e1@g.us", "A", "hugo")
+        ge.confirmar(self.conn, 22, "e2@g.us", "B", "hugo")
+        numero = "5511900000000"
+        for trava, piloto, esperado in ((numero, [], []), (numero, [""], []), (numero, ["e2@g.us"], ["e2@g.us"]),
+                                        ("", [], ["e1@g.us", "e2@g.us"]), ("", [""], ["e1@g.us", "e2@g.us"]),
+                                        ("", ["e2@g.us"], ["e2@g.us"]), (None, ["e2@g.us"], [])):
+            r = self.lidos(envio_real=True, config=_config(trava), ativo=True, grupos_piloto=piloto)
+            self.assertEqual([g["grupo_id"] for g in r], esperado, (trava, piloto))
 
     def test_motorista_vence_embarcador(self):
         self._motorista("ANA", 1, "g1@g.us")

@@ -212,6 +212,13 @@ def cancelar_lembretes(conn, caso_id: int, agora: datetime) -> int:
     return cur.rowcount
 
 
+def tem_lembrete_pendente(conn, caso_id: int, motivos: tuple) -> bool:
+    """Se o caso tem lembrete por fazer (vencido ou futuro) de algum destes motivos."""
+    garantir_tabelas(conn)
+    return conn.execute(f"SELECT 1 FROM assistente_lembretes WHERE caso_id = ? AND feito_em IS NULL "
+                        f"AND motivo IN ({','.join('?' * len(motivos))})", (caso_id, *motivos)).fetchone() is not None
+
+
 def lembretes_vencidos(conn, agora: datetime) -> list[dict]:
     garantir_tabelas(conn)
     return _linhas(conn, "SELECT l.* FROM assistente_lembretes l JOIN assistente_casos c ON c.id = l.caso_id "

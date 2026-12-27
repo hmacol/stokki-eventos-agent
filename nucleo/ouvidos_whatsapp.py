@@ -12,7 +12,6 @@ Config (secao assistente_whatsapp): grupos_piloto (vazio = todos os vinculados e
 real, ver notificar_whatsapp.envio_real_no_grupo), grupos_sombra (o que se le sem envio real;
 vazio = nenhum), tratativas.grupo_id e numeros_equipe.
 """
-import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -26,7 +25,6 @@ logger = logging.getLogger("nucleo.ouvidos_whatsapp")
 
 JANELA_MAX_MIN = 15
 MIN_ESPERA_LID = 2
-_MIN_APOS_ENCERRAR = 30
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS ouvidos_cursor (
@@ -46,15 +44,6 @@ CREATE TABLE IF NOT EXISTS ouvidos_mensagens (
     motivo     TEXT,
     espera_id  INTEGER,
     criado_em  TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS ouvidos_perguntas (
-    grupo_id      TEXT PRIMARY KEY,
-    agent_id      INTEGER,
-    rota_id       INTEGER,
-    paradas       TEXT NOT NULL,
-    motivo        TEXT NOT NULL,
-    pergunta      TEXT,
-    perguntado_em TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS ouvidos_contatos (
     lid           TEXT PRIMARY KEY,
@@ -149,7 +138,7 @@ def eh_da_equipe(de: str, config: dict) -> bool:
 
 
 def eh_do_motorista(de: str, grupo: dict) -> bool:
-    """`grupo` e um item de grupos_de_motoristas ou de grupos_lidos (telefones ja em DDD + 8 digitos)."""
+    """`grupo` e um item de grupos_lidos (telefones ja em DDD + 8 digitos)."""
     return bool(de) and _ddd_e_8(de) in grupo["telefones"]
 
 
@@ -160,56 +149,6 @@ def _no_piloto(config, grupos: list[dict]) -> list[dict]:
     piloto = notificar_whatsapp.grupos_piloto(config)
     return [g for g in grupos if (not piloto or g["grupo_id"] in piloto)
             and notificar_whatsapp.envio_real_no_grupo(config, g["grupo_id"])]
-
-
-def grupos_de_motoristas(conn, config: dict, agora: datetime) -> list[dict]:
-    """Um item por grupo vinculado cujo motorista esta com rota EM_ROTA hoje, no fluxo da
-    espera no cliente e com cadastro ativo no app."""
-    pessoas = {p["principal_id"]: p for p in atu.pessoas(conn)}
-    saida: dict[str, dict] = {}
-    for pid, vinculo in sorted(gm._vinculos(conn).items()):
-        pessoa = pessoas.get(pid)
-        if not pessoa or not pessoa["agent_ids"]:
-            continue
-        marcas = ",".join("?" * len(pessoa["agent_ids"]))
-        rota = conn.execute(
-            f"SELECT id, agent_id FROM nucleo_rotas WHERE agent_id IN ({marcas}) AND data_rota = ? "
-            "AND status = ? ORDER BY id DESC LIMIT 1",
-            (*pessoa["agent_ids"], agora.date().isoformat(), banco.ROTA_EM_ROTA)).fetchone()
-        if not rota or not ec.fluxo_ligado(config, rota["agent_id"]):
-            continue
-        motorista = conn.execute("SELECT cpf, nome, agent_id FROM motoristas WHERE agent_id = ? AND ativo = 1 "
-                                 "ORDER BY cpf LIMIT 1", (rota["agent_id"],)).fetchone()
-        if not motorista:
-            continue
-        if vinculo["grupo_id"] in saida:
-            logger.warning("Grupo %s vinculado a mais de um motorista em rota: so o primeiro e lido",
-                           vinculo["grupo_id"])
-            continue
-        saida[vinculo["grupo_id"]] = {
-            "grupo_id": vinculo["grupo_id"], "grupo_nome": vinculo["grupo_nome"], "agent_id": rota["agent_id"],
-            "rota_id": rota["id"], "telefones": {_ddd_e_8(t) for t in gm._chaves_telefone(pessoa)},
-            "motorista": dict(motorista)}
-    return _no_piloto(config, list(saida.values()))
-
-
-def grupos_de_embarcadores(conn, config: dict, agora: datetime) -> list[dict]:
-    """Um item por grupo vinculado com acionamento nao encerrado ou encerrado ha menos de
-    30 min. Grupo de varios remetentes (grupo economico) junta as esperas de todos.
-    Comita; nao chamar com transacao aberta."""
-    ge.garantir_tabela(conn)
-    ec.garantir_tabelas(conn)
-    linhas = conn.execute(
-        "SELECT e.id, g.grupo_id, g.grupo_nome FROM esperas_cliente e "
-        "JOIN embarcadores_grupos_whatsapp g ON g.sender_id = e.sender_id "
-        "WHERE e.estado != 'ENCERRADA' OR e.encerrada_em > ? ORDER BY g.grupo_id, e.id",
-        (ec._txt(agora - timedelta(minutes=_MIN_APOS_ENCERRAR)),)).fetchall()
-    saida: dict[str, dict] = {}
-    for r in linhas:
-        grupo = saida.setdefault(r["grupo_id"], {"grupo_id": r["grupo_id"], "grupo_nome": r["grupo_nome"],
-                                                 "esperas": []})
-        grupo["esperas"].append(ec.detalhe(conn, r["id"]))
-    return _no_piloto(config, list(saida.values()))
 
 
 def grupos_lidos(conn, config: dict, agora: datetime, envio_real: bool) -> list[dict]:
@@ -376,40 +315,3 @@ def registrar(conn, msg: dict, papel: str, tratamento: str, motivo: str = "",
 def ja_tratada(conn, wa_id: str) -> bool:
     garantir_tabelas(conn)
     return conn.execute("SELECT 1 FROM ouvidos_mensagens WHERE wa_id = ?", (wa_id,)).fetchone() is not None
-
-
-def resolvido_ate(conn, grupo_id: str) -> str:
-    """Quando foi escrita a ultima mensagem do grupo tratada num acionamento ja encerrado, ou "".
-    Comita; nao chamar com transacao aberta."""
-    garantir_tabelas(conn)
-    ec.garantir_tabelas(conn)
-    return conn.execute("SELECT MAX(m.quando) FROM ouvidos_mensagens m JOIN esperas_cliente e ON e.id = m.espera_id "
-                        "WHERE m.grupo_id = ? AND e.estado = 'ENCERRADA'", (grupo_id,)).fetchone()[0] or ""
-
-
-# ── Pergunta "qual parada?" pendente ───────────────────────────────────────────
-
-def pergunta_pendente(conn, grupo_id: str) -> dict | None:
-    """`paradas` sao os ids na ordem em que foram numerados."""
-    garantir_tabelas(conn)
-    r = conn.execute("SELECT * FROM ouvidos_perguntas WHERE grupo_id = ?", (grupo_id,)).fetchone()
-    if not r:
-        return None
-    return dict(r, paradas=json.loads(r["paradas"]), perguntado_em=ec._ler(r["perguntado_em"]))
-
-
-def guardar_pergunta(conn, grupo_id: str, agent_id: int, rota_id: int, parada_ids: list[int], motivo: str,
-                     pergunta: str, agora: datetime) -> None:
-    """Comita; nao chamar com transacao aberta."""
-    garantir_tabelas(conn)
-    conn.execute("INSERT OR REPLACE INTO ouvidos_perguntas (grupo_id, agent_id, rota_id, paradas, motivo, pergunta, "
-                 "perguntado_em) VALUES (?,?,?,?,?,?,?)",
-                 (grupo_id, agent_id, rota_id, json.dumps(parada_ids), motivo, pergunta, ec._txt(agora)))
-    conn.commit()
-
-
-def apagar_pergunta(conn, grupo_id: str) -> None:
-    """Comita; nao chamar com transacao aberta."""
-    garantir_tabelas(conn)
-    conn.execute("DELETE FROM ouvidos_perguntas WHERE grupo_id = ?", (grupo_id,))
-    conn.commit()

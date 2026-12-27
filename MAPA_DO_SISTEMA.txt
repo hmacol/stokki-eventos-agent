@@ -989,9 +989,9 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                                              aos 21, reabre no prazo, encerra; --modo-teste;
                                                              NOVO, UNIT NÃO INSTALADA na VPS, instalar no deploy)
  a cada minuto (:30)         assistente-whatsapp             nucleo/assistente_whatsapp.py (lê os grupos de
-                                                             WhatsApp vinculados de motoristas e embarcadores;
-                                                             precisa de espera_cliente.ativo e
-                                                             assistente_whatsapp.ativo; --modo-teste; NOVO,
+                                                             WhatsApp vinculados e acorda o agente por caso;
+                                                             precisa de assistente_whatsapp.ativo; só envia com
+                                                             assistente_whatsapp.envio_real; --modo-teste; NOVO,
                                                              UNIT NÃO INSTALADA na VPS, instalar no deploy)
 
  infra/sequencia_tarde.sh (16h desde 05/10, para no 1º erro):
@@ -1274,7 +1274,8 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                Assistente do WhatsApp (25/12, avisar_assistente): origem assistente_whatsapp, teto próprio
                                assistente_whatsapp.teto_diario; mesma trava de destino da espera no cliente, e os
                                grupos de assistente_whatsapp.grupos_piloto recebem no próprio grupo
-                               só com a chave do assistente ligada. envio_real_no_grupo diz se o aviso sai no
+                               só com a chave do assistente ligada (não depende de espera_cliente.ativo).
+                               despachar(mencoes=) marca pessoas pelo número. envio_real_no_grupo diz se o aviso sai no
                                próprio grupo (fonte única: trava, leitura dos grupos e regra dos 21 min).
  resumo_email_whatsapp.py      Timer 07:15-08:45: acha por IMAP o e-mail "Resumo do
                                e-mail · DD/MM" (escrito pela rotina na nuvem
@@ -2223,41 +2224,46 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            escalada à logística (grupo_logistica_id).
  espera_cliente_rotina.py  Rotina de 1 min (timer stokki-espera-cliente): primeiro aviso atrasado, cobranças 7/14, escalada 21,
                            reabertura no prazo, encerramento e pergunta dos 30 min; --modo-teste só lista.
- assistente_whatsapp.py    Assistente do WhatsApp (25/12; chave assistente_whatsapp.ativo, DESLIGADA; precisa também de
-                           espera_cliente.ativo): o que fazer com a mensagem do motorista (abre o acionamento ou passa
-                           à logística) e a resposta do embarcador (registra a decisão); rodar/main = rotina de 1 min
-                           (timer stokki-assistente-whatsapp); --modo-teste só conta as mensagens novas por papel.
-                           Config (seção assistente_whatsapp): numeros_equipe, grupos_piloto, modelo, teto_diario.
+ assistente_whatsapp.py    Assistente do WhatsApp (chave assistente_whatsapp.ativo, DESLIGADA; sem a chave
+                           assistente_whatsapp.envio_real é sombra: só registra o que diria). Rotina de 1 min refeita em
+                           27/12 (timer stokki-assistente-whatsapp): lê as mensagens novas, separa por caso (triar),
+                           acorda o agente uma vez por caso (rodar_caso), trata os lembretes vencidos (relógio do
+                           embarcador, Tratativas, portaria) e encerra o que acabou. --modo-teste só conta as mensagens
+                           novas por papel. Config (seção assistente_whatsapp): numeros_equipe, grupos_piloto,
+                           grupos_sombra, tratativas, teto_gasto_dia_usd (5), teto_diario. Teste: test_assistente_whatsapp.py.
  ouvidos_whatsapp.py       Quais grupos são lidos, cursor por grupo, mensagem do gateway normalizada, telefone de quem
-                           mandou, registro do tratado e a pergunta "qual pedido?" pendente (tabelas ouvidos_*).
+                           mandou e registro do tratado (tabelas ouvidos_*). Teste: test_ouvidos_whatsapp.py.
  casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
-                           eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada; ainda sem quem
-                           chame. Teste: test_casos_whatsapp.py.
+                           eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada.
+                           Teste: test_casos_whatsapp.py.
  regras_assistente.py      Texto de regras do agente do assistente (27/12): o inicial é o anexo A do desenho; cada edição
-                          vira linha nova em assistente_regras (histórico) e vale a última. Não envia nada; ainda sem
-                          quem chame. Teste: test_regras_assistente.py.
+                          vira linha nova em assistente_regras (histórico) e vale a última. Não envia nada.
+                          Teste: test_regras_assistente.py.
  tempos_assistente.py      Relógio do agente do assistente (26/12): quando cobrar o embarcador (7/14 min; fila nível 3 a
                            cada 30 min e nível 4 a cada 1 h) e quando o motorista pode ser liberado sem resposta (21).
-                           Funções puras; ainda sem quem chame. Teste: test_tempos_assistente.py.
+                           Funções puras. Teste: test_tempos_assistente.py.
  travas_assistente.py      Travas do agente do assistente (26/12), conferidas antes de virar envio: palavra de cobranca
                            ao embarcador, ordem final por base (retorno e parcial só com a palavra do embarcador
                            ou a orientação da equipe, citada em oração inteira),
-                           horário 7h-19h e teto por caso. Funções puras; ainda sem quem chame. Teste: test_travas_assistente.py.
+                           horário 7h-19h e teto por caso. Funções puras. Teste: test_travas_assistente.py.
  ferramentas_assistente.py Ferramentas do agente do assistente (27/12). Consultas: motorista, rota, pedido, ofertas e
                            despesas, só do dono do grupo do caso; pedido sai sem telefone nem dinheiro; negada devolve
                            {"recusado": motivo}. Nível, horário e dias saem da mesma planilha e ajustes do planejamento.
                            Ações: mensagem ao motorista e ao embarcador, ordem final, aviso ao Tratativas (marca o
                            responsável), demanda, lembrete e encerramento, com travas e relógio; sem envio_real (sombra)
                            só registra o que faria. Tudo por executar(). Config (assistente_whatsapp): tratativas,
-                           teto_mensagens_caso. Ainda sem quem chame.
+                           teto_mensagens_caso.
                            Testes: test_ferramentas_consulta.py, test_ferramentas_acao.py.
  agente_whatsapp.py        A IA do agente do assistente (27/12): triar (modelo barato separa as mensagens novas de um grupo em
                            ignorar, caso aberto ou caso novo) e rodar_caso (laço com as ferramentas, instruções fixas + texto
                            de regras no system, ficha do caso no turno do usuário, custo somado no gasto do dia, nota final
                            interna). Falha vira ErroAgente. Config: anthropic.api_key, assistente_whatsapp.modelo e
-                           modelo_triagem. Ainda sem quem chame. Teste: test_agente_whatsapp.py.
- interprete_whatsapp.py    A IA que lê a mensagem e devolve só a ficha (motorista e embarcador); não decide nem envia.
-                           Testes: test_assistente_whatsapp_*.py, test_ouvidos_whatsapp.py, test_interprete_whatsapp.py.
+                           modelo_triagem. Teste: test_agente_whatsapp.py.
+ provas_assistente.py      Casos de prova do assistente (27/12): vinte situações do agente, uma por regra do Hugo, e quatro da
+                           triagem, rodadas com a IA DE VERDADE (paga, US$ 2 a 3 a rodada completa) em sombra, num banco
+                           temporário; imprime PASSOU/FALHOU com motivo e custo, e sai com 1 se algum falhar. --so nome,nome;
+                           --eventos mostra a sequência também de quem passou. Manual, sem timer. Exige a biblioteca anthropic.
+                           Teste (IA falsa): test_provas_assistente.py.
  grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).
                            Testes: test_espera_cliente*.py, test_grupos_embarcadores.py.
  validacao_fotos.py        Nitidez + Claude conferindo NF/recibo (DESLIGADA; liga em
@@ -3430,9 +3436,9 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                              nucleo/espera_cliente.py (garantir_tabelas, 18/12): a espera (estado, ciclo, cobranças),
                              pedidos/paradas dela, decisões do embarcador, envios por etapa e a pergunta dos 30 min.
                              Coluna pergunta de esperas_cliente = a dúvida do motorista levada ao embarcador
-   ouvidos_cursor, ouvidos_mensagens, ouvidos_perguntas, ouvidos_contatos
+   ouvidos_cursor, ouvidos_mensagens, ouvidos_contatos
                              nucleo/ouvidos_whatsapp.py (garantir_tabelas, 25/12): até onde cada grupo foi lido, o que foi
-                             tratado (texto só quando abriu ou respondeu acionamento), "qual pedido?" pendente e o
+                             tratado (sem o texto, que fica nos eventos do caso) e o
                              cache @lid -> telefone
    assistente_casos, assistente_eventos, assistente_lembretes, assistente_gasto
                              nucleo/casos_whatsapp.py (garantir_tabelas, 26/12): o caso do agente do assistente, o que
@@ -3616,10 +3622,11 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    marca Cancelado (portal_cliente/dados_cliente.cancelados_na_stokki).
  - documentos_pedido/selecionar_pedidos.py repete regra do pipeline.py.
  - O `niveis` do menu lateral precisa bater com o @requer_auth da rota.
- - Assistente do WhatsApp (chave assistente_whatsapp.ativo DESLIGADA): só lê grupo vinculado e só com as
-   duas chaves ligadas (espera_cliente.ativo e assistente_whatsapp.ativo). Grupo de grupos_piloto só escapa
+ - Assistente do WhatsApp (chave assistente_whatsapp.ativo DESLIGADA): só lê grupo vinculado (e o Tratativas).
+   Sem assistente_whatsapp.envio_real (sombra) lê só os grupos_sombra e não envia nada; com ela, exige
+   tratativas (grupo_id, logistica, atendimento) no config e encerra os casos abertos em sombra. Grupo de grupos_piloto só escapa
    da trava de destino com a chave do assistente ligada. Trava em número e grupos_piloto vazio = nenhum
-   grupo lido; numeros_equipe vazio = a rotina sai como desligada, com o motivo. Aos 21 min o motorista só
+   grupo lido; numeros_equipe vazio = a rotina sai como desligada, com o motivo. Na espera no cliente, aos 21 min o motorista só
    é mandado seguir se a leitura do grupo do embarcador na hora não traz mensagem do cliente.
    Nenhuma mensagem ao cliente fala em cobrança ou reentrega.
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela

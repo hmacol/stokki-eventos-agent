@@ -122,6 +122,16 @@ class TestLembretes(Base):
         self.assertEqual(casos.cancelar_lembretes(self.conn, a, agora), 2)
         self.assertEqual(casos.lembretes_vencidos(self.conn, T0 + timedelta(hours=3)), [])
 
+    def test_tem_lembrete_pendente_so_dos_motivos_pedidos_e_do_caso(self):
+        a, b = self.interno(), self.interno()
+        lembrete = casos.agendar_lembrete(self.conn, a, T0 + timedelta(hours=2), "relogio")
+        casos.agendar_lembrete(self.conn, a, T0, "outro")
+        self.assertTrue(casos.tem_lembrete_pendente(self.conn, a, ("prazo", "relogio")))
+        self.assertFalse(casos.tem_lembrete_pendente(self.conn, a, ("prazo",)))
+        self.assertFalse(casos.tem_lembrete_pendente(self.conn, b, ("prazo", "relogio")))
+        casos.concluir_lembrete(self.conn, lembrete, T0)
+        self.assertFalse(casos.tem_lembrete_pendente(self.conn, a, ("relogio",)))
+
     def test_encerrar_cancela_lembretes(self):
         c = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
         casos.agendar_lembrete(self.conn, c, T0 + timedelta(minutes=7), "cobranca")

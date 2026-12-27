@@ -100,7 +100,9 @@ _LINHAS = (
     (_G_MOT, "Ajuda por espera no cliente", "espera_cliente.ativo", False,
      "manda WhatsApp e e-mail a embarcadores e motoristas quando o motorista pede ajuda por espera no cliente"),
     (_G_MOT, "Assistente do WhatsApp (motorista e cliente)", "assistente_whatsapp.ativo", False,
-     "lê os grupos de WhatsApp vinculados e manda mensagens a motoristas e embarcadores"),
+     "lê os grupos de WhatsApp vinculados e usa a IA para conduzir os casos (custo por uso)"),
+    (_G_MOT, "Assistente do WhatsApp: envio real", "assistente_whatsapp.envio_real", False,
+     "desligada, o assistente só registra o que diria (sombra); ligada, envia nos grupos"),
     (_G_MOT, "PIX por link", "pix_motoristas.ativo", False,
      "abre página pública para o motorista pedir troca de PIX (a equipe aprova antes de valer)"),
     (_G_MOT, "Rota de amanhã só com presença confirmada", "disponibilidade_confirmacao.exigir", False,
@@ -193,7 +195,9 @@ _DESCRICOES = {
     "espera_cliente.ativo":
         "Motorista que pede ajuda por espera no cliente (nota, pedido não reconhecido, sem agendamento, local fechado, 30 minutos) aciona o embarcador por WhatsApp e link, com cobrança aos 7 e 14 minutos e escalada aos 21. Desligada, vale o chat de ajuda de hoje. Enquanto a trava de destino não for envio real, só os motoristas de agentes_piloto entram.",
     "assistente_whatsapp.ativo":
-        "Assistente que lê os grupos de WhatsApp vinculados (motoristas e embarcadores), abre o acionamento de espera no cliente pelo texto do motorista, lê a resposta do cliente e aplica a regra dos 21 minutos. Precisa também da chave Ajuda por espera no cliente. Desligada, nada é lido.",
+        "Assistente com IA que lê os grupos de WhatsApp vinculados (motoristas, embarcadores e o Tratativas) e conduz cada caso do começo ao fim: consulta o sistema, responde, avisa e cobra o embarcador, dá a ordem ao motorista dentro das regras e chama a equipe no Tratativas quando precisa. Só envia mensagem com a chave Assistente do WhatsApp: envio real ligada; sem ela, só registra o que diria. Desligada, nada é lido.",
+    "assistente_whatsapp.envio_real":
+        "Desligada, o assistente só registra o que diria (sombra), lendo apenas os grupos de sombra do config; ligada, envia nos grupos. Só vale com a chave Assistente do WhatsApp ligada e com o grupo Tratativas no config. Ao ligar, os casos abertos em sombra são encerrados, porque os avisos deles nunca saíram.",
     "api_motorista.rota_sem_aceite.ativo":
         "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
     "escala_motoristas.envio_real":

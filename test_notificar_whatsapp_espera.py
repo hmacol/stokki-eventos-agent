@@ -150,14 +150,20 @@ class Assistente(unittest.TestCase):
         d.assert_not_called()
 
     def test_avisar_assistente_desligado_sem_a_chave_nova(self):
-        sem_espera = _config_assistente("", grupos_piloto=["grp@g.us"])
-        sem_espera["espera_cliente"]["ativo"] = False
-        for config in (_config(""), _config_assistente(assistente=False, grupos_piloto=["grp@g.us"]), sem_espera):
+        for config in (_config(""), _config_assistente(assistente=False, grupos_piloto=["grp@g.us"])):
             with mock.patch.object(nw, "despachar") as d, \
                     mock.patch.object(nw.integracao_openwa, "enviar_texto") as env:
                 self.assertEqual(_assistente(config), "desligado")
             d.assert_not_called()
             env.assert_not_called()
+
+    def test_avisar_assistente_nao_depende_da_espera_no_cliente_e_leva_as_mencoes(self):
+        config = _config_assistente()
+        config["espera_cliente"]["ativo"] = False
+        with mock.patch.object(nw.integracao_openwa, "enviar_texto", return_value=(True, "m")) as env:
+            self.assertEqual(_assistente(config, conn=self.conn, mencoes=["5511900000001"]), "enviado")
+            self.assertEqual(_assistente(config, assinatura="x", conn=self.conn), "enviado")
+        self.assertEqual([c.kwargs for c in env.call_args_list], [{"mencoes": ["5511900000001"]}, {}])
 
     def test_avisar_assistente_assinatura(self):
         config = _config_assistente()

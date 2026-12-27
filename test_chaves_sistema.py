@@ -34,8 +34,11 @@ class Base(unittest.TestCase):
 
 class TesteSemBanco(Base):
     def test_catalogo_tem_55_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 65)
+        self.assertEqual(len(cs.CATALOGO), 66)
         self.assertFalse(cs.ligado({}, "assistente_whatsapp.ativo"))
+        self.assertFalse(cs.ligado({}, "assistente_whatsapp.envio_real"))
+        self.assertEqual({cs.CATALOGO[f"assistente_whatsapp.{c}"]["grupo"] for c in ("ativo", "envio_real")},
+                         {"Motoristas"})
         self.assertFalse(cs.ligado({}, "notificacao_entregas.validacao_canhoto.ativo"))
         self.assertIn("Desligar depois de ligada segura os canhotos que já estavam pendentes: o cliente que leu "
                       "que receberia o canhoto em outro e-mail fica sem ele até a chave voltar.",
