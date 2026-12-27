@@ -138,6 +138,40 @@ class TestLaco(Base):
         self.assertEqual([(b["type"], b["tool_use_id"], b["is_error"]) for b in resultados["content"]],
                          [("tool_result", "t1", False), ("tool_result", "t2", False)])
 
+    def _turno_unico(self, *chamadas):
+        """Roda um turno com essas chamadas; devolve os tool_result que voltaram ao modelo."""
+        cliente = Falso([_resposta("tool_use", *(_chamada(n, e, f"t{i}") for i, (n, e) in enumerate(chamadas))),
+                         fim("ok")])
+        agente.rodar_caso(self.ctx(), "x", cliente=cliente)
+        return cliente.pedidos[1]["messages"][-1]["content"]
+
+    def test_ordem_recusada_segura_as_outras_acoes_do_turno(self):
+        resultados = self._turno_unico(
+            ("dar_ordem_final", {"ordem": "SEGUIR_SEM_ENTREGAR", "base": "SEM_RESPOSTA", "citacao": "", "regra": -1,
+                                 "minutos": -1, "texto": "Pode seguir a rota."}),
+            ("enviar_ao_embarcador", {"texto": "O motorista seguiu a rota sem entregar o PS-100.",
+                                      "situacao": "OUTRA"}),
+            ("avisar_tratativas", {"tipo": "INFORMAR", "responsavel": "LOGISTICA", "texto": "Liberei o motorista."}))
+        self.assertEqual(self.tipos(), ["GATILHO", "RECUSA", "NOTA"])
+        self.assertEqual([r["tool_use_id"] for r in resultados], ["t0", "t1", "t2"])
+        self.assertIn("recusado", resultados[0]["content"])
+        for r in resultados[1:]:
+            self.assertEqual((r["is_error"], r["content"]), (True, (
+                "nao executada: uma acao por vez. Veja o resultado da acao anterior e peca de novo se ainda fizer "
+                "sentido.")))
+
+    def test_acao_aceita_tambem_segura_a_seguinte(self):
+        self._turno_unico(("enviar_ao_motorista", {"texto": "Vou verificar."}),
+                          ("enviar_ao_motorista", {"texto": "Já volto."}))
+        self.assertEqual([e["texto"] for e in casos.eventos(self.conn, self.caso) if e["tipo"] == "ACAO"],
+                         ["Vou verificar."])
+
+    def test_consultas_rodam_todas_junto_com_uma_acao(self):
+        resultados = self._turno_unico(("consultar_motorista", {}), ("enviar_ao_motorista", {"texto": "Oi."}),
+                                       ("consultar_despesas", {}))
+        self.assertEqual(self.tipos(), ["GATILHO", "CONSULTA", "ACAO", "CONSULTA", "NOTA"])
+        self.assertEqual([r["is_error"] for r in resultados], [False] * 3)
+
     def test_recusa_de_ferramenta_volta_ao_modelo_como_resultado(self):
         cliente = Falso([usa("enviar_ao_embarcador", {"texto": "haverá multa", "situacao": "OUTRA"}),
                          fim("Passei ao Tratativas.")])
@@ -156,7 +190,7 @@ class TestLaco(Base):
     def test_recusa_do_modelo_e_laco_sem_fim_viram_erro(self):
         with self.assertRaises(agente.ErroAgente):
             agente.rodar_caso(self.ctx(), "x", cliente=Falso([parou("refusal")]))
-        cliente = Falso([usa("consultar_motorista", {})] * 11)
+        cliente = Falso([usa("consultar_motorista", {})] * (agente.MAX_VOLTAS + 1))
         with self.assertRaises(agente.ErroAgente):
             agente.rodar_caso(self.ctx(), "x", cliente=cliente)
         self.assertEqual(len(cliente.pedidos), agente.MAX_VOLTAS)
@@ -262,8 +296,28 @@ class TestInstrucoes(unittest.TestCase):
                       self.texto)
         self.assertIn("telefone de ninguém", self.texto)
 
+    def test_uma_acao_por_vez_e_a_ordem_antes_dos_informes(self):
+        self.assertIn("Uma ação por vez", self.texto)
+        self.assertIn("a ordem ao motorista vem antes de informar o embarcador e o Tratativas", self.texto)
+
+    def test_fila_de_nivel_3_ou_4_informa_o_tratativas_no_comeco_e_a_cada_cobranca(self):
+        for trecho in ("FILA_N3 ou FILA_N4", "logo depois do primeiro aviso ao embarcador", "a cada cobrança"):
+            self.assertIn(trecho, self.texto)
+
+    def test_todo_gatilho_da_rotina_e_explicado(self):
+        for gatilho in ("mensagens novas", "mensagens novas; a equipe ja respondeu neste caso", fer.GATILHO_COBRANCA,
+                        "; fila de nivel 3 ou 4: informe tambem o Tratativas", "tempo vencido: pode liberar",
+                        "tempo vencido: pedir a equipe", fer.MOTIVO_AGUARDAR, fer.MOTIVO_PORTARIA,
+                        fer.MOTIVO_TRATATIVAS, "lembrete: <motivo>"):
+            with self.subTest(gatilho):
+                self.assertIn(f'"{gatilho}"', self.texto)
+
+    def test_diz_quando_o_embarcador_precisa_responder(self):
+        self.assertIn("espera_resposta", self.texto)
+
     def test_so_fala_de_ferramenta_que_existe(self):
         existentes = {f["name"] for f in fer.FERRAMENTAS}
+        existentes.add("espera_resposta")   # campo de enviar_ao_embarcador, nao ferramenta
         citadas = {p.strip(".,;:()") for p in self.texto.split() if "_" in p and p.strip(".,;:()").islower()}
         self.assertTrue(citadas)
         self.assertLessEqual(citadas, existentes)
@@ -362,6 +416,16 @@ class TestTriagem(unittest.TestCase):
         self.assertEqual(self.triar([item(["A"]), item(["B"])], novas)[0]["destino"], "IGNORAR")
         self.assertEqual(self.triar([item(["A", "B"])], novas)[0]["destino"], "NOVO")
         self.assertEqual(self.triar([item(["A"], "CASO", 7), item(["B"])], novas, self.abertos)[0]["destino"], "CASO")
+
+    def test_equipe_nao_abre_caso_mas_continua_um(self):
+        for papel in ("EQUIPE", "OUTRO"):   # sozinha ou com OUTRO
+            novas = [msg("A", papel="EQUIPE"), msg("B", papel=papel)]
+            for itens in ([item(["A", "B"])], [item(["A", "B"], "CASO", 999)], []):
+                with self.subTest(papel=papel, itens=itens):
+                    self.assertEqual([i["destino"] for i in self.triar(itens, novas)], ["IGNORAR"])
+        r = self.triar([item(["A"], "CASO", 7)], [msg("A", papel="EQUIPE")], self.abertos)
+        self.assertEqual((r[0]["destino"], r[0]["caso_id"]), ("CASO", 7))
+        self.assertIn("EQUIPE", self.cliente.pedidos[0]["system"])
 
     def test_tipo_segue_o_grupo(self):
         self.assertEqual(self.triar([item(["A"], tipo="EMBARCADOR")], [msg("A")])[0]["tipo"], "INTERNO")
