@@ -931,7 +931,8 @@ def _alertar_se_canal_parou(conn, cfg: dict, config: dict) -> None:
                  config.get("email", {}))
 
 
-def _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora, dormir, grupo_id, mencoes) -> str:
+def _despachar(config, origem, tipo, texto, assinatura, modo_teste, conn, agora, dormir, grupo_id,
+               mencoes=None) -> str:
     cfg = _cfg(config)
     grupo_id = grupo_id or cfg.get("grupo_id")
     if not cfg.get("ativo") or not integracao_openwa.configurado(cfg) or not grupo_id:
