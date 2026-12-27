@@ -18,10 +18,12 @@ _LIBERAM = ("PADRAO", "NOTA_SEM_PEDIDO")
 
 
 def relogio_do_caso(situacao: str, nivel: int | None, provisorio: bool, ultima_parada: bool) -> str:
+    if situacao not in SITUACOES:
+        raise ValueError(f"situacao desconhecida: {situacao!r}")
     if situacao == "FILA_DESCARGA":
         if nivel in (3, 4):
             return f"FILA_N{nivel}"
-        if provisorio:
+        if provisorio or nivel not in (1, 2):  # sem nivel confirmado nao libera sozinho
             return "FILA_PROVISORIO"
     if situacao == "NOTA_SEM_PEDIDO":   # regra 8 do Hugo: vale mesmo na ultima parada
         return "NOTA_SEM_PEDIDO"

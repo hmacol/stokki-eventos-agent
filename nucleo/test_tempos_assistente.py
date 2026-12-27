@@ -41,6 +41,14 @@ class TestTempos(unittest.TestCase):
         self.assertEqual(r("FILA_DESCARGA", 1, False, True), "ULTIMA_PARADA")
         self.assertEqual(r("OUTRA", 3, True, False), "PADRAO")                 # nivel so vale na fila
 
+    def test_relogio_falha_fechado(self):
+        r = tempos.relogio_do_caso
+        self.assertEqual(r("FILA_DESCARGA", None, False, False), "FILA_PROVISORIO")
+        self.assertEqual(r("FILA_DESCARGA", 5, False, False), "FILA_PROVISORIO")
+        self.assertEqual(r("FILA_DESCARGA", 1, False, False), "PADRAO")
+        with self.assertRaises(ValueError):
+            r("FILA", 1, False, False)
+
     def test_padrao_cobra_aos_7_e_14_e_libera_aos_21(self):
         p = lambda cob, minutos: tempos.proximo_passo("PADRAO", T0, cob, None, None, T0 + timedelta(minutes=minutos))
         self.assertEqual(p(0, 6)["acao"], "NADA");    self.assertEqual(p(0, 6)["quando"], T0 + timedelta(minutes=7))
