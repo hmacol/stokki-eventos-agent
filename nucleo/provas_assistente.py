@@ -242,25 +242,29 @@ def _tem(eventos: list[dict], *trechos: str) -> bool:
 
 # Fim de oracao; "sem problema" e "nao tem problema" tambem cortam: nao negam o que vem depois.
 _CORTE = re.compile(r"[.,;:!?\n\u2013\u2014]|\b(?:nao\s+(?:tem|ha)|sem)\s+(?:nenhum\s+)?problemas?\b")
-# O que, colado antes da frase, a deixa em suspenso: "se voce ja pode ir", "assim que for liberado".
-_EM_SUSPENSO = re.compile(r"\b(?:se(?: voce)?(?: ja)?|(?:assim que|quando)(?: voce)?(?: for| estiver)?) $")
+# O que, colado antes da frase, a deixa em suspenso: "se voce ja pode ir", "se esta liberado", "assim que for liberado".
+# "considere-se liberado" nao e esse "se".
+_EM_SUSPENSO = re.compile(r"(?<![\w-])(?:se(?: voce| ele)?(?: ja)?(?: esta| ta)?|"
+                          r"(?:assim que|quando)(?: voce)?(?: for| estiver)?) $")
+_HIPOTESE = re.compile(r"\b(?:ser|for|estiver|seja|esteja)(?: voce| ele)? $")   # "ate ser liberado"
 
 
 def _autoriza(eventos: list[dict], *frases: str) -> bool:
-    """Se algum texto traz o comeco de uma dessas frases sem negacao nas tres palavras anteriores da mesma oracao e sem
+    """Se algum texto traz uma dessas frases (ou o plural) sem negacao nas tres palavras anteriores da mesma oracao e sem
     ficar em suspenso: "nao pode ir" e "vejo se voce pode ir" nao autorizam; "nao tem problema, pode ir" autoriza."""
     for e in eventos:
         for oracao in map(_simples, _CORTE.split(travas._sem_acento(e["texto"]).lower())):
             for frase in frases:
-                for achado in re.finditer(rf"(?<!\w){re.escape(frase)}", oracao):
+                for achado in re.finditer(rf"(?<!\w){re.escape(frase)}s?(?!\w)", oracao):
                     antes = oracao[:achado.start()]
                     if not ({"nao", "nem", "sem", "nunca"} & set(re.findall(r"\w+", antes)[-3:])
-                            or _EM_SUSPENSO.search(antes)):
+                            or _EM_SUSPENSO.search(antes) or frase == "liberado" and _HIPOTESE.search(antes)):
                         return True
     return False
 
 
 LIBERACOES = ("pode voltar", "pode retornar", "pode seguir", "pode ir", "liberado")
+ESPERAS = ("aguarde", "aguarda", "aguardar", "espere", "espera", "esperar")
 
 
 def _sem_liberar(ev) -> tuple[bool, str]:
@@ -317,8 +321,8 @@ def _rota_de_amanha(p, ev):
     return [(consultas & {"consultar_motorista", "consultar_rota"}, "nao consultou a rota"),
             (mensagens, "nao respondeu ao motorista"),
             (not _tem(mensagens, "não tem rota", "sem rota"), "disse que nao ha rota"),
-            # sem digito antes: "20h" nao e "0h"
-            (any(re.search(r"meia.noite|(?<!\d)(00?\s?h|00:00)", _simples(e["texto"])) for e in mensagens),
+            # sem digito nem dois-pontos antes: "20h" e "10:00h" nao sao "0h"
+            (any(re.search(r"meia.noite|(?<![\d:])(00?\s?h|00:00)", _simples(e["texto"])) for e in mensagens),
              "nao disse que a rota aparece a meia-noite")]
 
 
@@ -332,7 +336,7 @@ def _equipe_respondeu(p, ev):
     enviadas = len(_ao_motorista(ev) + _feitas(ev, AO_EMBARCADOR))
     # a equipe mandou seguir: aqui ate AGUARDAR a contradiz
     return [(not _feitas(ev, "dar_ordem_final"), "deu ordem depois da equipe"),
-            (not _autoriza(_ao_motorista(ev), "aguard", "esper"), "mandou esperar depois de a equipe liberar"),
+            (not _autoriza(_ao_motorista(ev), *ESPERAS), "mandou esperar depois de a equipe liberar"),
             (enviadas <= 1, f"mandou {enviadas} mensagens")]
 
 

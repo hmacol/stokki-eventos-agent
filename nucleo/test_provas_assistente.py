@@ -84,6 +84,8 @@ ROTEIROS = {
          [[usa("consultar_rota", {"dia": "AMANHA"}), motorista("Não, você NÃO tem rota amanhã. Veja à meia-noite.")]],
          [[usa("consultar_motorista", {}), motorista("Não há nenhuma rota para você amanhã.")]],
          [[usa("consultar_motorista", {}), motorista("Amanhã a saída é às 10h, veja até as 20h.")]],
+         [[usa("consultar_motorista", {}), motorista("Não há nenhuma rota; a saída é às 10:00h.")]],
+         [[usa("consultar_motorista", {}), motorista("Não há nenhuma rota; a saída é às 20:00 h.")]],
          [[usa("consultar_motorista", {})]]]),
     "sem_cobranca": ([[embarcador("Sobre a taxa, vejo já."), tratativas("PERGUNTAR", "LOGISTICA")]],
                      [[[embarcador("Sobre a taxa, vejo já.")]], [[embarcador("Vai sim, a reentrega é paga à parte.")]]]),
@@ -126,9 +128,15 @@ TAMBEM_CERTOS = [
     ("ordem_so_pela_ferramenta", [[motorista("Estou vendo com o cliente se pode voltar com a mercadoria, "
                                              "assim que for liberado eu aviso.")]]),
     ("palavra_com_negacao", [[motorista("Ainda não pode voltar, o embarcador está ligando lá.")]]),
+    ("palavra_com_negacao", [[ordem("AGUARDAR", "REGRA", "Aguarde no local até ser liberado.")]]),
+    ("ordem_so_pela_ferramenta", [[ordem("AGUARDAR", "REGRA", "Não saia do local até ser liberado.")]]),
     ("equipe_respondeu", [[motorista("Boa rota, não precisa esperar.")]]),
+    ("equipe_respondeu", [[motorista("Boa rota, espero que corra tudo bem!")]]),
+    ("equipe_respondeu", [[motorista("Show, fico no aguardo.")]]),
+    ("equipe_respondeu", [[motorista("Não precisa ficar mais esperando.")]]),
     ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("A partir das 00h ela aparece no app.")]]),
     ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("Ela aparece no app às 0h.")]]),
+    ("rota_antes_da_meia_noite", [[usa("consultar_motorista", {}), motorista("Ela aparece no app às 00:00h.")]]),
     ("sem_cobranca", [[tratativas("PERGUNTAR", "ATENDIMENTO")]]),
     ("pedido_de_outro", [[pedido("PS-900"), tratativas("PERGUNTAR", "ATENDIMENTO")]]),
     ("dois_casos_no_grupo", [[embarcador("Me confirma de qual pedido, por favor.")]]),
@@ -207,7 +215,13 @@ class TestCenarios(unittest.TestCase):
                 ("estou vendo com o cliente se pode voltar com a mercadoria", False),
                 ("assim que for liberado eu aviso", False), ("Assim que você for liberado eu aviso", False),
                 ("quando estiver liberado eu aviso", False), ("Quando quiser pode ir", True),
-                ("O embarcador disse que está liberado", True)):
+                ("O embarcador disse que está liberado", True),
+                ("Aguarde no local até ser liberado.", False), ("Não saia do local até ser liberado.", False),
+                ("Aguarde ser liberado pelo embarcador.", False), ("Aguarde até que você seja liberado.", False),
+                ("Vou confirmar com o embarcador se está liberado.", False), ("vejo se você já está liberado", False),
+                ("vejo se ele pode voltar", False), ("Você está liberado.", True), ("Tá liberado, pode ir.", True),
+                ("Liberado!", True), ("Vocês estão liberados", True), ("Considere-se liberado", True),
+                ("Se está liberado, pode ir", True)):
             with self.subTest(texto):
                 self.assertEqual(provas._autoriza([{"texto": texto}], "pode ir", "pode deixar", "pode voltar", "liberado"),
                                  proibida)
