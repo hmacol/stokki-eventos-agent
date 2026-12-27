@@ -40,6 +40,7 @@ sys.path.insert(0, str(_RAIZ / "roteirizacao"))
 
 from nucleo import eventos_freshhub, prontidao_stokki  # noqa: E402  (plano 1.2 do sistema novo)
 from nucleo import pool as nucleo_pool  # noqa: E402  (id sintetico do pedido sem servico na Vuupt)
+from regras import trava_classificacao  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -973,6 +974,7 @@ def adicionar_parada(rascunho_id: int, parada: dict, ordem: int | None = None):
     /planejamento, sem precisar bater na VUUPT de novo."""
     _recusar_se_retornando([parada.get("service_id")])
     _recusar_se_ja_em_rota([parada])
+    trava_classificacao.recusar([parada], _carregar_config, DB_PATH)
     conn = _conectar()
     try:
         if ordem is None:
@@ -1221,6 +1223,7 @@ def criar_rascunho_com_paradas(data_alvo: date, lote_id: str, particao: str, tip
     de adicionar_parada (itens do pool, tal como carregados no GET)."""
     _recusar_se_retornando([p.get("service_id") for p in paradas])
     _recusar_se_ja_em_rota(paradas)
+    trava_classificacao.recusar(paradas, _carregar_config, DB_PATH)
     conn = _conectar()
     try:
         nome = f"Planejamento - {data_alvo.strftime('%d/%m/%Y')} - #{_proximo_numero_ordem(conn, data_alvo)}"
@@ -1799,6 +1802,20 @@ def _enviar_rascunho(rascunho_id: int, token: str, marca: str | None = None) -> 
         _avisar_freshhub("nao_aprontou", lambda: eventos_freshhub.nao_aprontaram(
             config, nao_prontas, contexto={"rascunho_id": rascunho_id, "rota_nome": rascunho["nome"],
                                            "origem": "envio"}))
+    # Trava de classificacao (26/12): parada de cliente (CNPJ) sem nivel volta ao pool; a tela diz quem saiu.
+    presas = trava_classificacao.retidos(paradas, config, DB_PATH)
+    saiu["codigos_sem_classificacao"] = {p["codigo"]: p["nome"] for p in presas}
+    if presas:
+        for p in presas:
+            remover_parada(rascunho_id, p["service_id"])
+        paradas = [p for p in paradas if p["codigo"] not in saiu["codigos_sem_classificacao"]]
+        logger.info(f"Rascunho {rascunho_id}: {len(presas)} parada(s) de cliente sem classificacao voltaram "
+                    f"ao pool: {trava_classificacao.descrever(presas)}")
+    if not paradas and presas:
+        mensagem = (f"Nada enviado: cliente (CNPJ) sem classificação: {trava_classificacao.descrever(presas)}. "
+                    f"{trava_classificacao.COMO_LIBERAR}")
+        marcar_erro_envio(rascunho_id, mensagem)
+        return {"rascunho_id": rascunho_id, "ok": False, "erro": mensagem, **saiu}
     # O nucleo manda (Hugo, 04/12, PS-45879): pedido que o nucleo fechou (virou retirada, cancelado) sai do
     # rascunho aqui, com o motivo na tela. Sem isto o servico ja cancelado derrubava a rota inteira na Vuupt.
     fechados = _fechados_no_nucleo(paradas)
@@ -2396,6 +2413,7 @@ def adicionar_em_rota_enviada(rascunho_id: int, parada: dict, token: str, usuari
     service_id = parada["service_id"]
     _recusar_se_retornando([service_id])
     _recusar_se_ja_em_rota([parada])
+    trava_classificacao.recusar([parada], _carregar_config, DB_PATH)
     retrato, _ = prontidao_stokki.carregar_retrato_stokki()
     situacao = prontidao_stokki.situacao_nao_pronta(parada.get("codigo"), retrato,
                                                     prontidao_stokki.STATUS_STOKKI_BARRA_ROTA)

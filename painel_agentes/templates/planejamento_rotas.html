@@ -3510,6 +3510,10 @@
     if (p.tipo_area) {
       partes.push(`<span class="badge-fora-area">⚠ ${ROTULO_TIPO_AREA[p.tipo_area] || "Fora de área"}</span>`);
     }
+    // trava de classificação (26/12): CNPJ sem nível não entra em rota
+    if (p.sem_classificacao) {
+      partes.push(`<span class="badge-fora-area" title="Cliente (CNPJ) sem classificação: não entra em rota. Botão direito &gt; Nível / horário de atendimento, ou Cadastros &gt; Clientes.">⚠ Classificar cliente</span>`);
+    }
     if (p.situacao_stokki) partes.push(badgeSeparacaoHtml(p));
     // Corte da roteirização (28/11): no pool, o pedido que sai hoje leva o selo verde HOJE e o
     // agendado pra depois o selo laranja AGENDADO (mesmas cores da legenda do filtro).
@@ -3517,7 +3521,7 @@
     const corteHhmm = (document.getElementById("corte-roteirizacao") || { dataset: {} }).dataset.corte || "";
     const aposCorte = corteHhmm ? ` Pedido lançado depois das ${corteHhmm} (ou com data do cliente) vai pra agendamento.` : "";
     const agendadoDepois = !!p.agendado_para && p.agendado_para > DATA_ALVO_ISO;
-    const foraDaRotaAutomatica = p.tipo_area || p.dedicado || p.cliente_fechado || p.segurado || p.pausado_cliente || p.retornando || p.fora_dia_fixo;
+    const foraDaRotaAutomatica = p.tipo_area || p.dedicado || p.cliente_fechado || p.segurado || p.pausado_cliente || p.retornando || p.fora_dia_fixo || p.sem_classificacao;
     if (noPool && !agendadoDepois && !foraDaRotaAutomatica) {
       partes.push(`<span class="selo-corte selo-corte-hoje" title="Finaliza hoje: pode ser roteirizado normalmente.${escaparHtml(aposCorte)}">HOJE · roteirizável</span>`);
     }
@@ -6118,10 +6122,12 @@
       const resp = await postJSON("/api/planejamento/roteirizar-selecionados",
         { data_alvo: DATA_ALVO_ISO, service_ids: ids, modelo_forcado: modeloForcado || null,
           max_paradas_por_rota: maxParadasPorRota });
-      if (resp.pedidos_indisponiveis || resp.pedidos_pausados) {
+      const semClassificacao = resp.sem_classificacao || [];
+      if (resp.pedidos_indisponiveis || resp.pedidos_pausados || semClassificacao.length) {
         let msg = `${resp.rotas_criadas} rota(s) criada(s) com ${resp.pedidos_roteirizados} pedido(s).`;
         if (resp.pedidos_indisponiveis) msg += ` ${resp.pedidos_indisponiveis} pedido(s) ficaram de fora (já em rascunho ou não estão mais disponíveis na VUUPT).`;
         if (resp.pedidos_pausados) msg += ` ${resp.pedidos_pausados} pedido(s) em espera a pedido do cliente ficaram de fora.`;
+        if (semClassificacao.length) msg += `\n\nFicaram no pool por cliente (CNPJ) sem classificação: ${semClassificacao.join(", ")}`;
         alert(msg);
       }
       // depois do reload: abre direto nas rotas em rascunho (aba Rotas no
@@ -6204,6 +6210,7 @@
       if (linhas) msg += `\n${linhas}`;
       if (resp.orfaos.length) msg += `\n\n${resp.orfaos.length} pedido(s) ficaram no pool (sem rascunho compatível): ${resp.orfaos.join(", ")}`;
       if (resp.pedidos_indisponiveis) msg += `\n\n${resp.pedidos_indisponiveis} pedido(s) já estavam em rascunho.`;
+      if (resp.sem_classificacao?.length) msg += `\n\nFicaram no pool por cliente (CNPJ) sem classificação: ${resp.sem_classificacao.join(", ")}`;
       alert(msg);
       location.reload();
     } catch (e) {
@@ -7183,15 +7190,19 @@
       : "") + (pendentesTecnico.length
       ? ` -- ${pendentesTecnico.length} pedido(s) ficaram no rascunho sem serviço (falha técnica ou outro envio), NÃO foram enviados: ${pendentesTecnico.map(([c, m]) => `${c} (${m})`).join("; ")}`
       : "");
+    const semClassificacao = Object.entries(resultado.codigos_sem_classificacao || {});
+    const avisoSemClassificacao = semClassificacao.length
+      ? ` -- ${semClassificacao.length} pedido(s) de cliente sem classificação voltaram pro pool, NÃO foram enviados: ${semClassificacao.map(([c, n]) => `${c} (${n})`).join("; ")}`
+      : "";
     if (resultado.ok) {
       let msg = `Enviada à VUUPT (rota #${resultado.vuupt_route_id})`;
       if (resultado.codigos_removidos && resultado.codigos_removidos.length) {
         msg += ` -- ${resultado.codigos_removidos.length} pedido(s) já estavam em outra rota e voltaram pro pool: ${resultado.codigos_removidos.join(", ")}`;
       }
-      msg += avisoNaoProntos + avisoFechados + avisoSemServico;
+      msg += avisoNaoProntos + avisoFechados + avisoSemServico + avisoSemClassificacao;
       if (statusEl) statusEl.innerHTML = `<div class="status-envio ok">${escaparHtml(msg)}</div>`;
     } else if (statusEl) {
-      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico)}</div>`;
+      statusEl.innerHTML = `<div class="status-envio erro">Falha no envio: ${escaparHtml(resultado.erro + avisoNaoProntos + (resultado.ok === false && fechados.every(([c]) => (resultado.erro || "").includes(c)) ? "" : avisoFechados) + avisoSemServico + (resultado.ok === false && (resultado.erro || "").includes("sem classificação") ? "" : avisoSemClassificacao))}</div>`;
     }
   }
 
@@ -7288,6 +7299,10 @@
       const fechadosTodas = linhasSemServico("codigos_fechados").map(l => l.replace(/ -- (\w+)$/, (_, s) => ` -- ${MOTIVO_FECHADO_TODAS[s] || s}`));
       if (fechadosTodas.length) {
         alert(`Atenção: ${fechadosTodas.length} pedido(s) saíram da rota e NÃO foram enviados:\n${fechadosTodas.join("\n")}`);
+      }
+      const semClassificacaoTodas = linhasSemServico("codigos_sem_classificacao");
+      if (semClassificacaoTodas.length) {
+        alert(`Atenção: ${semClassificacaoTodas.length} pedido(s) de cliente sem classificação voltaram pro pool, NÃO foram enviados:\n${semClassificacaoTodas.join("\n")}`);
       }
       const recusados = linhasSemServico("codigos_sem_servico");
       if (recusados.length) {

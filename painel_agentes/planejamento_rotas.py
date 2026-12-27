@@ -82,6 +82,7 @@ from mapa_util import carregar_remetentes_por_sender_id
 from executor import buscar_ultima_execucao, progresso_execucao
 
 import rascunhos_rota
+from regras import trava_classificacao
 from nucleo.pool import eh_sem_servico, fonte_pool, listar_pool_not_assigned
 from nucleo import banco as nucleo_banco
 from roteirizacao import duplicados_pool
@@ -778,6 +779,8 @@ def _servico_para_pool(servico: dict, remetentes_por_id: dict[int, str],
         # item do pool antes deste ponto (só criar_rotas_diarias.py faz
         # isso, e só pra pedido que já virou rascunho).
         "nivel_dificuldade": nivel_efetivo(documento, mapa_niveis or {}, ajustes_manuais or {}),
+        # trava de classificacao (26/12): CNPJ sem nivel nao entra em rota
+        "sem_classificacao": trava_classificacao.pendente(documento, mapa_niveis or {}, ajustes_manuais or {}),
         "volume_caixas": extrair_volume_caixas(servico),
         "horario_atendimento_inicio": horario_inicio,
         "horario_atendimento_fim": horario_fim,
@@ -1066,6 +1069,9 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
     mapa_horarios = carregar_horarios(caminho_niveis)
     ajustes_manuais = carregar_ajustes_manuais()
     janelas_confirmadas = carregar_janelas_confirmadas(rascunhos_rota.DB_PATH)
+    _, retidos_pool = trava_classificacao.separar(servicos_brutos, mapa_niveis, ajustes_manuais,
+                                                  rascunhos_rota.DB_PATH)
+    ids_sem_classificacao = {s["id"] for s in retidos_pool}
 
     # Mesma classificação usada pelo pipeline automático pra excluir da
     # roteirização (roteirizacao/notificar_area_nao_atendida.py) -- aqui só
@@ -1234,6 +1240,7 @@ def buscar_pool_e_agendados(data_alvo: date, config: dict | None = None) -> dict
         "pool": pool,
         "em_rota_de_outro_dia": em_rota_de_outro_dia,
         "pool_retiradas": pool_retiradas,
+        "ids_sem_classificacao": ids_sem_classificacao,
         "retrato_stokki_em": retrato_stokki_em,
         "retrato_stokki": retrato_stokki,
         "resumo_agendados": _resumo_pedidos_agendados(servicos_resumo),
@@ -1433,6 +1440,7 @@ def buscar_dados_planejamento(data_alvo: date | None = None) -> dict:
             p["dedicado"] = dedicados_rascunho.get(p["service_id"])
             p["fora_dia_fixo"] = fora_dia_fixo_rascunho.get(p["service_id"])
             p["cliente_fechado"] = cliente_fechado_rascunho.get(p["service_id"])
+            p["sem_classificacao"] = p["service_id"] in pool_e_agendados["ids_sem_classificacao"]
             p["numero_nf"] = ", ".join(filter(None, (
                 nf_por_codigo_rascunho.get(c, "") for c in _codigos_base_lista(p["codigo"])
             )))
@@ -1568,6 +1576,13 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
     # fica de fora (a tela só marca o card); conta à parte de "indisponíveis".
     import pedidos_pausados_cliente
     selecionados, pausados = pedidos_pausados_cliente.separar_pausados(selecionados)
+    # Trava de classificacao (26/12): CNPJ sem nivel fica no pool.
+    caminho_niveis = config.get("complexidade_entrega", {}).get("planilha", "")
+    selecionados, sem_classificacao = trava_classificacao.separar(
+        selecionados, carregar_niveis(caminho_niveis), carregar_ajustes_manuais(), rascunhos_rota.DB_PATH)
+    if sem_classificacao and not selecionados:
+        raise ValueError(f"Cliente (CNPJ) sem classificação: {trava_classificacao.descrever(sem_classificacao)}. "
+                         f"{trava_classificacao.COMO_LIBERAR}")
     # Data automática não é agendamento do cliente (marca; não anda a data aqui).
     from datas_automaticas import marcar_datas_automaticas
     marcar_datas_automaticas(selecionados)
@@ -1613,6 +1628,7 @@ def roteirizar_selecionados(data_alvo: date, service_ids: list[int],
         "rotas_criadas": len(rascunhos_novos),
         "pedidos_roteirizados": sum(len(r["sublote"]) for r in rascunhos_novos),
         "pedidos_indisponiveis": indisponiveis,
+        "sem_classificacao": [trava_classificacao.descrever([s]) for s in sem_classificacao],
         "pedidos_pausados": len(pausados),
         "pedidos_retornando": len(retornando),
     }
@@ -1731,6 +1747,15 @@ def incrementar_rascunhos_com_selecionados(data_alvo: date, paradas: list[dict],
                 "pedidos_indisponiveis": indisponiveis, "rotas_afetadas": 0}
     if not novos:
         raise ValueError("Todos os pedidos selecionados já estão em algum rascunho. Atualize a página.")
+
+    # Trava de classificacao (26/12): quem esta retido continua no pool.
+    presas = trava_classificacao.retidos(novos, config, rascunhos_rota.DB_PATH)
+    sem_classificacao = [trava_classificacao.descrever([p]) for p in presas]
+    ids_presos = {p.get("service_id") for p in presas}
+    novos = [p for p in novos if p.get("service_id") not in ids_presos]
+    if not novos:
+        return {"alocados": [], "orfaos": [r["codigo"] for r in retornando_info], "retornando": retornando_info,
+                "sem_classificacao": sem_classificacao, "pedidos_indisponiveis": indisponiveis, "rotas_afetadas": 0}
 
     cfg_motoristas = config.get("motoristas", {})
     catalogo = CatalogoMotoristas.carregar(cfg_motoristas.get("planilha", ""), cfg_motoristas.get("json_fallback", ""))

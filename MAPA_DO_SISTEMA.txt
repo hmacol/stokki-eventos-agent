@@ -561,7 +561,13 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                              e-mail 1x/h. Sombra: comparar_pool.py --fonte freshhub (coluna fonte
                                              em nucleo_reconciliacoes_pool, chave rodado_em+fonte); portão da 1.2 =
                                              3 dias úteis em 0 na fonte freshhub, aí fonte_pool: freshhub (Hugo).
-   Prontidão na Stokki (plano 1.2) ......... nucleo/prontidao_stokki.py (retrato vigia_stokki_abertos; era de
+   Trava de classificação (26/12) .......... regras/trava_classificacao.py: pedido de CNPJ sem nível (nem
+                                             BD_CLIENTES nem ajuste manual) não entra em rota (criador diário,
+                                             incremento, planejamento manual e envio do rascunho); CPF é nível 1.
+                                             Aviso no grupo de logística (notificar_whatsapp.avisar_sem_classificacao).
+                                             Retidos na tabela pedidos_sem_classificacao (a parada não guarda o
+                                             documento). Libera classificando (Cadastros > Clientes ou botão direito).
+  Prontidão na Stokki (plano 1.2) ......... nucleo/prontidao_stokki.py (retrato vigia_stokki_abertos; era de
                                              planejamento_rotas): rascunhos_rota.enviar_rascunho tira da rota a
                                              parada EM ESPERA (On hold / fila da Estação; volta ao pool) e
                                              incrementar_rotas (botão) não encaixa pedido nessa situação. Desde
@@ -1481,6 +1487,7 @@ embarcador (sem a lista valem wms.embarcador_piloto_id + wms.caixas_ativo, um pi
  transportadoras.py         Tipo (ENTREGA/RETIRADA/TERCEIROS) e endereço de
                             redespacho; resolver_por_endereco.
  complexidade_entrega.py    Nível 1-4 por destinatário -> skill "{Carga}-{Nível}".
+trava_classificacao.py     CNPJ sem nível não entra em rota (ver "Trava de classificação").
  alteracoes_entrega.py      Registro (tabela alteracoes_entrega_portal) do endereço/data/horário
                             que o cliente altera no portal; endereco_vigente, houve_alteracao_desde.
  categoria_cliente.py       Categoria do destinatário pelo CNAE (restaurante,

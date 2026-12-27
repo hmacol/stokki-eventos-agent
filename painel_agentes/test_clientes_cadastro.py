@@ -118,6 +118,7 @@ class TestLista(Base):
         self.assertEqual((2, "00:00", "23:59", list(range(7)), True),
                          (c["nivel"], c["horario_inicio"], c["horario_fim"], c["dias"], c["sem_classificacao"]))
         self.assertEqual(1, itens["1234567890"]["nivel"])
+        self.assertFalse(itens["1234567890"]["sem_classificacao"])   # CPF e nivel 1 direto (26/12)
 
     def test_ordem_por_pedidos_e_nome_de_reserva(self):
         self.sql("INSERT INTO clientes VALUES (?,?)", CNPJ, "SEM PEDIDO")

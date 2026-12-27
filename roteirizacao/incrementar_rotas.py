@@ -127,6 +127,8 @@ from criar_rotas_diarias import (
 )
 import rascunhos_rota  # painel_agentes/ -- criar_rotas_diarias já pôs no sys.path
 from regras.tipo_carga_embarcador import carregar_tipos_carga_por_sender, marcar_tipo_carga, carga_seca_confirmada
+from regras import trava_classificacao
+import notificar_whatsapp
 from regras.complexidade_entrega import (
     carregar_niveis, carregar_horarios, carregar_ajustes_manuais, nivel_efetivo, horario_efetivo,
 )
@@ -762,6 +764,21 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
             except Exception as e:  # noqa: BLE001 - sombra: nunca derruba o incremento
                 logger.warning(f"eventos nao_aprontou nao enviados ao freshhub: {e}")
 
+        # Trava de classificacao (26/12): CNPJ sem nivel nao entra em rota nem em rascunho; o grupo e avisado.
+        sem_classificacao = []
+        if novos:
+            try:
+                novos, sem_classificacao = trava_classificacao.separar(
+                    novos, carregar_niveis(config.get("complexidade_entrega", {}).get("planilha", "")),
+                    carregar_ajustes_manuais())
+            except Exception as e:  # noqa: BLE001 - planilha fora do ar nao pode parar o incremento
+                logger.error(f"Falha na trava de classificação (nada foi retido): {e}")
+        if sem_classificacao:
+            logger.warning(f"{len(sem_classificacao)} pedido(s) fora do incremento por cliente (CNPJ) sem "
+                           f"classificação: {trava_classificacao.descrever(sem_classificacao)}")
+            notificar_whatsapp.avisar_sem_classificacao(
+                sem_classificacao, config, trava_classificacao.COMO_LIBERAR, modo_teste=modo_teste)
+
         # Destino/motivo de quem não é "novo" (o primeiro que casar vale): já em rota ou rascunho
         # não é pendência; o resto fica pendente com a causa.
         _marcar(destinos, selecionados, ids_ja_em_alguma_rota, _JA_EM_ROTA)
@@ -772,6 +789,7 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
         _marcar(destinos, selecionados, ids_area_nao_atendida, "área não atendida")
         _marcar(destinos, selecionados, ids_apos_corte, f"chegou depois do corte das {HORA_CORTE_PEDIDO}h")
         _marcar(destinos, selecionados, [p["id"] for p in nao_prontos], "em espera na Stokki")
+        _marcar(destinos, selecionados, [p["id"] for p in sem_classificacao], "cliente (CNPJ) sem classificação")
 
         # Detalhamento completo do que aconteceu com CADA pedido not_assigned
         # (pedido do Hugo, 06/08: "só 36 de 76 foram roteirizados, quero
@@ -798,6 +816,9 @@ def main(modo_teste: bool = False, so_codigos: set[str] | None = None) -> dict:
             detalhe = "Nenhum pedido novo pra alocar."
             if nao_prontos:
                 detalhe += f" {len(nao_prontos)} ainda em espera na Stokki (fora do incremento, voltam ao pool)."
+            if sem_classificacao:
+                detalhe += (f" {len(sem_classificacao)} com cliente (CNPJ) sem classificação: "
+                            f"{trava_classificacao.descrever(sem_classificacao)}.")
             resumo_etapas["Incremento de rotas"] = {"status": "ok", "detalhe": detalhe}
             return _montar_resultado(selecionados, destinos, None)
 

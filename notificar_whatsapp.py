@@ -1198,6 +1198,35 @@ def avisar_saida_sem_carregamento(rotas: list, config: dict, modo_teste: bool = 
         return "falhou"
 
 
+def texto_sem_classificacao(servicos: list, como_liberar: str) -> str:
+    linhas = [f"🔒 {len(servicos)} pedido(s) fora da rota: cliente (CNPJ) sem classificação"]
+    for s in servicos[:MAX_SEM_CLASSIFICACAO]:
+        nome = _uma_linha((s.get("customer") or {}).get("name"), 45) or "cliente sem nome"
+        linhas.append(f"• {str(s.get('code') or '').replace('#', '')} · {nome}")
+    if len(servicos) > MAX_SEM_CLASSIFICACAO:
+        linhas.append(f"• e mais {len(servicos) - MAX_SEM_CLASSIFICACAO}")
+    linhas.append(como_liberar)
+    return "\n".join(linhas)
+
+
+def avisar_sem_classificacao(servicos: list, config: dict, como_liberar: str, modo_teste: bool = False, **kw) -> str:
+    """Pedidos que a trava de classificacao (regras/trava_classificacao.py) tirou da rodada.
+    Vai pro grupo_logistica_id; sem ele, cai no grupo dos alertas."""
+    try:
+        if not servicos:
+            return "nao_relevante"
+        assinatura = "sem_classificacao:" + "-".join(sorted(str(s.get("id")) for s in servicos))
+        return despachar(config, "trava_classificacao", "sem_classificacao",
+                         texto_sem_classificacao(servicos, como_liberar), assinatura,
+                         modo_teste=modo_teste, grupo_id=_cfg(config).get("grupo_logistica_id"), **kw)
+    except Exception as exc:
+        logger.warning(f"Falha na notificacao por WhatsApp (nao afeta a rotina): {exc}")
+        return "falhou"
+
+
+MAX_SEM_CLASSIFICACAO = 15
+
+
 def texto_retirada(evento: dict, agora: datetime | None = None) -> str:
     """Retirada decidida pelo nucleo (Hugo, 04/12, PS-45879). `evento["tipo"]`:
     TIRADO_DA_ROTA (o sistema tirou o pedido de rota enviada), NAO_SAIU_DA_ROTA (nao conseguiu: `erro`

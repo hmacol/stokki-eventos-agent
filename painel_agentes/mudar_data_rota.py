@@ -264,6 +264,7 @@ def _sairam(envio: dict) -> dict:
     sairam.update({c: rascunhos_rota._FECHADO_NO_NUCLEO.get(s, s)
                    for c, s in (envio.get("codigos_fechados") or {}).items()})
     sairam.update(envio.get("codigos_sem_servico") or {})
+    sairam.update({c: "cliente (CNPJ) sem classificação" for c in envio.get("codigos_sem_classificacao") or {}})
     sairam.update({c: "já estava em outra rota" for c in envio.get("codigos_removidos") or []})
     return sairam
 

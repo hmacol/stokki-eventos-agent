@@ -129,7 +129,7 @@ def listar(caminho_planilha: str) -> list:
         doc = _documento(k, c)
         itens.append({"chave": k, "documento": doc, "nome": c["nome"] or c["nome_pedido"],
                       "pedidos": c["pedidos"], "abertos": c["abertos"],
-                      "sem_classificacao": doc not in ajustes and doc not in mapas[0],
+                      "sem_classificacao": ce._e_cnpj(doc) and doc not in ajustes and doc not in mapas[0],
                       **_efetivo(doc, mapas, ajustes)})
     return sorted(itens, key=lambda i: (-i["pedidos"], i["nome"].upper(), i["chave"]))
 
