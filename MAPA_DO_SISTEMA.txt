@@ -2233,6 +2233,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
                            eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada; ainda sem quem
                            chame. Teste: test_casos_whatsapp.py.
+ regras_assistente.py      Texto de regras do agente do assistente (27/12): o inicial é o anexo A do desenho; cada edição
+                          vira linha nova em assistente_regras (histórico) e vale a última. Não envia nada; ainda sem
+                          quem chame. Teste: test_regras_assistente.py.
  tempos_assistente.py      Relógio do agente do assistente (26/12): quando cobrar o embarcador (7/14 min; fila nível 3 a
                            cada 30 min e nível 4 a cada 1 h) e quando o motorista pode ser liberado sem resposta (21).
                            Funções puras; ainda sem quem chame. Teste: test_tempos_assistente.py.
@@ -3414,6 +3417,8 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    assistente_casos, assistente_eventos, assistente_lembretes, assistente_gasto
                              nucleo/casos_whatsapp.py (garantir_tabelas, 26/12): o caso do agente do assistente, o que
                              aconteceu nele, os lembretes agendados e o custo/nº de chamadas à IA por dia
+   assistente_regras         nucleo/regras_assistente.py (27/12): o texto de regras que o Hugo edita, uma linha por
+                            versão (texto, usuário, quando)
    embarcadores_grupos_whatsapp  nucleo/grupos_embarcadores.py: grupo confirmado de cada embarcador (sender_id único)
    agendamentos_pedido, redespacho_pendente   raiz (agendamento/redespacho)
    tratativas_pedido         tratativas.py
