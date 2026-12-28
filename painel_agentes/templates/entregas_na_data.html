@@ -6,7 +6,7 @@
   .cabecalho-pagina { margin-bottom: 14px; }
   .cabecalho-pagina h1 { font-size: 21px; margin: 0; letter-spacing: -0.2px; }
   .cabecalho-pagina p { margin: 5px 0 0; color: var(--texto-suave); font-size: 12.5px; line-height: 1.45; }
-  .abas { display: flex; gap: 6px; margin: 0 0 16px; border-bottom: 1px solid var(--borda); }
+  .abas { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; border-bottom: 1px solid var(--borda); }
   .abas a { padding: 8px 14px; text-decoration: none; color: var(--texto-suave); font-weight: 700; font-size: 13px;
             border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .abas a.ativa { color: var(--texto); border-bottom-color: var(--acento-real); }
@@ -62,6 +62,16 @@
   dialog#dlg-data h3 { margin: 0 0 4px; font-size: 16px; }
   dialog#dlg-data .campo { margin: 12px 0; }
   dialog#dlg-data .rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  .msg { background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; padding: 12px 16px; margin: 0 0 10px; }
+  .msg-cab { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--texto-suave); }
+  .msg-cab b { color: var(--texto); font-size: 13px; }
+  .msg pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Consolas, Menlo, monospace;
+             background: var(--fundo); border-radius: 8px; padding: 10px 12px; }
+  .msg .pilula { white-space: normal; }
+  .pilula.SOMBRA { background: var(--rodando-bg); color: var(--laranja-texto); }
+  .pilula.ENVIADA { background: var(--sucesso-bg); color: var(--acento-texto); }
+  .pilula.NAO { background: var(--nunca-bg); color: var(--texto-suave); }
+  .pilula.FALHOU { background: var(--erro-bg); color: var(--erro-texto); }
   @media (max-width: 700px) { .card { min-width: calc(50% - 5px); box-sizing: border-box; } }
 </style>
 {% endblock %}
@@ -78,11 +88,24 @@
   <a href="{{ url_for('entregas_na_data') }}" class="{{ 'ativa' if aba == 'pedidos' }}">Pedidos</a>
   <a href="{{ url_for('entregas_na_data', aba='antigos') }}" class="{{ 'ativa' if aba == 'antigos' }}">Atrasados antigos ({{ contagem.ATRASADO_ANTIGO }})</a>
   <a href="{{ url_for('entregas_na_data', aba='sensiveis') }}" class="{{ 'ativa' if aba == 'sensiveis' }}">Clientes sensíveis</a>
+  <a href="{{ url_for('entregas_na_data', aba='mensagens') }}" class="{{ 'ativa' if aba == 'mensagens' }}">Mensagens do agente</a>
 </nav>
 
 <div class="msg-ok" id="msg-ok" role="status" hidden></div>
 
-{% if aba != 'sensiveis' %}
+{% if aba == 'mensagens' %}
+{% if mensagens %}
+<p class="indicador">Mensagens dos últimos 14 dias, a mais nova primeiro. Em sombra, o agente só compõe: nada é enviado.</p>
+{% for m in mensagens %}
+<div class="msg">
+  <div class="msg-cab"><b>{{ m.quando }}</b><span>{{ m.destino }}</span><span class="pilula {{ m.classe }}">{{ m.situacao }}</span>
+    <span>{{ m.qtd }} pedido{{ 's' if m.qtd != 1 }}</span></div>
+  <pre>{{ m.texto }}</pre>
+</div>
+{% endfor %}
+{% else %}<div class="tabela-wrap"><div class="vazio">O agente ainda não compôs mensagem. As mensagens aparecem aqui primeiro em sombra, sem envio.</div></div>{% endif %}
+
+{% elif aba != 'sensiveis' %}
 {% if aba == 'antigos' %}
 <p class="indicador">Pedidos com a data devida vencida há mais de {{ dias_antigo }} dias e ainda abertos. Ficam fora da aba Pedidos e do número do menu.</p>
 {% else %}
@@ -126,7 +149,7 @@
     <tbody>
     {% for it in itens %}
       <tr data-pedido="{{ it.codigo_base }}">
-        <td><span class="pilula {{ it.situacao }}">{{ it.rotulo }}</span></td>
+        <td><span class="pilula {{ it.situacao }}">{{ it.rotulo }}</span>{% if it.caso %}<div class="menorzinho">{{ it.caso }}</div>{% endif %}</td>
         <td class="nq"><b>{{ it.codigo }}</b>{% if it.sensivel %} <span class="estrela" title="Cliente sensível">★</span>{% endif %}
           {% if it.retroativa %}<div class="menorzinho">anterior ao acompanhamento</div>{% endif %}</td>
         <td>{{ it.destinatario or 'Destinatário não informado' }}<div class="menorzinho">{{ it.embarcador or '' }}</div></td>

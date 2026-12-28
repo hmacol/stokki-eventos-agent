@@ -22,7 +22,7 @@ MARCA = {LOGISTICA: "@Logística", ATENDIMENTO: "@Atendimento"}
 PENDENTE, SOMBRA, ENVIADA, NAO_ENVIADA, FALHOU = "PENDENTE", "SOMBRA", "ENVIADA", "NAO_ENVIADA", "FALHOU"
 VALIDADE = timedelta(hours=2)
 _FALHA_CANAL = "gateway fora do ar ou envio recusado"
-_SEM_MOTIVO = "não enviada pelo canal (teto do dia ou canal em pausa)"
+_SEM_MOTIVO = "o canal não informou o motivo (teto do dia ou canal em pausa)"
 
 
 def criar(conn: sqlite3.Connection, chave: str, tipo: str, destino: str, texto: str, qtd_pedidos: int,

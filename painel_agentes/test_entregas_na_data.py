@@ -46,6 +46,7 @@ import acesso_telas  # noqa: E402
 import contadores_menu  # noqa: E402
 import entregas_na_data  # noqa: E402
 import menu_fixadas  # noqa: E402
+import notificar_whatsapp  # noqa: E402
 import retornos  # noqa: E402
 from agente_logistica import banco, datas, sensiveis  # noqa: E402
 from nucleo import banco as nucleo_banco  # noqa: E402
@@ -693,6 +694,204 @@ class TestFicha(Base):
                  "2026-11-19T08:05:00": "19/11 08:05", None: "", "x": ""}
         for valor, esperado in casos.items():
             self.assertEqual(entregas_na_data._quando(valor), esperado)
+
+
+class TestCaso(Base):
+    """O que a equipe ve do caso: linha da lista, ficha, botao Ciente e aba das mensagens."""
+    URL = "/consulta/pedido/PS-501"
+    ABA = TELA + "?aba=mensagens"
+    texto = TestFicha.texto
+
+    def setUp(self):
+        super().setUp()
+        for alvo in (nucleo_banco, retornos):
+            p = mock.patch.object(alvo, "DB_PATH", self.db)
+            p.start()
+            self.addCleanup(p.stop)
+        self._situacao("PS-501", "EM_RISCO", "2026-11-22")
+
+    def _por(self, tabela, **campos):
+        conn = self.conn()
+        cursor = conn.execute(f"INSERT INTO {tabela} ({', '.join(campos)}) VALUES ({', '.join('?' for _ in campos)})",
+                              tuple(campos.values()))
+        conn.commit()
+        return cursor.lastrowid
+
+    def _caso(self, base="PS-501", **extra):
+        return self._por("agente_casos", **{"codigo_base": base, "trilho": "INTERNO", "situacao_abertura": "EM_RISCO",
+                                            "ultima_situacao": "EM_RISCO", "aberto_em": "2026-11-20 16:14:00", **extra})
+
+    def _diario(self, caso, texto, em="2026-11-20 16:14:00", tipo="ABERTURA", dados=None):
+        self._por("agente_casos_diario", caso_id=caso, em=em, tipo=tipo, texto=texto, dados=dados)
+
+    def _msg(self, chave, situacao, texto="@Logística\nPS-501 Padaria", motivo=None):
+        return self._por("agente_mensagens", chave=chave, criada_em=datetime.now().strftime(banco.FMT), tipo="MARCO",
+                         destino="LOGISTICA", texto=texto, qtd_pedidos=1, situacao=situacao, motivo=motivo)
+
+    def _cobranca(self, caso, chave, situacao, em="2026-11-20 22:44:00"):
+        mensagem = self._msg(chave, situacao) if situacao else None
+        self._por("agente_cobrancas", chave=chave, rodada_em=em, qtd_pedidos=1, mensagem_id=mensagem)
+        self._diario(caso, "Entrou na cobrança das 22h30 para a Logística", em, "COBRANCA",
+                     f'{{"chave": "{chave}", "marco": 2, "sombra": false}}')
+
+    def _ciente(self, caso, nivel="logistica", motivo="cliente fechado", ate=None, **kw):
+        ate = (date.today() + timedelta(days=5)).isoformat() if ate is None else ate
+        return self.post(f"{API}/casos/{caso}/ciente", nivel, {"motivo": motivo, "ate": ate}, **kw)
+
+    def test_linha_mostra_o_estado_do_caso(self):
+        for base in ("PS-SOM", "PS-NAO", "PS-SEMMSG", "PS-VENC", "PS-FIM"):
+            self._situacao(base, "EM_RISCO", "2026-11-22")
+        antiga = self._caso("PS-R1")
+        self._cobranca(antiga, "A", "SOMBRA", "2026-11-19 16:00:00")   # vale a ultima cobranca
+        self._cobranca(antiga, "B", "ENVIADA")
+        self._cobranca(self._caso("PS-R2", ciente_ate="2026-11-25"), "C", "ENVIADA")
+        self._caso("PS-VIP")
+        self._cobranca(self._caso("PS-SOM"), "D", "SOMBRA")
+        self._cobranca(self._caso("PS-NAO"), "E", "FALHOU")
+        self._cobranca(self._caso("PS-SEMMSG"), "F", None)
+        self._caso("PS-VENC", ciente_ate="2026-11-19")   # ciente vencido nao vale
+        self._caso("PS-FIM", fechado_em="2026-11-20 18:00:00", fecho="VOLTOU_AO_PRAZO")
+        html = self.html()
+        esperado = {"PS-R1": "cobrado às 22h44 de 20/11", "PS-R2": "ciente até 25/11", "PS-VIP": "caso aberto",
+                    "PS-SOM": "cobrança em sombra às 22h44 de 20/11", "PS-NAO": "cobrança não enviada às 22h44 de 20/11",
+                    "PS-SEMMSG": "cobrança não enviada às 22h44 de 20/11", "PS-VENC": "caso aberto"}
+        for base, texto in esperado.items():
+            with self.subTest(base):
+                self.assertIn(f"Em risco {texto}", self.linha(html, base))
+        for base in ("PS-A", "PS-FIM"):
+            for texto in ("caso aberto", "cobr", "ciente"):
+                self.assertNotIn(texto, self.linha(html, base))
+
+    def _com_dados_ruins(self, dados):
+        caso = self._caso()
+        self._diario(caso, "Entrou na cobrança das 22h30 para a Logística", "2026-11-20 22:44:00", "COBRANCA", dados)
+
+    def test_diario_com_dados_ruins_nao_derruba_a_lista(self):
+        for dados in (None, "", "{x"):
+            with self.subTest(dados=dados):
+                self.conn().execute("DELETE FROM agente_casos").connection.commit()
+                self._com_dados_ruins(dados)
+                self.assertIn("cobrança não enviada às 22h44 de 20/11", self.linha(self.html(), "PS-501"))
+
+    def test_ficha_com_dados_ruins_no_diario_abre(self):
+        for dados in (None, "", "{x"):
+            with self.subTest(dados=dados):
+                self.conn().execute("DELETE FROM agente_casos").connection.commit()
+                self._com_dados_ruins(dados)
+                self.assertIn("Entrou na cobrança das 22h30", self.texto())
+
+    def test_casos_da_lista_vem_em_uma_consulta(self):
+        for base in ("PS-R1", "PS-R2", "PS-VIP"):
+            self._cobranca(self._caso(base), base, "ENVIADA")
+        comandos = []
+
+        def conectar():
+            conn = banco.conectar(self.db)
+            conn.set_trace_callback(comandos.append)
+            return conn
+
+        with mock.patch.object(entregas_na_data, "conectar", conectar):
+            self.html()
+        self.assertEqual(len([c for c in comandos if c.startswith("SELECT") and "agente_casos" in c]), 1)
+
+    def test_aba_mensagens_lista_sombra_e_enviada(self):
+        for nivel in ("total", "operador", "logistica", "atendimento", "leitura"):
+            html = self.html(self.ABA, nivel)
+            self.assertIn("ainda não compôs mensagem", html)
+        self._msg("A", "SOMBRA", "@Logística 22h44\n★ PS-501 <b>Padaria</b>")
+        self._msg("B", "ENVIADA")
+        self._msg("C", "NAO_ENVIADA", motivo="passou da hora")
+        self._msg("D", "FALHOU", motivo="gateway fora do ar")
+        self._msg("E", "PENDENTE")
+        html = self.html(self.ABA)
+        self.assertIn("@Logística 22h44\n★ PS-501 &lt;b&gt;Padaria&lt;/b&gt;</pre>", html)
+        for trecho in ("Sombra: não enviada", ">Enviada<", "Não enviada: passou da hora", "Falhou: gateway fora do ar",
+                       "Aguardando envio", "Tratativas · @Logística", "1 pedido"):
+            self.assertIn(trecho, html)
+        visivel = re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", html, flags=re.S)
+        for sigla in ("SOMBRA", "NAO_ENVIADA", "FALHOU", "PENDENTE", "LOGISTICA"):
+            self.assertNotIn(sigla, visivel)
+        self.assertIn('class="ativa">Mensagens do agente</a>', html)
+        self.conn().execute("UPDATE agente_mensagens SET destino = 'Compras' WHERE chave = 'A'").connection.commit()
+        self.assertIn("Tratativas · Compras", self.html(self.ABA))
+
+    def test_aba_mensagens_nao_mostra_numero_de_telefone(self):
+        config = {**CONFIG, "assistente_whatsapp": {"tratativas": {"grupo_id": "120363000000000001@g.us",
+                                                                   "logistica": "5511900000001"}}}
+        self._msg("A", "ENVIADA")
+        with mock.patch.object(painel_agentes, "_carregar_config", return_value=config):
+            html = self.html(self.ABA)
+        self.assertIn("@Logística", html)
+        self.assertIsNone(re.search(r"\d{10,}", html))
+
+    def test_ficha_mostra_o_caso_e_o_diario(self):
+        self.assertNotIn("Aberto desde", self.html(self.URL))
+        velho = self._caso(fechado_em="2026-11-12 05:44:00", fecho="VOLTOU_AO_PRAZO",
+                           aberto_em="2026-11-12 05:42:00")
+        self._diario(velho, "Caso aberto: em risco.", "2026-11-12 05:42:00")
+        caso = self._caso(trilho="INSUCESSO")
+        self._diario(caso, "Caso aberto: em risco. <i>sem rota</i>")
+        self._cobranca(caso, "A", "ENVIADA")
+        self.assertNotIn("<i>sem rota</i>", self.html(self.URL))
+        texto = self.texto()
+        for trecho in ("Aberto desde 20/11 16h14", "insucesso na entrega", "<i>sem rota</i>", "20/11 22h44",
+                       "1 caso anterior deste pedido (terminou: voltou ao prazo em 12/11)"):
+            self.assertIn(trecho, texto)
+        self.assertLess(texto.index("Entrou na cobrança das 22h30"), texto.index("<i>sem rota</i>"))  # mais novo antes
+        for sigla in ("VOLTOU_AO_PRAZO", "INSUCESSO", "EM_RISCO", "COBRANCA", '"chave"'):
+            self.assertNotIn(sigla, texto)
+
+    def test_ficha_de_caso_encerrado_diz_como_terminou_sem_botao(self):
+        self._caso(fechado_em="2026-11-21 09:00:00", fecho="ENTREGUE_FORA_DA_DATA")
+        self.assertIn("Encerrado em 21/11 09h00: entregue fora da data", self.texto())
+        self.assertNotIn('id="dlg-ciente"', self.html(self.URL))
+
+    def test_ciente_grava_e_some_o_botao_de_quem_nao_pode(self):
+        caso = self._caso()
+        ate = date.today() + timedelta(days=5)
+        for nivel in ("atendimento", "leitura"):
+            html = self.html(self.URL, nivel)
+            self.assertIn("Aberto desde", html)
+            self.assertNotIn("data-ciente=", html)
+            self.assertNotIn('id="dlg-ciente"', html)
+            self.assertEqual(self._ciente(caso, nivel).status_code, 403)
+        for nivel in ("total", "operador", "logistica"):
+            self.assertIn(f'data-ciente="{caso}"', self.html(self.URL, nivel))
+        r = self._ciente(caso, motivo="cliente fechado", ate=ate.isoformat())
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True}))
+        linha = self.conn().execute("SELECT ciente_ate, ciente_motivo, ciente_por FROM agente_casos").fetchone()
+        self.assertEqual(tuple(linha), (ate.isoformat(), "cliente fechado", "maria"))
+        self.assertIn(f"Ciente até {ate:%d/%m}: cliente fechado (por maria)", self.texto())
+        self.assertRegex(self.html(self.URL), r'data-ciente="\d+">Mudar</button>')
+
+    def test_ciente_sem_motivo_devolve_400_com_a_mensagem(self):
+        caso = self._caso()
+        r = self._ciente(caso, motivo="  ")
+        self.assertEqual((r.status_code, r.get_json()), (400, {"erro": "Informe o motivo."}))
+        for ate, trecho in (("", "até quando"), ("31/12/2026", "formato"),
+                            ((date.today() + timedelta(days=31)).isoformat(), "Informe uma data entre")):
+            r = self._ciente(caso, ate=ate)
+            self.assertEqual(r.status_code, 400)
+            self.assertIn(trecho, r.get_json()["erro"])
+        r = self._ciente(999)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("já foi encerrado", r.get_json()["erro"])
+        self.assertIsNone(self.conn().execute("SELECT ciente_ate FROM agente_casos").fetchone()[0])
+
+    def test_ciente_exige_mesma_origem(self):
+        caso = self._caso()
+        self.assertEqual(self._ciente(caso, origem="http://outro").status_code, 403)
+        self.assertIsNone(self.conn().execute("SELECT ciente_ate FROM agente_casos").fetchone()[0])
+
+    def test_post_do_painel_nao_chama_o_despachar(self):
+        caso = self._caso()
+        self._msg("A", "PENDENTE")
+        with mock.patch.object(notificar_whatsapp, "despachar") as despachar:
+            self.assertEqual(self._ciente(caso).status_code, 200)
+            for caminho in (TELA, self.ABA, self.URL):
+                self.html(caminho)
+        despachar.assert_not_called()
+        self.assertEqual(self.conn().execute("SELECT situacao FROM agente_mensagens").fetchone()[0], "PENDENTE")
 
 
 class TestContador(Base):

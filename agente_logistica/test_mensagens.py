@@ -154,7 +154,7 @@ class Entregar(Base):
         self.assertNotIn(NUM_LOG, saida)
         for mid in ids:
             self.assertResolvida(mid, mensagens.NAO_ENVIADA,
-                                 "não enviada pelo canal (teto do dia ou canal em pausa)")
+                                 "o canal não informou o motivo (teto do dia ou canal em pausa)")
 
     def test_relogio_avanca_entre_mensagens_do_lote(self):
         self._criar("a")

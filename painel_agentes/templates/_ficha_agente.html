@@ -23,20 +23,25 @@
   .ficha .pilula.NO_PRAZO { background: var(--sucesso-bg); color: var(--acento-texto); }
   .ficha .pilula.SEM_DATA { background: var(--nunca-bg); color: var(--texto-suave); }
   .ficha-ok { background: var(--sucesso-bg); color: var(--acento-texto); border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
-  dialog#dlg-data { border: 1px solid var(--borda); border-radius: 12px; padding: 20px 22px; max-width: 440px; width: calc(100% - 32px);
+  dialog.dlg-ficha { border: 1px solid var(--borda); border-radius: 12px; padding: 20px 22px; max-width: 440px; width: calc(100% - 32px);
                     background: var(--superficie); color: var(--texto); }
-  dialog#dlg-data::backdrop { background: rgba(0, 0, 0, .45); }
-  dialog#dlg-data h3 { margin: 0 0 4px; font-size: 16px; }
-  dialog#dlg-data .campo { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
-  dialog#dlg-data label { font-size: 11px; color: var(--texto-suave); font-weight: 700; text-transform: uppercase; }
-  dialog#dlg-data input, dialog#dlg-data textarea { padding: 7px 10px; border: 1px solid var(--borda); border-radius: 6px; font: inherit;
+  dialog.dlg-ficha::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog.dlg-ficha h3 { margin: 0 0 4px; font-size: 16px; }
+  dialog.dlg-ficha .campo { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+  dialog.dlg-ficha label { font-size: 11px; color: var(--texto-suave); font-weight: 700; text-transform: uppercase; }
+  dialog.dlg-ficha input, dialog.dlg-ficha textarea { padding: 7px 10px; border: 1px solid var(--borda); border-radius: 6px; font: inherit;
                     font-size: 13px; background: var(--fundo); color: var(--texto); box-sizing: border-box; }
-  html.tema-escuro dialog#dlg-data input { color-scheme: dark; }
-  dialog#dlg-data .rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
-  dialog#dlg-data .rodape .botao { margin: 0; }
-  dialog#dlg-data .botao.neutro { background: var(--texto-suave); }
-  html.tema-escuro dialog#dlg-data .botao.neutro { color: #0B0E14; }
-  #d-msg { color: var(--erro-texto); font-size: 13px; font-weight: 600; }
+  html.tema-escuro dialog.dlg-ficha input { color-scheme: dark; }
+  dialog.dlg-ficha .rodape { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  dialog.dlg-ficha .rodape .botao { margin: 0; }
+  dialog.dlg-ficha .botao.neutro { background: var(--texto-suave); }
+  html.tema-escuro dialog.dlg-ficha .botao.neutro { color: #0B0E14; }
+  .ficha-caso-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 12px; margin-bottom: 8px; }
+  .ficha .ficha-caso-cab .botao { margin: 0; }
+  .ficha .ficha-caso-cab p { margin: 2px 0 0; }
+  .ficha details { margin-top: 10px; font-size: 13px; }
+  .ficha summary { cursor: pointer; color: var(--acento-texto); font-weight: 600; font-size: 12.5px; }
+  #d-msg, #c-msg { color: var(--erro-texto); font-size: 13px; font-weight: 600; }
 </style>
 
 {% set corrigivel = ficha.pode_corrigir and ficha.data %}
@@ -90,6 +95,31 @@
   </div>
   {% endif %}
   {% endif %}
+  {% if ficha.casos %}
+  {% macro diario(c) %}<ul>{% for l in c.diario %}<li>{{ l.texto }}<span class="suave">{{ l.quando }}</span></li>{% endfor %}</ul>{% endmacro %}
+  {% set c = ficha.casos[0] %}
+  <div class="ficha-historico">
+    <div class="ficha-caso-cab">
+      <div>
+        <h2>Caso</h2>
+        <p><b>{% if c.aberto %}Aberto desde {{ c.desde }}{% else %}Encerrado em {{ c.encerrado }}: {{ c.fecho }}{% endif %}</b>{% if c.trilho %} · {{ c.trilho }}{% endif %}</p>
+        {% if c.ciente %}<p>{{ c.ciente }}</p>{% endif %}
+      </div>
+      {% if ficha.pode_ciente and c.aberto %}<button type="button" class="botao" data-ciente="{{ c.id }}">{{ 'Mudar' if c.ciente else 'Ciente' }}</button>{% endif %}
+    </div>
+    {{ diario(c) }}
+    {% set anteriores = ficha.casos[1:] %}
+    {% if anteriores %}
+    <details>
+      <summary>{% if anteriores|length == 1 %}1 caso anterior deste pedido (terminou: {{ anteriores[0].fecho }} em {{ anteriores[0].encerrado_dia }}){% else %}{{ anteriores|length }} casos anteriores deste pedido{% endif %}</summary>
+      {% for a in anteriores %}
+      {% if anteriores|length > 1 %}<p><b>Encerrado em {{ a.encerrado }}: {{ a.fecho }}</b></p>{% endif %}
+      {{ diario(a) }}
+      {% endfor %}
+    </details>
+    {% endif %}
+  </div>
+  {% endif %}
   <div class="ficha-secoes">
     {% for titulo, linhas in ficha.secoes %}
     <div>
@@ -101,7 +131,7 @@
 </section>
 
 {% if corrigivel %}
-<dialog id="dlg-data" aria-labelledby="dlg-titulo">
+<dialog id="dlg-data" class="dlg-ficha" aria-labelledby="dlg-titulo">
   <form id="form-data">
     <h3 id="dlg-titulo">Corrigir data devida</h3>
     <div class="suave" id="dlg-sub"></div>
@@ -113,14 +143,49 @@
       <button type="submit" class="botao">Salvar data</button></div>
   </form>
 </dialog>
+{% endif %}
+{% if ficha.pode_ciente %}
+<dialog id="dlg-ciente" class="dlg-ficha" aria-labelledby="c-titulo">
+  <form id="form-ciente">
+    <h3 id="c-titulo">Marcar como ciente</h3>
+    <div class="suave">{{ ficha.codigo }} · sai das cobranças até a data abaixo. O atraso continua contando.</div>
+    <div class="campo"><label for="c-ate">Até quando</label><input type="date" id="c-ate" required min="{{ ficha.ciente_min }}" max="{{ ficha.ciente_max }}"></div>
+    <div class="campo"><label for="c-motivo">Motivo</label>
+      <textarea id="c-motivo" rows="3" required placeholder="Ex.: cliente fechado, combinado com o embarcador"></textarea></div>
+    <div id="c-msg" role="alert"></div>
+    <div class="rodape"><button type="button" class="botao neutro" id="c-cancelar">Cancelar</button>
+      <button type="submit" class="botao">Salvar</button></div>
+  </form>
+</dialog>
+{% endif %}
+{% if corrigivel or ficha.pode_ciente %}
 <script>
 (function () {
-  // Mesmo dialogo e mesma API da tela Entregas na data (entregas_na_data.html).
+  // Mesmas APIs da tela Entregas na data (o dialogo da data e o mesmo de entregas_na_data.html).
   const CHAVE = 'ficha_agente_ok';
   const campo = id => document.getElementById(id);
   const guardado = sessionStorage.getItem(CHAVE);
   if (guardado) { sessionStorage.removeItem(CHAVE); campo('ficha-ok').textContent = guardado; campo('ficha-ok').hidden = false; }
 
+  // Grava e recarrega com a mensagem; recusa ou "nada mudou" aparece em `msg`, sem recarregar.
+  function ligar(form, msg, caminho, corpo, sucesso) {
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const botao = e.submitter;
+      msg.textContent = '';
+      botao.disabled = true;
+      try {
+        const r = await fetch(BASE_PATH + '/api/entregas-na-data' + caminho, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo()) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.mudou !== false) { sessionStorage.setItem(CHAVE, sucesso); location.reload(); return; }
+        msg.textContent = r.ok ? j.mensagem : (j.erro || (r.status === 403
+          ? 'Seu usuário não tem permissão para fazer isso.' : 'Não consegui gravar agora. Tente de novo em instantes.'));
+      } catch (err) { msg.textContent = 'Falha de rede. Tente de novo.'; }
+      botao.disabled = false;
+    });
+  }
+{% if corrigivel %}
   const dlg = campo('dlg-data');
   const abrir = document.querySelector('[data-corrigir]');
   const codigo = abrir.dataset.corrigir;
@@ -133,22 +198,24 @@
     dlg.showModal();
   });
   campo('d-cancelar').addEventListener('click', () => dlg.close());
-  campo('form-data').addEventListener('submit', async e => {
-    e.preventDefault();
-    const msg = campo('d-msg'), botao = e.submitter;
-    msg.textContent = '';
-    botao.disabled = true;
-    try {
-      const r = await fetch(BASE_PATH + '/api/entregas-na-data/data-devida/' + encodeURIComponent(codigo), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: campo('d-data').value, motivo: campo('d-motivo').value }) });
-      const j = await r.json().catch(() => ({}));
-      if (r.ok && j.mudou !== false) { sessionStorage.setItem(CHAVE, 'Data devida de ' + codigo + ' corrigida.'); location.reload(); return; }
-      msg.textContent = r.ok ? j.mensagem : (j.erro || (r.status === 403
-        ? 'Seu usuário não tem permissão para fazer isso.' : 'Não consegui gravar agora. Tente de novo em instantes.'));
-    } catch (err) { msg.textContent = 'Falha de rede. Tente de novo.'; }
-    botao.disabled = false;
-  });
+  ligar(campo('form-data'), campo('d-msg'), '/data-devida/' + encodeURIComponent(codigo),
+    () => ({ data: campo('d-data').value, motivo: campo('d-motivo').value }), 'Data devida de ' + codigo + ' corrigida.');
+{% endif %}
+{% if ficha.pode_ciente %}
+  const dlgCiente = campo('dlg-ciente');
+  const botaoCiente = document.querySelector('[data-ciente]');
+  if (botaoCiente) {
+    botaoCiente.addEventListener('click', () => {
+      campo('c-ate').value = '';
+      campo('c-motivo').value = '';
+      campo('c-msg').textContent = '';
+      dlgCiente.showModal();
+    });
+    campo('c-cancelar').addEventListener('click', () => dlgCiente.close());
+    ligar(campo('form-ciente'), campo('c-msg'), '/casos/' + botaoCiente.dataset.ciente + '/ciente',
+      () => ({ ate: campo('c-ate').value, motivo: campo('c-motivo').value }), 'Caso marcado como ciente.');
+  }
+{% endif %}
 })();
 </script>
 {% endif %}

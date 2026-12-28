@@ -2606,7 +2606,9 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
                            em três blocos; traduz as siglas, não mostra telefone como autor nem nome e não grava nada. Rotas em
                            painel_agentes.py (total/logistica/atendimento). Teste: test_assistente_casos.py.
  entregas_na_data.py       Tela "Entregas na data" (agente de logística): camada fina sobre agente_logistica
-                           (consulta, datas, sensiveis, ficha); quem calcula é a apuração de 15 min. Rotas por
+                           (consulta, datas, sensiveis, ficha, casos, mensagens); quem calcula é a apuração de 15 min.
+                           Mostra o caso do agente na linha e na ficha (diário e botão Ciente, POST
+                           /api/entregas-na-data/casos/<id>/ciente) e a aba ?aba=mensagens; não envia WhatsApp. Rotas por
                            registrar(app, ...): GET /entregas-na-data e POSTs /api/entregas-na-data/... (corrigir
                            data devida: total/operador/logistica; marcar, desmarcar e decidir sugestão de cliente
                            sensível: também atendimento; leitura só vê). Menu da área Entregas com contador
