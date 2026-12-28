@@ -1990,7 +1990,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            ABERTO A TODO MOTORISTA COM LOGIN desde 24/12 (oferta_detalhe.ABERTO_A_TODOS; False volta tudo
                            pro usuario de teste, agent 28438, oferta_detalhe.PILOTO): alarme sonoro no app com rota
                            nova (src/alarmeOferta.ts + assets/alarme-oferta.wav; tres toques com 1 s de pausa, abrir a aba Ofertas cala), "Ver rota completa" (app/oferta/[id].tsx:
-                           valor, texto de pedagio e descarga, endereco de cada parada e mapa; API
+                           valor, texto de pedagio e descarga, endereco de cada parada e mapa (src/mapa/MapaOferta.tsx;
+                           na web/iPhone o MapaOferta.web.tsx nao desenha mapa: react-native-maps deixa a tela branca); API
                            GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com valor e link
                            direto (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_motoristas: uma vez por publicacao
                            e motorista que ve a oferta, depois do push). O WhatsApp so vai a todos com
