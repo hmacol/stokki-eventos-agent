@@ -56,6 +56,7 @@ import chaves_sistema
 from regras import ofertas_rota
 from regras.tipo_carga_embarcador import rotulo_carro
 from nucleo import banco, ponte_vuupt
+from nucleo.normalizacao import saida_para_motorista
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ def montar_resumo(conn: sqlite3.Connection, rota, gmaps_key: str | None) -> dict
     resumo = resumo_marketplace(_paradas(conn, rota["id"]), gmaps_key)
     resumo.pop("paradas_por_nivel", None)
     resumo.pop("peso_paradas_com_dado", None)
-    resumo["saida"] = str(rota["start_at"] or "")[11:16] or None
+    resumo["saida"] = saida_para_motorista(rota["start_at"])
     return resumo
 
 

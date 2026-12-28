@@ -40,6 +40,7 @@ from datetime import date, datetime, timedelta
 
 import notificar_whatsapp
 from nucleo import banco
+from nucleo.normalizacao import SAIDA_MANHA, rotulo_saida
 
 logger = logging.getLogger("nucleo.avisos_app_whatsapp")
 
@@ -100,9 +101,14 @@ def _pedidos(n: int) -> str:
     return "1 pedido" if n == 1 else f"{n} pedidos"
 
 
+def _as(saida: str) -> str:
+    r = rotulo_saida(saida)   # o estado guardado segue "HH:MM": so o texto muda (senao todo mundo receberia "rota alterada")
+    return r if r == SAIDA_MANHA else f"às {r}"
+
+
 def texto_nova_rota(nome: str, quando: str, n: int, saida: str | None) -> str:
     return (f"Olá, {_primeiro_nome(nome)}! Aqui é a Fresh Log. Você tem uma rota {quando}: {_paradas(n)}"
-            f"{f', saída às {saida}' if saida else ''}.\nAbra o app para ver os detalhes: {LINK_APP}")
+            f"{f', saída {_as(saida)}' if saida else ''}.\nAbra o app para ver os detalhes: {LINK_APP}")
 
 
 def texto_rota_alterada(nome: str, quando: str, n: int, entraram: int, sairam: int,
@@ -113,7 +119,7 @@ def texto_rota_alterada(nome: str, quando: str, n: int, entraram: int, sairam: i
     if sairam:
         mudou.append(f"saiu {_pedidos(sairam)}" if sairam == 1 else f"saíram {_pedidos(sairam)}")
     if saida_mudou and saida:
-        mudou.append(f"a saída agora é às {saida}")
+        mudou.append(f"a saída agora é {_as(saida)}")
     detalhe = f" Mudou: {', '.join(mudou)}." if mudou else ""
     return (f"Olá, {_primeiro_nome(nome)}! A sua rota {quando} foi alterada.{detalhe} "
             f"Agora são {_paradas(n)}.\nAbra o app para conferir: {LINK_APP}")

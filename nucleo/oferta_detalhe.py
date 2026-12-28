@@ -28,6 +28,7 @@ if str(_RAIZ / "roteirizacao") not in sys.path:
 
 import km_rodoviario                                    # noqa: E402  (roteirizacao/)
 from nucleo import banco, operacao, trajeto_rota        # noqa: E402
+from nucleo.normalizacao import saida_para_motorista    # noqa: E402
 from nucleo.ofertas_rota_enviada import BAIRRO_COLETA, ID_BASE, motorista_fixo   # noqa: E402
 from regras.km_cobrado import COORD_CD                  # noqa: E402
 from regras.resumo_oferta import juntar_enderecos       # noqa: E402
@@ -157,7 +158,7 @@ def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | Non
     tipo = tipo or rota.get("tipo_veiculo") or TIPO_VEICULO_SEM_CADASTRO
     valor, k = _valor(conn, rota, paradas, tipo)
     return {
-        "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": (rota.get("start_at") or "")[11:16] or None,
+        "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": saida_para_motorista(rota.get("start_at")),
         "resumo": json.loads(oferta["resumo_json"] or "{}"), "valor_aproximado": valor, "beneficios": BENEFICIOS,
         "veiculo": rotulo_carro(conn, tipo, [p.get("sender_id") for p in paradas]),
         "coleta_bairro": BAIRRO_COLETA, "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
@@ -182,14 +183,14 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_
         if rota is None:
             return None
         rota, paradas = dict(rota), _paradas_rota(conn, rota["id"])
-        saida = (rota.get("start_at") or "")[11:16] or None
+        saida = saida_para_motorista(rota.get("start_at"))
         caminho = trajeto_rota.trajeto(conn, rota["id"], api_key)["pontos"]
     else:
         linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (oferta_id,)).fetchone()
         if linha is None:
             return None
         rota, paradas = dict(linha), _paradas_rascunho(conn, oferta_id)
-        saida = (rota.get("start_at") or "")[11:16] or None
+        saida = saida_para_motorista(rota.get("start_at"))
         km_ruas, caminho = _km_e_caminho_rascunho(conn, oferta_id, paradas, api_key)
         rota.update(km_ruas)
     valor, k = _valor(conn, rota, paradas, _tipo_veiculo(conn, agent_id, rota.get("tipo_veiculo")))

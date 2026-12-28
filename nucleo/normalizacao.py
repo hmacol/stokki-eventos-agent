@@ -16,6 +16,7 @@ produção em 12/09 nasceram da falta disso:
      painel gravam hora local. As duas coisas iam pra mesma coluna. No
      núcleo tudo é hora local de São Paulo, "YYYY-MM-DD HH:MM:SS".
 """
+import re
 from datetime import date, datetime, time, timedelta, timezone
 
 try:
@@ -79,6 +80,24 @@ def para_local(ts) -> str | None:
     if dt.tzinfo is not None:
         dt = dt.astimezone(FUSO_LOCAL)
     return dt.strftime(FORMATO)
+
+
+SAIDA_MANHA = "a partir das 4h"  # o que o motorista le no lugar da saida padrao das 06h (Hugo, 28/12)
+
+
+def rotulo_saida(hhmm: str | None) -> str | None:
+    """Horario local "HH:MM" como o motorista le; rota que sai depois das 06h (tarde) mantem a hora."""
+    if not hhmm:
+        return None
+    return SAIDA_MANHA if hhmm <= "06:00" else hhmm
+
+
+def saida_para_motorista(start_at) -> str | None:
+    """start_at do rascunho vem em UTC com "Z" ou offset; o de nucleo_rotas ja e local e sem fuso."""
+    s = str(start_at or "")
+    if re.search(r"(Z|[+-]\d{2}:?\d{2})$", s):
+        s = vuupt_para_local(s) or ""
+    return rotulo_saida(s[11:16] or None)
 
 
 def local_para_vuupt(ts) -> str | None:

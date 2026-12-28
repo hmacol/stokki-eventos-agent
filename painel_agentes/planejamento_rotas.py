@@ -85,6 +85,7 @@ import rascunhos_rota
 from regras import trava_classificacao
 from nucleo.pool import eh_sem_servico, fonte_pool, listar_pool_not_assigned
 from nucleo import banco as nucleo_banco
+from nucleo.normalizacao import rotulo_saida
 from roteirizacao import duplicados_pool
 
 logger = logging.getLogger(__name__)
@@ -2060,7 +2061,7 @@ def avisar_escala_motoristas(data_alvo: date, modo_teste: bool = False) -> dict:
         por_agente.setdefault(r["agent_id"], {"nome": nome, "telefone": m.telefone if m else None, "rotas": []})
         por_agente[r["agent_id"]]["rotas"].append({
             "rotulo": f"Rota {numero.group(1)}" if numero else "Rota", "zona": r.get("zona"),
-            "paradas": len(r["paradas"]), "saida": f"{int(hora):02d}:{round((hora % 1) * 60):02d}" if hora is not None else None,
+            "paradas": len(r["paradas"]), "saida": rotulo_saida(f"{int(hora):02d}:{round((hora % 1) * 60):02d}") if hora is not None else None,
         })
 
     motoristas, sem_telefone = [], []
