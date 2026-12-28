@@ -27,6 +27,7 @@ from regras import complexidade_entrega as ce, ofertas_rota  # noqa: E402
 
 HOJE = date(2026, 12, 28)   # segunda-feira
 AMANHA = HOJE + timedelta(days=1)
+DEPOIS = HOJE + timedelta(days=2)   # dia em que o AGENT ainda nao tem rota
 AGORA = datetime(2026, 12, 28, 10, 0)
 VESPERA_22H = datetime(2026, 12, 28, 22, 0)
 SEXTA_COMUM = datetime(2026, 12, 18, 8, 0)
@@ -371,12 +372,12 @@ class TestPedido(Base):
 
 
 class TestOfertasEDespesas(Base):
-    def oferta(self, rascunho_id=77, agent_id=AGENT):
+    def oferta(self, rascunho_id=77, agent_id=AGENT, dia=DEPOIS):
         ofertas_rota_ddl(self.conn)
         self.conn.execute(
             "INSERT INTO ofertas_rota (rascunho_id, data_alvo, resumo_json, agent_ids_elegiveis, criado_em) "
             "VALUES (?, ?, ?, ?, 'x')",
-            (rascunho_id, AMANHA.isoformat(), json.dumps({"regiao": "ZONA SUL", "total_paradas": 8}),
+            (rascunho_id, dia.isoformat(), json.dumps({"regiao": "ZONA SUL", "total_paradas": 8}),
              json.dumps([agent_id])))
         self.conn.commit()
 
@@ -390,7 +391,7 @@ class TestOfertasEDespesas(Base):
                                return_value={"valor_aproximado": 1350.5, "saida": "07:00", "paradas": ["x"]}) as det:
             r = fer.consultar_ofertas(self.ctx())
         det.assert_called_once_with(self.conn, AGENT, 77, "chave-falsa")
-        self.assertEqual(r, {"abertas": [{"dia": "29/12/2026 (terça-feira)", "regiao": "ZONA SUL", "entregas": 8,
+        self.assertEqual(r, {"abertas": [{"dia": "30/12/2026 (quarta-feira)", "regiao": "ZONA SUL", "entregas": 8,
                                           "saida": "07:00", "valor": "R$ 1.350,50", "situacao": "ABERTA"}],
                              "minhas": []})
 
@@ -399,6 +400,10 @@ class TestOfertasEDespesas(Base):
         with mock.patch.object(oferta_detalhe, "detalhe") as det:
             self.assertIsNone(fer.consultar_ofertas(self.ctx())["abertas"][0]["valor"])
         det.assert_not_called()
+
+    def test_oferta_de_dia_em_que_ele_ja_tem_rota_nao_aparece(self):
+        self.oferta(dia=AMANHA)   # mesma regra do app: quem ja tem rota no dia nao ve a oferta (Hugo, 27/12)
+        self.assertEqual(fer.consultar_ofertas(self.ctx()), {"abertas": [], "minhas": []})
 
     def test_oferta_de_outro_motorista_nao_aparece(self):
         self.oferta(agent_id=OUTRO_AGENT)
