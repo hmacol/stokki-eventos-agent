@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS agente_casos (
     situacao_abertura TEXT NOT NULL, marco_abertura INTEGER, motivo_abertura TEXT,
     ultima_situacao TEXT NOT NULL, ultimo_marco INTEGER,
     aberto_em TEXT NOT NULL, fechado_em TEXT,
-    fecho TEXT,                           -- ENTREGUE_NA_DATA | ENTREGUE_FORA_DA_DATA | VOLTOU_AO_PRAZO | SEM_DATA | CANCELADO | RETIRADO | SEM_REGISTRO | ATRASADO_ANTIGO
+    fecho TEXT,                           -- ENTREGUE_NA_DATA | ENTREGUE_FORA_DA_DATA | ENTREGUE | VOLTOU_AO_PRAZO | SEM_DATA | CANCELADO | RETIRADO | SEM_REGISTRO | ATRASADO_ANTIGO
     ciente_ate TEXT, ciente_motivo TEXT, ciente_por TEXT, ciente_em TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agente_casos_aberto ON agente_casos(codigo_base) WHERE fechado_em IS NULL;

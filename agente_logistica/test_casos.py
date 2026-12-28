@@ -3,6 +3,7 @@
 Testes do caso por pedido em risco, num banco temporario. Rodar (da raiz):
     py -3.11 -m unittest agente_logistica.test_casos -v
 """
+import json
 import sys
 import tempfile
 import unittest
@@ -73,8 +74,7 @@ class TestCasos(unittest.TestCase):
             ("INTERNO", "EM_RISCO", 2, "sem motorista", "EM_RISCO", 2, "2026-11-10 09:00:00", None))
         [linha] = caso["diario"]
         self.assertEqual(linha["tipo"], "ABERTURA")
-        for trecho in ("EM_RISCO", "2", "sem motorista"):
-            self.assertIn(trecho, linha["texto"])
+        self.assertEqual(linha["texto"], "Caso aberto: em risco. sem motorista")
         [aberto] = casos.abertos(self.conn)
         self.assertEqual(
             (aberto["id"], aberto["codigo_base"], aberto["situacao"], aberto["marco"], aberto["data_vigente"],
@@ -112,7 +112,7 @@ class TestCasos(unittest.TestCase):
         caso = self._caso()
         self.assertEqual((caso["ultima_situacao"], caso["ultimo_marco"], caso["marco_abertura"]), ("EM_RISCO", 3, 1))
         self.assertEqual(self._tipos(), ["ABERTURA", "SITUACAO"])
-        self.assertIn("rota nao saiu", caso["diario"][1]["texto"])
+        self.assertEqual(caso["diario"][1]["texto"], "Mudou para em risco: rota nao saiu")
 
     def test_insucesso_no_meio_do_caso_troca_o_trilho(self):
         self._abrir()
@@ -143,6 +143,25 @@ class TestCasos(unittest.TestCase):
             resultado = self._sincronizar()
         self.assertEqual((len(resultado["abertos"]), resultado["erros"]), (1, 1))
         self.assertEqual([c["codigo_base"] for c in casos.abertos(self.conn)], ["PS-2"])
+
+    def test_textos_do_diario_nao_trazem_codigo_interno(self):
+        self._situacao("PS-1", "EM_RISCO", 2, motivo=None)
+        self._sincronizar()
+        self._situacao("PS-1", "ATRASADO", motivo=None, insucesso_em=NOVO)
+        self._sincronizar()
+        self._situacao("PS-1", "NO_PRAZO", motivo="na rota de amanha", insucesso_em=NOVO)
+        self._sincronizar()
+        diario = self._caso()["diario"]
+        self.assertEqual(
+            [d["texto"] for d in diario],
+            ["Caso aberto: em risco.", "Mudou para atrasado", "Teve insucesso na entrega.",
+             "Mudou para no prazo: na rota de amanha", "Caso encerrado: voltou ao prazo."])
+        for linha in diario:
+            for codigo in ("EM_RISCO", "ATRASADO", "NO_PRAZO", "INSUCESSO", "INTERNO", "VOLTOU_AO_PRAZO", "marco"):
+                self.assertNotIn(codigo, linha["texto"])
+        dados = [json.loads(d["dados"]) for d in diario]
+        self.assertEqual(dados[0], {"situacao": "EM_RISCO", "marco": 2})
+        self.assertEqual(dados[-1], {"fecho": "VOLTOU_AO_PRAZO"})
 
     # ── fechar ───────────────────────────────────────────────────────────
 
@@ -194,6 +213,13 @@ class TestCasos(unittest.TestCase):
         self.assertEqual(len(self._sincronizar()["fechados"]), 5)
         for base, (_, _, fecho) in esperado.items():
             self._assert_fechado(fecho, base)
+
+    def test_entregue_sem_data_vigente_fecha_como_entregue(self):
+        self._abrir()
+        self._desfecho("PS-1", "ENTREGUE", None)
+        self._sincronizar()
+        self._assert_fechado("ENTREGUE")
+        self.assertEqual(self._caso()["diario"][-1]["texto"], "Caso encerrado: entregue.")
 
     def test_linha_sumiu_sem_desfecho_fica_aberto(self):
         caso_id = self._abrir()

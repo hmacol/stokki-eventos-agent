@@ -18,15 +18,18 @@ logger = logging.getLogger("agente_logistica.casos")
 INTERNO, INSUCESSO = "INTERNO", "INSUCESSO"
 MAX_DIAS_CIENTE = 30
 _CHAVE_LIGADO = "casos_ligado_em"
-_FECHOS = {
+# o que a equipe le no lugar do codigo (diario e tela)
+ROTULO_SITUACAO = {"EM_RISCO": "em risco", "ATRASADO": "atrasado", "NO_PRAZO": "no prazo", "SEM_DATA": "sem data"}
+ROTULO_FECHO = {
     "ENTREGUE_NA_DATA": "entregue na data",
     "ENTREGUE_FORA_DA_DATA": "entregue fora da data",
+    "ENTREGUE": "entregue",   # sem data vigente: nao da pra dizer se foi na data
     "VOLTOU_AO_PRAZO": "voltou ao prazo",
-    "SEM_DATA": "ficou sem data",
+    "SEM_DATA": "ficou sem data devida",
     "CANCELADO": "pedido cancelado",
     "RETIRADO": "pedido retirado",
-    "SEM_REGISTRO": "saiu da lista sem registro do que houve",
-    "ATRASADO_ANTIGO": f"atrasado há mais de {consulta.DIAS_ATRASADO_ANTIGO} dias",
+    "SEM_REGISTRO": "saiu do acompanhamento sem registro de entrega",
+    "ATRASADO_ANTIGO": f"atrasado há mais de {consulta.DIAS_ATRASADO_ANTIGO} dias (segue na aba dos antigos)",
 }
 
 
@@ -54,19 +57,25 @@ def sincronizar(conn: sqlite3.Connection, agora: datetime, ligado: datetime,
     for base in sorted(situacoes.keys() | casos.keys()):
         linha, caso = situacoes.get(base), casos.get(base)
         try:
+            aberto = fechado = None
             with conn:
                 if caso is None:
                     if _deve_abrir(linha, ligado, corte):
-                        resultado["abertos"].append(_abrir(conn, linha, agora))
+                        aberto = _abrir(conn, linha, agora)
                 elif linha is None:
                     if _fechar_pelo_desfecho(conn, caso, agora):
-                        resultado["fechados"].append(caso["id"])
+                        fechado = caso["id"]
                 else:
                     _acompanhar(conn, caso, linha, agora)
                     fecho = _fecho_pela_situacao(linha, corte)
                     if fecho and caso["id"] not in com_pendencia:
                         _fechar(conn, caso["id"], fecho, agora)
-                        resultado["fechados"].append(caso["id"])
+                        fechado = caso["id"]
+            # so conta depois do commit: se ele falhar, o pedido entra em `erros`
+            if aberto:
+                resultado["abertos"].append(aberto)
+            if fechado:
+                resultado["fechados"].append(fechado)
         except Exception:  # noqa: BLE001 - um pedido com problema nao derruba a rodada
             logger.exception(f"{base}: erro ao atualizar o caso, fica como estava")
             resultado["erros"] += 1
@@ -84,10 +93,8 @@ def _deve_abrir(linha: sqlite3.Row, ligado: datetime, corte: str) -> bool:
     return bool(linha["sensivel"]) or datetime.strptime(linha["desde"], banco.FMT) > ligado
 
 
-def _descricao(linha: sqlite3.Row) -> str:
-    marco = f", marco {linha['marco']}" if linha["marco"] is not None else ""
-    motivo = f": {linha['motivo']}" if linha["motivo"] else ""
-    return f"{linha['situacao']}{marco}{motivo}"
+def _dados_situacao(linha: sqlite3.Row) -> dict:
+    return {"situacao": linha["situacao"], "marco": linha["marco"]}
 
 
 def _abrir(conn: sqlite3.Connection, linha: sqlite3.Row, agora: datetime) -> int:
@@ -96,7 +103,9 @@ def _abrir(conn: sqlite3.Connection, linha: sqlite3.Row, agora: datetime) -> int
         "ultima_situacao, ultimo_marco, aberto_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (linha["codigo_base"], INSUCESSO if linha["insucesso_em"] else INTERNO, linha["situacao"], linha["marco"],
          linha["motivo"], linha["situacao"], linha["marco"], banco.agora_txt(agora))).lastrowid
-    registrar(conn, caso_id, "ABERTURA", f"Caso aberto. {_descricao(linha)}", agora)
+    motivo = f" {linha['motivo']}" if linha["motivo"] else ""
+    registrar(conn, caso_id, "ABERTURA", f"Caso aberto: {ROTULO_SITUACAO[linha['situacao']]}.{motivo}", agora,
+              _dados_situacao(linha))
     return caso_id
 
 
@@ -104,11 +113,13 @@ def _acompanhar(conn: sqlite3.Connection, caso: sqlite3.Row, linha: sqlite3.Row,
     if (linha["situacao"], linha["marco"]) != (caso["ultima_situacao"], caso["ultimo_marco"]):
         conn.execute("UPDATE agente_casos SET ultima_situacao = ?, ultimo_marco = ? WHERE id = ?",
                      (linha["situacao"], linha["marco"], caso["id"]))
-        registrar(conn, caso["id"], "SITUACAO", f"Situação mudou. {_descricao(linha)}", agora)
+        motivo = f": {linha['motivo']}" if linha["motivo"] else ""
+        registrar(conn, caso["id"], "SITUACAO", f"Mudou para {ROTULO_SITUACAO[linha['situacao']]}{motivo}", agora,
+                  _dados_situacao(linha))
     if linha["insucesso_em"] and caso["trilho"] == INTERNO:
         conn.execute("UPDATE agente_casos SET trilho = ? WHERE id = ?", (INSUCESSO, caso["id"]))
         motivo = f": {linha['insucesso_motivo']}" if linha["insucesso_motivo"] else "."
-        registrar(conn, caso["id"], "TRILHO", f"Houve insucesso na entrega{motivo}", agora)
+        registrar(conn, caso["id"], "TRILHO", f"Teve insucesso na entrega{motivo}", agora, {"trilho": INSUCESSO})
 
 
 def _fecho_pela_situacao(linha: sqlite3.Row, corte: str) -> str | None:
@@ -127,7 +138,7 @@ def _fechar_pelo_desfecho(conn: sqlite3.Connection, caso: sqlite3.Row, agora: da
         return False
     fecho = achado["desfecho"]
     if fecho == "ENTREGUE":
-        fecho = "ENTREGUE_NA_DATA" if achado["na_data_vigente"] == 1 else "ENTREGUE_FORA_DA_DATA"
+        fecho = {1: "ENTREGUE_NA_DATA", 0: "ENTREGUE_FORA_DA_DATA"}.get(achado["na_data_vigente"], "ENTREGUE")
     _fechar(conn, caso["id"], fecho, agora)
     return True
 
@@ -135,7 +146,7 @@ def _fechar_pelo_desfecho(conn: sqlite3.Connection, caso: sqlite3.Row, agora: da
 def _fechar(conn: sqlite3.Connection, caso_id: int, fecho: str, agora: datetime) -> None:
     conn.execute("UPDATE agente_casos SET fechado_em = ?, fecho = ? WHERE id = ?",
                  (banco.agora_txt(agora), fecho, caso_id))
-    registrar(conn, caso_id, "ENCERRAMENTO", f"Caso encerrado: {_FECHOS.get(fecho, fecho)}.", agora)
+    registrar(conn, caso_id, "ENCERRAMENTO", f"Caso encerrado: {ROTULO_FECHO[fecho]}.", agora, {"fecho": fecho})
 
 
 def abertos(conn: sqlite3.Connection) -> list[dict]:
