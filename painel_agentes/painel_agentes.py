@@ -4990,7 +4990,7 @@ def api_divulgar_rota_enviar():
 def api_divulgar_rota_grupo():
     """Marca (ou desmarca) um grupo do WhatsApp como grupo de motoristas."""
     def acao(dv, conn, config, usuario, body):
-        dv.marcar_grupo(conn, str(body["grupo_id"]), str(body.get("nome") or ""), bool(body["ativo"]), usuario)
+        dv.marcar_grupo(conn, str(body["grupo_id"]), str(body.get("nome") or ""), bool(body["ativo"]), usuario, tipo=body.get("tipo"))
         return {}
     return _divulgacao_grupos(acao)
 

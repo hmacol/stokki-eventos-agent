@@ -62,6 +62,7 @@ MAX_VISITAS = 5000          # teto do contador de aberturas do link por publicac
 MAX_POR_IP = 3              # reservas (ou entradas na fila) do mesmo IP por publicacao da rota
 MAX_GRUPOS_RODADA = 3       # o gateway espera 20 s entre envios e a rodada e de minuto em minuto
 MAX_TENTATIVAS_GRUPO = 3
+TIPOS_GRUPO = ("INTERNO", "ESPORADICO")   # motoristas da casa e de fora (Hugo, 28/12)
 
 # reserva
 ATIVA, CADASTRO, CONFIRMADA, EXPIRADA, LIBERADA, ENCERRADA = "ATIVA", "CADASTRO", "CONFIRMADA", "EXPIRADA", "LIBERADA", "ENCERRADA"
@@ -88,6 +89,8 @@ def ligada(config: dict | None) -> bool:
 def _garantir(conn: sqlite3.Connection) -> None:
     conn.execute("""CREATE TABLE IF NOT EXISTS divulgacao_grupos (
         grupo_id TEXT PRIMARY KEY, nome TEXT, ativo INTEGER NOT NULL DEFAULT 1, atualizado_em TEXT, atualizado_por TEXT)""")
+    if "tipo" not in [c[1] for c in conn.execute("PRAGMA table_info(divulgacao_grupos)")]:
+        conn.execute("ALTER TABLE divulgacao_grupos ADD COLUMN tipo TEXT NOT NULL DEFAULT ''")
     conn.execute("""CREATE TABLE IF NOT EXISTS divulgacao_envios (
         id INTEGER PRIMARY KEY AUTOINCREMENT, oferta_id INTEGER NOT NULL, versao TEXT NOT NULL, grupo_id TEXT NOT NULL,
         grupo_nome TEXT, texto TEXT NOT NULL, situacao TEXT NOT NULL DEFAULT 'PENDENTE', motivo TEXT,
@@ -559,18 +562,25 @@ def grupos(conn: sqlite3.Connection, config: dict | None, listar=None) -> list[d
     brutos = listar((config or {}).get("whatsapp_notificacoes") or {})
     if brutos is None:
         return None
-    marcados = {r["grupo_id"] for r in conn.execute("SELECT grupo_id FROM divulgacao_grupos WHERE ativo = 1")}
-    saida = [{"id": str(g["id"]), "nome": str(g.get("name") or g["id"]), "marcado": str(g["id"]) in marcados}
+    salvos = {r["grupo_id"]: r for r in conn.execute("SELECT grupo_id, ativo, tipo FROM divulgacao_grupos")}
+    saida = [{"id": str(g["id"]), "nome": str(g.get("name") or g["id"]),
+              "marcado": bool(str(g["id"]) in salvos and salvos[str(g["id"])]["ativo"]),
+              "tipo": salvos[str(g["id"])]["tipo"] if str(g["id"]) in salvos else ""}
              for g in brutos if isinstance(g, dict) and g.get("id")]
     return sorted(saida, key=lambda g: g["nome"].lower())
 
 
-def marcar_grupo(conn: sqlite3.Connection, grupo_id: str, nome: str, ativo: bool, usuario: str) -> None:
+def marcar_grupo(conn: sqlite3.Connection, grupo_id: str, nome: str, ativo: bool, usuario: str,
+                 tipo: str | None = None) -> None:
+    """`tipo` None mantem o que esta gravado; "" volta pra sem tipo."""
+    if tipo not in (None, "", *TIPOS_GRUPO):
+        raise ValueError("tipo de grupo desconhecido")
     _garantir(conn)
-    conn.execute("INSERT INTO divulgacao_grupos (grupo_id, nome, ativo, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?) "
-                 "ON CONFLICT(grupo_id) DO UPDATE SET nome = excluded.nome, ativo = excluded.ativo, "
+    conn.execute("INSERT INTO divulgacao_grupos (grupo_id, nome, ativo, tipo, atualizado_em, atualizado_por) "
+                 "VALUES (?, ?, ?, COALESCE(?, ''), ?, ?) "
+                 "ON CONFLICT(grupo_id) DO UPDATE SET nome = excluded.nome, ativo = excluded.ativo, tipo = COALESCE(?, tipo), "
                  "atualizado_em = excluded.atualizado_em, atualizado_por = excluded.atualizado_por",
-                 (str(grupo_id), str(nome or grupo_id)[:120], int(bool(ativo)), banco.agora(), usuario))
+                 (str(grupo_id), str(nome or grupo_id)[:120], int(bool(ativo)), tipo, banco.agora(), usuario, tipo))
     conn.commit()
 
 

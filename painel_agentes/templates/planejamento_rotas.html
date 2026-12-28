@@ -1548,6 +1548,10 @@
   .modal-divulgar .divulgar-cabeca { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .modal-divulgar .divulgar-link { background: none; border: none; padding: 2px 0; color: var(--acento-texto); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .modal-divulgar .divulgar-link[hidden] { display: none; }
+  .modal-divulgar .divulgar-atalhos { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 8px; }
+  .modal-divulgar .divulgar-atalhos[hidden] { display: none; }
+  .modal-divulgar .divulgar-lista select { flex: none; width: auto; margin: 0; font: inherit; font-size: 12px; font-weight: 400; padding: 3px 6px;
+    border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo); color: inherit; }
   .modal-divulgar .nota { font-size: 12px; color: var(--texto-suave); margin: 8px 0 0; }
   @media (max-width: 760px) { .modal-divulgar .divulgar-colunas { grid-template-columns: 1fr; } }
   .modal-divulgar-carro .divulgar-carros { border: 1px solid var(--borda); border-radius: 8px; }
@@ -2379,6 +2383,10 @@
       <div>
         <div class="divulgar-cabeca">
           <h3 id="divulgar-titulo-lista">Grupos de motoristas</h3>
+        </div>
+        <div class="divulgar-atalhos" id="divulgar-atalhos">
+          <button type="button" class="divulgar-link" data-tipo="INTERNO">Marcar internos</button>
+          <button type="button" class="divulgar-link" data-tipo="ESPORADICO">Marcar esporádicos</button>
           <button type="button" class="divulgar-link" id="divulgar-todos">Marcar todos</button>
         </div>
         <div class="divulgar-lista" id="divulgar-lista"></div>
@@ -6839,7 +6847,7 @@
 
     document.getElementById("divulgar-titulo-lista").textContent = divulgar.gerenciando ? "Grupos do WhatsApp da Fresh Log" : "Grupos de motoristas";
     document.getElementById("divulgar-gerenciar").textContent = divulgar.gerenciando ? "Voltar pra divulgação" : "Escolher quais grupos são de motoristas";
-    document.getElementById("divulgar-todos").hidden = divulgar.gerenciando;
+    document.getElementById("divulgar-atalhos").hidden = divulgar.gerenciando;
     lista.innerHTML = "";
     if (d.grupos === null) {
       lista.innerHTML = `<label style="cursor:default">O WhatsApp não respondeu agora e a lista de grupos não veio. Feche e abra de novo em instantes, ou use Copiar mensagem.</label>`;
@@ -6857,6 +6865,7 @@
       const linha = document.createElement("label");
       const caixa = document.createElement("input");
       caixa.type = "checkbox";
+      let seletor = null;
       if (divulgar.gerenciando) {
         caixa.checked = g.marcado;
         caixa.addEventListener("change", async () => {
@@ -6865,9 +6874,25 @@
             await postJSON("/api/planejamento/divulgar-rota/grupo", { grupo_id: g.id, nome: g.nome, ativo: caixa.checked });
             g.marcado = caixa.checked;
             if (!g.marcado) divulgar.marcados.delete(g.id);
+            desenharDivulgar();
           } catch (e) { alert(`Não deu pra marcar o grupo: ${e.message}`); caixa.checked = g.marcado; }
           caixa.disabled = false;
         });
+        if (g.marcado) {
+          seletor = document.createElement("select");
+          seletor.setAttribute("aria-label", `Tipo do grupo ${g.nome}`);
+          [["", "sem tipo"], ["INTERNO", "Internos"], ["ESPORADICO", "Esporádicos"]]
+            .forEach(([valor, rotulo]) => seletor.add(new Option(rotulo, valor)));
+          seletor.value = g.tipo;
+          seletor.addEventListener("change", async () => {
+            seletor.disabled = true;
+            try {
+              await postJSON("/api/planejamento/divulgar-rota/grupo", { grupo_id: g.id, nome: g.nome, ativo: true, tipo: seletor.value });
+              g.tipo = seletor.value;
+            } catch (e) { alert(`Não deu pra gravar o tipo: ${e.message}`); seletor.value = g.tipo; }
+            seletor.disabled = false;
+          });
+        }
       } else {
         caixa.checked = !jaFoi && divulgar.marcados.has(g.id);
         caixa.disabled = !!jaFoi;
@@ -6880,13 +6905,16 @@
       texto.style.cssText = "flex:1; min-width:0; font-weight:600;";
       texto.textContent = g.nome;
       const detalhe = document.createElement("small");
-      detalhe.textContent = divulgar.gerenciando ? (g.marcado ? "grupo de motoristas" : "não recebe divulgação") : situacaoGrupoDivulgacao(envio);
+      const nomeTipo = { INTERNO: "Internos", ESPORADICO: "Esporádicos" }[g.tipo];
+      detalhe.textContent = divulgar.gerenciando ? (g.marcado ? "grupo de motoristas" : "não recebe divulgação")
+        : [nomeTipo, situacaoGrupoDivulgacao(envio)].filter(Boolean).join(" · ");
       texto.appendChild(detalhe);
       linha.append(caixa, texto);
+      if (seletor) linha.appendChild(seletor);
       lista.appendChild(linha);
     }
     nota.textContent = divulgar.gerenciando
-      ? "Marque só os grupos de motoristas. Os outros grupos do número nunca recebem divulgação de rota."
+      ? "Marque só os grupos de motoristas e diga se cada um é de internos ou de esporádicos. Os outros grupos do número nunca recebem divulgação de rota."
       : "Aparecem aqui os grupos em que o WhatsApp da Fresh Log já está e que a equipe marcou como grupo de motoristas.";
     rotuloEnviarDivulgar();
   }
@@ -6991,6 +7019,17 @@
       .forEach(g => divulgar.marcados.add(g.id));
     desenharDivulgar();
   });
+  // atalhos por tipo (Hugo, 28/12): deixam marcado SO o tipo clicado, sem sobrar marcacao anterior; nao enviam nada
+  document.querySelectorAll("#divulgar-atalhos [data-tipo]").forEach(botao => botao.addEventListener("click", () => {
+    const d = divulgar.dados;
+    const doTipo = (d.grupos || []).filter(g => g.marcado && g.tipo === botao.dataset.tipo);
+    if (!doTipo.length) {
+      alert("Nenhum grupo com esse tipo ainda. Indique em \"Escolher quais grupos são de motoristas\".");
+      return;
+    }
+    divulgar.marcados = new Set(doTipo.filter(g => !(d.envios[g.id] && ["ENVIADO", "PENDENTE"].includes(d.envios[g.id].situacao))).map(g => g.id));
+    desenharDivulgar();
+  }));
   document.getElementById("divulgar-copiar").addEventListener("click", async () => {
     const aviso = document.getElementById("divulgar-copiada");
     try {

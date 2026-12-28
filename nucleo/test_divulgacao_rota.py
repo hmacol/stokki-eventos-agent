@@ -296,13 +296,31 @@ class TestDivulgacaoRota(unittest.TestCase):
             "Valor: R$ 524,42", oferta_detalhe.BENEFICIOS, "",                                  # sem dia de pagamento no grupo
             "Veja a rota completa e pegue:", "https://app.freshhub.com.br/motorista/r/3707-abc"])
 
+    def test_tipo_do_grupo_fica_gravado(self):
+        # "interno" e "esporadico" (Hugo, 28/12): a janela marca os grupos de um tipo de cada vez
+        listar = lambda _cfg: [{"id": "g1@g.us", "name": "Agregados"}]
+        tipo = lambda: dv.grupos(self.conn, CONFIG, listar)[0]["tipo"]
+        # tabela criada antes da coluna existir: ganha a coluna sem perder a marca
+        self.conn.execute("""CREATE TABLE divulgacao_grupos (grupo_id TEXT PRIMARY KEY, nome TEXT,
+                             ativo INTEGER NOT NULL DEFAULT 1, atualizado_em TEXT, atualizado_por TEXT)""")
+        self.conn.execute("INSERT INTO divulgacao_grupos (grupo_id, nome) VALUES ('g1@g.us', 'Agregados')")
+        self.assertEqual(tipo(), "")
+        dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo", tipo="ESPORADICO")
+        self.assertEqual(tipo(), "ESPORADICO")
+        dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", False, "hugo")          # desmarcar nao apaga o tipo
+        self.assertEqual(tipo(), "ESPORADICO")
+        dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo", tipo="")  # voltar pra "sem tipo"
+        self.assertEqual(tipo(), "")
+        with self.assertRaises(ValueError):
+            dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo", tipo="OUTRO")
+
     def test_envio_so_pra_grupo_marcado_e_uma_vez_por_publicacao(self):
         listar = lambda _cfg: [{"id": "g2@g.us", "name": "Vans SP"}, {"id": "g1@g.us", "name": "Agregados"}, {"id": "g3@g.us", "name": "Outro"}]
         dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo")
         dv.marcar_grupo(self.conn, "g2@g.us", "Vans SP", True, "hugo")
         self.assertEqual(dv.grupos(self.conn, CONFIG, listar),
-                         [{"id": "g1@g.us", "nome": "Agregados", "marcado": True}, {"id": "g3@g.us", "nome": "Outro", "marcado": False},
-                          {"id": "g2@g.us", "nome": "Vans SP", "marcado": True}])
+                         [{"id": "g1@g.us", "nome": "Agregados", "marcado": True, "tipo": ""}, {"id": "g3@g.us", "nome": "Outro", "marcado": False, "tipo": ""},
+                          {"id": "g2@g.us", "nome": "Vans SP", "marcado": True, "tipo": ""}])
         self.assertIsNone(dv.grupos(self.conn, CONFIG, lambda _cfg: None))               # gateway fora
 
         respostas = {"g1@g.us": "enviado", "g2@g.us": "nao_enviado"}

@@ -2051,7 +2051,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            Contador de aberturas do link (divulgacao_visitas): a pagina manda um id aleatorio do
                            navegador na carga; a janela mostra "N abriram o link" e as reservas feitas, e o card
                            da rota tambem, mesmo depois de escolhida (contadores -> rascunho.divulgacao).
-                           A equipe marca quais grupos do numero sao de motoristas (divulgacao_grupos); o pedido de
+                           A equipe marca quais grupos do numero sao de motoristas (divulgacao_grupos;
+                           coluna tipo INTERNO/ESPORADICO, com atalhos de marcacao na janela); o pedido de
                            envio vai pra fila (divulgacao_envios, um por grupo e por publicacao; nao repete) e o timer
                            infra/stokki-divulgacao-rotas.* (1 min) manda por notificar_whatsapp.despachar, origem
                            divulgacao_rota, teto api_motorista.divulgacao_rotas.teto_grupos (padrao 30/dia).

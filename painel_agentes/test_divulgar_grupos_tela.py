@@ -273,6 +273,14 @@ class TestDivulgarGruposTela(unittest.TestCase):
         self.assertIsNone(d["grupos"])
         self.assertIn("*Rota disponível", d["texto"])
 
+    def test_tipo_do_grupo_pela_rota(self):
+        self._logar()
+        corpo = {"grupo_id": "111@g.us", "nome": "Motoristas ZL", "ativo": True}
+        self.assertEqual(self._post("grupo", {**corpo, "tipo": "INTERNO"}).status_code, 200)
+        self.assertEqual(self._post("grupo", {**corpo, "tipo": "OUTRO"}).status_code, 400)
+        grupos = self._post("previa", {"rascunho_id": OFERTA}).get_json()["grupos"]
+        self.assertEqual({g["id"]: g["tipo"] for g in grupos}, {"111@g.us": "INTERNO", "222@g.us": "", "333@g.us": ""})
+
     def test_marca_grupo_e_so_grupo_marcado_entra_na_fila_de_envio(self):
         self._logar()
         self.assertEqual(self._post("grupo", {"grupo_id": "111@g.us", "nome": "Motoristas ZL", "ativo": True}).status_code, 200)
