@@ -854,8 +854,10 @@ def _avisar_tratativas(ctx: Contexto, tipo: str, responsavel: str, texto: str, *
         return recusa
     if tipo == "PERGUNTAR":
         _gravar(ctx, situacao="AGUARDANDO_EQUIPE")
-        if not ctx.gatilho.startswith(MOTIVO_TRATATIVAS):   # a propria cobranca nao abre outras duas
-            for minutos in tempos.MIN_COBRANCAS:
+        # a propria cobranca nao abre outras duas, nem a pergunta nova com cobranca ainda por sair
+        if not ctx.gatilho.startswith(MOTIVO_TRATATIVAS) \
+                and not casos.tem_lembrete_pendente(ctx.conn, ctx.caso["id"], (MOTIVO_TRATATIVAS,)):
+            for minutos in tempos.MIN_COBRANCAS_TRATATIVAS:
                 _lembrar(ctx, ctx.agora + timedelta(minutes=minutos), MOTIVO_TRATATIVAS)
     return {"ok": True}
 
@@ -943,6 +945,9 @@ def _executar(ctx: Contexto, nome: str, entrada: dict) -> dict:
         return _recusar(ctx, nome, "ferramenta desconhecida")
     if ctx.caso["situacao"] == "ENCERRADO" and nome not in _CONSULTAS:
         return _recusar(ctx, nome, "o caso ja esta encerrado")
+    if ctx.gatilho.startswith(MOTIVO_ACOMPANHAR) and nome not in _CONSULTAS and nome != "encerrar_caso":
+        return _recusar(ctx, nome, "o acompanhamento e em silencio: a equipe ja falou neste caso. So consulte o "
+                                   "sistema e, se ja foi resolvido, use encerrar_caso")
     cobranca = nome == "enviar_ao_embarcador" and _e_cobranca(ctx)   # fora do teto
     recusa = _recusa_pelo_teto(ctx, nome) if nome in travas.FERRAMENTAS_DO_TETO and not cobranca else None
     if recusa:

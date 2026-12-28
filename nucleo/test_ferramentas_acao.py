@@ -842,13 +842,22 @@ class TestTratativas(Base):
         self.assertTrue(texto.startswith("@5511900000001"))
         self.assertNotIn(LOGISTICA, str(self.eventos(ctx)))   # o caso vai para a IA: sem telefone
 
-    def test_perguntar_espera_a_equipe_e_agenda_7_e_14(self):
+    def test_perguntar_espera_a_equipe_e_agenda_15_e_30(self):
         ctx = self.ctx()
         fer.avisar_tratativas(ctx, "PERGUNTAR", "ATENDIMENTO", "Podem ver?")
         self.assertEqual(self.enviados[0][2], [ATENDIMENTO])
         self.assertEqual(self.caso(ctx)["situacao"], "AGUARDANDO_EQUIPE")
-        self.assertEqual([len(self.vencidos(m)) for m in (6, 7, 13, 14)], [0, 1, 1, 2])
-        self.assertEqual({l["motivo"] for l in self.vencidos(14)}, {"cobrar o Tratativas"})
+        self.assertEqual([len(self.vencidos(m)) for m in (14, 15, 29, 30)], [0, 1, 1, 2])
+        self.assertEqual({l["motivo"] for l in self.vencidos(30)}, {"cobrar o Tratativas"})
+
+    def test_pergunta_nova_com_cobranca_por_sair_nao_empilha_outras_duas(self):
+        ctx = self.ctx()
+        for texto in ("Podem ver?", "E o boleto?", "Ele segue esperando."):
+            fer.avisar_tratativas(ctx, "PERGUNTAR", "LOGISTICA", texto)
+        self.assertEqual(len(self.vencidos(600)), 2)
+        casos.cancelar_lembretes(self.conn, ctx.caso["id"], T0, fer.MOTIVO_TRATATIVAS)   # a equipe respondeu
+        fer.avisar_tratativas(ctx, "PERGUNTAR", "LOGISTICA", "Outra dúvida.")
+        self.assertEqual(len(self.vencidos(600)), 2)
 
     def test_cobrar_o_tratativas_nao_agenda_outras_cobrancas(self):
         fer.avisar_tratativas(replace(self.ctx(), gatilho="cobrar o Tratativas"), "PERGUNTAR", "LOGISTICA", "E aí?")
@@ -941,6 +950,17 @@ class TestExecutar(Base):
 
     def test_ferramenta_desconhecida(self):
         self.assertEqual(fer.executar(self.ctx(), "apagar_tudo", {}), {"recusado": "ferramenta desconhecida"})
+
+    def test_acompanhamento_so_aceita_consulta_e_encerramento(self):
+        ctx = replace(self.ctx(), gatilho=fer.MOTIVO_ACOMPANHAR + ": a equipe respondeu ha 30 minutos")
+        antes = self.caso(ctx)
+        for f in fer.ACOES:
+            if f["name"] != "encerrar_caso":
+                with self.subTest(f["name"]):
+                    self.assertIn("em silencio", fer.executar(ctx, f["name"], {})["recusado"])
+        self.assertEqual((self.caso(ctx), self.enviados, self.vencidos(600)), (antes, [], []))
+        self.assertEqual(fer.executar(ctx, "consultar_pedido", {"codigo": "PS-100"})["codigo"], "PS-100")
+        self.assertEqual(fer.executar(ctx, "encerrar_caso", {"desfecho": "RESOLVIDO"}), {"ok": True})
 
     def test_caso_encerrado_so_aceita_consulta(self):
         ctx = self.ctx()

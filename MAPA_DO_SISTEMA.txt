@@ -2224,6 +2224,11 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            encerra o que acabou. Só envia a grupo lido na rodada ou ao Tratativas, que fica com os
                            últimos 20 envios do dia. Possível resposta (fala sem dono certo
                            ou grupo que ficou sem leitura) ou fala da equipe: o relógio não libera, pede à equipe.
+                           Ajustes de 28/12 (primeira hora de sombra): no grupo do motorista o assunto novo entra no
+                           caso já aberto (um caso por conversa; entrega identificada pelo pedido tem o próprio caso);
+                           áudio do motorista não abre caso nem acorda o agente (ainda sem transcrição); com a equipe
+                           escrevendo no grupo do caso, a mensagem nova só acorda o agente depois de 5 min de silêncio
+                           dela; o acompanhamento de 30 min só consulta e encerra, sem escrever a ninguém.
                            --modo-teste só conta as mensagens
                            novas por papel. Config (seção assistente_whatsapp): numeros_equipe, grupos_piloto,
                            grupos_sombra, tratativas, teto_gasto_dia_usd (5), teto_diario. Teste: test_assistente_whatsapp.py.
@@ -2234,12 +2239,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            mesma rodada vai ao gateway por ele. Teste: test_ouvidos_whatsapp.py.
  casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
                            eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada.
+                           encerrar_parados (28/12): caso sem mensagem há 60 min e sem lembrete pendente encerra
+                           (SEM_NOVIDADE); parada com rota só encerra quando a rota termina.
                            Teste: test_casos_whatsapp.py.
  regras_assistente.py      Texto de regras do agente do assistente (27/12): o inicial é o anexo A do desenho; cada edição
                           vira linha nova em assistente_regras (histórico) e vale a última. Não envia nada.
                           Teste: test_regras_assistente.py.
  tempos_assistente.py      Relógio do agente do assistente (26/12): quando cobrar o embarcador (7/14 min; fila nível 3 a
                            cada 30 min e nível 4 a cada 1 h) e quando o motorista pode ser liberado sem resposta (21).
+                           Tempos da conversa (28/12): cobrança do Tratativas aos 15 e 30 min, 5 min de silêncio da
+                           equipe e 60 min sem mensagem para encerrar.
                            Funções puras. Teste: test_tempos_assistente.py.
  travas_assistente.py      Travas do agente do assistente (26/12), conferidas antes de virar envio: palavra de cobranca
                            ao embarcador, ordem final por base (retorno e parcial só com a palavra do embarcador

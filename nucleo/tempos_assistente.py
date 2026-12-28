@@ -13,6 +13,10 @@ RELOGIOS = ("PADRAO", "FILA_N3", "FILA_N4", "FILA_PROVISORIO", "NOTA_SEM_PEDIDO"
 MIN_COBRANCAS = (7, 14)
 MIN_SEM_RESPOSTA = 21
 MIN_FILA = {"FILA_N3": 30, "FILA_N4": 60}
+# Tempos da conversa (Hugo, 28/12/2026), fora do relogio do embarcador:
+MIN_COBRANCAS_TRATATIVAS = (15, 30)   # pergunta sem resposta no Tratativas: quando perguntar de novo
+MIN_SILENCIO_EQUIPE = 5               # a equipe escreveu no grupo: mensagem nova so acorda o agente depois desse silencio
+MIN_SEM_MENSAGEM = 60                 # caso sem mensagem de ninguem e sem nada agendado: encerra
 # So nestes o silencio do embarcador libera o motorista; nos outros decide a equipe (ou so a fila anda).
 _LIBERAM = ("PADRAO", "NOTA_SEM_PEDIDO")
 

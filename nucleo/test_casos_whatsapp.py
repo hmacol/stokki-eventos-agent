@@ -163,18 +163,33 @@ class TestLembretes(Base):
 
 
 class TestParados(Base):
-    def test_parados_ha_4_horas_encerram_so_interno_e_embarcador(self):
+    def test_sem_mensagem_ha_60_minutos_encerra_menos_a_parada_com_rota(self):
         i = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
-        p = casos.abrir(self.conn, tipo="PARADA", grupo_id="g1", assunto="y", agora=T0, parada_id=7)
-        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=4, minutes=1)), [i])
-        self.assertEqual(casos.obter(self.conn, p)["situacao"], "ABERTO")
-
-    def test_as_4_horas_contam_do_ultimo_evento(self):
         e = casos.abrir(self.conn, tipo="EMBARCADOR", grupo_id="g1", assunto="x", agora=T0)
-        casos.registrar_evento(self.conn, e, "MENSAGEM", T0 + timedelta(hours=2))
-        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=5)), [])
-        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=6)), [e])
+        sem_rota = casos.abrir(self.conn, tipo="PARADA", grupo_id="g1", assunto="y", agora=T0)
+        com_rota = casos.abrir(self.conn, tipo="PARADA", grupo_id="g1", assunto="y", agora=T0, parada_id=7, rota_id=3)
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=59)), [])
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=60)), [i, e, sem_rota])
+        self.assertEqual(casos.obter(self.conn, i)["desfecho"], "SEM_NOVIDADE")
+        self.assertEqual(casos.obter(self.conn, com_rota)["situacao"], "ABERTO")
+
+    def test_os_60_minutos_contam_da_ultima_mensagem_e_nao_do_que_o_agente_fez(self):
+        e = casos.abrir(self.conn, tipo="EMBARCADOR", grupo_id="g1", assunto="x", agora=T0)
+        casos.registrar_evento(self.conn, e, "MENSAGEM", T0 + timedelta(minutes=30), papel="EMBARCADOR")
+        for tipo in ("GATILHO", "ACAO", "NOTA"):   # cobranca ao Tratativas, nota: nao sao conversa
+            casos.registrar_evento(self.conn, e, tipo, T0 + timedelta(minutes=50), papel="ASSISTENTE")
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=89)), [])
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=90)), [e])
         self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=9)), [])
+
+    def test_caso_com_algo_agendado_ou_com_o_embarcador_por_informar_nao_encerra(self):
+        agendado = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
+        lembrete = casos.agendar_lembrete(self.conn, agendado, T0 + timedelta(hours=2), "relogio do embarcador")
+        por_informar = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
+        casos.atualizar(self.conn, por_informar, pendente_informar_embarcador=1)
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=3)), [])
+        casos.concluir_lembrete(self.conn, lembrete, T0 + timedelta(hours=3))
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=3)), [agendado])
 
 
 class TestGasto(Base):

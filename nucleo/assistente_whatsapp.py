@@ -7,6 +7,12 @@ Rotina do assistente do WhatsApp (27/12/2026): le as mensagens novas dos grupos 
 vencidos e encerra o que acabou. Quem conversa e decide e o agente, pelas ferramentas; aqui so se decide quando
 ele e chamado.
 
+Quando ele NAO e chamado (28/12/2026, depois da primeira hora de sombra): no grupo do motorista o assunto novo entra
+no caso ja aberto (um caso por conversa); audio do motorista nao abre caso nem acorda o agente (ainda nao ha
+transcricao; a equipe ouve); enquanto a equipe conversa no grupo do caso, a mensagem nova espera
+tempos.MIN_SILENCIO_EQUIPE de silencio dela; e o caso sem mensagem ha tempos.MIN_SEM_MENSAGEM, sem nada agendado,
+encerra.
+
 Com assistente_whatsapp.envio_real desligada (sombra) nada e enviado: as ferramentas so registram o que diriam. O
 caso nao atravessa a troca entre sombra e envio real: e encerrado na primeira rodada do outro modo. A leitura e
 sempre dos ultimos 15 minutos, e o registro em ouvidos_mensagens impede tratar a mesma mensagem duas vezes. Rede
@@ -440,15 +446,19 @@ class _Rodada:
             if esperando:
                 return [{"mensagens": [m["wa_id"] for m in novas], "destino": "CASO", "caso_id": caso_id,
                          "codigo": ""} for caso_id in esperando]
-        do_dono = [m["wa_id"] for m in novas if m["papel"] == grupo["papel"]]
-        if not do_dono:
-            return []
+        do_dono = [m for m in novas if m["papel"] == grupo["papel"]]
         aberto = next((caso["id"] for caso in abertos if caso["assunto"] == ASSUNTO_FALHA_TRIAGEM), None)
-        return [{"mensagens": do_dono, "destino": "CASO" if aberto else "NOVO", "caso_id": aberto or -1,
+        if not do_dono or not aberto and all(agente.nao_abre_caso(m) for m in do_dono):
+            return []
+        return [{"mensagens": [m["wa_id"] for m in do_dono], "destino": "CASO" if aberto else "NOVO",
+                 "caso_id": aberto or -1,
                  "tipo": "EMBARCADOR" if grupo["papel"] == "EMBARCADOR" else "INTERNO",
                  "assunto": ASSUNTO_FALHA_TRIAGEM, "codigo": ""}]
 
     def _abrir(self, grupo: dict, item: dict) -> int:
+        """O caso do assunto novo. No grupo do motorista e um caso por conversa: o assunto entra no caso aberto em que
+        se falou por ultimo, em vez de abrir outro. Problema de entrega so se junta a caso de parada que ainda nao
+        achou a parada: a entrega identificada tem o proprio caso, com o embarcador dela."""
         dados = {"codigo": (normalizar_codigo(item["codigo"]) or "").split(", ")[0] or None}
         if grupo["papel"] == "EMBARCADOR":
             dados["grupo_embarcador_id"] = grupo["grupo_id"]
@@ -456,6 +466,11 @@ class _Rodada:
             dados["agent_id"] = grupo["motorista"]["agent_id"]
             if item["tipo"] == "PARADA" and dados["codigo"]:
                 dados |= self._parada_em_rota(grupo, dados["codigo"])
+            if not dados.get("parada_id"):
+                da_conversa = [caso for caso in casos.abertos_do_grupo(self.conn, grupo["grupo_id"])
+                               if item["tipo"] != "PARADA" or caso["tipo"] == "PARADA" and not caso["parada_id"]]
+                if da_conversa:
+                    return max(da_conversa, key=lambda caso: (caso["atualizado_em"], caso["id"]))["id"]
         return casos.abrir(self.conn, tipo=item["tipo"], grupo_id=grupo["grupo_id"], assunto=item["assunto"],
                            agora=self.hora(), simulado=not self.envio_real, **dados)
 
@@ -523,7 +538,8 @@ class _Rodada:
     def _por_ver(self) -> list[int]:
         """Casos abertos com mensagem (ou possivel resposta) que nenhuma rodada do agente viu: chegou depois do ultimo
         GATILHO (gravado no comeco da rodada dele) ou ERRO. Fala da equipe so acorda quando veio do Tratativas ou
-        quando nao se sabe se e deste caso."""
+        quando nao se sabe se e deste caso. Audio do motorista nao acorda: ninguem o transcreve ainda, e o agente so
+        responderia que nao ouve."""
         casos.garantir_tabelas(self.conn)
         ouvidos.garantir_tabelas(self.conn)
         return [r[0] for r in self.conn.execute(
@@ -531,6 +547,7 @@ class _Rodada:
             f"WHERE c.situacao != 'ENCERRADO' AND e.tipo IN ('MENSAGEM', '{EVENTO_BURACO}') "
             "AND e.id > COALESCE((SELECT MAX(v.id) "
             "FROM assistente_eventos v WHERE v.caso_id = e.caso_id AND v.tipo IN ('GATILHO', 'ERRO')), 0) "
+            "AND NOT (e.papel = 'MOTORISTA' AND COALESCE(json_extract(e.dados_json, '$.tipo'), '') = 'audio') "
             "AND (e.papel != 'EQUIPE' OR json_extract(e.dados_json, '$.possivel_resposta') "
             "OR EXISTS (SELECT 1 FROM ouvidos_mensagens m WHERE m.wa_id = e.wa_id "
             "AND m.grupo_id = ?)) GROUP BY e.caso_id ORDER BY MIN(e.id)",
@@ -549,8 +566,17 @@ class _Rodada:
             self.falha(f"caso {caso_id}", erro)
             self._pedir_ajuda(caso_id, erro)
             return
+        if self._equipe_conversando(caso):   # segue por ver: acorda na rodada em que ela ja estiver em silencio
+            return
         self.acordados.add(caso_id)
         self._rodar_caso(caso, GATILHO_MENSAGENS)
+
+    def _equipe_conversando(self, caso: dict) -> bool:
+        """Se alguem da equipe escreveu no grupo de origem do caso ha menos de tempos.MIN_SILENCIO_EQUIPE (em qualquer
+        assunto, com ou sem caso aberto na hora): quem esta la responde, e o agente so acompanha depois."""
+        ultima = ec._ler(self.conn.execute("SELECT MAX(quando) FROM ouvidos_mensagens WHERE grupo_id = ? "
+                                           "AND papel = 'EQUIPE'", (caso["grupo_id"],)).fetchone()[0])
+        return ultima is not None and self.hora() - ultima < timedelta(minutes=tempos.MIN_SILENCIO_EQUIPE)
 
     def _rodar_caso(self, caso: dict, gatilho: str, relidos: tuple = ()) -> bool:
         """Acorda o agente. Com o relogio correndo, rele antes os grupos em que se pode ter falado do caso (o do

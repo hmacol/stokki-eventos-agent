@@ -173,6 +173,28 @@ na tela (seção 11).
   interna; fim da rota para parada)**.
 - O que é guardado das mensagens: só o texto das que entraram em algum caso (decisão de 25/12, mantida).
 
+**Ajustes de 28/12, aprovados pelo Hugo depois da primeira hora de sombra** (27 casos, 23 deles de três
+motoristas; valem sobre o que está acima e sobre as seções 7 e 10):
+
+- **Um caso por conversa.** No grupo do motorista o assunto novo entra no caso aberto em que se falou por
+  último, em vez de abrir outro. Exceção **(escolha minha)**: a entrega identificada pelo pedido tem o
+  próprio caso, porque tem o próprio embarcador; problema de entrega sem pedido só se junta a caso de
+  parada que ainda não achou a parada. No grupo do embarcador continua um caso por assunto.
+- **Áudio do motorista não abre caso nem acorda o agente**, e o agente não responde a ele: a equipe ouve.
+  Vale até existir a transcrição, que passa a ser pré-requisito do envio real. Áudio do embarcador e da
+  equipe continua recebendo o pedido para escrever, uma vez por caso **(escolha minha)**.
+- **Silêncio enquanto a equipe conversa.** Se alguém da equipe escreveu no grupo de origem do caso há
+  menos de 5 minutos, a mensagem nova não acorda o agente; ele é chamado quando ela fica 5 minutos em
+  silêncio. Resposta da equipe no Tratativas e lembretes não esperam.
+- **Cobrança do Tratativas aos 15 e aos 30 minutos** da pergunta (eram 7 e 14), sem empilhar: pergunta
+  nova com cobrança ainda por sair não agenda outras duas. O acompanhamento de 30 minutos do caso que a
+  equipe assumiu só consulta o sistema e encerra o que já se resolveu; o programa recusa qualquer
+  mensagem nessa chamada.
+- **Caso sem mensagem de ninguém há 60 minutos encerra** (eram 4 horas sem evento). Ficam de fora o caso
+  com algo agendado (cobrança do embarcador, prazo de aguardar, pergunta ao Tratativas), o que falta
+  informar ao embarcador e a parada com rota, que segue encerrando quando a rota termina **(escolha
+  minha: a resposta atrasada do embarcador ainda acha o caso)**.
+
 ### 4. Ferramentas
 
 O agente só age por ferramentas. Etapa 1:

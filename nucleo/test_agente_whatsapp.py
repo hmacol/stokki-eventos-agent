@@ -314,9 +314,25 @@ class TestInstrucoes(unittest.TestCase):
 
     def test_acompanhamento_do_caso_que_a_equipe_assumiu_nunca_vira_ordem(self):
         self.assertIn(f'"{fer.MOTIVO_ACOMPANHAR}": a equipe respondeu neste caso há 30 minutos e ele continua aberto. '
-                      "Veja nos acontecimentos se já foi resolvido (se foi, encerre). Se não dá para saber, pergunte "
-                      "uma vez no Tratativas se ainda precisam de algo. Nunca dê ordem ao motorista por causa deste "
-                      "motivo.", self.texto)
+                      "Confira em silêncio: veja nos acontecimentos e nas consultas ao sistema se já foi resolvido (se "
+                      "foi, encerre). Se não foi, ou não dá para saber, não escreva a ninguém: termine com a nota. "
+                      "Neste motivo o programa só aceita consultas e encerrar_caso.", self.texto)
+
+    def test_com_a_equipe_no_caso_pergunta_nova_de_outro_assunto_ainda_e_respondida(self):
+        for trecho in ("o programa espera ela ficar 5 minutos em silêncio antes de chamar você",
+                       "O caso reúne a conversa inteira do motorista: se depois da última fala da equipe ele trouxe "
+                       "uma pergunta de outro assunto que ninguém respondeu, responda a ela pelo sistema, sem mexer "
+                       "no que a equipe decidiu."):
+            self.assertIn(trecho, self.texto)
+
+    def test_audio_do_motorista_nao_ganha_resposta(self):
+        self.assertIn("O áudio do motorista é exceção: a equipe ouve os áudios do grupo dele, então não responda a "
+                      "esse áudio nem peça para ele escrever; trate só o que veio escrito.", self.texto)
+
+    def test_cobranca_do_tratativas_diz_os_tempos_e_nao_insiste_em_caso_resolvido(self):
+        for trecho in ("o programa chama aos 15 e aos 30 minutos", "pergunte lá de novo, uma vez",
+                       "Se o caso já se resolveu, encerre em vez de perguntar."):
+            self.assertIn(trecho, self.texto)
 
     def test_explica_as_marcas_da_fala_que_pode_ser_de_outro_caso(self):
         self.assertIn('Mensagem com possivel_resposta ou varios_casos em "dados" pode ser sobre outro pedido ou sobre '
@@ -428,6 +444,21 @@ class TestTriagem(unittest.TestCase):
         self.assertEqual(self.triar([item(["A"]), item(["B"])], novas)[0]["destino"], "IGNORAR")
         self.assertEqual(self.triar([item(["A", "B"])], novas)[0]["destino"], "NOVO")
         self.assertEqual(self.triar([item(["A"], "CASO", 7), item(["B"])], novas, self.abertos)[0]["destino"], "CASO")
+
+    def test_audio_do_motorista_nao_abre_caso_mas_continua_um(self):
+        audio = msg("A", tipo="audio", texto="")
+        for itens in ([item(["A"])], [item(["A"], "CASO", 999)], []):   # a IA abre, erra o caso ou esquece
+            with self.subTest(itens=itens):
+                self.assertEqual([i["destino"] for i in self.triar(itens, [audio])], ["IGNORAR"])
+        r = self.triar([item(["A"], "CASO", 7)], [audio], self.abertos)
+        self.assertEqual((r[0]["destino"], r[0]["caso_id"]), ("CASO", 7))
+        self.assertEqual(self.triar([item(["A", "B"])], [audio, msg("B")])[0]["destino"], "NOVO")   # com texto junto
+        self.assertIn("Áudio do MOTORISTA sem texto junto também não abre assunto", self.cliente.pedidos[0]["system"])
+
+    def test_audio_do_embarcador_ainda_abre_caso(self):
+        r = self.triar([item(["A"])], [msg("A", papel="EMBARCADOR", tipo="audio", texto="")],
+                       grupo={"grupo_id": "EMB@g.us", "papel": "EMBARCADOR"})
+        self.assertEqual(r[0]["destino"], "NOVO")
 
     def test_equipe_nao_abre_caso_mas_continua_um(self):
         for papel in ("EQUIPE", "OUTRO"):   # sozinha ou com OUTRO

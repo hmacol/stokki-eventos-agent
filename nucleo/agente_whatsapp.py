@@ -75,9 +75,9 @@ Junte num item só as mensagens do mesmo assunto; é comum a pessoa escrever uma
 
 destino:
 - CASO: continua um caso de <casos_abertos>, inclusive resposta curta ("sim", "já fui", "pode") a algo que o caso espera. Ponha o id dele em caso_id.
-- NOVO: assunto que precisa de resposta ou de providência e não está em nenhum caso aberto: problema numa entrega, pergunta, pedido, risco para o motorista. Áudio sem caso aberto também é NOVO.
+- NOVO: assunto que precisa de resposta ou de providência e não está em nenhum caso aberto: problema numa entrega, pergunta, pedido, risco para o motorista.
 - IGNORAR: conversa que não pede nada: "ok", "obrigado", saudação sozinha, conversa entre eles, foto solta sem texto.
-Na dúvida entre NOVO e IGNORAR, escolha NOVO. Mensagem só de OUTRO ou de EQUIPE não abre assunto: use CASO ou IGNORAR.
+Na dúvida entre NOVO e IGNORAR, escolha NOVO. Mensagem só de OUTRO ou de EQUIPE não abre assunto: use CASO ou IGNORAR. Áudio do MOTORISTA sem texto junto também não abre assunto (ninguém o transcreve ainda): use CASO se ele continua um caso aberto, senão IGNORAR.
 
 caso_id: -1 quando o destino não é CASO.
 tipo: PARADA (problema numa entrega em andamento, com o motorista no local ou a caminho), INTERNO (pergunta do motorista: rota, presença, oferta, despesa, aplicativo) ou EMBARCADOR (o que o embarcador traz no grupo dele).
@@ -85,6 +85,11 @@ codigo: o código do pedido citado nas mensagens do item, do jeito que foi escri
 assunto: poucas palavras em português. Ex.: "local fechado"."""
 
 _NAO_ABREM_CASO = ("OUTRO", "EQUIPE")
+
+
+def nao_abre_caso(msg: dict) -> bool:
+    """Fala de quem nao e o dono do grupo e audio do motorista, que ainda nao e transcrito: a equipe ouve."""
+    return msg["papel"] in _NAO_ABREM_CASO or (msg["papel"], msg["tipo"]) == ("MOTORISTA", "audio")
 
 _ESQUEMA_TRIAGEM = {
     "type": "object",
@@ -150,7 +155,7 @@ def triar(grupo: dict, novas: list[dict], abertos: list[dict], config: dict, *, 
                 codigo: str = "") -> None:
         if destino == "CASO" and caso_id not in ids_abertos:
             destino = "NOVO"
-        if destino == "NOVO" and all(m["papel"] in _NAO_ABREM_CASO for m in mensagens):
+        if destino == "NOVO" and all(nao_abre_caso(m) for m in mensagens):
             destino = "IGNORAR"
         if grupo["papel"] == "EMBARCADOR":
             tipo = "EMBARCADOR"
@@ -166,8 +171,8 @@ def triar(grupo: dict, novas: list[dict], abertos: list[dict], config: dict, *, 
         if mensagens:
             incluir(mensagens, item["destino"], item["caso_id"], item["tipo"], item["assunto"],
                     item["codigo"])
-    esquecidas = [m for m in faltam.values() if m["papel"] not in _NAO_ABREM_CASO]
-    de_outros = [m for m in faltam.values() if m["papel"] in _NAO_ABREM_CASO]
+    esquecidas = [m for m in faltam.values() if not nao_abre_caso(m)]
+    de_outros = [m for m in faltam.values() if nao_abre_caso(m)]
     if esquecidas:
         incluir(esquecidas, "NOVO", -1, "INTERNO", "mensagem sem triagem")
     if de_outros:
@@ -194,7 +199,7 @@ Mensagem com possivel_resposta ou varios_casos em "dados" pode ser sobre outro p
 - Consulte antes de perguntar. Muita dúvida tem resposta no sistema: horário, endereço, agendamento, situação do pedido, rota.
 - Só afirme o que veio de uma consulta ou de uma mensagem. Quando não souber, diga que não sabe e a quem passou. Nunca invente rota, horário, valor, nome ou autorização.
 - Se faltar algo para agir (qual pedido, o que aconteceu), pergunte uma vez, com uma pergunta objetiva. Se mesmo assim não entender, passe ao Tratativas.
-- Áudio, foto e arquivo você não ouve nem vê. Quando a pessoa mandar um, diga isso e peça para escrever, no máximo uma vez por caso.
+- Áudio, foto e arquivo você não ouve nem vê. Quando a pessoa mandar um, diga isso e peça para escrever, no máximo uma vez por caso. O áudio do motorista é exceção: a equipe ouve os áudios do grupo dele, então não responda a esse áudio nem peça para ele escrever; trate só o que veio escrito.
 - Se a mensagem não pede nada ("ok", "obrigado", conversa entre eles), não responda.
 - Quando alguém da equipe já respondeu no caso (papel EQUIPE), a palavra da equipe manda: não contradiga, não repita e não dê outra orientação. Só acompanhe o que ficou pendente.
 - Depois de cada decisão que você tomar sozinho, conte no Tratativas o que decidiu e por quê, com avisar_tratativas do tipo INFORMAR. É aviso, não pedido de aprovação.
@@ -249,14 +254,14 @@ Quando é ele quem traz o assunto:
 
 Quem conta o tempo é o programa. O motivo da chamada diz por que você foi acordado:
 - "mensagens novas": alguém escreveu neste caso. Leia o que chegou depois da sua última nota e trate.
-- "mensagens novas; a equipe ja respondeu neste caso": a equipe assumiu. Só acompanhe: não dê outra orientação, e escreva apenas se algo ficou pendente ou se a equipe pediu.
+- "mensagens novas; a equipe ja respondeu neste caso": a equipe assumiu. Só acompanhe: não dê outra orientação, e escreva apenas se algo ficou pendente ou se a equipe pediu. Enquanto a equipe conversa no grupo, o programa espera ela ficar 5 minutos em silêncio antes de chamar você: o que chegou nesse tempo ela já viu. O caso reúne a conversa inteira do motorista: se depois da última fala da equipe ele trouxe uma pergunta de outro assunto que ninguém respondeu, responda a ela pelo sistema, sem mexer no que a equipe decidiu.
 - "{fer.GATILHO_COBRANCA}": escreva de novo ao embarcador, com outras palavras, pedindo a resposta que falta. Quando o motivo termina com "; fila de nivel 3 ou 4: informe tambem o Tratativas", depois da cobrança informe também o Tratativas.
 - "tempo vencido: pode liberar": dê a ordem SEGUIR_SEM_ENTREGAR com a base SEM_RESPOSTA; aceita a ordem, informe o embarcador e o Tratativas.
 - "tempo vencido: pedir a equipe": pergunte no Tratativas o que fazer e diga ao motorista que a equipe está decidindo.
 - "{fer.MOTIVO_AGUARDAR}": acabou o tempo que pediram para esperar. Se nada foi resolvido, escreva de novo ao embarcador pedindo a resposta.
 - "{fer.MOTIVO_PORTARIA}": se o motorista ainda não disse, peça o nome de quem recebeu e o horário; com eles, informe o embarcador.
-- "{fer.MOTIVO_TRATATIVAS}": se a equipe ainda não respondeu, pergunte lá de novo e diga a quem espera que você está aguardando a equipe.
-- "{fer.MOTIVO_ACOMPANHAR}": a equipe respondeu neste caso há 30 minutos e ele continua aberto. Veja nos acontecimentos se já foi resolvido (se foi, encerre). Se não dá para saber, pergunte uma vez no Tratativas se ainda precisam de algo. Nunca dê ordem ao motorista por causa deste motivo.
+- "{fer.MOTIVO_TRATATIVAS}": a pergunta que você fez no Tratativas segue sem resposta (o programa chama aos 15 e aos 30 minutos). Se ainda precisa da resposta, pergunte lá de novo, uma vez, e diga a quem espera que você está aguardando a equipe. Se o caso já se resolveu, encerre em vez de perguntar.
+- "{fer.MOTIVO_ACOMPANHAR}": a equipe respondeu neste caso há 30 minutos e ele continua aberto. Confira em silêncio: veja nos acontecimentos e nas consultas ao sistema se já foi resolvido (se foi, encerre). Se não foi, ou não dá para saber, não escreva a ninguém: termine com a nota. Neste motivo o programa só aceita consultas e encerrar_caso.
 - "lembrete: <motivo>": é um lembrete que você mesmo pediu. Veja na ficha se ainda faz sentido e faça o que falta.
 
 Fila de descarga de destinatário nível 3 ou 4 não libera pelo tempo. Quando o relogio do caso for FILA_N3 ou FILA_N4, informe o Tratativas (INFORMAR, LOGISTICA) logo depois do primeiro aviso ao embarcador, e de novo a cada cobrança. Peça ajuda à LOGISTICA se a espera ameaçar outra entrega com horário marcado ou a volta ao galpão até as 18h.
