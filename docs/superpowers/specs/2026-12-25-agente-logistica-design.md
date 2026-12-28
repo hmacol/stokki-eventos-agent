@@ -164,7 +164,9 @@ Nenhum arquivo dele importa cliente da Vuupt (o teste
 | 4. Rotas | Sugere encaixe e revisa rota criada | sim | via aprovação |
 | 5. Aprender | Placar de acerto por tipo de ação, autonomia liberada pelo Hugo, propostas de melhoria | sim | não |
 
-Cada etapa só começa com a anterior em uso e aprovada pelo Hugo.
+Cada etapa só é **ligada em produção** com a anterior em uso e aprovada pelo
+Hugo. O desenho e a construção da etapa seguinte podem correr em paralelo,
+com a chave desligada (ajuste do Hugo em 26/12, seção 6.10).
 
 ### O que as etapas 2 a 5 já sabem que vão precisar
 
@@ -521,14 +523,26 @@ primeiro uso de IA com ferramentas no sistema, e só com leitura.
   por 11 units sem nome). Conferir rodando antes de começar; não consertar
   sem pedido.
 
-### 6.10 Portão para a etapa 2
+### 6.10 Portão para ligar a etapa 2
 
-**[proposta aceita]** 10 dias úteis com a apuração ligada em produção e a
-logística olhando a tela, e então:
+**[alterado pelo Hugo em 26/12]** O portão vale só para **ligar** a etapa 2
+em produção. Ele não segura mais o desenho nem a construção, que começam já,
+com a chave desligada, enquanto a apuração da etapa 1 roda (no ar desde
+26/12). Motivo dele: esperar 10 dias úteis para começar atrasaria muito o
+projeto. E o ajuste de 26/12 (seção 2) baixou o risco: o agente só reporta
+para dentro, e um aviso errado para a equipe custa menos do que uma mensagem
+errada a um cliente.
+
+Na hora de ligar, o Hugo olha os números dos dias de apuração que tiverem
+passado e decide. O que ele olha:
 
 - todo pedido que perdeu a data apareceu antes como EM_RISCO;
 - datas devidas contestadas pela equipe em menos de 5% dos pedidos;
 - o Hugo diz que confia na lista.
+
+Os 10 dias úteis deixam de ser prazo mínimo e viram referência: com menos
+dias, desde que limpos, ele pode ligar. Cuidado ao ler os números: as semanas
+de Natal e Ano Novo são atípicas e dizem menos do que uma semana normal.
 
 ## 7. Restrições
 
