@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS agente_casos (
     situacao_abertura TEXT NOT NULL, marco_abertura INTEGER, motivo_abertura TEXT,
     ultima_situacao TEXT NOT NULL, ultimo_marco INTEGER,
     aberto_em TEXT NOT NULL, fechado_em TEXT,
-    fecho TEXT,                           -- ENTREGUE_NA_DATA | ENTREGUE_FORA_DA_DATA | VOLTOU_AO_PRAZO | SEM_DATA | CANCELADO | RETIRADO | SEM_REGISTRO | ATRASADO_ANTIGO
+    fecho TEXT,                           -- ENTREGUE_NA_DATA | ENTREGUE_FORA_DA_DATA | ENTREGUE | VOLTOU_AO_PRAZO | SEM_DATA | CANCELADO | RETIRADO | SEM_REGISTRO | ATRASADO_ANTIGO
     ciente_ate TEXT, ciente_motivo TEXT, ciente_por TEXT, ciente_em TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agente_casos_aberto ON agente_casos(codigo_base) WHERE fechado_em IS NULL;
@@ -149,7 +149,7 @@ Regras de `sincronizar` (uma transação curta por caso; erro num pedido faz `ro
 | NO_PRAZO | sim | fecha `VOLTOU_AO_PRAZO`, salvo se o id está em `com_pendencia` |
 | SEM_DATA | sim | fecha `SEM_DATA`, salvo `com_pendencia` |
 | ATRASADO com `data_vigente < hoje - 30` | sim | fecha `ATRASADO_ANTIGO`, salvo `com_pendencia` |
-| linha sumiu e há `agente_desfechos` | sim | fecha sempre: ENTREGUE vira `ENTREGUE_NA_DATA` (`na_data_vigente = 1`) ou `ENTREGUE_FORA_DA_DATA`; os outros desfechos viram o próprio nome |
+| linha sumiu e há `agente_desfechos` | sim | fecha sempre: ENTREGUE vira `ENTREGUE_NA_DATA` (`na_data_vigente = 1`), `ENTREGUE_FORA_DA_DATA` (`na_data_vigente = 0`) ou só `ENTREGUE` (`na_data_vigente` vazio: sem data vigente não se afirma atraso); os outros desfechos viram o próprio nome |
 | linha sumiu e não há desfecho | sim | fica como está (a apuração só apaga a linha junto com o desfecho) |
 
 Todo fechamento grava `fechado_em`, `fecho` e diário `ENCERRAMENTO`. Risco novo depois do fechamento abre **outro** caso.
@@ -207,12 +207,12 @@ Fora da lista em qualquer cobrança: caso com `ciente_ate >= hoje`; caso sem lin
 | Cobrança | Primeira linha |
 |---|---|
 | Marco 1 | `@Logística 16h14 · 3 pedidos ainda em espera na Stokki` |
-| Marco 2 | `@Logística 22h44 · 6 pedidos de amanhã (29/12) ainda fora de rota` |
+| Marco 2 | `@Logística 22h44 · 6 pedidos de amanhã (29/12) ainda fora de rota` (rodada depois da meia-noite, quando a data-alvo já é o dia de `agora`: `de hoje (29/12)`) |
 | Marco 3 | `@Logística 05h44 · 2 pedidos de hoje (29/12) sem rota enviada com motorista` |
 | Marco 4 | `@Logística 10h14 · 1 pedido de hoje (29/12) com rota ainda não iniciada` |
 | Diária | `@Logística 08h14 · 5 pedidos atrasados ou com pendência` |
 
-Depois, uma linha por pedido (até `MAX_PEDIDOS`): `★ ` só para sensível, `codigo_ativo` (ou o `codigo_base`), `destinatario_nome` e `embarcador_nome` entre parênteses, cada nome cortado em 30 caracteres; no marco 1 e na diária a linha termina com ` · devida dd/mm`. Passou de 8: `e mais N · {url_painel}/entregas-na-data?situacao=EM_RISCO&data=AAAA-MM-DD` (marco 1: sem `data`; diária: `situacao=ATRASADO`). Com `n_aguardando > 0`, última linha `N aguardando resposta do embarcador`. A hora da primeira linha é a de `agora`. O texto nunca traz telefone.
+Depois, uma linha por pedido (até `MAX_PEDIDOS`): `★ ` só para sensível, `codigo_ativo` (ou o `codigo_base`), `destinatario_nome` e `embarcador_nome` entre parênteses, cada nome sem sequência de 10 ou mais dígitos seguidos (documento ou telefone colado no nome) e cortado em 30 caracteres; no marco 1 e na diária a linha termina com ` · devida dd/mm`. Passou de 8: `e mais N · {url_painel}/entregas-na-data?situacao=EM_RISCO&data=AAAA-MM-DD` (marco 1: sem `data`; diária: sem filtro nenhum, só `{url_painel}/entregas-na-data`, porque a lista dela mistura atrasados e em risco). Com `n_aguardando > 0`, última linha `N aguardando resposta do embarcador`. A hora da primeira linha é a de `agora`. O texto nunca traz telefone.
 
 - [ ] **Step 1: Testes que falham.** Casos de `devidas`: `test_marco_devido_na_primeira_rodada_depois_da_hora` (22:44 devolve `("MARCO2:2026-12-28", 2, date(2026,12,28))`), `test_marco_ja_feito_nao_volta`, `test_rotina_parada_perde_o_marco` (05:30 visto às 08:00: fora da janela, não devolve), `test_rodada_depois_da_meia_noite_ainda_e_o_marco_de_ontem` (00:14 de 29/12 devolve a chave de 28/12 com `dia` 28/12), `test_diaria_so_em_dia_util` (sábado e feriado não devolvem; segunda 08:14 devolve), `test_diaria_fora_da_janela_nao_sai` (10:14 não devolve). Casos de `selecionar`, um por linha da tabela, mais `test_marco2_ignora_pedido_ja_planejado`, `test_marco1_na_sexta_pega_pedido_de_segunda`, `test_ciente_sai_e_volta_no_dia_seguinte_ao_prazo`, `test_aguardando_sai_da_lista_e_entra_na_contagem`, `test_ordem_sensivel_depois_data_mais_antiga`. Casos de `texto`: `test_primeira_linha_de_cada_cobranca` (as cinco linhas da tabela, com singular e plural), `test_nove_pedidos_mostram_oito_e_o_link`, `test_linha_de_aguardando`, `test_nome_longo_e_cortado_em_30`, `test_texto_nao_tem_digitos_de_telefone` (nenhuma sequência de 10 ou mais dígitos).
 - [ ] **Step 2: Rodar e ver falhar.** `py -3.11 -m unittest agente_logistica.test_cobranca -v`. Esperado: `ModuleNotFoundError`.
@@ -263,7 +263,7 @@ def listar(conn, dias: int = 14) -> list[dict]     # mais nova primeiro
 | devolve `modo_teste` | NAO_ENVIADA | `modo teste` |
 | devolve `falhou`, ou levanta | FALHOU | `gateway fora do ar ou envio recusado` |
 
-Chamada: `despachar(config, ORIGEM_AGENTE_LOGISTICA, tipo, texto_final, assinatura=chave, conn=conn, agora=agora, grupo_id=grupo, mencoes=[numero] ou None)`. `texto_final` troca `MARCA[destino]` por `@<numero>` quando há número daquele destino no config; sem número, o texto vai com a marca e sem `mencoes`. Mensagem FALHOU ou NAO_ENVIADA não é tentada de novo. O log traz só id, chave e situação, nunca o texto final.
+Chamada: `despachar(config, ORIGEM_AGENTE_LOGISTICA, tipo, texto_final, assinatura=chave, conn=conn, agora=agora, grupo_id=grupo, mencoes=[numero] ou None)`. `texto_final` troca `MARCA[destino]` por `@<numero>` quando há número daquele destino no config; sem número, o texto vai com a marca e sem `mencoes`. O `agora` passado a cada `despachar` avança dentro do lote (`agora` sem microssegundos + segundos inteiros decorridos desde o começo de `entregar`): com o mesmo `agora` para todas, o intervalo mínimo entre envios do `despachar` era furado a partir da terceira pendente. `NAO_ENVIADA` sem motivo gravado pelo canal usa o motivo de reserva `o canal não informou o motivo (teto do dia ou canal em pausa)`. `cancelar_pendentes(conn, motivo, agora) -> int` marca toda `PENDENTE` como `NAO_ENVIADA` com o motivo (usada por `agir` quando a chave da cobrança está desligada). Mensagem FALHOU ou NAO_ENVIADA não é tentada de novo. O log traz só id, chave e situação, nunca o texto final.
 
 - [ ] **Step 1: Testes que falham.** `test_notificar_whatsapp_agente.py` (mesmo preparo de `test_notificar_whatsapp_espera.py`): `test_teto_do_agente_e_proprio` (12 `enviado` da origem `agente_logistica` no dia: a 13ª volta `nao_enviado`; 12 de outra origem não contam), `test_agente_nao_gasta_o_teto_dos_outros_avisos`. `test_mensagens.py`: `test_criar_real_nasce_pendente_e_sombra_nasce_sombra`, `test_chave_repetida_nao_cria_de_novo`, um teste por linha da tabela de `entregar` (patch em `mensagens.notificar_whatsapp.despachar`), `test_numero_entra_so_no_envio` (o texto passado a `despachar` tem `@5511...`; o texto em `agente_mensagens` continua com `@Logística`), `test_sem_numero_vai_com_a_marca_e_sem_mencao`, `test_grupo_proprio_do_agente_vence_o_do_assistente`, `test_falha_nao_e_tentada_de_novo` (segunda chamada de `entregar` não chama `despachar`), `test_nenhuma_transacao_aberta_durante_o_despachar` (dentro do `despachar` falso, `conn.in_transaction` é `False`).
 - [ ] **Step 2: Rodar e ver falhar.** `py -3.11 -m unittest test_notificar_whatsapp_agente agente_logistica.test_mensagens -v`.
@@ -304,6 +304,14 @@ Passos de `rodar`, cada um em `try/except` próprio (erro soma em `erros`, loga 
 3. `casos.ligado_em` e `casos.sincronizar`.
 4. Para cada `(chave, marco, dia)` de `cobranca.devidas(agora, feitas)` (`feitas` = chaves de `agente_cobrancas`): `selecionar` sobre `casos.abertos`; numa só transação, grava `agente_cobrancas`, cria a mensagem (`real` = chave da cobrança ligada) se houver pedido e escreve `COBRANCA` no diário de **cada** pedido da lista, inclusive os que ficaram no "e mais N". Lista vazia grava a cobrança com `qtd_pedidos = 0` e não cria mensagem.
 5. `mensagens.entregar`.
+
+Ajustes decididos na execução (28/12), por cima dos passos acima:
+
+- **Marco só com apuração posterior à hora dele.** No passo 4, um marco só é cobrado se `ultima_apuracao >= datetime.combine(dia do marco, cobranca.HORAS_MARCO[marco])` (diária: `HORA_DIARIA`). Senão a rodada loga, põe a chave em `adiadas` e **não grava** `agente_cobrancas`: a janela de 2 horas dá novas tentativas. Sem isso, uma rodada logo depois da hora, com a foto de antes, gravava o marco com zero pedidos e a cobrança do dia sumia.
+- **`sincronizar` que levanta pula o passo 4** naquela rodada (não consome marco com casos velhos); o passo 5 continua.
+- **Chave da cobrança desligada corta o envio na hora:** antes do passo 5, `mensagens.cancelar_pendentes(conn, "cobrança no Tratativas desligada na tela Liberações", agora)`. Se isso falhar, a entrega da rodada é pulada.
+- **Diário `COBRANCA` não afirma envio:** `Entrou na cobrança das 22h30 para a Logística` (sombra: acrescenta `(composta em sombra, sem envio)`); `dados = {"chave", "marco", "sombra"}`. O que houve com a mensagem é a situação dela em `agente_mensagens`.
+- O retorno de `rodar` tem também `adiadas` e `casos_falharam`; `NOMES_DAS_TAREFAS["agente-agir"]` em `notificar_whatsapp.py` dá nome à unit no alerta de falha.
 
 `main`: reconfigura `stdout` para UTF-8, `logging.basicConfig` igual ao da apuração, abre com `banco.conectar()`, loga uma linha de resumo; sai com código 1 só quando o passo 3 levantou (a unit falha e `stokki-alerta-falha` avisa).
 
