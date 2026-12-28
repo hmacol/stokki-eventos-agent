@@ -70,11 +70,6 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.rota_id = conn.execute("SELECT id FROM nucleo_rotas WHERE vuupt_route_id = ?", (ROTA_VUUPT,)).fetchone()["id"]
         conn.close()
         self.enviados = []
-        self.particulares = []          # (agent_id, texto) das mensagens particulares
-        self.falha_para = set()         # agent_id cujo envio "falhou"
-        self.andamento_quebra = False
-        self.situacao_grupo = "enviado"   # o que o gateway devolve pro aviso do grupo Rotas FRESHLOG
-        self.situacao_envio = None      # forca a situacao devolvida pelo envio (ex.: "nao_enviado")
 
     def tearDown(self):
         self._patch_db.stop()
@@ -86,58 +81,15 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         return {"Authorization": "Bearer " + r.get_json()["acesso"]}
 
     def _despachar(self, config, origem, tipo, texto, assinatura=None, modo_teste=False, grupo_id=None, **kw):
-        if tipo == "rota_disponivel" and self.situacao_grupo != "enviado":
-            return self.situacao_grupo
         self.enviados.append({"tipo": tipo, "texto": texto, "grupo_id": grupo_id})
         return "enviado"
 
-    def _enviar(self, oferta_id, agent_id, telefone, texto, config, modo_teste=False, **kw):
-        if agent_id in self.falha_para:
-            return "falhou"
-        if self.situacao_envio:
-            return self.situacao_envio
-        self.particulares.append((agent_id, texto))
-        return "enviado"
-
-    def _atualizar(self, conn):
-        if self.andamento_quebra:
-            raise RuntimeError("Vuupt fora")
-
-    def _etapas(self, posicoes=None):
-        """Oferta da equipe com aviso do grupo as 10:00; OUTRO fixo e TERCEIRO esporadico, com telefone."""
-        self._abrir("10:00")
-        self._sql("UPDATE nucleo_ofertas_rota SET aviso_grupo_em = ?", (_as("10:00").strftime("%Y-%m-%d %H:%M:%S"),))
-        self._sql("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id IN (?, ?)", (OUTRO, TERCEIRO))
-        for agente, posicao in (posicoes or {OUTRO: "FIXO", TERCEIRO: "ESPORADICO"}).items():
-            self._sql("INSERT INTO bd_motoristas (AGENT_ID_VUUPT, NOME_MOTORISTA, POSICAO, criado_em, atualizado_em) VALUES (?, 'M', ?, datetime('now'), datetime('now'))", (agente, posicao))
-
-    def _rota_de_hoje(self, agente, status, pendentes):
-        conn = banco.conectar()
-        rid = conn.execute("INSERT INTO nucleo_rotas (data_rota, nome, provedor, agent_id, status) VALUES (?, 'outra', 'VUUPT', ?, ?)",
-                           (HOJE.isoformat(), agente, status)).lastrowid
-        for i in range(4):
-            conn.execute("INSERT INTO nucleo_paradas (rota_id, ordem, situacao) VALUES (?, ?, ?)",
-                         (rid, i, "PENDENTE" if i < pendentes else "ENTREGUE"))
-        conn.commit()
-        conn.close()
-
-    def _quem(self):
-        return [a for a, _ in self.particulares]
-
-    def _mensagens(self):
-        conn = banco.conectar()
-        try:
-            return {r["agent_id"]: (r["etapa"], r["situacao"]) for r in conn.execute("SELECT * FROM nucleo_ofertas_rota_mensagens")}
-        finally:
-            conn.close()
-
-    def _rodar(self, hora, config=None, grupos=GRUPOS):
+    def _rodar(self, hora, config=None):
         conn = banco.conectar()
         try:
             return ofertas.rodar(conn, config or self.config, agora=_as(hora),
                                  resumo=RESUMO,
-                                 despachar=self._despachar, listar_grupos=lambda cfg: grupos,
-                                 enviar=self._enviar, atualizar_andamento=self._atualizar)
+                                 despachar=self._despachar)
         finally:
             conn.close()
 
@@ -149,7 +101,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
             conn.close()
 
     def _abrir(self, hora="10:00"):
-        """A equipe oferta e a rodada manda o aviso do grupo."""
+        """A equipe oferta e a rodada passa."""
         self.assertTrue(self._ofertar()["ok"])
         return self._rodar(hora)
 
@@ -194,17 +146,17 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertEqual(self._rodar("09:02")["publicadas"], 1)
         self.assertEqual(self._oferta()["motivo"], "RECUSA")
         self.assertEqual(self._rodar("09:04")["publicadas"], 0)          # uma oferta por rota
-        self.assertEqual([e["tipo"] for e in self.enviados], ["rota_disponivel"])   # um aviso so
+        self.assertEqual(self.enviados, [])                              # publicar nao manda WhatsApp (Hugo, 28/12)
 
-    def test_equipe_oferta_rota_enviada_e_o_aviso_sai_no_grupo(self):
+    def test_equipe_oferta_rota_enviada_sem_whatsapp(self):
         r = self._ofertar()
         self.assertTrue(r["ok"], r)
         o = self._oferta()
         self.assertEqual((o["motivo"], o["status"], o["ofertada_por"], r["oferta_id"]), ("EQUIPE", "ABERTA", "hugo", o["id"]))
         self._rodar("10:00")
-        self.assertEqual([e["tipo"] for e in self.enviados], ["rota_disponivel"])
+        self.assertEqual(self.enviados, [])
 
-    def test_oferta_agendada_so_abre_e_avisa_na_hora_escolhida(self):
+    def test_oferta_agendada_so_abre_na_hora_escolhida(self):
         conn = banco.conectar()
         r = ofertas.ofertar_pela_equipe(conn, self.rota_id, "hugo", None, resumo=RESUMO,
                                         publicar_em=_as("18:30"), agora=_as("10:00"))
@@ -215,7 +167,7 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertEqual((self._oferta()["status"], self.enviados), ("AGENDADA", []))     # nada no app nem no grupo
         self._rodar("18:31")
         self.assertEqual(self._oferta()["status"], "ABERTA")
-        self.assertEqual([e["tipo"] for e in self.enviados], ["rota_disponivel"])
+        self.assertEqual(self.enviados, [])
 
     def test_agendada_pode_ser_cancelada_e_nao_abre(self):
         conn = banco.conectar()
@@ -296,19 +248,6 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         # quem recusou nao e elegivel: nao ve a oferta
         self.assertEqual(self.cli.get("/api/ofertas", headers=h).get_json(), {"abertas": [], "minhas": [], "piloto": True})
 
-    def test_aviso_do_grupo_cabe_em_200_e_leva_link_valor_e_entregas(self):
-        self._abrir()
-        aviso = self.enviados[0]
-        self.assertLessEqual(len(aviso["texto"]), 200)
-        self.assertIn("2 entregas", aviso["texto"])
-        self.assertIn("Valor: R$ ", aviso["texto"])
-        id_oferta = self._oferta()["id"]
-        self.assertTrue(aviso["texto"].endswith(f"{ofertas.LINK_PADRAO}/{ofertas.token_oferta('segredo-de-teste', id_oferta)}"))
-        oferta = {"data_rota": "2026-11-17", "resumo_json": '{"regiao": "%s", "total_paradas": 11, "saida": "06:00"}' % ("Campinas, " * 40)}
-        longo = ofertas.texto_disponivel(oferta, 1234.5, ofertas.LINK_PADRAO)
-        self.assertLessEqual(len(longo), 200)
-        self.assertTrue(longo.endswith(ofertas.LINK_PADRAO))
-
     def test_outro_motorista_escolhe_equipe_e_avisada_e_troca_na_vuupt_aplica(self):
         self._abrir()
         h_outro, h_terceiro = self._h(OUTRO), self._h(TERCEIRO)
@@ -356,15 +295,6 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self._sql("UPDATE nucleo_rotas SET status = 'EM_ROTA' WHERE id = ?", (self.rota_id,))
         self.assertEqual(self._rodar("10:04")["retiradas"], 1)
         self.assertEqual(self._oferta()["motivo_retirada"], "rota em_rota")
-
-    def test_aviso_vai_pro_grupo_rotas_freshlog_e_espera_se_nao_achar(self):
-        self._ofertar()
-        self._rodar("05:40", grupos=[GRUPOS[0]])                 # numero fora do grupo: nada sai, fica pendente
-        self.assertEqual(self.enviados, [])
-        self.assertIsNone(self._oferta()["aviso_grupo_em"])
-        self._rodar("05:42")
-        self.assertEqual([(e["tipo"], e["grupo_id"]) for e in self.enviados], [("rota_disponivel", GRUPO_ROTAS_ID)])
-        self.assertIsNotNone(self._oferta()["aviso_grupo_em"])
 
     def test_todo_motorista_com_app_ve_menos_o_original(self):
         self._abrir()
@@ -548,208 +478,9 @@ class TestOfertasRotaEnviada(unittest.TestCase):
         self.assertNotIn("que era de", texto)
         self.assertIn("Confirme no card da rota, no planejamento.", texto)
 
-    def test_grupo_primeiro_sem_aviso_no_grupo_ninguem_recebe_particular(self):
-        # revisao 21/11: teto do dia ou canal em pausa no aviso do grupo nao conta como "ja avisado"
-        self._sql("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id IN (?, ?)", (OUTRO, TERCEIRO))
-        self._ofertar()
-        for situacao in ("nao_enviado", "desligado", "falhou"):
-            self.situacao_grupo = situacao
-            self.assertEqual(self._rodar("23:59")["mensagens"], 0, situacao)
-            self.assertIsNone(self._oferta()["aviso_grupo_em"], situacao)
-        self.assertEqual(self._quem(), [])
-        self.situacao_grupo = "enviado"
-        self._rodar("23:59")
-        self.assertEqual([e["tipo"] for e in self.enviados], ["rota_disponivel"])
-        self.assertIsNotNone(self._oferta()["aviso_grupo_em"])
-
-    def test_aviso_do_grupo_atrasado_nao_sai_pra_rota_de_ontem(self):
-        self._ofertar()
-        self.situacao_grupo = "nao_enviado"
-        self._rodar("23:59")
-        self._sql("UPDATE nucleo_ofertas_rota SET data_rota = ?", ((HOJE - timedelta(days=1)).isoformat(),))
-        self.situacao_grupo = "enviado"
-        self._rodar("00:01")
-        self.assertEqual(self.enviados, [])
-
-    # etapas por mensagem particular (Hugo, 21/11) ------------------------------
-    def test_nada_antes_de_15_min_do_grupo(self):
-        self._etapas()
-        self.assertEqual(self._rodar("10:14")["mensagens"], 0)
-        self.assertEqual(self._quem(), [])
-
-    def test_fixo_antes_do_esporadico_com_10_min(self):
-        self._etapas()
-        self.assertEqual(self._rodar("10:15")["mensagens"], 1)
-        self.assertEqual(self._quem(), [OUTRO])
-        self._rodar("10:24")
-        self.assertEqual(self._quem(), [OUTRO])
-        self._rodar("10:25")
-        self.assertEqual(self._quem(), [OUTRO, TERCEIRO])
-        self._rodar("10:40")
-        self.assertEqual(self._quem(), [OUTRO, TERCEIRO])                 # cada um recebe uma vez
-        self.assertEqual(self._mensagens(), {OUTRO: ("FIXO", "enviado"), TERCEIRO: ("ESPORADICO", "enviado")})
-
-    def test_perto_do_fim_vem_primeiro(self):
-        self._etapas()
-        self._rota_de_hoje(TERCEIRO, "EM_ROTA", pendentes=2)             # esporadico, mas quase livre
-        self._rodar("10:15")
-        self.assertEqual(self._quem(), [TERCEIRO])
-        self._rodar("10:20")
-        self.assertEqual(self._quem(), [TERCEIRO])
-        self._rodar("10:25")
-        self.assertEqual(self._quem(), [TERCEIRO, OUTRO])
-        self.assertEqual(self._mensagens()[TERCEIRO][0], "PERTO_DO_FIM")
-
-    def test_tres_paradas_pendentes_nao_e_perto_do_fim_e_concluida_e(self):
-        self._etapas()
-        self._rota_de_hoje(TERCEIRO, "EM_ROTA", pendentes=3)
-        self._rodar("10:15")
-        self.assertEqual(self._quem(), [OUTRO])                           # etapa vazia pulada: fixo ja aos 15 min
-        conn = banco.conectar()
-        self.assertEqual(ofertas.etapa_do_motorista(conn, TERCEIRO, HOJE), "ESPORADICO")
-        conn.execute("UPDATE nucleo_rotas SET status = 'CONCLUIDA' WHERE agent_id = ?", (TERCEIRO,))
-        self.assertEqual(ofertas.etapa_do_motorista(conn, TERCEIRO, HOJE), "PERTO_DO_FIM")
-        self.assertEqual(ofertas.etapa_do_motorista(conn, 777, HOJE), "ESPORADICO")      # sem cadastro
-        conn.close()
-
-    def test_para_quando_alguem_pega(self):
-        self._etapas()
-        self._rodar("10:15")
-        self.cli.post(f"/api/ofertas/{ID_OFERTA + self.rota_id}/escolher", headers=self._h(OUTRO))
-        self._rodar("10:25")
-        self._rodar("10:40")
-        self.assertEqual(self._quem(), [OUTRO])
-
-    def test_sem_telefone_registra_e_nao_trava(self):
-        self._etapas()
-        self._sql("UPDATE motoristas SET telefone = NULL WHERE agent_id = ?", (OUTRO,))
-        self._rodar("10:15")
-        self.assertEqual(self._quem(), [])
-        self.assertEqual(self._mensagens(), {OUTRO: ("FIXO", "sem_telefone")})
-        self._rodar("10:25")
-        self.assertEqual(self._quem(), [TERCEIRO])
-
-    def test_telefone_do_cadastro_serve_quando_o_login_nao_tem(self):
-        self._etapas()
-        self._sql("UPDATE motoristas SET telefone = NULL WHERE agent_id = ?", (OUTRO,))
-        self._sql("UPDATE bd_motoristas SET TELEFONE_MOTORISTA = '11988887777' WHERE AGENT_ID_VUUPT = ?", (OUTRO,))
-        self._rodar("10:15")
-        self.assertEqual(self._quem(), [OUTRO])
-
-    def test_falha_tenta_de_novo_so_quem_falhou(self):
-        self._etapas({OUTRO: "FIXO", TERCEIRO: "FIXO"})
-        self.falha_para = {TERCEIRO}
-        self._rodar("10:15")
-        self.assertEqual(self._quem(), [OUTRO])
-        self.falha_para = set()
-        self._rodar("10:17")
-        self.assertEqual(self._quem(), [OUTRO, TERCEIRO])
-
-    def test_canal_em_pausa_ou_desligado_nao_queima_o_motorista(self):
-        # revisao 21/11: nao_enviado (teto/canal em pausa) e desligado nao sao definitivos
-        self._etapas()
-        for situacao in ("nao_enviado", "desligado"):
-            self.situacao_envio = situacao
-            self.assertEqual(self._rodar("10:15")["mensagens"], 0)
-            self.assertEqual(self._mensagens(), {})
-        self.situacao_envio = None
-        self._rodar("10:17")
-        self.assertEqual(self._quem(), [OUTRO])                           # recebe quando o canal volta
-
-    def test_falha_permanente_desiste_depois_de_3_e_nao_trava_as_etapas(self):
-        self._etapas()
-        self.falha_para = {OUTRO}
-        for hora in ("10:15", "10:17", "10:19"):
-            self._rodar(hora)
-        self.assertEqual(self._mensagens(), {OUTRO: ("FIXO", "falhou")})
-        self._rodar("10:21")                                             # 4a rodada: nao tenta mais o OUTRO
-        self._rodar("10:25")                                             # 10 min depois da abertura dos fixos
-        self.assertEqual(self._quem(), [TERCEIRO])
-
-    def test_tentativa_que_falha_conta_no_limite_da_rodada(self):
-        self._etapas()
-        conn = banco.conectar()
-        for i in range(7):
-            auth.criar_ou_atualizar_motorista(conn, f"5234567890{i}", f"Extra {i}", PIN, agent_id=6000 + i, tipo_veiculo="FIORINO")
-            conn.execute("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id = ?", (6000 + i,))
-            conn.execute("INSERT INTO bd_motoristas (AGENT_ID_VUUPT, NOME_MOTORISTA, POSICAO, criado_em, atualizado_em) "
-                         "VALUES (?, 'X', 'FIXO', datetime('now'), datetime('now'))", (6000 + i,))
-        conn.commit()
-        conn.close()
-        self.falha_para = {OUTRO} | {6000 + i for i in range(7)}
-        tentativas = []
-        original = self._enviar
-        self._enviar = lambda *a, **kw: (tentativas.append(a[1]), original(*a, **kw))[1]
-        self._rodar("10:15")
-        self.assertEqual(len(tentativas), 5)
-
-    def test_vuupt_fora_segue_com_o_nucleo(self):
-        self._etapas()
-        self.andamento_quebra = True
-        self.assertEqual(self._rodar("10:15")["mensagens"], 1)
-
-    def test_sync_que_quebra_no_meio_nao_deixa_escrita_pela_metade(self):
-        # revisao 21/11: o sync parcial nao pode ser gravado pelo commit da mensagem seguinte
-        self._etapas()
-
-        def quebra_no_meio(conn):
-            conn.execute("UPDATE nucleo_rotas SET nome = 'PELA METADE' WHERE id = ?", (self.rota_id,))
-            raise RuntimeError("Vuupt caiu no meio")
-        self._atualizar = quebra_no_meio
-        self.assertEqual(self._rodar("10:15")["mensagens"], 1)
-        conn = banco.conectar()
-        nome = conn.execute("SELECT nome FROM nucleo_rotas WHERE id = ?", (self.rota_id,)).fetchone()["nome"]
-        conn.close()
-        self.assertNotEqual(nome, "PELA METADE")
-
-    def test_veiculo_barrado_e_original_nao_recebem(self):
-        self._etapas()
-        self._sql("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id = ?", (ORIGINAL,))
-        self._sql("UPDATE nucleo_rotas SET tipo_veiculo = 'VAN_HR' WHERE id = ?", (self.rota_id,))
-        self._sql("UPDATE motoristas SET tipo_veiculo = 'VAN_HR' WHERE agent_id = ?", (TERCEIRO,))
-        self._rodar("10:15")
-        self._rodar("10:25")
-        self._rodar("10:35")
-        self.assertEqual(self._quem(), [TERCEIRO])                        # OUTRO e Fiorino; ORIGINAL e o dono
-
-    def test_no_maximo_5_mensagens_por_rodada(self):
-        self._etapas()
-        conn = banco.conectar()
-        for i in range(7):
-            auth.criar_ou_atualizar_motorista(conn, f"5234567890{i}", f"Extra {i}", PIN, agent_id=6000 + i, tipo_veiculo="FIORINO")
-            conn.execute("UPDATE motoristas SET telefone = '11999990000' WHERE agent_id = ?", (6000 + i,))
-            conn.execute("INSERT INTO bd_motoristas (AGENT_ID_VUUPT, NOME_MOTORISTA, POSICAO, criado_em, atualizado_em) VALUES (?, 'X', 'FIXO', datetime('now'), datetime('now'))", (6000 + i,))
-        conn.commit()
-        conn.close()
-        self.assertEqual(self._rodar("10:15")["mensagens"], 5)
-        self.assertEqual(self._rodar("10:17")["mensagens"], 3)             # resto dos 8 fixos, sem esperar os 10 min
-        self.assertEqual(self._rodar("10:19")["mensagens"], 0)             # esporadico so 10 min depois de abrir os fixos
-        self.assertEqual(self._rodar("10:25")["mensagens"], 1)
-
-    def test_texto_particular_cabe_em_200_e_leva_o_link(self):
-        self._etapas()
-        self._rodar("10:15")
-        texto = self.particulares[0][1]
-        self.assertLessEqual(len(texto), 200)
-        self.assertTrue(texto.startswith("Olá, Motorista!"))
-        self.assertIn("2 entregas", texto)
-        self.assertTrue(texto.endswith(f"{ofertas.LINK_PADRAO}/{ofertas.token_oferta('segredo-de-teste', self._oferta()['id'])}"))
-        oferta = {"data_rota": "2026-11-17", "resumo_json": '{"regiao": "%s", "total_paradas": 11, "saida": "06:00"}' % ("Campinas, " * 40)}
-        longo = ofertas.texto_particular(oferta, "Bartolomeu Maximiliano", 1234.5, ofertas.LINK_PADRAO)
-        self.assertLessEqual(len(longo), 200)
-        self.assertTrue(longo.endswith(ofertas.LINK_PADRAO))
-
-    def test_modo_teste_nao_grava_nem_manda_particular(self):
-        self._etapas()
-        conn = banco.conectar()
-        ofertas.rodar(conn, self.config, agora=_as("10:30"), modo_teste=True, resumo=RESUMO, despachar=self._despachar,
-                      listar_grupos=lambda cfg: GRUPOS, enviar=self._enviar, atualizar_andamento=self._atualizar)
-        conn.close()
-        self.assertEqual(self._mensagens(), {})
-        self.assertEqual(self._quem(), [])
-
+    # pagina publica da oferta --------------------------------------------------
     def _pagina(self):
-        link = self.enviados[0]["texto"].rsplit(" ", 1)[-1]
+        link = ofertas.link_da_oferta(ofertas.config_ofertas(self.config), self._oferta()["id"])
         return self.cli.get("/abrir/ofertas/" + link.rsplit("/", 1)[-1])
 
     def test_pagina_da_oferta_mostra_coleta_pagamento_e_cadastro_sem_endereco(self):

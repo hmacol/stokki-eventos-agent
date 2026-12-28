@@ -199,7 +199,7 @@ _DESCRICOES = {
     "assistente_whatsapp.envio_real":
         "Desligada, o assistente só registra o que diria (sombra), lendo apenas os grupos de sombra do config; ligada, envia nos grupos. Só vale com a chave Assistente do WhatsApp ligada e com o grupo Tratativas no config. Ao ligar, os casos abertos em sombra são encerrados, porque os avisos deles nunca saíram.",
     "api_motorista.rota_sem_aceite.ativo":
-        "Libera o botão Ofertar para motoristas no planejamento: aviso no grupo Rotas FRESHLOG e mensagem particular em etapas.",
+        "Libera o botão Ofertar para motoristas no planejamento: a rota abre na aba Ofertas do app. Publicar não manda WhatsApp; para isso, use Divulgar em grupos.",
     "escala_motoristas.envio_real":
         "Botão Avisar motoristas do planejamento. Ligada, o WhatsApp vai para o telefone de cada motorista com rota no dia e de quem confirmou presença e ficou sem rota. Desligada, é teste: tudo vai só para o número de teste do config (sem número de teste, nada sai).",
     "api_motorista.divulgacao_rotas.ativo":

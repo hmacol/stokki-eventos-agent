@@ -8,12 +8,10 @@ Rota ja enviada fica aberta pros outros motoristas em dois casos, e so neles
   EQUIPE  a logistica clicou "Ofertar" no card da rota enviada (planejamento)
 
 Publicada, a rota aparece na aba Ofertas do app pra TODO motorista com login
-(menos o original) e sai um aviso no grupo "Rotas FRESHLOG" com entregas,
-regiao, saida, valor aproximado e o link que abre o app.
+(menos o original). Publicar nao manda WhatsApp nenhum (Hugo, 28/12): a
+divulgacao e so o "Divulgar em grupos" (nucleo/divulgacao_rota.py).
 
 Ajustes do Hugo (18/11):
-- O aviso vai SEMPRE pro grupo "Rotas FRESHLOG" (achado pelo nome no gateway;
-  grupo_id no config so troca o destino). Sem o grupo, o aviso espera.
 - Sem filtro de elegiveis na publicacao: a equipe seleciona quando confirma
   (troca na Vuupt).
 - Unica trava: veiculo menor que o da rota (ex.: Fiorino em rota VAN/HR) nao
@@ -31,7 +29,6 @@ Decisoes do Hugo (17/11):
 Liga em api_motorista.rota_sem_aceite:
     ativo: true
     todos: false          # false = so motoristas da ponte (api_motorista.ponte_vuupt.agentes)
-    grupo_id: "...@g.us"  # vazio = grupo "Rotas FRESHLOG", achado pelo nome
     link: "https://app.freshhub.com.br/motorista/abrir/ofertas"
 
 No app a oferta reaproveita a tela e os endpoints do marketplace: o id dela
@@ -45,7 +42,7 @@ import json
 import logging
 import sqlite3
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 _RAIZ = Path(__file__).parent.parent
@@ -67,7 +64,6 @@ MOTIVO_EQUIPE = "EQUIPE"
 AGENDADA, ABERTA, ESCOLHIDA, APLICADA, RETIRADA = "AGENDADA", "ABERTA", "ESCOLHIDA", "APLICADA", "RETIRADA"
 
 LINK_PADRAO = "https://app.freshhub.com.br/motorista/abrir/ofertas"
-GRUPO_ROTAS = "Rotas FRESHLOG"
 # Pagina do link (Hugo, 19/11): coleta sempre na base; pagamento ainda sem regra no sistema.
 LOCAL_COLETA = ("Base Freshlog - Rua Zilda, 288, Portão Lateral Ouro Grosso, Casa Verde Alta, "
                 "São Paulo-SP, 02545-000")
@@ -75,16 +71,6 @@ BAIRRO_COLETA = "Casa Verde Alta, São Paulo"   # o que a mensagem dos grupos di
 TEXTO_PAGAMENTO = "Alinhar no WhatsApp."
 JANELA_TARDE = "12:00"   # entrega com janela abrindo a partir daqui ganha alerta na pagina
 MAX_MENSAGEM = 200
-# Etapas da mensagem particular: minutos contados do aviso no grupo (aviso_grupo_em).
-ETAPAS = ("PERTO_DO_FIM", "FIXO", "ESPORADICO")
-PRIMEIRA_ETAPA_MIN = 15
-ENTRE_ETAPAS_MIN = 10
-PERTO_DO_FIM_PARADAS = 2        # ate tantas paradas pendentes na rota de hoje
-MAX_MENSAGENS_RODADA = 5        # tentativas de envio por rodada: o gateway espera 20 s entre envios e a rodada e de 2 em 2 min
-MAX_TENTATIVAS = 3              # falha de envio pro mesmo motorista: depois disso desiste dele
-_SITUACAO_TENTA_DE_NOVO = ("falhou", "indeterminado")
-_SITUACAO_GRAVA = ("enviado", "sem_telefone", "numero_sem_whatsapp", *_SITUACAO_TENTA_DE_NOVO)
-_PARADA_ABERTA = (banco.PARADA_PENDENTE, banco.PARADA_EM_DESLOCAMENTO, banco.PARADA_EM_ROTA)
 
 
 def config_ofertas(config: dict | None = None) -> dict:
@@ -94,7 +80,6 @@ def config_ofertas(config: dict | None = None) -> dict:
         "ativo": chaves_sistema.ligado(projeto, "api_motorista.rota_sem_aceite.ativo"),
         "todos": chaves_sistema.ligado(projeto, "api_motorista.rota_sem_aceite.todos"),
         "agentes": ponte_vuupt.config_ponte(projeto)["agentes"],
-        "grupo_id": bruto.get("grupo_id") or None,
         "link": bruto.get("link") or LINK_PADRAO,
         "segredo": (projeto.get("api_motorista") or {}).get("secret_key") or None,   # assina o link de cada oferta
     }
@@ -593,25 +578,6 @@ def _cortar(texto: str, limite: int) -> str:
     return texto if len(texto) <= limite else texto[:max(0, limite - 1)].rstrip() + "…"
 
 
-def texto_disponivel(oferta, valor: float | None, link: str, carro: str | None = None) -> str:
-    """Aviso pro grupo dos motoristas. Inteiro em 200 caracteres; o link nunca e cortado."""
-    resumo = json.loads(oferta["resumo_json"] or "{}")
-    dia = f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}"
-    n = int(resumo.get("total_paradas") or 0)
-    linhas = [f"Rota disponível {dia}", f"{n} entrega{'s' if n != 1 else ''}"
-              + (f", saída {resumo['saida']}" if resumo.get("saida") else "")]
-    if carro:
-        linhas.append(f"Carro: {carro}")
-    if valor is not None:
-        linhas.append(f"Valor: {_brl(valor)}")
-    fim = f"Veja e pegue: {link}"
-    sobra = MAX_MENSAGEM - len("\n".join(linhas + [fim])) - 1
-    regiao = str(resumo.get("regiao") or "")
-    if regiao and sobra >= 8:
-        linhas.insert(2, _cortar(regiao, sobra))
-    return "\n".join(linhas + [fim])
-
-
 def texto_escolhida(oferta, rota, nome_escolheu: str, nome_original: str) -> str:
     """Aviso pra equipe: alguem escolheu, falta confirmar no card (a troca na Vuupt vai sozinha).
     Rota sem motorista original (nome_original vazio) nao leva o "que era de"."""
@@ -633,75 +599,6 @@ def _so_letras(nome) -> str:
     return "".join(c for c in sem_acento.upper() if c.isalnum())
 
 
-def grupo_rotas(config: dict, cfg: dict, listar=None) -> str | None:
-    """Destino do aviso de rota disponivel: grupo_id do config, senao o grupo
-    "Rotas FRESHLOG" achado pelo nome no gateway. None quando o gateway nao
-    respondeu ou o numero nao esta no grupo (o aviso espera a proxima rodada)."""
-    if cfg["grupo_id"]:
-        return cfg["grupo_id"]
-    if listar is None:
-        from integracao_openwa import listar_grupos as listar
-    alvo = _so_letras(GRUPO_ROTAS)
-    for g in listar(config.get("whatsapp_notificacoes") or {}) or []:
-        if isinstance(g, dict) and g.get("id") and _so_letras(g.get("name")) == alvo:
-            return g["id"]
-    return None
-
-
-def enviar_avisos(conn: sqlite3.Connection, config: dict, cfg: dict, modo_teste: bool = False, despachar=None,
-                  listar_grupos=None) -> dict:
-    """Um aviso por oferta aberta (grupo Rotas FRESHLOG) e um por escolha
-    (grupo interno).
-
-    O aviso do grupo Rotas so conta como dado quando SAIU de verdade: as mensagens
-    particulares partem dele (grupo primeiro -- Hugo, 21/11), entao teto do dia, canal em
-    pausa ou gateway fora ficam pra rodada seguinte, enquanto a rota for de hoje em diante.
-    O aviso de escolha segue como era: so falha do gateway tenta de novo."""
-    if despachar is None:
-        from notificar_whatsapp import despachar
-    stats = {"disponivel": 0, "escolhida": 0}
-    destino_rotas = ...   # achado so se houver aviso de rota disponivel
-    pendentes = conn.execute("""
-        SELECT * FROM nucleo_ofertas_rota
-        WHERE (status = ? AND aviso_grupo_em IS NULL AND data_rota >= ?) OR (status = ? AND aviso_escolha_em IS NULL)
-        ORDER BY id""", (ABERTA, date.today().isoformat(), ESCOLHIDA)).fetchall()
-    for o in pendentes:
-        rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (o["rota_id"],)).fetchone()
-        if rota is None:
-            continue
-        if o["status"] == ABERTA:
-            if destino_rotas is ...:
-                destino_rotas = grupo_rotas(config, cfg, listar_grupos)
-                if destino_rotas is None:
-                    logger.warning("Grupo %r nao encontrado no WhatsApp: aviso de rota disponivel fica pra proxima rodada",
-                                   GRUPO_ROTAS)
-            if destino_rotas is None:
-                if modo_teste:
-                    print(f"[modo teste] grupo {GRUPO_ROTAS!r} nao encontrado: aviso da oferta {o['id']} nao sairia")
-                continue
-            texto = texto_disponivel(o, valor_aproximado(conn, rota, _tipo_veiculo_do(conn, o["agent_original"])),
-                                     link_da_oferta(cfg, o["id"]), carro_da_rota(conn, rota))
-            tipo, coluna, grupo = "rota_disponivel", "aviso_grupo_em", destino_rotas
-        else:
-            texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]),
-                                    _nome(conn, o["agent_original"]) if o["agent_original"] else "")
-            tipo, coluna, grupo = "rota_escolhida", "aviso_escolha_em", None   # sempre o grupo interno
-        situacao = despachar(config, "ofertas_rota_enviada", tipo, texto, f"{tipo}:{o['id']}:{o['escolhido_por'] or 0}",
-                             modo_teste=modo_teste, grupo_id=grupo)
-        if modo_teste:
-            print(f"[modo teste] {tipo} (oferta {o['id']}):\n{texto}\n")
-            continue
-        if situacao == "enviado" or (tipo == "rota_escolhida" and situacao != "falhou"):
-            conn.execute(f"UPDATE nucleo_ofertas_rota SET {coluna} = ? WHERE id = ?", (banco.agora(), o["id"]))
-            conn.commit()
-            stats["disponivel" if o["status"] == ABERTA else "escolhida"] += 1
-    return stats
-
-
-# ── Etapas por mensagem particular (Hugo, 21/11) ──────────────────────────────
-# Depois do aviso no grupo, a rota que ninguem pegou vai por WhatsApp particular,
-# nesta ordem: quem esta perto de terminar a rota de hoje, fixos, esporadicos.
-
 def motorista_fixo(conn: sqlite3.Connection, agent_id) -> bool:
     """FIXO em bd_motoristas.POSICAO; qualquer outro valor, ou sem cadastro, e esporadico."""
     cadastro = conn.execute("SELECT POSICAO FROM bd_motoristas WHERE CAST(AGENT_ID_VUUPT AS INTEGER) = ? ORDER BY id LIMIT 1",
@@ -709,154 +606,36 @@ def motorista_fixo(conn: sqlite3.Connection, agent_id) -> bool:
     return bool(cadastro) and str(cadastro["POSICAO"] or "").strip().upper() == "FIXO"
 
 
-def etapa_do_motorista(conn: sqlite3.Connection, agent_id: int, hoje: date) -> str:
-    """PERTO_DO_FIM: rota de hoje concluida, ou em andamento com ate 2 paradas pendentes.
-    Senao FIXO (bd_motoristas.POSICAO) ou ESPORADICO (qualquer outro valor, ou sem cadastro)."""
-    marcas = ",".join("?" * len(_PARADA_ABERTA))
-    for rota in conn.execute("SELECT id, status FROM nucleo_rotas WHERE data_rota = ? AND agent_id = ? AND status IN (?, ?)",
-                             (hoje.isoformat(), agent_id, banco.ROTA_EM_ROTA, banco.ROTA_CONCLUIDA)).fetchall():
-        if rota["status"] == banco.ROTA_CONCLUIDA:
-            return ETAPAS[0]
-        pendentes = conn.execute(f"SELECT COUNT(*) FROM nucleo_paradas WHERE rota_id = ? AND situacao IN ({marcas})",
-                                 (rota["id"], *_PARADA_ABERTA)).fetchone()[0]
-        if pendentes <= PERTO_DO_FIM_PARADAS:
-            return ETAPAS[0]
-    return "FIXO" if motorista_fixo(conn, agent_id) else "ESPORADICO"
-
-
-def _telefone(conn: sqlite3.Connection, motorista) -> str:
-    if str(motorista["telefone"] or "").strip():
-        return str(motorista["telefone"])
-    cadastro = conn.execute("SELECT TELEFONE_MOTORISTA FROM bd_motoristas WHERE CAST(AGENT_ID_VUUPT AS INTEGER) = ? "
-                            "AND COALESCE(TELEFONE_MOTORISTA, '') != '' ORDER BY id LIMIT 1", (motorista["agent_id"],)).fetchone()
-    return str(cadastro["TELEFONE_MOTORISTA"]) if cadastro else ""
-
-
-def texto_particular(oferta, nome: str, valor: float | None, link: str, carro: str | None = None) -> str:
-    """Mensagem particular. Inteira em 200 caracteres; o link nunca e cortado."""
-    resumo = json.loads(oferta["resumo_json"] or "{}")
-    dia = f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}"
-    n = int(resumo.get("total_paradas") or 0)
-    primeiro = _cortar((str(nome or "").split() or ["motorista"])[0], 15)
-    partes = [f"Olá, {primeiro}! Rota disponível {dia}: {n} entrega{'s' if n != 1 else ''}"
-              + (f", saída {resumo['saida']}" if resumo.get("saida") else "") + "."]
-    if carro:
-        partes.append(f"Carro: {carro}.")
-    if valor is not None:
-        partes.append(f"Valor: {_brl(valor)}.")
-    fim = f"Veja e pegue: {link}"
-    sobra = MAX_MENSAGEM - len(" ".join(partes + [fim])) - 2
-    regiao = str(resumo.get("regiao") or "")
-    if regiao and sobra >= 8:
-        partes.insert(1, _cortar(regiao, sobra) + ".")
-    texto = " ".join(partes + [fim])
-    # Carro comprido (28/12): saem a saudacao e depois a saida; carro, valor e link ficam.
-    if len(texto) > MAX_MENSAGEM:
-        texto = texto.replace(f"Olá, {primeiro}! ", "", 1)
-    if len(texto) > MAX_MENSAGEM and resumo.get("saida"):
-        texto = texto.replace(f", saída {resumo['saida']}", "", 1)
-    return texto
-
-
-def _andamento_da_vuupt(config: dict):
-    """Padrao de `atualizar_andamento`: refaz o sync das rotas de hoje, porque o do
-    nucleo e de 30 em 30 min e "perto de terminar" com dado velho erra."""
-    def atualizar(conn: sqlite3.Connection) -> None:
-        token = (config.get("vuupt_api") or {}).get("token")
-        if not token:
-            return
-        from nucleo import sincronizar_vuupt
-        sincronizar_vuupt.sincronizar_rotas(sincronizar_vuupt._listar_rotas_do_dia(token, date.today()), conn)
-    return atualizar
-
-
-def enviar_etapas(conn: sqlite3.Connection, config: dict, cfg: dict, agora: datetime, modo_teste: bool = False,
-                  enviar=None, atualizar_andamento=None) -> dict:
-    """Uma mensagem por motorista e por oferta. A etapa seguinte so abre ENTRE_ETAPAS_MIN
-    depois da anterior; etapa sem ninguem e pulada. No maximo MAX_MENSAGENS_RODADA tentativas
-    de envio por rodada (deu certo ou nao).
-
-    O que fica gravado em nucleo_ofertas_rota_mensagens:
-      enviado, sem_telefone, numero_sem_whatsapp  -> definitivo, o motorista nao e tentado de novo
-      falhou, indeterminado                       -> tenta de novo ate MAX_TENTATIVAS, depois desiste
-                                                     (uma falha que nao passa nao segura as etapas)
-      nao_enviado, desligado (teto, canal em pausa, chave desligada) -> NAO grava: a oferta para
-                                                     nesta rodada e o motorista recebe quando o canal voltar"""
-    if enviar is None:
-        from notificar_whatsapp import avisar_motorista_oferta as enviar
-    if atualizar_andamento is None:
-        atualizar_andamento = _andamento_da_vuupt(config)
-    stats = {"mensagens": 0}
-    hoje, atualizado, tentativas = agora.date(), False, 0
-    for o in conn.execute("SELECT * FROM nucleo_ofertas_rota WHERE status = ? AND aviso_grupo_em IS NOT NULL AND data_rota >= ? "
-                          "ORDER BY id", (ABERTA, hoje.isoformat())).fetchall():
-        if tentativas >= MAX_MENSAGENS_RODADA:
-            break
-        if agora < datetime.fromisoformat(o["aviso_grupo_em"]) + timedelta(minutes=PRIMEIRA_ETAPA_MIN):
-            continue
+def enviar_avisos(conn: sqlite3.Connection, config: dict, modo_teste: bool = False, despachar=None) -> dict:
+    """Um aviso por escolha, no grupo interno. A publicacao da rota nao manda WhatsApp (Hugo, 28/12):
+    a divulgacao e so o "Divulgar em grupos" (nucleo/divulgacao_rota.py). So falha do gateway tenta de novo."""
+    if despachar is None:
+        from notificar_whatsapp import despachar
+    stats = {"escolhida": 0}
+    pendentes = conn.execute("SELECT * FROM nucleo_ofertas_rota WHERE status = ? AND aviso_escolha_em IS NULL ORDER BY id",
+                             (ESCOLHIDA,)).fetchall()
+    for o in pendentes:
         rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (o["rota_id"],)).fetchone()
         if rota is None:
             continue
-        ja = {m["agent_id"]: m for m in conn.execute("SELECT * FROM nucleo_ofertas_rota_mensagens WHERE oferta_id = ?", (o["id"],))}
-        resolvidos = {a for a, m in ja.items()
-                      if m["situacao"] not in _SITUACAO_TENTA_DE_NOVO or m["tentativas"] >= MAX_TENTATIVAS}
-        recusados = set(json.loads(o["recusados_json"] or "[]"))
-        faltam = [m for m in conn.execute(
-            "SELECT * FROM motoristas WHERE ativo = 1 AND agent_id IS NOT NULL AND agent_id != ? ORDER BY agent_id",
-            (o["agent_original"] or 0,)).fetchall()
-            if m["agent_id"] not in resolvidos and m["agent_id"] not in recusados
-            and not motivo_veiculo(conn, rota, m["agent_id"])]
-        if not faltam:
+        texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]),
+                                _nome(conn, o["agent_original"]) if o["agent_original"] else "")
+        situacao = despachar(config, "ofertas_rota_enviada", "rota_escolhida", texto,
+                             f"rota_escolhida:{o['id']}:{o['escolhido_por'] or 0}", modo_teste=modo_teste, grupo_id=None)
+        if modo_teste:
+            print(f"[modo teste] rota_escolhida (oferta {o['id']}):\n{texto}\n")
             continue
-        if not atualizado and not modo_teste:
-            atualizado = True
-            try:
-                atualizar_andamento(conn)
-            except Exception as exc:      # Vuupt fora: segue com o andamento que o nucleo tem
-                conn.rollback()           # sync que quebrou no meio nao fica pela metade na conexao
-                logger.warning("Andamento das rotas nao atualizado na Vuupt (segue com o nucleo): %s", exc)
-        ordem = {m["agent_id"]: ETAPAS.index(etapa_do_motorista(conn, m["agent_id"], hoje)) for m in faltam}
-        for k, etapa in enumerate(ETAPAS):
-            da_vez = [m for m in faltam if ordem[m["agent_id"]] <= k]
-            if da_vez:
-                for m in da_vez:
-                    if tentativas >= MAX_MENSAGENS_RODADA:
-                        break
-                    telefone = _telefone(conn, m)
-                    texto = texto_particular(o, m["nome"], valor_aproximado(conn, rota, m["tipo_veiculo"]), link_da_oferta(cfg, o["id"]),
-                                             carro_da_rota(conn, rota))
-                    if modo_teste:
-                        print(f"[modo teste] {etapa}: mensagem pra {m['nome']} ({telefone or 'SEM TELEFONE'}):\n{texto}\n")
-                        continue
-                    if telefone:
-                        tentativas += 1
-                        situacao = enviar(o["id"], m["agent_id"], telefone, texto, config)
-                    else:
-                        situacao = "sem_telefone"
-                    if situacao not in _SITUACAO_GRAVA:      # teto, canal em pausa ou desligado: espera o canal voltar
-                        logger.info("Oferta %s: mensagens particulares esperam (%s)", o["id"], situacao)
-                        break
-                    conn.execute("""
-                        INSERT INTO nucleo_ofertas_rota_mensagens (oferta_id, agent_id, etapa, situacao, criado_em)
-                        VALUES (?, ?, ?, ?, ?)
-                        ON CONFLICT(oferta_id, agent_id) DO UPDATE SET situacao = excluded.situacao, tentativas = tentativas + 1
-                    """, (o["id"], m["agent_id"], etapa, situacao, agora.strftime("%Y-%m-%d %H:%M:%S")))
-                    conn.commit()
-                    if situacao == "enviado":
-                        stats["mensagens"] += 1
-                break
-            aberta_em = min((m["criado_em"] for m in ja.values() if m["etapa"] == etapa), default=None)
-            if aberta_em and agora < datetime.fromisoformat(aberta_em) + timedelta(minutes=ENTRE_ETAPAS_MIN):
-                break       # a etapa seguinte espera
+        if situacao != "falhou":
+            conn.execute("UPDATE nucleo_ofertas_rota SET aviso_escolha_em = ? WHERE id = ?", (banco.agora(), o["id"]))
+            conn.commit()
+            stats["escolhida"] += 1
     return stats
 
 
-# ── Rodada ────────────────────────────────────────────────────────────────────
-
 def rodar(conn: sqlite3.Connection, config: dict, agora: datetime | None = None, modo_teste: bool = False,
-          resumo=montar_resumo, despachar=None, listar_grupos=None, enviar=None, atualizar_andamento=None) -> dict:
+          resumo=montar_resumo, despachar=None) -> dict:
     cfg = config_ofertas(config)
-    stats = {"publicadas": 0, "aplicadas": 0, "retiradas": 0, "disponivel": 0, "escolhida": 0, "mensagens": 0}
+    stats = {"publicadas": 0, "aplicadas": 0, "retiradas": 0, "escolhida": 0}
     if not cfg["ativo"] and not modo_teste:      # o ensaio roda mesmo desligado
         return stats
     agora = agora or datetime.now()
@@ -876,8 +655,7 @@ def rodar(conn: sqlite3.Connection, config: dict, agora: datetime | None = None,
         if publicar(conn, rota, motivo, quem, dados):
             conn.commit()
             stats["publicadas"] += 1
-    stats.update(enviar_avisos(conn, config, cfg, modo_teste, despachar, listar_grupos))
-    stats.update(enviar_etapas(conn, config, cfg, agora, modo_teste, enviar, atualizar_andamento))
+    stats.update(enviar_avisos(conn, config, modo_teste, despachar))
     return stats
 
 
@@ -897,8 +675,7 @@ def main(argv: list[str] | None = None) -> int:
     conn = banco.conectar()
     try:
         if args.situacao:
-            print(f"ativo={cfg['ativo']} todos={cfg['todos']} agentes={sorted(cfg['agentes'])} "
-                  f"grupo_do_config={bool(cfg['grupo_id'])} grupo_rotas_achado={grupo_rotas(config, cfg) is not None}")
+            print(f"ativo={cfg['ativo']} todos={cfg['todos']} agentes={sorted(cfg['agentes'])}")
             for o in conn.execute("SELECT * FROM nucleo_ofertas_rota WHERE data_rota >= ? ORDER BY id", (date.today().isoformat(),)):
                 print(f"  rota={o['rota_id']} {o['motivo']} {o['status']} original={o['agent_original']} "
                       f"escolhido_por={o['escolhido_por']} elegiveis={o['elegiveis_json']} retirada={o['motivo_retirada']}")
@@ -917,10 +694,6 @@ def main(argv: list[str] | None = None) -> int:
                   f"| original: {_nome(conn, rota['agent_id'])}")
             print(f"veem a oferta (com app): {len(quem)}; barrados pelo veiculo ao escolher ({len(barrados)}): {barrados}")
             print(f"resumo: {dados}")
-            aviso = texto_disponivel({"data_rota": rota["data_rota"], "resumo_json": json.dumps(dados, ensure_ascii=False, default=str)},
-                                     valor_aproximado(conn, rota, _tipo_veiculo_do(conn, rota["agent_id"])), cfg["link"])
-            print(f"aviso ({len(aviso)} caracteres):")
-            print(aviso)
             return 0
         if not cfg["ativo"] and not args.modo_teste:
             return 0

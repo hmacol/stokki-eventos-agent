@@ -5,7 +5,8 @@ nucleo/push_ofertas.py
 Push (Expo) pro motorista quando uma oferta de rota passa a aparecer pra ele no app
 (Hugo, 23/12): a mesma lista da aba Ofertas (operacao.listar_ofertas), entao vale pras duas
 origens (rascunho publicado no planejamento, com as ondas de prioridade, e rota enviada que
-ficou sem aceite). Cada oferta avisa cada motorista UMA vez por publicacao: republicar a rota
+ficou sem aceite). So push: publicar rota nao manda WhatsApp (Hugo, 28/12), a
+divulgacao por WhatsApp e so o "Divulgar em grupos". Cada oferta avisa cada motorista UMA vez por publicacao: republicar a rota
 (oferta nova gravada) avisa de novo. Quem tem varias novas recebe um push so.
 
 Atras da chave api_motorista.push_ofertas.ativo (/liberacoes). Desligada, nao registra nada:
@@ -101,88 +102,12 @@ def novas_por_motorista(conn: sqlite3.Connection) -> dict[int, tuple[str, list[d
     return saida
 
 
-LINK_OFERTA = "https://app.freshhub.com.br/motorista/abrir/oferta"
-# o resto tenta de novo na rodada seguinte. "nao_enviado" (teto, canal em pausa) e final: repetir a cada
-# 2 min so enchia o registro de envios (achado 24/12, rota republicada)
-_WA_FINAL = ("enviado", "sem_telefone", "numero_sem_whatsapp", "nao_enviado")
-_WA_PARA_A_RODADA = ("falhou", "desligado")   # canal fora ou desligado: nao adianta tentar os proximos motoristas agora
-
-
-def _texto_whatsapp(d: dict) -> str:
-    resumo = d.get("resumo") or {}
-    dia = _data_curta(d["data_alvo"])
-    n = int(resumo.get("total_paradas") or len(d["paradas"]) or 0)
-    linhas = [f"Nova rota disponível {dia}".strip(),
-              f"{n} entrega{'s' if n != 1 else ''}" + (f", saída {d['saida']}" if d.get("saida") else "")]
-    if resumo.get("carro"):
-        linhas.append(f"Carro: {resumo['carro']}")
-    if resumo.get("regiao"):
-        linhas.append(str(resumo["regiao"]))
-    if d.get("valor_aproximado") is not None:
-        linhas.append("Valor: R$ " + f"{d['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-                      + (f" ({d['km']:.0f} km" + (", com o retorno até a base)" if d.get("volta_conta") else ")") if d.get("km") else ""))
-    linhas.append(d["beneficios"])
-    if d.get("pagamento"):
-        linhas.append(f"Pagamento: {d['pagamento']}")
-    linhas.append(f"Ver a rota completa e pegar: {LINK_OFERTA}/{d['rascunho_id']}")
-    return "\n".join(linhas)
-
-
-def _quem_recebe_whatsapp(conn: sqlite3.Connection, config: dict) -> list:
-    """Todo motorista ativo com telefone (Hugo, 24/12). Enquanto o config desvia o WhatsApp de oferta pro
-    numero de teste, so o piloto: senao esse numero receberia uma copia por motorista."""
-    from notificar_whatsapp import oferta_motorista_envio_real
-    from nucleo import oferta_detalhe
-    linhas = conn.execute("SELECT agent_id, telefone FROM motoristas WHERE ativo = 1 AND agent_id IS NOT NULL ORDER BY agent_id").fetchall()
-    if not oferta_motorista_envio_real(config):
-        return [m for m in linhas if m["agent_id"] in oferta_detalhe.PILOTO]
-    return [m for m in linhas if str(m["telefone"] or "").strip()]
-
-
-def whatsapp_motoristas(conn: sqlite3.Connection, config: dict, modo_teste: bool = False, enviar=None) -> int:
-    """WhatsApp de rota nova com valor e link direto, uma vez por oferta publicada e motorista que a ve
-    (mesma lista da aba Ofertas, entao respeita as ondas de prioridade)."""
-    from nucleo import oferta_detalhe
-    _garantir_tabela(conn)
-    mandados = 0
-    for m in _quem_recebe_whatsapp(conn, config):
-        agent_id = m["agent_id"]
-        for o in operacao.listar_ofertas(conn, agent_id)["abertas"]:
-            versao = "wa:" + _versao(conn, o["rascunho_id"])
-            if conn.execute("SELECT 1 FROM nucleo_push_ofertas WHERE agent_id = ? AND oferta_id = ? AND versao = ?",
-                            (agent_id, o["rascunho_id"], versao)).fetchone():
-                continue
-            d = oferta_detalhe.detalhe(conn, agent_id, o["rascunho_id"], ((config or {}).get("google_maps") or {}).get("api_key"))
-            if d is None:
-                continue
-            texto = _texto_whatsapp(d)
-            if modo_teste:
-                print(f"[modo teste] WhatsApp pro agente {agent_id}:\n{texto}")
-                continue
-            if enviar is None:
-                from notificar_whatsapp import avisar_motorista_oferta as enviar
-            # a publicacao entra na assinatura: rota republicada avisa de novo, em vez de cair em "repetida"
-            situacao = enviar(o["rascunho_id"], agent_id, m["telefone"], texto, config,
-                              assinatura=f"oferta_rota:{o['rascunho_id']}:{agent_id}:{versao[3:]}")
-            logger.info("WhatsApp de rota nova (oferta %s, agente %s): %s", o["rascunho_id"], agent_id, situacao)
-            if situacao in _WA_FINAL:
-                conn.execute("INSERT OR IGNORE INTO nucleo_push_ofertas (agent_id, oferta_id, versao, criado_em, status, detalhe) "
-                             "VALUES (?, ?, ?, ?, ?, ?)", (agent_id, o["rascunho_id"], versao, banco.agora(), situacao.upper(), None))
-                conn.commit()
-            if situacao == "enviado":
-                mandados += 1
-            if situacao in _WA_PARA_A_RODADA:
-                return mandados
-    return mandados
-
-
-def rodar(conn: sqlite3.Connection, config: dict, modo_teste: bool = False, enviar=None, enviar_whatsapp=None) -> dict:
-    stats = {"motoristas": 0, "ofertas": 0, "enviados": 0, "erros": 0, "whatsapp": 0}
+def rodar(conn: sqlite3.Connection, config: dict, modo_teste: bool = False, enviar=None) -> dict:
+    stats = {"motoristas": 0, "ofertas": 0, "enviados": 0, "erros": 0}
     if not chaves_sistema.ligado(config, CHAVE) and not modo_teste:
         return stats
     _garantir_tabela(conn)
-    _pushes(conn, stats, modo_teste, enviar)      # push primeiro: sai na hora; o WhatsApp espera o intervalo entre mensagens
-    stats["whatsapp"] = whatsapp_motoristas(conn, config, modo_teste, enviar_whatsapp)
+    _pushes(conn, stats, modo_teste, enviar)
     return stats
 
 

@@ -1628,15 +1628,6 @@ def avisar_motorista_boas_vindas(cadastro_id: int, telefone: str, texto: str, co
         return "falhou"
 
 
-def oferta_motorista_envio_real(config: dict | None) -> bool:
-    """True quando o WhatsApp de oferta vai pro numero do proprio motorista: a chave
-    api_motorista.rota_sem_aceite.forcar_destino_whatsapp existe e esta vazia. Com numero (piloto) ou
-    ausente, quem avisa todo mundo (nucleo/push_ofertas.py) fica so no piloto, senao o numero de teste
-    receberia uma copia por motorista."""
-    cfg_oferta = ((config or {}).get("api_motorista") or {}).get("rota_sem_aceite") or {}
-    return "forcar_destino_whatsapp" in cfg_oferta and not re.sub(r"\D", "", str(cfg_oferta["forcar_destino_whatsapp"] or ""))
-
-
 def avisar_motorista_oferta(oferta_id: int, agent_id: int, telefone: str, texto: str, config: dict,
                             modo_teste: bool = False, assinatura: str | None = None,
                             confirmada: bool = False, **kw) -> str:
