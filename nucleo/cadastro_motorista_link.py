@@ -175,8 +175,8 @@ def _criar_agente(conn, vuupt, agentes: list, c: dict, config: dict, agora: date
             agent_id = vuupt.criar_agente(c["nome"], email, c["cpf"][:digitos], c["telefone"])
         except ErroVuupt as e:
             corpo = str(e.corpo or "").lower()
-            if e.status == 422 and "password" in corpo and digitos == 6:
-                digitos = 8
+            if e.status == 422 and "password" in corpo and digitos < 11:
+                digitos = 8 if digitos == 6 else 11   # a Vuupt recusa senha vazada: o CPF inteiro é a última
                 continue
             if e.status == 422 and "email" in corpo:
                 if anterior and _email(email) == anterior:
@@ -386,10 +386,10 @@ def _processar(conn, config, cadastro_id, vuupt, avisar_grupo, avisar_motorista,
                 _tabela(conn, config, c)
     except Exception as e:
         if isinstance(e, ErroVuupt):
-            logger.warning("cadastro #%s: %s falhou: %s", cadastro_id, etapa, e)
+            logger.warning("cadastro #%s: %s falhou: %s %s", cadastro_id, etapa, e, str(e.corpo or "")[:500])
         else:
             logger.exception("cadastro #%s: %s falhou", cadastro_id, etapa)
-        erro = f"{etapa}: {e}"[:500]
+        erro = f"{etapa}: {e} {getattr(e, 'corpo', '')}".strip()[:500]
         conn.execute("UPDATE motoristas_cadastros SET ultimo_erro = ?, tentativas = tentativas + 1 WHERE id = ?",
                      (erro, cadastro_id))
         conn.commit()
