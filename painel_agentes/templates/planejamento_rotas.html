@@ -3272,6 +3272,7 @@
       </div>
     </div>
     <button id="botao-enviar-todas" type="button" class="botao" style="width:100%;margin-bottom:10px;">Confirmar e enviar todas</button>
+    <button id="botao-enviar-com-motorista" type="button" class="botao" style="width:100%;margin-bottom:10px;background:transparent;color:var(--texto);border:1px solid var(--primaria);" title="Envia só os rascunhos que já têm motorista. Os sem motorista continuam como rascunho.">Enviar somente rotas com motorista</button>
     {# Abas por status (30/08): contagens e comportamento preenchidos no
        JS (initMap) a partir de RASCUNHOS; escondidas sem rascunho. #}
     <div class="abas-rotas" id="abas-rotas" hidden>
@@ -7270,6 +7271,7 @@
     const { rascunhoIds, botaoOrigem } = confirmarEnvioPendente;
     document.getElementById("modal-confirmar-envio").classList.remove("aberto");
     confirmarEnvioPendente = null;
+    const textoOriginal = botaoOrigem ? botaoOrigem.textContent : "";
     if (botaoOrigem) { botaoOrigem.disabled = true; botaoOrigem.textContent = "Enviando..."; }
     try {
       const resp = await postJSON("/api/planejamento/confirmar-envio", { rascunho_ids: rascunhoIds });
@@ -7337,7 +7339,7 @@
       location.reload();
     } catch (e) {
       alert(`Falha ao confirmar envio: ${e.message}`);
-      if (botaoOrigem) { botaoOrigem.disabled = false; botaoOrigem.textContent = "Confirmar e enviar"; }
+      if (botaoOrigem) { botaoOrigem.disabled = false; botaoOrigem.textContent = textoOriginal; }
     }
   }
 
@@ -9269,7 +9271,7 @@
       // menu-risco some inteiro (só tem ações de escrita); menu-lote
       // fica -- Salvar PDF/Imprimir são leitura; menu-motoristas fica
       // só com "Copiar escala pro WhatsApp" (leitura, Hugo 09/09).
-      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-alocar-confirmados", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
+      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-alocar-confirmados", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "botao-enviar-com-motorista", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
       });
@@ -9859,6 +9861,11 @@
     document.getElementById("botao-enviar-todas").addEventListener("click", (e) => {
       const idsPendentes = RASCUNHOS.filter(r => r.status === "RASCUNHO").map(r => r.id);
       confirmarEnvio(idsPendentes, e.target);
+    });
+    document.getElementById("botao-enviar-com-motorista").addEventListener("click", (e) => {
+      const ids = RASCUNHOS.filter(r => r.status === "RASCUNHO" && r.agent_id).map(r => r.id);
+      if (!ids.length) { alert("Nenhum rascunho com motorista para enviar."); return; }
+      confirmarEnvio(ids, e.target);
     });
     document.getElementById("botao-cancelar-todas").addEventListener("click", (e) => {
       const idsEnviados = RASCUNHOS.filter(r => r.status === "ENVIADO").map(r => r.id);
