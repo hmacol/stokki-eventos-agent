@@ -2091,6 +2091,10 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            "Desfazer escolha" no card (27/12, desfazer): tira o motorista mesmo confirmado, so antes
                            de a rota ser enviada, e avisa por push e WhatsApp. O tamanho do carro na oferta e na
                            alocacao usa o maior entre etiquetas e caixas gravadas (test_oferta_veiculo.py). Testes: nucleo/test_escolha_oferta.py.
+                          27/12: PRESENCA -- a oferta chega tambem a quem nao confirmou o dia (listar_motoristas_elegiveis nao exige;
+                          "indisponivel" marcado segue fora) e escolher a rota confirma: o mesmo timer grava disponivel = 1 em
+                          disponibilidade_motoristas, sem sobrescrever o que ja foi marcado. Desfazer a escolha NAO tira a presenca.
+                          "Alocar motoristas" continua exigindo a confirmacao.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/

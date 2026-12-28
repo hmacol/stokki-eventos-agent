@@ -164,5 +164,29 @@ class TestCompatibilidade(BaseAlocacao):
         self.assertEqual(escolhido.agent_id, 1)
 
 
+class TestOfertaSemPresencaConfirmada(BaseAlocacao):
+    """Hugo, 27/12: a oferta chega a quem nao confirmou; escolher a rota confirma."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(alocacao_motoristas, "confirmacao_exigida", lambda *a, **k: True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def listar(self, motoristas, ajustes=None):
+        return [m.agent_id for m in alocacao_motoristas.listar_motoristas_elegiveis(
+            SUBLOTE, DATA, motoristas, {}, None, ajustes_disponibilidade=ajustes)]
+
+    def test_marketplace_inclui_quem_nao_confirmou(self):
+        self.assertEqual(self.listar([_motorista(1)]), [1])
+
+    def test_marketplace_respeita_indisponivel_e_dia_fora_da_escala(self):
+        fora = replace(_motorista(2), dias_disponiveis=set())
+        self.assertEqual(self.listar([_motorista(1), fora], {1: {"disponivel": False}}), [])
+
+    def test_alocacao_automatica_continua_exigindo_confirmacao(self):
+        self.assertIsNone(self.escolher([_motorista(1)]))
+
+
 if __name__ == "__main__":
     unittest.main()

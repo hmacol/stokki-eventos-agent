@@ -185,6 +185,17 @@ def _confirmar_fixos(conn: sqlite3.Connection, hoje: str) -> None:
     conn.commit()
 
 
+def _confirmar_presenca(conn: sqlite3.Connection, hoje: str) -> None:
+    """Quem escolhe a rota confirma presenca no dia dela (Hugo, 27/12). Nunca sobrescreve o que ja foi marcado."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS disponibilidade_motoristas (
+        agent_id INTEGER NOT NULL, data TEXT NOT NULL, disponivel INTEGER NOT NULL, motivo TEXT,
+        atualizado_em TEXT NOT NULL, PRIMARY KEY (agent_id, data))""")
+    for o in _escolhidas(conn, hoje):
+        conn.execute("INSERT OR IGNORE INTO disponibilidade_motoristas (agent_id, data, disponivel, motivo, atualizado_em) "
+                     "VALUES (?, ?, 1, 'Escolheu uma rota', ?)", (o["escolhido_por"], o["data_alvo"], banco.agora()))
+    conn.commit()
+
+
 def avisar_equipe(conn: sqlite3.Connection, config: dict | None, despachar=None, agora: datetime | None = None,
                   modo_teste: bool = False) -> int:
     """WhatsApp no grupo de alertas pra cada escolha ainda nao avisada. Devolve quantos sairam."""
@@ -546,7 +557,9 @@ def rodar(conn: sqlite3.Connection, config: dict | None, modo_teste: bool = Fals
         return stats
     _garantir(conn)
     if not modo_teste:
-        _confirmar_fixos(conn, (agora or datetime.now()).date().isoformat())
+        hoje = (agora or datetime.now()).date().isoformat()
+        _confirmar_presenca(conn, hoje)
+        _confirmar_fixos(conn, hoje)
     stats["equipe"] = avisar_equipe(conn, config, despachar, agora, modo_teste)
     stats["comunicados"] = comunicar(conn, config, enviar_push, enviar_whatsapp, agora, modo_teste)
     return stats
