@@ -324,6 +324,16 @@ class TestLeituraDaSessao(unittest.TestCase):
         self.assertEqual(self.ids(listar(CFG, "b@g.us", self.DESDE - timedelta(hours=1))), ["RELIDA"])
         self.assertEqual((len(self.sessao), self.por_grupo), (1, ["b@g.us"]))
 
+    def test_atraso_e_o_tempo_entre_a_leitura_da_conta_e_o_pedido_do_grupo(self):
+        listar = self.leitura([_bruta("A1", chatId="a@g.us")])
+        listar(CFG, "a@g.us", self.DESDE)
+        listar(CFG, "b@g.us", self.DESDE + timedelta(seconds=40))
+        self.assertEqual((ov.atraso_da_leitura(listar, "a@g.us"), ov.atraso_da_leitura(listar, "b@g.us")),
+                         (timedelta(0), timedelta(seconds=40)))
+        listar(CFG, "b@g.us", self.DESDE + timedelta(seconds=50))   # releitura: fresca, direto do gateway
+        self.assertEqual(ov.atraso_da_leitura(listar, "b@g.us"), timedelta(0))
+        self.assertEqual(ov.atraso_da_leitura(_listar(), "a@g.us"), timedelta(0))
+
     def test_gateway_fora_falha_todos_sem_uma_requisicao_por_grupo(self):
         listar = self.leitura(None)
         self.assertIsNone(listar(CFG, "a@g.us", self.DESDE))

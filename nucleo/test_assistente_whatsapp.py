@@ -322,6 +322,17 @@ class TestMensagens(Base):
         self.assertEqual((len(self.do_tipo(caso, "MENSAGEM")), self.registros()), (1, {"m1": "CASO"}))
         self.assertFalse(self.conn.in_transaction)
 
+    def test_grupo_servido_pela_leitura_da_conta_fica_lido_ate_a_hora_dela(self):
+        """A rodada pode durar minutos: o grupo que e servido depois nao foi lido ate a hora em que chegou a vez dele."""
+        agora = [T0]
+        leitura = {"listar": ouvidos.LeituraDaSessao(listar_sessao=lambda cfg, desde, **opcoes: [])}
+        rodada = aw._Rodada(self.conn, self.config(), False, lambda: agora[0], self.cliente, self._envio, leitura)
+        rodada.grupos = {g["grupo_id"]: g for g in ouvidos.grupos_lidos(self.conn, self.config(), T0, False)}
+        self.assertTrue(rodada.ler_grupo(rodada.grupos["g-mot"]))
+        agora[0] = T0 + timedelta(minutes=2)
+        self.assertTrue(rodada.ler_grupo(rodada.grupos[EMB]))
+        self.assertEqual((ouvidos.lido_ate(self.conn, "g-mot"), ouvidos.lido_ate(self.conn, EMB)), (T0, T0))
+
     def test_cursor_vai_ate_a_ultima_mensagem_lida_e_ignorada_fica_sem_texto(self):
         self.gateway("g-mot", [msg_motorista("ok"), msg_motorista("obrigado")])
         self.triagem_ignora()

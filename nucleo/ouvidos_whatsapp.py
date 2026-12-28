@@ -261,6 +261,12 @@ class LeituraDaSessao:
         self._desde: datetime | None = None
         self._por_chat: dict[str, list[dict]] | None = None
         self._servidos: set[str] = set()
+        self._atraso: dict[str, timedelta] = {}
+
+    def atraso(self, chat_id: str) -> timedelta:
+        """Quanto o que foi servido por ultimo deste grupo e mais velho que o pedido: a leitura da
+        conta e feita uma vez, e a rodada pode levar minutos ate chegar a vez dele."""
+        return self._atraso.get(chat_id, timedelta(0))
 
     def __call__(self, cfg: dict, chat_id: str, desde: datetime, *, incluir_enviadas: bool = False,
                  **opcoes) -> list[dict] | None:
@@ -272,13 +278,20 @@ class LeituraDaSessao:
                 for bruta in brutas:
                     self._por_chat.setdefault(str(bruta.get("chatId") or ""), []).append(bruta)
         if chat_id in self._servidos or desde < self._desde:
+            self._atraso.pop(chat_id, None)
             return self._listar_grupo(cfg, chat_id, desde, incluir_enviadas=incluir_enviadas, **opcoes)
         self._servidos.add(chat_id)
+        self._atraso[chat_id] = desde - self._desde
         if self._por_chat is None:
             return None
         corte = desde.timestamp()
         return [m for m in self._por_chat.get(chat_id, [])
                 if m["timestamp"] >= corte and (incluir_enviadas or m.get("direction") != "outgoing")]
+
+
+def atraso_da_leitura(listar, grupo_id: str) -> timedelta:
+    """Para marcar_lido: o grupo so foi lido ate a hora da leitura que o serviu."""
+    return listar.atraso(grupo_id) if isinstance(listar, LeituraDaSessao) else timedelta(0)
 
 
 def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,

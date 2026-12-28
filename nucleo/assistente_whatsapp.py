@@ -285,7 +285,8 @@ class _Rodada:
         destinos = self._separar(grupo, de_gente) if de_gente else {}
         for msg in novas:   # da mais antiga para a mais nova: a que falhar volta com as seguintes na proxima rodada
             self._guardar(grupo, msg, destinos.get(msg["wa_id"], {}))
-        ouvidos.marcar_lido(self.conn, grupo["grupo_id"], retidas[0] if retidas else agora)
+        lido_ate = agora - ouvidos.atraso_da_leitura(self.leitura.get("listar"), grupo["grupo_id"])
+        ouvidos.marcar_lido(self.conn, grupo["grupo_id"], retidas[0] if retidas else lido_ate)
         return not retidas
 
     def _marcar_buraco(self, grupo: dict, inicio_da_janela: datetime) -> None:
