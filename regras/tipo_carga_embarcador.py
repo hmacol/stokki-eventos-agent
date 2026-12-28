@@ -87,6 +87,22 @@ def marcar_tipo_carga(servico: dict, mapa: dict[int, str]) -> str:
     return tipo
 
 
+def rotulo_carro(conn: sqlite3.Connection, tipo_veiculo: str | None, sender_ids) -> str:
+    """Carro como o motorista le nas mensagens e no app (Hugo, 28/12): "Fiorino · Seco". Um pedido
+    refrigerado ou congelado na rota ja faz dela "Refrigerado/Congelado"; embarcador sem cadastro conta
+    como Seco, como na roteirizacao. Rota sem tipo de veiculo = Fiorino (tarifa_motorista.tipo_tarifa_de)."""
+    from regras.tipo_veiculo import tipo_por_codigo
+    ids = [s for s in sender_ids if s is not None]
+    frio = False
+    if ids and conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'interno'").fetchone():
+        habilidades = conn.execute(
+            f"SELECT habilidade FROM interno WHERE sender_id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        frio = any((h[0] or "").strip().capitalize() in TIPOS_CARGA_FRIA for h in habilidades)
+    veiculo = tipo_por_codigo(tipo_veiculo or "FIORINO")
+    carga = "Refrigerado/Congelado" if frio else "Seco"
+    return f"{veiculo.nome} · {carga}" if veiculo else carga
+
+
 def carga_seca_confirmada(servico: dict) -> bool:
     """Seco DE CADASTRO (Hugo, 23/09): o padrão "Seco" de embarcador sem
     tipo cadastrado não conta -- é o que decide se motorista com

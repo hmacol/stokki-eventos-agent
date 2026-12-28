@@ -54,6 +54,7 @@ if str(_RAIZ) not in sys.path:
 
 import chaves_sistema
 from regras import ofertas_rota
+from regras.tipo_carga_embarcador import rotulo_carro
 from nucleo import banco, ponte_vuupt
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,10 @@ def _paradas(conn: sqlite3.Connection, rota_id: int) -> list[dict]:
     return [dict(p) for p in conn.execute(
         "SELECT * FROM nucleo_paradas WHERE rota_id = ? AND situacao != ? ORDER BY ordem",
         (rota_id, banco.PARADA_CANCELADA)).fetchall()]
+
+
+def carro_da_rota(conn: sqlite3.Connection, rota) -> str:
+    return rotulo_carro(conn, rota["tipo_veiculo"], [p.get("sender_id") for p in _paradas(conn, rota["id"])])
 
 
 def valor_aproximado(conn: sqlite3.Connection, rota, tipo_veiculo: str | None) -> float | None:
@@ -467,6 +472,8 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
         valor = valor_aproximado(conn, rota, tipo) if rota else None
         if valor is not None:
             resumo["valor_aproximado"] = _brl(valor)
+        if rota:
+            resumo["carro"] = carro_da_rota(conn, rota)
         item = {"rascunho_id": ID_BASE + o["rota_id"], "data_alvo": o["data_rota"], "resumo": resumo, "status": o["status"]}
         if minha:
             item["aplicada"] = o["status"] == APLICADA
@@ -551,7 +558,6 @@ def _sem_repetir(nomes) -> list[str]:
 def dados_pagina(conn: sqlite3.Connection, oferta) -> dict:
     """O que a pagina publica mostra: so o resumo (nunca endereco de entrega,
     destinatario ou pedido) + coleta, valor e pagamento."""
-    from regras.tipo_veiculo import tipo_por_codigo
     resumo = json.loads(oferta["resumo_json"] or "{}")
     rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (oferta["rota_id"],)).fetchone()
     tarde = None
@@ -560,7 +566,6 @@ def dados_pagina(conn: sqlite3.Connection, oferta) -> dict:
             "SELECT MIN(janela_inicio) FROM nucleo_paradas WHERE rota_id = ? AND situacao != ? AND janela_inicio >= ?",
             (rota["id"], banco.PARADA_CANCELADA, JANELA_TARDE)).fetchone()[0]
     valor = valor_aproximado(conn, rota, _tipo_veiculo_do(conn, oferta["agent_original"])) if rota else None
-    veiculo = tipo_por_codigo(rota["tipo_veiculo"]) if rota else None
     encerrada = oferta["status"] != ABERTA or str(oferta["data_rota"]) < date.today().isoformat()
     return {
         "dia": f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}",
@@ -573,7 +578,7 @@ def dados_pagina(conn: sqlite3.Connection, oferta) -> dict:
         "bairros": _sem_repetir(resumo.get("bairros")),
         "caixas": resumo.get("total_caixas"),
         "peso_kg": resumo.get("peso_kg"),
-        "veiculo": veiculo.nome if veiculo else None,
+        "veiculo": carro_da_rota(conn, rota) if rota else None,
         "valor": _brl(valor) if valor is not None else None,
         "local_coleta": LOCAL_COLETA,
         "horario_coleta": resumo.get("saida"),
@@ -588,13 +593,15 @@ def _cortar(texto: str, limite: int) -> str:
     return texto if len(texto) <= limite else texto[:max(0, limite - 1)].rstrip() + "…"
 
 
-def texto_disponivel(oferta, valor: float | None, link: str) -> str:
+def texto_disponivel(oferta, valor: float | None, link: str, carro: str | None = None) -> str:
     """Aviso pro grupo dos motoristas. Inteiro em 200 caracteres; o link nunca e cortado."""
     resumo = json.loads(oferta["resumo_json"] or "{}")
     dia = f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}"
     n = int(resumo.get("total_paradas") or 0)
     linhas = [f"Rota disponível {dia}", f"{n} entrega{'s' if n != 1 else ''}"
               + (f", saída {resumo['saida']}" if resumo.get("saida") else "")]
+    if carro:
+        linhas.append(f"Carro: {carro}")
     if valor is not None:
         linhas.append(f"Valor: {_brl(valor)}")
     fim = f"Veja e pegue: {link}"
@@ -673,7 +680,7 @@ def enviar_avisos(conn: sqlite3.Connection, config: dict, cfg: dict, modo_teste:
                     print(f"[modo teste] grupo {GRUPO_ROTAS!r} nao encontrado: aviso da oferta {o['id']} nao sairia")
                 continue
             texto = texto_disponivel(o, valor_aproximado(conn, rota, _tipo_veiculo_do(conn, o["agent_original"])),
-                                     link_da_oferta(cfg, o["id"]))
+                                     link_da_oferta(cfg, o["id"]), carro_da_rota(conn, rota))
             tipo, coluna, grupo = "rota_disponivel", "aviso_grupo_em", destino_rotas
         else:
             texto = texto_escolhida(o, rota, _nome(conn, o["escolhido_por"]),
@@ -725,7 +732,7 @@ def _telefone(conn: sqlite3.Connection, motorista) -> str:
     return str(cadastro["TELEFONE_MOTORISTA"]) if cadastro else ""
 
 
-def texto_particular(oferta, nome: str, valor: float | None, link: str) -> str:
+def texto_particular(oferta, nome: str, valor: float | None, link: str, carro: str | None = None) -> str:
     """Mensagem particular. Inteira em 200 caracteres; o link nunca e cortado."""
     resumo = json.loads(oferta["resumo_json"] or "{}")
     dia = f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}"
@@ -733,6 +740,8 @@ def texto_particular(oferta, nome: str, valor: float | None, link: str) -> str:
     primeiro = _cortar((str(nome or "").split() or ["motorista"])[0], 15)
     partes = [f"Olá, {primeiro}! Rota disponível {dia}: {n} entrega{'s' if n != 1 else ''}"
               + (f", saída {resumo['saida']}" if resumo.get("saida") else "") + "."]
+    if carro:
+        partes.append(f"Carro: {carro}.")
     if valor is not None:
         partes.append(f"Valor: {_brl(valor)}.")
     fim = f"Veja e pegue: {link}"
@@ -740,7 +749,13 @@ def texto_particular(oferta, nome: str, valor: float | None, link: str) -> str:
     regiao = str(resumo.get("regiao") or "")
     if regiao and sobra >= 8:
         partes.insert(1, _cortar(regiao, sobra) + ".")
-    return " ".join(partes + [fim])
+    texto = " ".join(partes + [fim])
+    # Carro comprido (28/12): saem a saudacao e depois a saida; carro, valor e link ficam.
+    if len(texto) > MAX_MENSAGEM:
+        texto = texto.replace(f"Olá, {primeiro}! ", "", 1)
+    if len(texto) > MAX_MENSAGEM and resumo.get("saida"):
+        texto = texto.replace(f", saída {resumo['saida']}", "", 1)
+    return texto
 
 
 def _andamento_da_vuupt(config: dict):
@@ -808,7 +823,8 @@ def enviar_etapas(conn: sqlite3.Connection, config: dict, cfg: dict, agora: date
                     if tentativas >= MAX_MENSAGENS_RODADA:
                         break
                     telefone = _telefone(conn, m)
-                    texto = texto_particular(o, m["nome"], valor_aproximado(conn, rota, m["tipo_veiculo"]), link_da_oferta(cfg, o["id"]))
+                    texto = texto_particular(o, m["nome"], valor_aproximado(conn, rota, m["tipo_veiculo"]), link_da_oferta(cfg, o["id"]),
+                                             carro_da_rota(conn, rota))
                     if modo_teste:
                         print(f"[modo teste] {etapa}: mensagem pra {m['nome']} ({telefone or 'SEM TELEFONE'}):\n{texto}\n")
                         continue

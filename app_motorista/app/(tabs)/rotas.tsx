@@ -21,6 +21,7 @@ function Proxima({ o, abrir }: { o: Oferta; abrir: () => void }) {
   const linha = [
     typeof r.total_paradas === 'number' ? `${r.total_paradas} entrega(s)` : null,
     saida ? `saída ${saida}` : null,
+    typeof r.carro === 'string' ? r.carro : null,
   ].filter(Boolean).join(' · ');
   return (
     <Pressable onPress={abrir} accessibilityRole="button">

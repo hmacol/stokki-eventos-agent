@@ -32,6 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 from nucleo import banco, duplicidade_recibo, nf_pedido, ofertas_rota_enviada, pedidos as nucleo_pedidos, ponte_vuupt, tempos, validacao_fotos
 from nucleo.rotas import registrar_evento
 from regras import ofertas_rota
+from regras.tipo_carga_embarcador import rotulo_carro
 
 # Passos da parada no app (Hugo, 26/08): DESLOCAMENTO ("Iniciar deslocamento",
 # grava started_at) -> CHEGADA ("Cheguei no local", grava arrived_at) ->
@@ -1214,6 +1215,16 @@ def _onda_aberta(elegibilidade: dict | None, agora_utc: str) -> bool:
 JA_TEM_ROTA = "Você já tem rota nesse dia. Rota confirmada não se troca."
 
 
+def _carro_do_rascunho(conn: sqlite3.Connection, rascunho_id: int) -> str:
+    tipo, senders = None, []
+    if _tem_tabela(conn, "rascunhos_rota"):
+        linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (rascunho_id,)).fetchone()
+        tipo = dict(linha).get("tipo_veiculo") if linha else None
+    if _tem_tabela(conn, "rascunhos_parada"):
+        senders = [dict(p).get("sender_id") for p in conn.execute("SELECT * FROM rascunhos_parada WHERE rascunho_id = ?", (rascunho_id,))]
+    return rotulo_carro(conn, tipo, senders)
+
+
 def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
     if agent_id is None:
         return {"abertas": [], "minhas": []}
@@ -1227,6 +1238,7 @@ def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
     for o in conn.execute("SELECT * FROM ofertas_rota WHERE data_alvo >= ? ORDER BY data_alvo, id", (hoje,)):
         item = {"rascunho_id": o["rascunho_id"], "data_alvo": o["data_alvo"],
                 "resumo": json.loads(o["resumo_json"] or "{}"), "status": o["status"]}
+        item["resumo"]["carro"] = _carro_do_rascunho(conn, o["rascunho_id"])
         if (o["status"] == "ABERTA" and _onda_aberta(_elegibilidade(o, agent_id), agora_utc)
                 and not ofertas_rota.motorista_lotado(conn, agent_id, o["data_alvo"])):
             abertas.append(item)

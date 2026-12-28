@@ -31,6 +31,7 @@ from nucleo import banco, operacao, trajeto_rota        # noqa: E402
 from nucleo.ofertas_rota_enviada import BAIRRO_COLETA, ID_BASE, motorista_fixo   # noqa: E402
 from regras.km_cobrado import COORD_CD                  # noqa: E402
 from regras.resumo_oferta import juntar_enderecos       # noqa: E402
+from regras.tipo_carga_embarcador import rotulo_carro   # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,7 @@ def _km_e_caminho_rascunho(conn: sqlite3.Connection, oferta_id: int, paradas: li
 
 def _paradas_rascunho(conn: sqlite3.Connection, rascunho_id: int) -> list[dict]:
     return [dict(p) for p in conn.execute(
-        "SELECT ordem, codigo, endereco, latitude, longitude, volume_caixas FROM rascunhos_parada "
+        "SELECT * FROM rascunhos_parada "
         "WHERE rascunho_id = ? ORDER BY ordem", (rascunho_id,))]
 
 
@@ -150,17 +151,15 @@ def detalhe_publico(conn: sqlite3.Connection, oferta_id: int, api_key: str | Non
     linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (oferta_id,)).fetchone() if oferta else None
     if linha is None:
         return None
-    from regras.tipo_veiculo import tipo_por_codigo
     rota, paradas = dict(linha), _paradas_rascunho(conn, oferta_id)
     km_ruas, caminho = _km_e_caminho_rascunho(conn, oferta_id, paradas, api_key)
     rota.update(km_ruas)
     tipo = tipo or rota.get("tipo_veiculo") or TIPO_VEICULO_SEM_CADASTRO
     valor, k = _valor(conn, rota, paradas, tipo)
-    veiculo = tipo_por_codigo(tipo)
     return {
         "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": (rota.get("start_at") or "")[11:16] or None,
         "resumo": json.loads(oferta["resumo_json"] or "{}"), "valor_aproximado": valor, "beneficios": BENEFICIOS,
-        "veiculo": veiculo.nome if veiculo else None,
+        "veiculo": rotulo_carro(conn, tipo, [p.get("sender_id") for p in paradas]),
         "coleta_bairro": BAIRRO_COLETA, "km": k.km, "volta_conta": k.volta_conta, "caminho": caminho,
         # uma linha por endereço, numerada de 1 (Hugo, 24/12): pedidos do mesmo endereço são uma entrega só
         "paradas": [{"ordem": i, "endereco": p.get("endereco"), "latitude": p.get("latitude"),
