@@ -63,6 +63,12 @@ Pedido de pagamento pontual (Hugo, 18/11/2026), grupo FINANCEIRO + LOGÍSTICA:
 origem "pagamento_pontual" com teto proprio (pagamentos_pontuais.teto_diario).
 Trava e destino ficam em painel_agentes/pagamentos_pontuais.py.
 
+Agente de Logistica (etapa 2A), grupo Tratativas: cobranca dos pedidos em risco,
+origem "agente_logistica" com teto proprio (agente_logistica.teto_whatsapp_dia).
+Excecao ao limite de 200 caracteres (decisao do Hugo de 25/12 sobre o apoio da
+Quecia): a lista vai inteira.
+    agente_logistica/mensagens.entregar -> despachar
+
 O numero que envia e o do proprio Hugo, por um gateway nao-oficial
 (integracao_openwa.py). Por isso: desligado por padrao, teto diario,
 intervalo minimo, sem repeticao e SEM reenvio automatico (licao do erro
@@ -181,6 +187,10 @@ TETO_ESCALA_MOTORISTA_PADRAO = 60
 # teto proprio (api_motorista.divulgacao_rotas.teto_grupos), pra nao gastar a cota dos alertas internos.
 ORIGEM_DIVULGACAO_ROTA = "divulgacao_rota"
 TETO_DIVULGACAO_ROTA_PADRAO = 30
+# cobranca do Agente de Logistica no grupo Tratativas (agente_logistica/mensagens.py):
+# teto proprio (agente_logistica.teto_whatsapp_dia), nao gasta o dos alertas
+ORIGEM_AGENTE_LOGISTICA = "agente_logistica"
+TETO_AGENTE_LOGISTICA_PADRAO = 12
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS notificacoes_whatsapp (
@@ -787,7 +797,7 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
     elif origem == ORIGEM_MOTORISTA:
         filtro, args = "origem = ?", (ORIGEM_MOTORISTA,)
     elif origem in ORIGENS_ATUALIZACAO or origem in (ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ROTA_CONFIRMADA, ORIGEM_ESCALA_MOTORISTA, ORIGEM_DIVULGACAO_ROTA,
-                                                   ORIGEM_ASSISTENTE) or origem in ORIGENS_AVISO_APP:
+                                                   ORIGEM_ASSISTENTE, ORIGEM_AGENTE_LOGISTICA) or origem in ORIGENS_AVISO_APP:
         filtro, args = "origem = ?", (origem,)
     elif origem in ORIGENS_ESPERA:
         filtro, args = f"origem IN ({','.join('?' * len(ORIGENS_ESPERA))})", ORIGENS_ESPERA
@@ -795,7 +805,8 @@ def _enviados_hoje(conn, agora: datetime, origem: str) -> int:
         filtro, args = f"origem IN ({marcas})", ORIGENS_PILOTO
     else:
         proprias = (ORIGEM_CLIENTE, ORIGEM_MOTORISTA, *ORIGENS_ATUALIZACAO, ORIGEM_PAGAMENTO, ORIGEM_OFERTA_MOTORISTA, ORIGEM_ROTA_CONFIRMADA,
-                    ORIGEM_ESCALA_MOTORISTA, ORIGEM_DIVULGACAO_ROTA, *ORIGENS_AVISO_APP, *ORIGENS_ESPERA, ORIGEM_ASSISTENTE)
+                    ORIGEM_ESCALA_MOTORISTA, ORIGEM_DIVULGACAO_ROTA, *ORIGENS_AVISO_APP, *ORIGENS_ESPERA, ORIGEM_ASSISTENTE,
+                    ORIGEM_AGENTE_LOGISTICA)
         filtro, args = (f"origem NOT IN ({','.join('?' * len(proprias))}) AND origem NOT IN ({marcas})",
                         (*proprias, *ORIGENS_PILOTO))
     return conn.execute(
@@ -816,6 +827,9 @@ def _teto(cfg: dict, origem: str, config: dict | None = None) -> int:
         return _inteiro((config or {}).get("espera_cliente") or {}, "teto_diario", TETO_ESPERA_PADRAO)
     if origem == ORIGEM_ASSISTENTE:
         return _inteiro((config or {}).get("assistente_whatsapp") or {}, "teto_diario", TETO_ASSISTENTE_PADRAO)
+    if origem == ORIGEM_AGENTE_LOGISTICA:
+        return _inteiro((config or {}).get("agente_logistica") or {}, "teto_whatsapp_dia",
+                        TETO_AGENTE_LOGISTICA_PADRAO)
     if origem == ORIGEM_PAGAMENTO:
         return _inteiro((config or {}).get("pagamentos_pontuais") or {}, "teto_diario", TETO_PAGAMENTO_PADRAO)
     if origem == ORIGEM_ESCALA_MOTORISTA:
