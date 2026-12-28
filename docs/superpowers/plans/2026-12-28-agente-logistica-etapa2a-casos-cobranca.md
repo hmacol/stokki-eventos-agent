@@ -30,11 +30,11 @@
 - Estilo dos arquivos de `agente_logistica/`: comentário e log sem acento; texto que a equipe lê, com acento.
 - `MAPA_DO_SISTEMA.txt` atualizado no mesmo commit que cria arquivo, rotina ou tabela.
 - Commit local só com autorização do Hugo para este plano; mensagem `Agente de logistica: ...`; só `git add` dos arquivos da tarefa. Push e deploy só com pedido explícito dele.
-- `integracao_openwa.enviar_texto` e `notificar_whatsapp.despachar` já ganharam `mencoes` no ramo `assistente-whatsapp` (sem push). A Tarefa 4 usa **a mesma assinatura** para os dois ramos se encaixarem; quem chegar depois ao master resolve o conflito mantendo uma só versão.
+- `integracao_openwa.enviar_texto(cfg, chat_id, texto, mencoes=None)` e `notificar_whatsapp.despachar(..., grupo_id=None, mencoes=None)` **já existem no master** (o ramo do Assistente do WhatsApp entrou em 28/12 e foi trazido para este ramo pelo merge `3e2eb9e4`). A Tarefa 4 só usa; não mexe em `integracao_openwa.py`.
 
 ## Review Focus
 
-1. **Rotina parada na hora do marco.** Se `agir` volta horas depois (unit falhou, VPS reiniciou), a mensagem das 05h30 não pode sair às 14h. Vale a janela de 2 horas; passou, o marco é registrado como perdido e nada sai. Teste na Tarefa 3.
+1. **Rotina parada na hora do marco.** Se `agir` volta horas depois (unit falhou, VPS reiniciou), a mensagem das 05h30 não pode sair às 14h. Vale a janela de 2 horas; passou, nada sai (quem avisa que a rotina parou é o `stokki-alerta-falha` da unit). Teste na Tarefa 3.
 2. **Virada do dia no marco das 22h30.** Uma rodada às 00h14 ainda está dentro da janela do marco de ontem: a chave e as datas dos pedidos são as de ontem. Teste na Tarefa 3.
 3. **Tratativas sem configuração com a chave de envio ligada.** `despachar` sem `grupo_id` cai no grupo padrão das notificações: a mensagem iria para o grupo errado. Sem grupo do Tratativas, a mensagem fica `NAO_ENVIADA` com motivo e `despachar` não é chamado. Teste na Tarefa 4.
 4. **Apuração parada.** Com `agente_situacoes` velha (mais de 30 min), cobrar seria repetir uma foto antiga. A rodada registra e sai sem abrir caso nem cobrar. Teste na Tarefa 5.
@@ -52,7 +52,7 @@ Não é tarefa de subagente. Quem conduz o plano monta um HTML estático com dua
 
 Usar os estilos de `painel_agentes/templates/entregas_na_data.html` e `_ficha_agente.html`. Arquivo no scratchpad da sessão, não no repositório.
 
-**Ramo em dia.** O ramo `agente-logistica-etapa2` nasceu do master de 26/12 (`67a71ca6`). Antes da Tarefa 1: `git fetch origin` e, se o master andou, `git merge origin/master` (sem rebase; é commit local, entra na mesma autorização do Hugo). O catálogo de chaves e `notificar_whatsapp.py` são os arquivos com mais chance de ter mudado; por isso as tarefas dizem "+2" na contagem do catálogo, sem número fixo.
+**Ramo em dia.** O ramo `agente-logistica-etapa2` nasceu do master de 26/12 (`67a71ca6`). Antes da Tarefa 1: `git fetch origin` e, se o master andou, `git merge origin/master` (sem rebase; é commit local, entra na mesma autorização do Hugo). **Feito em 28/12** (merge `3e2eb9e4`, 107 commits, sem conflito; o catálogo tinha 66 chaves depois dele). O catálogo de chaves e `notificar_whatsapp.py` são os arquivos com mais chance de ter mudado; por isso as tarefas dizem "+2" na contagem do catálogo, sem número fixo.
 
 ---
 
@@ -225,14 +225,13 @@ Depois, uma linha por pedido (até `MAX_PEDIDOS`): `★ ` só para sensível, `c
 ### Task 4: Mensagens do agente e envio com marcação
 
 **Files:**
-- Modify: `integracao_openwa.py:35-54` (`enviar_texto`)
-- Modify: `notificar_whatsapp.py` (docstring do topo, constantes de origem ~linha 167, `_enviados_hoje`, `_teto`, `_despachar`, `despachar`)
+- Modify: `notificar_whatsapp.py` (docstring do topo, constantes de origem ~linha 183, `_enviados_hoje` ~l.778, `_teto` ~l.806)
 - Create: `agente_logistica/mensagens.py`
-- Test: `test_integracao_openwa.py`, `test_notificar_whatsapp_agente.py` (novo, na raiz), `agente_logistica/test_mensagens.py`
+- Test: `test_notificar_whatsapp_agente.py` (novo, na raiz), `agente_logistica/test_mensagens.py`
 
 **Interfaces:**
-- Produces em `integracao_openwa`: `enviar_texto(cfg: dict, chat_id: str, texto: str, mencoes: list[str] | None = None) -> tuple[bool, str | None]`. Com `mencoes`, o corpo do POST ganha `"mentions": ["<numero>@c.us", ...]`; sem, a chave não é enviada.
-- Produces em `notificar_whatsapp`: `ORIGEM_AGENTE_LOGISTICA = "agente_logistica"`, `TETO_AGENTE_LOGISTICA_PADRAO = 12`; `despachar(..., grupo_id=None, mencoes: list[str] | None = None) -> str`. Teto lido de `config["agente_logistica"]["teto_whatsapp_dia"]`. A origem conta sozinha em `_enviados_hoje` e entra na tupla `proprias`.
+- Consumes (já no master): `notificar_whatsapp.despachar(config, origem, tipo, texto, assinatura=None, modo_teste=False, conn=None, agora=None, dormir=time.sleep, grupo_id=None, mencoes=None) -> str`, que repassa `mencoes` (lista de números só com dígitos) a `integracao_openwa.enviar_texto`.
+- Produces em `notificar_whatsapp`: `ORIGEM_AGENTE_LOGISTICA = "agente_logistica"`, `TETO_AGENTE_LOGISTICA_PADRAO = 12`. Teto lido de `config["agente_logistica"]["teto_whatsapp_dia"]` (ramo novo em `_teto`, no padrão do `ORIGEM_ASSISTENTE`). A origem conta sozinha em `_enviados_hoje` (entra na condição `origem = ?`) e entra na tupla `proprias`.
 - Produces em `mensagens`:
 
 ```python
@@ -266,11 +265,11 @@ def listar(conn, dias: int = 14) -> list[dict]     # mais nova primeiro
 
 Chamada: `despachar(config, ORIGEM_AGENTE_LOGISTICA, tipo, texto_final, assinatura=chave, conn=conn, agora=agora, grupo_id=grupo, mencoes=[numero] ou None)`. `texto_final` troca `MARCA[destino]` por `@<numero>` quando há número daquele destino no config; sem número, o texto vai com a marca e sem `mencoes`. Mensagem FALHOU ou NAO_ENVIADA não é tentada de novo. O log traz só id, chave e situação, nunca o texto final.
 
-- [ ] **Step 1: Testes que falham.** `test_integracao_openwa.py`: `test_mencoes_viram_mentions` (`mencoes=["5511999990000"]` posta `mentions == ["5511999990000@c.us"]`) e `test_sem_mencoes_nao_manda_a_chave`. `test_notificar_whatsapp_agente.py`: `test_despachar_repassa_mencoes` (patch em `integracao_openwa.enviar_texto`; confere `mencoes`), `test_despachar_sem_mencoes_chama_como_antes` (a chamada não leva o argumento `mencoes`), `test_teto_do_agente_e_proprio` (12 `enviado` da origem `agente_logistica` no dia: a 13ª volta `nao_enviado`; 12 de outra origem não contam), `test_agente_nao_gasta_o_teto_dos_outros_avisos`. `test_mensagens.py`: `test_criar_real_nasce_pendente_e_sombra_nasce_sombra`, `test_chave_repetida_nao_cria_de_novo`, um teste por linha da tabela de `entregar` (patch em `mensagens.notificar_whatsapp.despachar`), `test_numero_entra_so_no_envio` (o texto passado a `despachar` tem `@5511...`; o texto em `agente_mensagens` continua com `@Logística`), `test_sem_numero_vai_com_a_marca_e_sem_mencao`, `test_grupo_proprio_do_agente_vence_o_do_assistente`, `test_falha_nao_e_tentada_de_novo` (segunda chamada de `entregar` não chama `despachar`).
-- [ ] **Step 2: Rodar e ver falhar.** `py -3.11 -m unittest test_integracao_openwa test_notificar_whatsapp_agente agente_logistica.test_mensagens -v`.
-- [ ] **Step 3: Implementar.** Em `_despachar`, passar `mencoes` a `enviar_texto` só quando houver (`**({"mencoes": mencoes} if mencoes else {})`), como o ramo `assistente-whatsapp` faz, para os testes antigos que conferem a chamada sem o argumento continuarem passando. No docstring de `notificar_whatsapp.py`, registrar a origem nova e que ela é exceção ao limite de 200 caracteres (a lista vai inteira, decisão do Hugo de 25/12 sobre o apoio da Quécia).
-- [ ] **Step 4: Rodar e ver passar.** Mesmo comando, mais `py -3.11 -m unittest test_notificar_whatsapp_escala test_notificar_whatsapp_cross -v` (não podem regredir). `test_notificar_whatsapp` já tinha falhas antes deste ramo: comparar com o resultado no commit base, não exigir verde.
-- [ ] **Step 5: Commit.** `git add integracao_openwa.py notificar_whatsapp.py test_integracao_openwa.py test_notificar_whatsapp_agente.py agente_logistica/mensagens.py agente_logistica/test_mensagens.py`; `git commit -m "Agente de logistica: mensagens do agente com modo sombra e envio pelo despachar marcando o responsavel (origem e teto proprios)"`.
+- [ ] **Step 1: Testes que falham.** `test_notificar_whatsapp_agente.py` (mesmo preparo de `test_notificar_whatsapp_espera.py`): `test_teto_do_agente_e_proprio` (12 `enviado` da origem `agente_logistica` no dia: a 13ª volta `nao_enviado`; 12 de outra origem não contam), `test_agente_nao_gasta_o_teto_dos_outros_avisos`. `test_mensagens.py`: `test_criar_real_nasce_pendente_e_sombra_nasce_sombra`, `test_chave_repetida_nao_cria_de_novo`, um teste por linha da tabela de `entregar` (patch em `mensagens.notificar_whatsapp.despachar`), `test_numero_entra_so_no_envio` (o texto passado a `despachar` tem `@5511...`; o texto em `agente_mensagens` continua com `@Logística`), `test_sem_numero_vai_com_a_marca_e_sem_mencao`, `test_grupo_proprio_do_agente_vence_o_do_assistente`, `test_falha_nao_e_tentada_de_novo` (segunda chamada de `entregar` não chama `despachar`), `test_nenhuma_transacao_aberta_durante_o_despachar` (dentro do `despachar` falso, `conn.in_transaction` é `False`).
+- [ ] **Step 2: Rodar e ver falhar.** `py -3.11 -m unittest test_notificar_whatsapp_agente agente_logistica.test_mensagens -v`.
+- [ ] **Step 3: Implementar.** No docstring de `notificar_whatsapp.py`, registrar a origem nova e que ela é exceção ao limite de 200 caracteres (a lista vai inteira, decisão do Hugo de 25/12 sobre o apoio da Quécia).
+- [ ] **Step 4: Rodar e ver passar.** Mesmo comando, mais `py -3.11 -m unittest test_notificar_whatsapp_escala test_notificar_whatsapp_cross test_notificar_whatsapp_espera test_integracao_openwa_leitura -v` (não podem regredir). `test_notificar_whatsapp` já tinha falhas antes deste ramo: comparar com o resultado no commit base, não exigir verde.
+- [ ] **Step 5: Commit.** `git add notificar_whatsapp.py test_notificar_whatsapp_agente.py agente_logistica/mensagens.py agente_logistica/test_mensagens.py`; `git commit -m "Agente de logistica: mensagens do agente com modo sombra e envio pelo despachar marcando o responsavel (origem e teto proprios)"`.
 
 ---
 
@@ -358,7 +357,7 @@ Units: cópia das de `stokki-agente-apurar`, com `ExecStart=/opt/stokki-eventos/
 **Files:**
 - Modify: nenhum de produto. Atualiza a memória do projeto (`project_agente_logistica.md`).
 
-- [ ] **Step 1: Suítes.** Da raiz: `py -3.11 -m unittest discover -s agente_logistica -p "test_*.py"` (esperado: tudo OK; eram 214 antes deste plano) e `py -3.11 -m unittest test_integracao_openwa test_notificar_whatsapp_agente test_chaves_sistema -v`. De `painel_agentes/`: `CHAVES_SISTEMA_IGNORAR_TELA=1 py -3.11 -m unittest test_entregas_na_data test_acesso_telas -v`. `py -3.11 -m py_compile` em todo arquivo `.py` tocado.
+- [ ] **Step 1: Suítes.** Da raiz: `py -3.11 -m unittest discover -s agente_logistica -p "test_*.py"` (esperado: tudo OK; eram 214 antes deste plano) e `py -3.11 -m unittest test_integracao_openwa_leitura test_notificar_whatsapp_agente test_notificar_whatsapp_espera test_chaves_sistema -v`. De `painel_agentes/`: `CHAVES_SISTEMA_IGNORAR_TELA=1 py -3.11 -m unittest test_entregas_na_data test_acesso_telas -v`. `py -3.11 -m py_compile` em todo arquivo `.py` tocado.
 - [ ] **Step 2: Revisão de segurança antes de qualquer deploy.** O plano não toca módulo exposto na internet (`portal_cliente/`, `nucleo/api_motorista.py`). Confirmar com `git diff --stat <base>..HEAD`; se algum entrou, rodar a skill `differential-review` antes.
 - [ ] **Step 3: Escrever para o Hugo o que falta, sem executar nada disso.** São passos dele ou a pedido dele:
   1. Homologar o ramo (toca `painel_agentes/`): `py -3.11 .claude/scripts/vps_ops.py homolog subir agente-logistica-etapa2` depois do push.
