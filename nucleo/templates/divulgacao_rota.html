@@ -142,6 +142,7 @@
     return '<div class="cartao">' +
       (situacao ? '<div class="linha"><span>Situação</span><b>' + esc(situacao) + '</b></div>' : '') +
       '<div class="linha"><span>Entregas</span><b>' + entregas() + (regiao ? ' · ' + esc(regiao) : '') + '</b></div>' +
+      (rota.veiculo ? '<div class="linha"><span>Carro</span><b>' + esc(rota.veiculo) + '</b></div>' : '') +
       '<div class="linha"><span>Coleta</span><b>' + esc(rota.saida || '') + (rota.saida ? ' · ' : '') + 'Base Freshlog</b></div>' +
       (rota.valor_aproximado != null ? '<div class="linha"><span>Valor</span><b>' + brl(rota.valor_aproximado) + '</b></div>' : '') +
       (rota.pagamento ? '<div class="linha"><span>Pagamento</span><b>' + esc(rota.pagamento) + '</b></div>' : '') + '</div>';

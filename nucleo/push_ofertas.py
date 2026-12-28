@@ -72,8 +72,10 @@ def _data_curta(iso: str) -> str:
 def _corpo(novas: list[dict]) -> str:
     if len(novas) == 1:
         dia = _data_curta(novas[0].get("data_alvo"))
-        return f"Rota de {dia} aberta para você. Toque para ver e escolher." if dia else \
-            "Tem uma rota aberta para você. Toque para ver e escolher."
+        carro = (novas[0].get("resumo") or {}).get("carro")
+        extra = f" Carro: {carro}." if carro else ""
+        return f"Rota de {dia} aberta para você.{extra} Toque para ver e escolher." if dia else \
+            f"Tem uma rota aberta para você.{extra} Toque para ver e escolher."
     return f"{len(novas)} rotas abertas para você. Toque para ver e escolher."
 
 
@@ -112,6 +114,8 @@ def _texto_whatsapp(d: dict) -> str:
     n = int(resumo.get("total_paradas") or len(d["paradas"]) or 0)
     linhas = [f"Nova rota disponível {dia}".strip(),
               f"{n} entrega{'s' if n != 1 else ''}" + (f", saída {d['saida']}" if d.get("saida") else "")]
+    if resumo.get("carro"):
+        linhas.append(f"Carro: {resumo['carro']}")
     if resumo.get("regiao"):
         linhas.append(str(resumo["regiao"]))
     if d.get("valor_aproximado") is not None:

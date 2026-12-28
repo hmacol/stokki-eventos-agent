@@ -500,7 +500,7 @@ class TestDivulgacaoApi(unittest.TestCase):
         self.assertNotIn("PS-SEGREDO", json.dumps(r))                                    # nunca o pedido
         self.assertEqual((rota["saida"], rota["veiculo"] is not None, rota["valor_aproximado"] is not None), ("09:00", True, True))
         self.assertIn("Rua Zilda", rota["coleta"])
-        self.assertEqual((rota["veiculo"], rota["coleta_bairro"]), ("Fiorino", "Casa Verde Alta, São Paulo"))   # sem popup: carro da rota
+        self.assertEqual((rota["veiculo"], rota["coleta_bairro"]), ("Fiorino · Seco", "Casa Verde Alta, São Paulo"))   # sem popup: carro da rota
         self.assertNotIn("pagamento", rota)                                              # antes de confirmar nao se sabe quem e
         # carro escolhido no popup do Planejamento: a pagina e a mensagem passam a mostrar ele e o valor dele
         conn = banco.conectar()
@@ -512,13 +512,13 @@ class TestDivulgacaoApi(unittest.TestCase):
         self.assertEqual(dv.carros(conn, OFERTA)["escolhido"], "VAN_HR")
         texto = dv.previa(conn, self.config, OFERTA)["texto"].split("\n")
         da_van = self.cli.get(self.base).get_json()["rota"]
-        self.assertEqual(da_van["veiculo"], "VAN/HR")
+        self.assertEqual(da_van["veiculo"], "VAN/HR · Seco")
         self.assertGreater(da_van["valor_aproximado"], rota["valor_aproximado"])
-        self.assertEqual(texto[1:3], ["Carro: VAN/HR", "Coleta: Casa Verde Alta, São Paulo"])
+        self.assertEqual(texto[1:3], ["Carro: VAN/HR · Seco", "Coleta: Casa Verde Alta, São Paulo"])
         self.assertIn("Valor: R$ " + f"{da_van['valor_aproximado']:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."), texto)
         dv.definir_carro(conn, OFERTA, "TRUCK", "hugo")                                  # sem tarifa: sai o carro, sem valor
         texto = dv.previa(conn, self.config, OFERTA)["texto"]
-        self.assertIn("Carro: Truck", texto)
+        self.assertIn("Carro: Truck · Seco", texto)
         self.assertNotIn("Valor", texto)
         self.assertNotIn("Pagamento", texto)
         dv.definir_carro(conn, OFERTA, "VAN_HR", "hugo")
