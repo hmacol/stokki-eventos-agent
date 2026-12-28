@@ -14,6 +14,8 @@ JANELA = timedelta(hours=2)
 MAX_PEDIDOS = 8
 MAX_NOME = 30
 HORA_DIARIA = time(8, 0)
+# 10+ digitos separados so por espaco . - / ( ): CPF, CNPJ ou telefone, com ou sem pontuacao
+_DOCUMENTO_OU_TELEFONE = re.compile(r"\(?\d(?:[\s().\-/]*\d){9,}\)?")
 _HORAS_MARCO = {1: situacao.HORA_MARCO_STOKKI, 2: situacao.HORA_MARCO_PLANEJADO,
                 3: situacao.HORA_MARCO_ROTA, 4: situacao.HORA_MARCO_INICIO}
 
@@ -61,8 +63,14 @@ def selecionar(casos: list[dict], marco: int | None, dia: date, hoje: date,
 
 
 def _nome(bruto: str | None) -> str:
-    """Nome sem CPF/CNPJ/telefone embutido no cadastro (10+ digitos), cortado; "" se nao sobrar nada."""
-    return " ".join(re.sub(r"\d{10,}", " ", bruto or "").split())[:MAX_NOME].rstrip()
+    """Nome sem CPF/CNPJ/telefone embutido no cadastro, cortado; "" se nao sobrar nada."""
+    nome, removidos = _DOCUMENTO_OU_TELEFONE.subn(" ", bruto or "")
+    nome = " ".join(nome.split())
+    if removidos:   # so entao: "Ltda." e "(Centro)" sem documento ficam como estao
+        nome = nome.strip(" -/.,")
+        if nome.count("(") != nome.count(")"):
+            nome = nome.strip(" -/.,()")
+    return nome[:MAX_NOME].rstrip()
 
 
 def texto(marco: int | None, dia: date, pedidos: list[dict], n_aguardando: int,

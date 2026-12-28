@@ -225,6 +225,29 @@ class TestTexto(unittest.TestCase):
         self.assertEqual(msg.split("\n")[1:],
                          ["PS-1 JOAO DA SILVA (Mercado X Loja 2)", "PS-2 Destinatário não informado"])
 
+    def linha(self, **campos):
+        return cobranca.texto(2, SEG, [pedido(**campos)], 0,
+                              datetime(2026, 12, 28, 22, 44), URL).split("\n")[1]
+
+    def test_nome_sem_documento_ou_telefone_formatado(self):
+        casos = (("JOAO DA SILVA 123.456.789-01", "JOAO DA SILVA"),
+                 ("MERCADO BOM 12.345.678/0001-90", "MERCADO BOM"),
+                 ("Maria (11) 98765-4321", "Maria"),
+                 ("Padaria Sol 11 98765 4321", "Padaria Sol"),
+                 ("JOAO DA SILVA - 12345678901", "JOAO DA SILVA"),
+                 ("123.456.789-01 - Maria", "Maria"),
+                 ("Loja (Centro) 11 98765-4321", "Loja (Centro)"))
+        for bruto, limpo in casos:
+            with self.subTest(bruto):
+                linha = self.linha(destinatario_nome=bruto, embarcador_nome=bruto)
+                self.assertIsNone(re.search(r"\d(?:[\s().\-/]*\d){9,}", linha))
+                self.assertEqual(linha, f"PS-1 {limpo} ({limpo})")
+
+    def test_nome_com_numero_curto_fica_igual(self):
+        for nome in ("Mercado X Loja 2", "Atacadão 24 Horas Filial 103", "Sol Ltda.", "Sol (Centro)"):
+            with self.subTest(nome):
+                self.assertEqual(self.linha(destinatario_nome=nome), f"PS-1 {nome} (Brandco)")
+
     def test_texto_nao_tem_digitos_de_telefone(self):
         pedidos = [pedido(f"PS-{47100 + i}") for i in range(9)]
         msg = cobranca.texto(2, SEG, pedidos, 2, datetime(2026, 12, 28, 22, 44), URL)
