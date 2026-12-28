@@ -1,0 +1,9 @@
+[Unit]
+Description=Stokki Eventos - Assistente do WhatsApp: le os grupos vinculados de motoristas e embarcadores
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/nucleo/assistente_whatsapp.py

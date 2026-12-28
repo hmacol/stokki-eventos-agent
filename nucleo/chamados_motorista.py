@@ -160,7 +160,7 @@ def registrar(app, *, requer_motorista, carregar_config):
             chamado = ch.criar_chamado(conn, {**mot, "rota_id": parada["rota_id"] if parada else None}, origem="chat",
                                        status=ch.STATUS_COM_ASSISTENTE, etapa_assistente=assistente.ETAPA_AREA)
             if parada:
-                assistente.iniciar_com_parada(conn, chamado, mot, parada)
+                assistente.iniciar_com_parada(conn, chamado, mot, parada, carregar_config())
             else:
                 assistente.iniciar(conn, chamado, mot)
             # Ele está olhando a tela agora: a saudação não pode acender badge.
@@ -208,7 +208,13 @@ def registrar(app, *, requer_motorista, carregar_config):
                 return _erro("Escreva uma mensagem ou anexe uma foto.")
             ultima = conn.execute("SELECT MAX(id) FROM portal_chamados_mensagens WHERE chamado_id = ?",
                                   (chamado_id,)).fetchone()[0] or 0
-            if chamado["status"] == ch.STATUS_COM_ASSISTENTE:
+            if chip and chip.startswith(assistente.PREFIXO_ESPERA):
+                # Botões da pergunta dos 30 minutos: valem com o chamado em qualquer
+                # status (na fila, com atendente), senão viram texto comum.
+                ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_CLIENTE, mot.get("nome") or "Motorista", texto, anexos=anexos)
+                chamado = ch.buscar_chamado(conn, chamado_id)
+                assistente.responder_chip_espera(conn, chamado, mot, chip, config)
+            elif chamado["status"] == ch.STATUS_COM_ASSISTENTE:
                 ch.adicionar_mensagem(conn, chamado, ch.ORIGEM_CLIENTE, mot.get("nome") or "Motorista", texto, anexos=anexos)
                 chamado = ch.buscar_chamado(conn, chamado_id)
                 assistente.responder(conn, chamado, mot, texto, chip, config)

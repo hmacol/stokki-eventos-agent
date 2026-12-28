@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block titulo %}Caso do assistente{% endblock %}
+{% block estilo_extra %}
+<style>
+  main { max-width: 1400px; }
+  .volta { font-size: 13px; font-weight: 600; color: var(--acento-texto); }
+  h1 { font-size: 21px; margin: 10px 0 6px; overflow-wrap: anywhere; }
+  .dados { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 16px; font-size: 13px; color: var(--texto-suave); }
+  .dados b { color: var(--texto); font-weight: 600; }
+  .blocos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .blocos section { background: var(--superficie); border: 1px solid var(--borda); border-radius: 12px; min-width: 0;
+                    padding: 12px 14px; overflow-wrap: anywhere; }
+  .blocos h2 { font-size: 15px; margin: 0 0 10px; }
+  .conversa { display: flex; flex-direction: column; gap: 8px; }
+  .bolha { max-width: 90%; align-self: flex-start; padding: 8px 12px; border-radius: 12px; background: var(--nunca-bg);
+           font-size: 14px; }
+  .bolha.nosso { align-self: flex-end; background: var(--sucesso-bg); }
+  .texto { white-space: pre-wrap; }
+  .quem { font-size: 12px; color: var(--texto-suave); margin-bottom: 2px; }
+  .selo { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 100px; font-size: 11px;
+          font-weight: 700; background: var(--teste-bg); color: var(--teste-texto); }
+  .item { border-top: 1px solid var(--borda); padding: 9px 0; font-size: 13px; }
+  .item:first-of-type { border-top: 0; padding-top: 0; }
+  .item b { font-weight: 700; }
+  .item.alerta b { color: var(--erro-texto); }
+  .vazio { color: var(--texto-suave); font-size: 13px; margin: 0; }
+  @media (max-width: 1150px) { .blocos { grid-template-columns: minmax(0, 1fr); } }
+</style>
+{% endblock %}
+{% block conteudo %}
+<a class="volta" href="{{ url_for('assistente_casos') }}">← Todos os casos</a>
+<h1>{{ caso.assunto }} {% if caso.sombra %}<span class="selo">sombra</span>{% endif %}</h1>
+<div class="dados">
+  <span><b>{{ caso.situacao }}</b>{% if caso.desfecho %} · {{ caso.desfecho }}{% endif %}</span>
+  <span>{{ caso.tipo }}{% if caso.codigo %} · <b>{{ caso.codigo }}</b>{% endif %}</span>
+  {% if caso.motorista %}<span>Motorista: <b>{{ caso.motorista }}</b></span>{% endif %}
+  {% if caso.embarcador %}<span>Embarcador: <b>{{ caso.embarcador }}</b></span>{% endif %}
+  <span>Grupo: <b>{{ caso.grupo }}</b></span>
+  <span>Aberto em {{ caso.aberto_em }}{% if caso.encerrado_em %}, encerrado em {{ caso.encerrado_em }}{% endif %}</span>
+  {% if caso.equipe_assumiu %}<span><b>A equipe assumiu</b></span>{% endif %}
+</div>
+
+<div class="blocos">
+  <section aria-labelledby="t-conversa">
+    <h2 id="t-conversa">Conversa</h2>
+    <div class="conversa">
+      {% for m in conversa %}
+      <div class="bolha {% if m.nosso %}nosso{% endif %}">
+        <div class="quem">{{ m.hora }} · {{ m.quem }}</div>
+        <div class="texto">{{ m.texto }}</div>
+        {% if m.sombra %}<span class="selo">não enviado (sombra)</span>{% endif %}
+      </div>
+      {% else %}<p class="vazio">Nenhuma mensagem.</p>{% endfor %}
+    </div>
+  </section>
+
+  <section aria-labelledby="t-equipe">
+    <h2 id="t-equipe">O que a equipe recebeu</h2>
+    {% for a in equipe %}
+    <div class="item">
+      <div class="quem">{{ a.hora }}</div>
+      <b>{{ a.titulo }}</b>
+      <div class="texto">{{ a.texto }}</div>
+      {% if a.sombra %}<span class="selo">não enviado (sombra)</span>{% endif %}
+    </div>
+    {% else %}<p class="vazio">Nenhum aviso ao Tratativas neste caso.</p>{% endfor %}
+  </section>
+
+  <section aria-labelledby="t-bastidores">
+    <h2 id="t-bastidores">O que ele consultou, decidiu e por quê</h2>
+    {% for b in bastidores %}
+    <div class="item {% if b.alerta %}alerta{% endif %}">
+      <div class="quem">{{ b.hora }}</div>
+      <b>{{ b.titulo }}</b>
+      {% if b.texto %}<div class="texto">{{ b.texto }}</div>{% endif %}
+      {% if b.extra %}<div class="quem">{{ b.extra }}</div>{% endif %}
+    </div>
+    {% else %}<p class="vazio">Nada registrado.</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}

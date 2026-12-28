@@ -185,7 +185,8 @@ def _carregar_cliente():
 
 _LIVRES_ANTES_DA_TROCA = {"trocar_pin", "sair", "static", "saude", "regioes", "regioes_logo", "aula", "aula_arquivo",
                           "ciencia_pagina", "ciencia_ciente", "ciencia_reagendar",  # link publico da ciencia do dedicado
-                          "liberacao_pagina", "liberacao_responder", "liberacao_foto"}  # link publico da liberacao de recebimento
+                          "liberacao_pagina", "liberacao_responder", "liberacao_foto",  # link publico da liberacao de recebimento
+                          "espera_pagina", "espera_decidir", "espera_foto"}  # link publico da espera do motorista
 _LIVRES_ANTES_DO_CADASTRO = _LIVRES_ANTES_DA_TROCA | {"completar_cadastro"}
 
 
@@ -2251,6 +2252,10 @@ link_ciencia.registrar(app, config=_CONFIG, secret=_SECRET)
 # ── Link público da liberação de recebimento fora da faixa -- link_liberacao.py ──
 import link_liberacao
 link_liberacao.registrar(app, config=_CONFIG, secret=_SECRET)
+
+# ── Link público da espera do motorista no cliente -- link_espera.py ──
+import link_espera
+link_espera.registrar(app, config=_CONFIG, secret=_SECRET)
 
 
 @app.errorhandler(404)

@@ -14,7 +14,9 @@
   .pin-novo strong.pin { font-size: 20px; letter-spacing: 3px; margin: 0 6px; }
   .msg-erro { color: var(--erro); font-size: 13px; margin: 0 0 12px; }
   .tabela-wrap { overflow-x: auto; background: var(--superficie); border: 1px solid var(--borda); border-radius: 10px; }
-  table { width: 100%; border-collapse: collapse; min-width: 820px; }
+  table { width: 100%; border-collapse: collapse; min-width: 1000px; }
+  .grupo-wpp select { display: block; margin-top: 4px; max-width: 230px; font: inherit; font-size: 12px; padding: 4px 6px;
+                      border: 1px solid var(--borda); border-radius: 6px; background: var(--superficie); color: inherit; }
   th, td { text-align: left; padding: 10px 12px; font-size: 13px; border-bottom: 1px solid var(--borda); vertical-align: middle; }
   th { color: var(--texto-suave); font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.4px; }
   tr:last-child td { border-bottom: none; }
@@ -55,7 +57,7 @@
 <div class="tabela-wrap">
   <table>
     <thead>
-      <tr><th>Embarcador</th><th>CNPJ</th><th>Conta</th><th>Último acesso</th><th>Ações</th></tr>
+      <tr><th>Embarcador</th><th>CNPJ</th><th>Conta</th><th>Grupo de WhatsApp</th><th>Último acesso</th><th>Ações</th></tr>
     </thead>
     <tbody>
       {% for e in linhas %}
@@ -67,6 +69,9 @@
           {% else %}<span class="pilula {{ e.estado }}">{{ e.estado }}</span>
             {% if e.trocar_pin %}<br><span class="nota">PIN provisório</span>{% endif %}
           {% endif %}
+        </td>
+        <td class="grupo-wpp" data-sender="{{ e.sender_id }}" data-grupo-id="{{ e.grupo.grupo_id if e.grupo else '' }}" data-grupo-nome="{{ e.grupo.grupo_nome if e.grupo else '' }}">
+          <span class="grupo-nome">{{ (e.grupo.grupo_nome or e.grupo.grupo_id) if e.grupo else 'sem grupo' }}</span>
         </td>
         <td class="mono">{{ e.ultimo_login_em or '-' }}</td>
         <td>
@@ -118,6 +123,59 @@
     const termo = ev.target.value.trim().toLowerCase();
     document.querySelectorAll("tbody tr").forEach((tr) => { tr.hidden = !!termo && !tr.dataset.busca.includes(termo); });
   });
+
+  // Grupo de WhatsApp (aviso de espera do motorista no cliente): o nome gravado já vem na página;
+  // o seletor vem dos grupos que o robô enxerga, com a sugestão no topo. Gateway fora: só o erro.
+  (async function carregarGrupos() {
+    let dados;
+    try {
+      const resp = await fetch(BASE_PATH + "/api/embarcadores/grupos");
+      dados = await resp.json();
+      if (!resp.ok) throw new Error(dados.erro || "Falha ao ler os grupos.");
+    } catch (e) { dados = { erro: e.message }; }
+    if (dados.erro) {
+      erro.textContent = "Grupos de WhatsApp: " + dados.erro + " Os vínculos já gravados continuam valendo.";
+      erro.hidden = false;
+      return;
+    }
+    const sugestoes = {};
+    dados.embarcadores.forEach((x) => { sugestoes[x.sender_id] = x.sugestoes.map((s) => s.grupo_id); });
+    const opcao = (valor, texto, marcada) => Object.assign(document.createElement("option"), { value: valor, textContent: texto, selected: marcada });
+    document.querySelectorAll("td.grupo-wpp").forEach((td) => {
+      const atual = td.dataset.grupoId;
+      const sug = sugestoes[td.dataset.sender] || [];
+      const lista = dados.grupos.slice();
+      if (atual && !lista.some((g) => g.grupo_id === atual)) lista.push({ grupo_id: atual, grupo_nome: td.dataset.grupoNome || atual });
+      const ordem = [...lista.filter((g) => sug.includes(g.grupo_id)), ...lista.filter((g) => !sug.includes(g.grupo_id))];
+      const sel = document.createElement("select");
+      sel.setAttribute("aria-label", "Grupo de WhatsApp de " + td.closest("tr").dataset.nome);
+      sel.append(opcao("", "sem grupo", !atual));
+      ordem.forEach((g) => sel.append(opcao(g.grupo_id, (sug.includes(g.grupo_id) ? "Sugestão: " : "") + g.grupo_nome, g.grupo_id === atual)));
+      sel.addEventListener("change", async () => {
+        const g = ordem.find((x) => x.grupo_id === sel.value);
+        if (!window.confirm(sel.value ? `Usar o grupo "${g.grupo_nome}" para os avisos de ${td.closest("tr").dataset.nome}?`
+                                      : `Tirar o grupo de WhatsApp de ${td.closest("tr").dataset.nome}?`)) { sel.value = atual; return; }
+        sel.disabled = true;
+        erro.hidden = true;
+        try {
+          const resp = await fetch(BASE_PATH + "/api/embarcadores/grupos/confirmar", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sender_id: Number(td.dataset.sender), grupo_id: sel.value, grupo_nome: g ? g.grupo_nome : "" }),
+          });
+          const r = await resp.json();
+          if (!resp.ok) throw new Error(r.erro || "Falha ao gravar.");
+          window.location.reload();
+        } catch (e) {
+          erro.textContent = e.message;
+          erro.hidden = false;
+          sel.disabled = false;
+          sel.value = atual;
+        }
+      });
+      td.append(sel);
+    });
+  })();
 
   document.querySelectorAll("tbody button[data-acao]").forEach((botao) => {
     botao.addEventListener("click", async () => {

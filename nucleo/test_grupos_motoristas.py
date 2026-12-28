@@ -138,6 +138,19 @@ class TestGruposMotoristas(unittest.TestCase):
         res = gm.sugerir(self.conn, CFG, listar=_listar(), grupo=lambda cfg, gid: None)
         self.assertIsNone(res["erro"])
 
+    def test_grupo_do_motorista_pelo_agent_id_e_none_sem_vinculo(self):
+        agora = banco.agora()
+        c = self.conn.execute(
+            "INSERT INTO bd_motoristas (NOME_MOTORISTA, AGENT_ID_VUUPT, ATIVO, criado_em, atualizado_em) "
+            "VALUES ('Ana Lima', 777, 'SIM', ?, ?)", (agora, agora))
+        self.conn.commit()
+        self.assertIsNone(gm.grupo_do_motorista(self.conn, 777))
+        self.assertIsNone(gm.grupo_do_motorista(self.conn, None))
+        gm.confirmar(self.conn, c.lastrowid, "g-ana@g.us", "FRESHLOG + ANA LIMA", "nome", "hugo")
+        self.assertEqual(gm.grupo_do_motorista(self.conn, 777),
+                         {"grupo_id": "g-ana@g.us", "grupo_nome": "FRESHLOG + ANA LIMA"})
+        self.assertIsNone(gm.grupo_do_motorista(self.conn, 999))
+
     def test_confirmar_upsert_e_remover(self):
         m = self._mot("Ewerton")
         gm.confirmar(self.conn, m, "g-ew", GRUPOS["g-ew"], "telefone", "ana")
