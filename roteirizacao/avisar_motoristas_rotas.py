@@ -67,13 +67,13 @@ import yaml
 from itsdangerous import URLSafeTimedSerializer
 
 from email_utils import COR_ACENTO, enviar_email, envelope_html
+import chaves_sistema
 from regras import confirmacao_rotas
 from regras.preferencias_motoristas import CatalogoMotoristas, MotoristaPreferencias
 from rotas_client import listar_rotas
 from regioes_dia_fixo import extrair_cidade
 from alocacao_motoristas import classificar_rota_viagem
 from zonas_sp import classificar_rota_zona
-import integracao_evolution
 
 ARQUIVO_SAIDA = _RAIZ_LOCAL / "dados" / "mensagens_whatsapp_amanha.txt"
 ARQUIVO_SAIDA_OFERTAS = _RAIZ_LOCAL / "dados" / "mensagens_whatsapp_ofertas.txt"
@@ -323,13 +323,9 @@ def notificar_oferta_motoristas(elegiveis: list[MotoristaPreferencias], data_alv
     planejamento_rotas.publicar_oferta_rascunho/publicar_ofertas_em_lote
     já gravaram a(s) oferta(s).
 
-    Ordem de tentativa por motorista: WhatsApp via Evolution API
-    (automático de verdade, se configurado e o telefone existir -- ver
-    integracao_evolution.py) + e-mail automático (se EMAIL_MOTORISTA
-    existir) -- e SEMPRE grava o texto pronto pra copiar/colar em
-    ARQUIVO_SAIDA_OFERTAS, mesmo quando os automáticos deram certo
-    (mesmo padrão de main(): o arquivo é sempre a cópia completa/
-    auditável de tudo que devia ter sido avisado).
+    O WhatsApp NAO sai daqui (Hugo, 28/12): quem manda e nucleo/push_ofertas.py
+    (timer de 2 min, gateway OpenWA). Aqui so se diz quem vai receber, e o texto
+    pronto pra copiar/colar fica em ARQUIVO_SAIDA_OFERTAS.
 
     Ondas de prioridade (Hugo, 03/09, ver regras/prioridade_ofertas.py):
     só avisa, dentre `elegiveis`, quem já tem pelo menos UMA oferta
@@ -342,16 +338,13 @@ def notificar_oferta_motoristas(elegiveis: list[MotoristaPreferencias], data_alv
     Com as ondas desligadas (tamanho_onda=0) todo elegível cai na onda
     0 e o comportamento é o de sempre: todos avisados na hora.
 
-    Retorna {"whatsapp_evolution": N, "email": N, "sem_contato": N,
-    "arquivo": N, "aguardando_onda": N} -- N sempre <= len(elegiveis)
-    (um motorista pode contar em mais de uma categoria, ex.: Evolution
-    E e-mail).
+    Retorna {"whatsapp": N, "sem_whatsapp": [nomes], "aguardando_onda": N,
+    "arquivo": N}.
     """
     from regras import ofertas_rota
     from regras.prioridade_ofertas import agora_utc_str
 
     config_confirmacao = config.get("confirmacao_rotas", {})
-    config_evolution = config.get("evolution_api", {})
 
     liberacoes = [
         lib for lib in ofertas_rota.listar_liberacoes_pendentes(
@@ -368,7 +361,16 @@ def notificar_oferta_motoristas(elegiveis: list[MotoristaPreferencias], data_alv
         )
 
     blocos = []
-    contagem = {"whatsapp_evolution": 0, "email": 0, "sem_contato": 0, "aguardando_onda": len(aguardando_onda)}
+    # Mesma lista de destinatarios da rotina que envia (telefone da tabela motoristas, piloto e chave).
+    from nucleo import banco, push_ofertas
+    recebem = set()
+    if chaves_sistema.ligado(config, push_ofertas.CHAVE):
+        conn = banco.conectar()
+        try:
+            recebem = {m["agent_id"] for m in push_ofertas._quem_recebe_whatsapp(conn, config)}
+        finally:
+            conn.close()
+    contagem = {"whatsapp": 0, "sem_whatsapp": [], "aguardando_onda": len(aguardando_onda)}
     for motorista in elegiveis:
         link = preparar_link_oferta(motorista.agent_id, data_alvo, config_confirmacao)
         if not link:
@@ -382,14 +384,10 @@ def notificar_oferta_motoristas(elegiveis: list[MotoristaPreferencias], data_alv
             f"--- {motorista.nome} ({motorista.telefone or 'sem telefone cadastrado'}) ---\n{mensagem}"
         )
 
-        teve_contato = False
-        if motorista.telefone and integracao_evolution.enviar_whatsapp_oferta(
-                config_evolution, motorista.telefone, motorista.nome, link):
-            contagem["whatsapp_evolution"] += 1
-            teve_contato = True
-        # E-mail de "rota disponível" cancelado (Hugo, 22/11): só WhatsApp + arquivo.
-        if not teve_contato:
-            contagem["sem_contato"] += 1
+        if motorista.agent_id in recebem:
+            contagem["whatsapp"] += 1
+        else:
+            contagem["sem_whatsapp"].append(motorista.nome)
 
     if blocos:
         data_hora = datetime.now(TZ_BRASILIA).strftime("%d/%m/%Y %H:%M")
@@ -400,7 +398,7 @@ def notificar_oferta_motoristas(elegiveis: list[MotoristaPreferencias], data_alv
         with open(ARQUIVO_SAIDA_OFERTAS, "a", encoding="utf-8") as f:
             f.write(texto + "\n")
 
-    # Marca como avisado mesmo quem ficou "sem_contato" -- o texto pronto
+    # Marca como avisado mesmo quem ficou sem WhatsApp -- o texto pronto
     # no arquivo é a cópia auditável do que devia ter sido avisado, e o
     # job periódico não deve ficar reavisando a mesma pessoa a cada rodada.
     ofertas_rota.marcar_avisados(liberacoes)

@@ -1762,6 +1762,8 @@ trava_classificacao.py     CNPJ sem nível não entra em rota (ver "Trava de cla
                           fica só no log do romaneio, o motorista não vê.
 documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  avisar_motoristas_rotas.py  Texto WhatsApp/e-mail + confirmações.
+                           28/12: o botao Publicar do planejamento nao envia WhatsApp (nem pela Evolution);
+                           quem manda a oferta e nucleo/push_ofertas.py (OpenWA, 2 min). Teste: test_aviso_oferta.py.
  sincronizar_respostas_confirmacao.py  Puxa respostas da página pública.
  notificar_agendamento_pendente.py, notificar_agendamento_dia_fixo.py,
  notificar_area_nao_atendida.py (+ fingerprint_area_nao_atendida.py)

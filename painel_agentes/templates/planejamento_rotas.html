@@ -6678,9 +6678,9 @@
   function resumoAvisoTexto(aviso) {
     if (!aviso) return "";
     const linhas = [];
-    if (aviso.whatsapp_evolution) linhas.push(`${aviso.whatsapp_evolution} avisado(s) por WhatsApp.`);
-    if (aviso.email) linhas.push(`${aviso.email} avisado(s) por e-mail.`);
-    if (aviso.sem_contato) linhas.push(`${aviso.sem_contato} sem WhatsApp/e-mail cadastrado -- veja o texto pra copiar/colar em dados/mensagens_whatsapp_ofertas.txt.`);
+    if (aviso.whatsapp) linhas.push(`${aviso.whatsapp} motorista(s) recebem o WhatsApp em até 2 minutos.`);
+    if (aviso.aguardando_onda) linhas.push(`${aviso.aguardando_onda} ficam para as próximas ondas e são avisados quando a vez chegar.`);
+    if (aviso.sem_whatsapp && aviso.sem_whatsapp.length) linhas.push(`Sem WhatsApp: ${aviso.sem_whatsapp.join(", ")}. Texto para copiar em dados/mensagens_whatsapp_ofertas.txt.`);
     return linhas.length ? "\n\nAviso: " + linhas.join(" ") : "";
   }
 
