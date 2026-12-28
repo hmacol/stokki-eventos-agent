@@ -657,6 +657,8 @@ class TestApiMotorista(unittest.TestCase):
                      (hoje, _json.dumps({"regiao": "ZONA NORTE", "paradas": 12}), _json.dumps([{"agent_id": AGENT, "cpf": CPF}])))
         conn.execute("INSERT INTO ofertas_rota (rascunho_id, data_alvo, resumo_json, agent_ids_elegiveis) VALUES (11, ?, '{}', ?)",
                      (hoje, _json.dumps([{"agent_id": 1}])))
+        conn.execute("INSERT INTO bd_motoristas (AGENT_ID_VUUPT, MAX_ROTAS_DIA, NOME_MOTORISTA, criado_em, atualizado_em) "
+                     "VALUES (?, 2, 'm', '1', '1')", (AGENT,))        # o setUp ja da uma rota hoje a ele
         conn.commit()
         conn.close()
 
@@ -828,6 +830,8 @@ class TestApiMotorista(unittest.TestCase):
         for rid in (20, 21, 22):
             conn.execute("INSERT INTO ofertas_rota (rascunho_id, data_alvo, resumo_json, agent_ids_elegiveis, sincronizado_em) VALUES (?, ?, '{}', ?, 'x')",
                          (rid, hoje, _json.dumps([{"agent_id": AGENT, "vagas_restantes": 3}])))
+        conn.execute("INSERT INTO bd_motoristas (AGENT_ID_VUUPT, MAX_ROTAS_DIA, NOME_MOTORISTA, criado_em, atualizado_em) "
+                     "VALUES (?, 3, 'm', '1', '1')", (AGENT,))        # cadastro com 3 rotas por dia
         conn.commit()
         conn.close()
 

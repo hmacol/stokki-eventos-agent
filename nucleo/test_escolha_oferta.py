@@ -438,6 +438,12 @@ class TestEscolhaOferta(unittest.TestCase):
         self._rodar()
         self.assertEqual(self._presencas(), [(AGENTE, self.data, 0)])
 
+    def test_motorista_com_dono_de_carro_nao_confirma_sozinho(self):
+        self.conn.execute("UPDATE motoristas SET responsavel_agent_id = ? WHERE agent_id = ?", (OUTRO, AGENTE))
+        self._escolher()
+        self._rodar()
+        self.assertEqual(self._presencas(), [])
+
     def test_modo_teste_nao_grava_presenca(self):
         self._escolher()
         with contextlib.redirect_stdout(io.StringIO()):

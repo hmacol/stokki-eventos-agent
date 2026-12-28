@@ -26,6 +26,7 @@ import rascunhos_rota  # noqa: E402
 import expedicao  # noqa: E402
 import planejamento_rotas  # noqa: E402
 import pedidos_retornando  # noqa: E402
+from nucleo import banco as nucleo_banco  # noqa: E402
 
 ROTA_ID = 900
 DATA_ROTA = "2026-11-12"  # dia da rota != hoje: a auditoria tem que levar o dia da rota
@@ -751,6 +752,42 @@ class ReordenarEnviadaTestCase(_Base):
             rascunhos_rota.reordenar_rota_enviada(rid, [202, 201], "tk", "hugo")
         self.assertIn("Lalamove", str(cm.exception))
         self.assertEqual(self.ordens, [])
+
+
+class CancelarMarcaNucleoTestCase(_Base):
+    """27/12: cancelar e reenviar deixava a rota velha viva no nucleo -- o app mostrava duas."""
+
+    def _enviada(self):
+        from nucleo.rotas import materializar_rascunho
+        rid = self._inserir_rascunho([_parada(101, "#PS-1")])
+        conn = nucleo_banco.conectar(self.db)
+        try:
+            materializar_rascunho(rascunhos_rota.buscar_rascunho(rid), nucleo_banco.PROVEDOR_VUUPT, ROTA_ID, conn=conn)
+        finally:
+            conn.close()
+        return rid
+
+    def _status_nucleo(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            return conn.execute("SELECT status FROM nucleo_rotas WHERE vuupt_route_id = ?", (ROTA_ID,)).fetchone()[0]
+        finally:
+            conn.close()
+
+    def test_cancelar_rota_enviada_cancela_no_nucleo(self):
+        rid = self._enviada()
+        self.assertTrue(rascunhos_rota.cancelar_rota_enviada(rid, "tok")["ok"])
+        self.assertEqual(self._status_nucleo(), nucleo_banco.ROTA_CANCELADA)
+
+    def test_descartar_enviado_cancela_no_nucleo(self):
+        rid = self._enviada()
+        rascunhos_rota.descartar_rascunho(rid, permitir_enviado=True)
+        self.assertEqual(self._status_nucleo(), nucleo_banco.ROTA_CANCELADA)
+
+    def test_descarte_recusado_nao_mexe_no_nucleo(self):
+        rid = self._enviada()
+        rascunhos_rota.descartar_rascunho(rid)  # ENVIADO sem permitir_enviado: ignorado
+        self.assertEqual(self._status_nucleo(), nucleo_banco.ROTA_PLANEJADA)
 
 
 class CentroExpandidoCardTestCase(unittest.TestCase):
