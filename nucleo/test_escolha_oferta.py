@@ -421,6 +421,36 @@ class TestEscolhaOferta(unittest.TestCase):
         self.assertEqual(eo.situacao_dos_cards(self.conn, [ROTA]), {})
         self.assertFalse(eo.confirmar(self.conn, ROTA, "hugom")["ok"])
 
+    # ── escolher confirma presenca (Hugo, 27/12) ──
+    def _presencas(self):
+        return [tuple(r) for r in self.conn.execute("SELECT agent_id, data, disponivel FROM disponibilidade_motoristas")]
+
+    def test_escolher_confirma_presenca_no_dia_da_rota(self):
+        self._escolher()
+        self._rodar()
+        self._rodar()
+        self.assertEqual(self._presencas(), [(AGENTE, self.data, 1)])
+
+    def test_escolha_nao_sobrescreve_indisponivel_marcado_depois(self):
+        self._escolher()
+        self._rodar()
+        self.conn.execute("UPDATE disponibilidade_motoristas SET disponivel = 0")
+        self._rodar()
+        self.assertEqual(self._presencas(), [(AGENTE, self.data, 0)])
+
+    def test_motorista_com_dono_de_carro_nao_confirma_sozinho(self):
+        self.conn.execute("UPDATE motoristas SET responsavel_agent_id = ? WHERE agent_id = ?", (OUTRO, AGENTE))
+        self._escolher()
+        self._rodar()
+        self.assertEqual(self._presencas(), [])
+
+    def test_modo_teste_nao_grava_presenca(self):
+        self._escolher()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self._rodar(modo_teste=True)
+        self.assertFalse(self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'disponibilidade_motoristas'").fetchone()
+                         and self._presencas())
+
 
 if __name__ == "__main__":
     unittest.main()
