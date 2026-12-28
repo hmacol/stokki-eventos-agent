@@ -4827,6 +4827,28 @@ def api_aprovacoes_recusar():
     return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
 
 
+@app.route("/api/planejamento/desfazer-escolha-oferta", methods=["POST"])
+@requer_auth(niveis=("total", "operador", "logistica"))
+@exige_mesma_origem
+def api_desfazer_escolha_oferta():
+    """ "Desfazer escolha" no card (Hugo, 27/12; nucleo/escolha_oferta.desfazer): tira o motorista que
+    pegou a rota pela oferta, pra equipe trocar; o aviso a ele sai pelo timer, em ate 1 minuto."""
+    from nucleo import banco as nucleo_banco, escolha_oferta
+    from nucleo.marketplace_remoto import ClienteMarketplace
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        rascunho_id = int(body["rascunho_id"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Pedido incompleto: rascunho_id"}), 400
+    conn = nucleo_banco.conectar()
+    try:
+        r = escolha_oferta.desfazer(conn, rascunho_id, session.get("usuario") or g.nivel_acesso,
+                                    marketplace=ClienteMarketplace.do_config(_carregar_config()))
+    finally:
+        conn.close()
+    return jsonify(r) if r["ok"] else (jsonify({"erro": r["erro"]}), 409)
+
+
 @app.route("/api/aprovacoes/confirmar", methods=["POST"])
 @app.route("/api/planejamento/confirmar-motorista-oferta", methods=["POST"])
 @requer_auth(niveis=("total", "operador", "logistica"))

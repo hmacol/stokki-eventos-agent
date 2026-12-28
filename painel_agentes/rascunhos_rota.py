@@ -426,6 +426,7 @@ def _aplicar_volumes_etiquetados(conn: sqlite3.Connection, paradas: list[dict]) 
         for p in paradas:
             lista = bases[p["id"]]
             if lista and all(b in totais for b in lista):
+                p["volume_caixas_gravado"] = p["volume_caixas"]      # pro tamanho do carro (27/12)
                 p["volume_caixas"] = sum(totais[b] for b in lista)
     except Exception as e:
         logger.warning(f"Volumes pelas etiquetas indisponiveis (segue o gravado no rascunho): {e}")

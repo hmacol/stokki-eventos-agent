@@ -75,6 +75,50 @@ class TestEscolhaOferta(unittest.TestCase):
     def _linha(self):
         return dict(self.conn.execute("SELECT * FROM ofertas_escolhas WHERE rascunho_id = ?", (ROTA,)).fetchone())
 
+    # ── desfazer a escolha (Hugo, 27/12) ──
+    def _preparar_desfazer(self, confirmar=True):
+        for col in ("nome TEXT", "status TEXT", "agent_id INTEGER", "vehicle_id INTEGER", "motorista_nome TEXT", "atualizado_em TEXT"):
+            self.conn.execute(f"ALTER TABLE rascunhos_rota ADD COLUMN {col}")
+        self.conn.execute("UPDATE rascunhos_rota SET nome = 'Rota 1', status = 'RASCUNHO', agent_id = ?, motorista_nome = 'joao'", (AGENTE,))
+        self._escolher()
+        self.conn.execute("UPDATE ofertas_rota SET aplicado_em = 'x', agent_ids_elegiveis = ?", (json.dumps([AGENTE, OUTRO]),))
+        self.conn.commit()
+        self._rodar()
+        if confirmar:
+            eo.confirmar(self.conn, ROTA, "hugo")
+            self._rodar()
+        self.pushes.clear()
+        self.whats.clear()
+
+    def test_desfazer_confirmado_libera_a_rota_e_avisa_o_motorista(self):
+        self._preparar_desfazer()
+        self.assertEqual(eo.desfazer(self.conn, ROTA, "hugo"), {"ok": True, "motorista": "joao da silva"})
+        r = self.conn.execute("SELECT status, agent_id, motorista_nome FROM rascunhos_rota").fetchone()
+        self.assertEqual(tuple(r), ("RASCUNHO", None, None))
+        o = self.conn.execute("SELECT status, agent_ids_elegiveis, sincronizado_em FROM ofertas_rota").fetchone()
+        self.assertEqual((o[0], json.loads(o[1]), o[2]), ("CANCELADA", [OUTRO], None))
+        self.assertTrue(eo.foi_recusado(self.conn, ROTA, AGENTE))
+        self._rodar()
+        self.assertEqual((len(self.pushes), len(self.whats)), (1, 1))
+        self.assertIn("retirada", self.whats[0]["texto"])
+        self.assertTrue(self.whats[0]["assinatura"].startswith("rota_retirada:"))
+        self._rodar()
+        self.assertEqual((len(self.pushes), len(self.whats)), (1, 1))
+
+    def test_desfazer_antes_de_confirmar_tambem_avisa(self):
+        self._preparar_desfazer(confirmar=False)
+        self.assertTrue(eo.desfazer(self.conn, ROTA, "hugo")["ok"])
+        self._rodar()
+        self.assertEqual(len(self.whats), 1)
+
+    def test_nao_desfaz_rota_em_envio(self):
+        self._preparar_desfazer()
+        self.conn.execute("UPDATE rascunhos_rota SET status = 'ENVIADO'")
+        self.conn.commit()
+        r = eo.desfazer(self.conn, ROTA, "hugo")
+        self.assertFalse(r["ok"])
+        self.assertEqual(self.conn.execute("SELECT status FROM ofertas_rota").fetchone()[0], "ESCOLHIDA")
+
     # ── aviso a equipe ──
     def test_oferta_aberta_nao_avisa_ninguem(self):
         self.assertEqual(self._rodar(), {"equipe": 0, "comunicados": 0})
