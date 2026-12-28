@@ -154,12 +154,6 @@ class OfertaRotaMotorista(unittest.TestCase):
         self.assertEqual(nw._teto(self.BASE, nw.ORIGEM_ROTA_CONFIRMADA, self._cfg()), 60)
         self.assertEqual(nw._teto(self.BASE, nw.ORIGEM_ROTA_CONFIRMADA, {"api_motorista": {"rota_confirmada": {"teto_diario": 5}}}), 5)
 
-    def test_envio_real_de_oferta_so_com_a_chave_vazia(self):
-        self.assertTrue(nw.oferta_motorista_envio_real(self._cfg(forcar_destino_whatsapp="")))
-        self.assertFalse(nw.oferta_motorista_envio_real(self._cfg(forcar_destino_whatsapp="5511999990000")))
-        self.assertFalse(nw.oferta_motorista_envio_real(self._cfg()))
-        self.assertFalse(nw.oferta_motorista_envio_real(None))
-
     def test_sem_telefone_e_numero_sem_whatsapp(self):
         config = self._cfg(forcar_destino_whatsapp="")
         self.assertEqual(nw.avisar_motorista_oferta(3, 4343, "", "oi", config), "desligado")

@@ -6686,11 +6686,8 @@
 
   function resumoAvisoTexto(aviso) {
     if (!aviso) return "";
-    const linhas = [];
-    if (aviso.whatsapp) linhas.push(`${aviso.whatsapp} motorista(s) recebem o WhatsApp em até 2 minutos.`);
-    if (aviso.aguardando_onda) linhas.push(`${aviso.aguardando_onda} ficam para as próximas ondas e são avisados quando a vez chegar.`);
-    if (aviso.sem_whatsapp && aviso.sem_whatsapp.length) linhas.push(`Sem WhatsApp: ${aviso.sem_whatsapp.join(", ")}. Texto para copiar em dados/mensagens_whatsapp_ofertas.txt.`);
-    return linhas.length ? "\n\nAviso: " + linhas.join(" ") : "";
+    const onda = aviso.aguardando_onda ? ` ${aviso.aguardando_onda} só veem a rota no app nas próximas ondas.` : "";
+    return `\n\nNenhum WhatsApp é enviado. Para chamar motoristas, use Divulgar em grupos.${onda}`;
   }
 
   // Abre o modal; resolve null (cancelou), "" (publicar agora) ou "AAAA-MM-DD HH:MM".
@@ -7473,7 +7470,7 @@
   // pegou -- o Confirmar troca o motorista na Vuupt sozinho (nucleo/ofertas_rota_enviada.py).
   const ACOES_OFERTA_ENVIADA = {
     ofertar: { url: "/api/planejamento/ofertar-rota", fazendo: "Ofertando...",
-      pergunta: "Ofertar essa rota pros motoristas?\nSai aviso no grupo Rotas FRESHLOG em até 2 minutos da hora escolhida e, se ninguém pegar, mensagem particular em etapas.",
+      pergunta: "Ofertar essa rota pros motoristas?\nEla abre no app na hora escolhida. Nenhum WhatsApp é enviado.",
       hora: true },
     retirar: { url: "/api/planejamento/retirar-oferta", fazendo: "Retirando...",
       pergunta: "Retirar a oferta?\nEla some do app dos motoristas e não dá pra ofertar essa rota de novo." },
@@ -7487,7 +7484,7 @@
     const o = rascunho.oferta_enviada;
     const botao = (acao, texto, title, classe = "") =>
       `<button type="button" class="botao-oferta-enviada ${classe}" data-acao="${acao}" data-rascunho-id="${rascunho.id}" title="${title}">${texto}</button>`;
-    if (!o) return botao("ofertar", "Ofertar para motoristas", "Abre a rota pros outros motoristas: aviso no grupo Rotas FRESHLOG e, se ninguém pegar, mensagem particular em etapas");
+    if (!o) return botao("ofertar", "Ofertar para motoristas", "Abre a rota pros outros motoristas: ela aparece na aba Ofertas do app, sem WhatsApp");
     if (o.status === "AGENDADA") {
       return `<span class="oferta-enviada-situacao">Oferta agendada para ${escaparHtml(o.publicar_em || "")}</span>`
         + botao("retirar", "Cancelar agendamento", "A rota não será ofertada no horário; não dá pra ofertar de novo", "perigo");

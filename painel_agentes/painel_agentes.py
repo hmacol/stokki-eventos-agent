@@ -4510,8 +4510,8 @@ def _oferta_rota_enviada(acao):
 @exige_mesma_origem
 @bloqueia_planejamento_passado
 def api_ofertar_rota():
-    """ "Ofertar para motoristas": abre a rota enviada pros outros motoristas (aviso no grupo
-    Rotas FRESHLOG na rodada seguinte do timer, depois mensagem particular em etapas)."""
+    """ "Ofertar para motoristas": abre a rota enviada pros outros motoristas (na aba Ofertas do
+    app; publicar nao manda WhatsApp, Hugo 28/12)."""
     def acao(ofertas, conn, rota, rascunho, config, usuario):
         if not ofertas.config_ofertas(config)["ativo"]:
             raise ValueError("Divulgação de rotas desligada (api_motorista.rota_sem_aceite.ativo). Ligue na tela Liberações.")
