@@ -255,6 +255,41 @@ class Entregar(Base):
         self.assertEqual(d.call_args.args[3], TEXTO)
         self.assertIsNone(d.call_args.kwargs["mencoes"])
 
+    def test_numero_com_mascara_vira_so_digitos(self):
+        self._criar()
+        _, d = self._entregar(config=_config(logistica="+55 (11) 90000-0001"))
+        self.assertEqual(d.call_args.args[3], f"@{NUM_LOG} 10h00 · 1 pedido atrasado")
+        self.assertEqual(d.call_args.kwargs["mencoes"], [NUM_LOG])
+        self.assertEqual(mensagens.tratativas(_config(logistica=int(NUM_LOG)))[1][mensagens.LOGISTICA], NUM_LOG)
+
+    def test_numero_sem_digitos_e_como_nao_ter(self):
+        self._criar()
+        _, d = self._entregar(config=_config(logistica="(a preencher)"))
+        self.assertEqual(d.call_args.args[3], TEXTO)
+        self.assertIsNone(d.call_args.kwargs["mencoes"])
+
+    def _registro_do_canal(self, assinatura):
+        with self.conn:
+            self.conn.execute(mensagens.notificar_whatsapp._SCHEMA)
+            mensagens.notificar_whatsapp._registrar(
+                self.conn, AGORA - timedelta(hours=3), mensagens.notificar_whatsapp.ORIGEM_AGENTE_LOGISTICA,
+                "MARCO", assinatura, "enviado")
+
+    def test_pendente_que_o_canal_ja_enviou_vira_enviada_sem_reenviar(self):
+        # caiu entre o envio e o UPDATE: vale mesmo que a pendente ja tenha passado da hora
+        mid = self._criar(agora=AGORA - timedelta(hours=3))
+        self._registro_do_canal("MARCO1:2026-12-28")
+        resumo, d = self._entregar()
+        d.assert_not_called()
+        self.assertEqual(resumo, {"enviadas": 1, "nao_enviadas": 0, "falharam": 0})
+        self.assertResolvida(mid, mensagens.ENVIADA)
+
+    def test_registro_de_outra_assinatura_nao_conta(self):
+        self._criar()
+        self._registro_do_canal("MARCO2:2026-12-28")
+        _, d = self._entregar()
+        d.assert_called_once()
+
     def test_falha_nao_e_tentada_de_novo(self):
         self._criar()
         self._entregar(devolve="falhou")

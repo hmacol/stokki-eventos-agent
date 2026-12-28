@@ -7,6 +7,7 @@ pendentes, e as pendentes saem por notificar_whatsapp.despachar. O numero marcad
 so entra no texto na hora do envio: nao fica na tabela nem no log.
 """
 import logging
+import re
 import sqlite3
 import time
 from datetime import datetime, timedelta
@@ -40,7 +41,8 @@ def tratativas(config: dict | None) -> tuple[str | None, dict[str, str]]:
     config = config or {}
     secao = (config.get("assistente_whatsapp") or {}).get("tratativas") or {}
     grupo = (config.get("agente_logistica") or {}).get("tratativas_grupo_id") or secao.get("grupo_id")
-    numeros = {destino: str(secao.get(destino.lower()) or "").strip() for destino in MARCA}
+    # so digitos: com mascara o numero sai como texto no grupo e nao marca ninguem
+    numeros = {destino: re.sub(r"\D", "", str(secao.get(destino.lower()) or "")) for destino in MARCA}
     return str(grupo or "").strip() or None, {d: n for d, n in numeros.items() if n}
 
 
@@ -56,9 +58,22 @@ def _motivo_do_canal(conn: sqlite3.Connection, chave: str) -> str | None:
     return linha[0] if linha else None
 
 
+def _ja_enviada(conn: sqlite3.Connection, chave: str) -> bool:
+    """O canal ja registrou o envio desta chave (a rodada caiu antes de gravar, ou outra a enviou)."""
+    try:
+        return conn.execute(
+            "SELECT 1 FROM notificacoes_whatsapp WHERE origem = ? AND assinatura = ? AND situacao = 'enviado' "
+            "LIMIT 1", (notificar_whatsapp.ORIGEM_AGENTE_LOGISTICA, chave)).fetchone() is not None
+    except sqlite3.OperationalError as exc:   # sem a tabela ou banco ocupado: segue o caminho normal
+        logger.warning(f"envio anterior nao conferido ({chave}): {exc}")
+        return False
+
+
 def _enviar(conn: sqlite3.Connection, config: dict | None, msg: sqlite3.Row,
             agora: datetime) -> tuple[str, str | None]:
     """(situacao final, motivo) de uma mensagem pendente."""
+    if _ja_enviada(conn, msg["chave"]):   # antes da validade: o que saiu, saiu
+        return ENVIADA, None
     if agora - datetime.strptime(msg["criada_em"], banco.FMT) > VALIDADE:
         return NAO_ENVIADA, "passou da hora"
     grupo, numeros = tratativas(config)

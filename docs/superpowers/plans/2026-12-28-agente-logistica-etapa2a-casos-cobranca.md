@@ -124,7 +124,10 @@ MAX_DIAS_CIENTE = 30
 class ErroCaso(ValueError): ...
 
 def ligado_em(conn, agora: datetime) -> datetime
-    # 1a chamada grava agente_estado['casos_ligado_em'] = agora; depois devolve sempre o gravado
+    # 1a chamada grava agente_estado['casos_ligado_em'] = agora; depois devolve o gravado.
+    # Ajuste da revisao final (28/12): guarda tambem 'casos_ultima_rodada' a cada chamada; se a
+    # ultima rodada tem mais de MAX_PARADA (24 h), a ancora vira `agora` (religar a chave depois
+    # de um teste nao despeja o que atrasou no intervalo). O limite de 24 h e decisao a confirmar.
 def sincronizar(conn, agora: datetime, ligado: datetime,
                 com_pendencia: frozenset[int] = frozenset()) -> dict
     # {"abertos": [caso_id], "fechados": [caso_id], "erros": int}
