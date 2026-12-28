@@ -148,7 +148,11 @@ def garantir_esquema(conn: sqlite3.Connection) -> None:
     conn.executescript(ESQUEMA)
     for tabela, nome, tipo in _COLUNAS_NOVAS:
         if nome not in {r[1] for r in conn.execute(f"PRAGMA table_info({tabela})")}:
-            conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+            try:
+                conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+            except sqlite3.OperationalError as exc:   # outro processo criou depois do PRAGMA
+                if "duplicate column name" not in str(exc):
+                    raise
 
 
 def agora_txt(agora: datetime | None = None) -> str:

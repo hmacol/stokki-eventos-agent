@@ -17,7 +17,9 @@ logger = logging.getLogger("agente_logistica.casos")
 
 INTERNO, INSUCESSO = "INTERNO", "INSUCESSO"
 MAX_DIAS_CIENTE = 30
+MAX_PARADA = timedelta(hours=24)   # sem rodar por mais que isso, o que atrasou no intervalo e passivo
 _CHAVE_LIGADO = "casos_ligado_em"
+_CHAVE_RODADA = "casos_ultima_rodada"
 # o que a equipe le no lugar do codigo (diario e tela)
 ROTULO_SITUACAO = {"EM_RISCO": "em risco", "ATRASADO": "atrasado", "NO_PRAZO": "no prazo", "SEM_DATA": "sem data"}
 ROTULO_FECHO = {
@@ -38,12 +40,21 @@ class ErroCaso(ValueError):
 
 
 def ligado_em(conn: sqlite3.Connection, agora: datetime) -> datetime:
-    """Quando os casos foram ligados: grava na primeira chamada e depois devolve sempre o gravado."""
+    """A ancora do passivo: quando os casos foram ligados, renovada se a rotina ficou mais de
+    MAX_PARADA sem rodar. Cada chamada registra a hora da rodada."""
     with conn:
-        conn.execute("INSERT OR IGNORE INTO agente_estado (chave, valor) VALUES (?, ?)",
-                     (_CHAVE_LIGADO, banco.agora_txt(agora)))
-    valor = conn.execute("SELECT valor FROM agente_estado WHERE chave = ?", (_CHAVE_LIGADO,)).fetchone()[0]
-    return datetime.strptime(valor, banco.FMT)
+        estado = dict(conn.execute("SELECT chave, valor FROM agente_estado WHERE chave IN (?, ?)",
+                                   (_CHAVE_LIGADO, _CHAVE_RODADA)).fetchall())
+        ligado, ultima = estado.get(_CHAVE_LIGADO), estado.get(_CHAVE_RODADA)
+        # ancora sem registro de rodada e de antes deste controle: conta como sem parada
+        parada = agora - datetime.strptime(ultima, banco.FMT) if ligado and ultima else timedelta(0)
+        if parada > MAX_PARADA:
+            logger.warning(f"ancora renovada depois de parada de {int(parada.total_seconds() // 3600)} horas")
+            ligado = None
+        ligado = ligado or banco.agora_txt(agora)
+        conn.executemany("INSERT OR REPLACE INTO agente_estado (chave, valor) VALUES (?, ?)",
+                         ((_CHAVE_LIGADO, ligado), (_CHAVE_RODADA, banco.agora_txt(agora))))
+    return datetime.strptime(ligado, banco.FMT)
 
 
 def sincronizar(conn: sqlite3.Connection, agora: datetime, ligado: datetime,

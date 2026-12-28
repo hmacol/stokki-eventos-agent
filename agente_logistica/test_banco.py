@@ -14,6 +14,23 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from agente_logistica import banco
 
 
+class _Conexao:
+    """Conexao que pode esconder as colunas (outro processo criou no meio) ou falhar no ALTER."""
+
+    def __init__(self, conn, erro=None):
+        self._conn, self._erro = conn, erro
+
+    def execute(self, sql, *args):
+        if sql.startswith("PRAGMA table_info"):
+            return iter([])
+        if self._erro and sql.startswith("ALTER TABLE"):
+            raise sqlite3.OperationalError(self._erro)
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, nome):
+        return getattr(self._conn, nome)
+
+
 class TestBanco(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -55,6 +72,17 @@ class TestBanco(unittest.TestCase):
         banco.garantir_esquema(conn)
         colunas = {r[1] for r in conn.execute("PRAGMA table_info(agente_situacoes)")}
         self.assertLessEqual({"insucesso_em", "insucesso_motivo"}, colunas)
+
+    def test_coluna_criada_por_outro_processo_no_meio_nao_levanta(self):
+        conn = banco.conectar(self.db)
+        self.addCleanup(conn.close)
+        banco.garantir_esquema(_Conexao(conn))   # o PRAGMA diz que falta: ALTER duplicado
+
+    def test_outro_erro_no_alter_sobe(self):
+        conn = banco.conectar(self.db)
+        self.addCleanup(conn.close)
+        with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
+            banco.garantir_esquema(_Conexao(conn, erro="database is locked"))
 
     def test_dois_casos_abertos_do_mesmo_pedido_sao_recusados(self):
         conn = banco.conectar(self.db)

@@ -241,8 +241,42 @@ class TestCasos(unittest.TestCase):
 
     def test_ligado_em_grava_uma_vez(self):
         self.assertEqual(casos.ligado_em(self.conn, LIGADO), LIGADO)
-        self.assertEqual(casos.ligado_em(self.conn, AGORA), LIGADO)
+        self.assertEqual(casos.ligado_em(self.conn, LIGADO + timedelta(hours=1)), LIGADO)
         self.assertFalse(self.conn.in_transaction)
+
+    def _rodada(self, agora):
+        return casos.sincronizar(self.conn, agora, casos.ligado_em(self.conn, agora))
+
+    def test_religar_depois_de_parada_longa_nao_abre_o_passivo_do_intervalo(self):
+        self._rodada(LIGADO)
+        desde = "2026-11-12 08:00:00"
+        self._situacao("PS-1", "ATRASADO", desde=desde, data_vigente="2026-11-11")
+        self._situacao("PS-2", "ATRASADO", desde=desde, data_vigente="2026-11-11")
+        self._situacao("PS-3", "ATRASADO", desde=desde, data_vigente="2026-11-11", sensivel=1)
+        religado = datetime(2026, 11, 18, 9, 0)
+        with self.assertLogs(casos.logger, "WARNING") as log:
+            self._rodada(religado)
+        self.assertIn("ancora renovada depois de parada de 217 horas", "\n".join(log.output))
+        self.assertEqual([c["codigo_base"] for c in casos.abertos(self.conn)], ["PS-3"])
+        self.assertEqual(casos.ligado_em(self.conn, religado), religado)
+        self.assertFalse(self.conn.in_transaction)
+
+    def test_parada_curta_mantem_a_ancora(self):
+        self._rodada(LIGADO)
+        self._situacao("PS-1", "EM_RISCO", 1, desde=banco.agora_txt(LIGADO + timedelta(hours=1)))
+        with self.assertNoLogs(casos.logger, "WARNING"):
+            self._rodada(LIGADO + timedelta(hours=3))
+        self.assertEqual(casos.ligado_em(self.conn, LIGADO + timedelta(hours=3)), LIGADO)
+        self.assertEqual([c["codigo_base"] for c in casos.abertos(self.conn)], ["PS-1"])
+
+    def test_ancora_antiga_sem_registro_de_ultima_rodada_e_mantida(self):
+        with self.conn:
+            self.conn.execute("INSERT INTO agente_estado (chave, valor) VALUES ('casos_ligado_em', ?)",
+                              (banco.agora_txt(LIGADO),))
+        depois = LIGADO + timedelta(days=9)
+        self.assertEqual(casos.ligado_em(self.conn, depois), LIGADO)
+        [ultima] = self.conn.execute("SELECT valor FROM agente_estado WHERE chave = 'casos_ultima_rodada'").fetchone()
+        self.assertEqual(ultima, banco.agora_txt(depois))
 
     # ── ciente ───────────────────────────────────────────────────────────
 
