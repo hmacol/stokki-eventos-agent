@@ -248,6 +248,39 @@ def _normalizadas(brutas: list[dict], grupo_id: str) -> list[dict]:
     return list(por_id.values())
 
 
+class LeituraDaSessao:
+    """O `listar` de uma rodada. A primeira leitura de cada grupo sai de uma unica leitura da conta
+    inteira, feita na primeira chamada: o gateway limita as requisicoes por origem, e uma por grupo a
+    cada minuto estoura o limite (que e o mesmo dos envios). A releitura do mesmo grupo na rodada,
+    ou um corte anterior ao da leitura da conta, vai ao gateway so por aquele grupo. Leitura da
+    conta que falhou falha a primeira leitura de todos os grupos, sem uma requisicao por grupo."""
+
+    def __init__(self, listar_sessao=None, listar_grupo=None):
+        self._listar_sessao = listar_sessao or integracao_openwa.listar_mensagens_da_sessao
+        self._listar_grupo = listar_grupo or integracao_openwa.listar_mensagens
+        self._desde: datetime | None = None
+        self._por_chat: dict[str, list[dict]] | None = None
+        self._servidos: set[str] = set()
+
+    def __call__(self, cfg: dict, chat_id: str, desde: datetime, *, incluir_enviadas: bool = False,
+                 **opcoes) -> list[dict] | None:
+        if self._desde is None:
+            self._desde = desde
+            brutas = self._listar_sessao(cfg, desde, incluir_enviadas=True)
+            if brutas is not None:
+                self._por_chat = {}
+                for bruta in brutas:
+                    self._por_chat.setdefault(str(bruta.get("chatId") or ""), []).append(bruta)
+        if chat_id in self._servidos or desde < self._desde:
+            return self._listar_grupo(cfg, chat_id, desde, incluir_enviadas=incluir_enviadas, **opcoes)
+        self._servidos.add(chat_id)
+        if self._por_chat is None:
+            return None
+        corte = desde.timestamp()
+        return [m for m in self._por_chat.get(chat_id, [])
+                if m["timestamp"] >= corte and (incluir_enviadas or m.get("direction") != "outgoing")]
+
+
 def ler_novas(conn, cfg_openwa: dict, grupo_id: str, agora: datetime, *,
               listar=integracao_openwa.listar_mensagens,
               resolver=integracao_openwa.telefone_do_lid, retidas: list | None = None) -> list[dict] | None:

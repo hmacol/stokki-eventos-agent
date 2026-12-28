@@ -2040,6 +2040,20 @@ class TestModoTeste(Base):
             "[modo teste] grupo TRATATIVAS: 0 novas (MOTORISTA=0, EMBARCADOR=0, EQUIPE=0, OUTRO=0, ASSISTENTE=0)"])
 
 
+    def test_sem_gateway_injetado_a_rodada_le_a_conta_numa_requisicao_so(self):
+        self.gateway("g-mot", [dict(msg_motorista("fechado"), chatId="g-mot")])
+        self.gateway(EMB, [dict(msg_emb("oi"), chatId=EMB)])
+        da_conta = self.brutas["g-mot"] + self.brutas[EMB] + [dict(msg_emb("fora"), chatId="outro", waMessageId="x",
+                                                                   timestamp=T0.timestamp())]
+        falsos = {k: v for k, v in self.falsos().items() if k != "listar"}
+        with mock.patch.object(integracao_openwa, "listar_mensagens_da_sessao", return_value=da_conta) as sessao, \
+                mock.patch.object(integracao_openwa, "listar_mensagens") as por_grupo, \
+                contextlib.redirect_stdout(io.StringIO()):
+            r = aw.rodar(self.config(), modo_teste=True, **falsos)
+        self.assertEqual((r["mensagens"], r["grupos_lidos"], r["erros"]), (2, 3, 0))
+        self.assertEqual((sessao.call_count, por_grupo.call_count), (1, 0))
+
+
 class TestEnvioReal(Base):
     """O caminho de verdade ate integracao_openwa.enviar_texto, que e falso."""
     LIDOS = {"g-mot": {}, EMB: {}, TRAT: {}}   # os grupos que a rodada le

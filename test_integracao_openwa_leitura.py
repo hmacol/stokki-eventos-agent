@@ -108,6 +108,35 @@ class ListarMensagensTest(unittest.TestCase):
         get.assert_not_called()
 
 
+@patch("integracao_openwa.requests.get")
+class ListarMensagensDaSessaoTest(unittest.TestCase):
+    def test_consulta_sem_filtro_de_chat(self, get):
+        get.return_value = _pagina([])
+        self.assertEqual(integracao_openwa.listar_mensagens_da_sessao(CFG, DESDE), [])
+        args, kwargs = get.call_args
+        self.assertEqual(args[0], "http://gateway.teste/api/sessions/s1/messages")
+        self.assertEqual(kwargs["params"], {"limit": 100, "offset": 0})
+
+    def test_traz_todos_os_chats_filtra_data_e_direcao(self, get):
+        de_a, de_b = dict(_msg(20), chatId="a@g.us"), dict(_msg(10), chatId="b@g.us")
+        enviada = dict(_msg(30, "outgoing"), chatId="a@g.us")
+        get.return_value = _pagina([enviada, de_a, de_b, dict(_msg(-60), chatId="a@g.us")])
+        self.assertEqual(integracao_openwa.listar_mensagens_da_sessao(CFG, DESDE), [de_b, de_a])
+        self.assertEqual(integracao_openwa.listar_mensagens_da_sessao(CFG, DESDE, incluir_enviadas=True),
+                         [de_b, de_a, enviada])
+
+    def test_cinco_paginas_cheias_sem_chegar_ao_corte_sao_falha(self, get):
+        get.side_effect = [_pagina_cheia(400), _pagina_cheia(300), _pagina_cheia(200), _pagina_cheia(100),
+                           _pagina_cheia(0)]
+        self.assertIsNone(integracao_openwa.listar_mensagens_da_sessao(CFG, DESDE))
+        self.assertEqual(get.call_count, 5)
+
+    def test_falha_de_rede_e_sem_config_devolvem_none(self, get):
+        get.side_effect = requests.ConnectionError("fora")
+        self.assertIsNone(integracao_openwa.listar_mensagens_da_sessao(CFG, DESDE))
+        self.assertIsNone(integracao_openwa.listar_mensagens_da_sessao({}, DESDE))
+
+
 @patch("integracao_openwa.requests.post")
 class EnviarTextoTest(unittest.TestCase):
     def test_mencoes_viram_mentions(self, post):

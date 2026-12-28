@@ -888,7 +888,7 @@ def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = Fal
     if motivo:
         return {"desligado": True, "motivo": motivo}
     hora = (lambda: agora) if agora else datetime.now
-    leitura = {"listar": listar} if listar else {}
+    leitura = {"listar": listar or ouvidos.LeituraDaSessao()}   # uma leitura da conta por rodada
     proprio = conn is None
     if proprio:
         conn = banco.conectar()

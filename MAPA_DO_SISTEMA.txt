@@ -1242,7 +1242,9 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                participants) e renomear_grupo (PUT /groups/{id}/subject; falha
                                volta "sem_permissao" 403 ou "incerto" 503). Nunca levantam.
                                Leitura (25/12, assistente WhatsApp): listar_mensagens (GET
-                               /messages; filtra data/direcao aqui; None = falhou) e
+                               /messages; filtra data/direcao aqui; None = falhou),
+                               listar_mensagens_da_sessao (28/12: a mesma rota sem chatId,
+                               todos os chats da conta numa leitura) e
                                telefone_do_lid (contacts/<lid>/phone).
                                Testes: test_integracao_openwa_leitura.py.
  notificar_whatsapp.py         Aviso curto no grupo interno de WhatsApp: falha de
@@ -2250,7 +2252,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            grupos_sombra, tratativas, teto_gasto_dia_usd (5), teto_diario. Teste: test_assistente_whatsapp.py.
  ouvidos_whatsapp.py       Quais grupos são lidos, leitura dos últimos 15 min de cada um (a repetida sai pelo registro do
                            tratado; o cursor por grupo ainda é gravado, mas a leitura não parte mais dele), mensagem do
-                           gateway normalizada e telefone de quem mandou (tabelas ouvidos_*). Teste: test_ouvidos_whatsapp.py.
+                           gateway normalizada e telefone de quem mandou (tabelas ouvidos_*). LeituraDaSessao (28/12): a
+                           rodada lê a conta inteira numa requisição e reparte por grupo; só a releitura de um grupo na
+                           mesma rodada vai ao gateway por ele. Teste: test_ouvidos_whatsapp.py.
  casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
                            eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada.
                            Teste: test_casos_whatsapp.py.
@@ -3648,6 +3652,10 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    grupo lido; numeros_equipe vazio = a rotina sai como desligada, com o motivo. Na espera no cliente, aos 21 min o motorista só
    é mandado seguir se a leitura do grupo do embarcador na hora não traz mensagem do cliente.
    Nenhuma mensagem ao cliente fala em cobrança ou reentrega.
+ - O OpenWA limita as requisições por origem (padrão 10/s, 100/min e 1000/h; RATE_LIMIT_* vazios no container) e o
+   limite é um só para tudo que fala com ele de dentro da VPS, leituras e envios. Rotina nova que lê o gateway
+   não faz uma requisição por grupo a cada minuto (28/12: 36 grupos por minuto deram 429 em 25 deles): usa
+   integracao_openwa.listar_mensagens_da_sessao.
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.

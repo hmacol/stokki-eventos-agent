@@ -110,14 +110,30 @@ def listar_mensagens(cfg: dict, chat_id: str, desde: datetime,
     pra mais antiga: pagina por offset e filtra aqui. None quando qualquer
     pagina falha ou quando as `max_paginas` vieram cheias sem chegar a
     `desde` (nunca devolve lista pela metade)."""
-    if not configurado(cfg) or not chat_id:
+    if not chat_id:
+        return None
+    return _listar_mensagens(cfg, {"chatId": chat_id}, desde, max_paginas, incluir_enviadas)
+
+
+def listar_mensagens_da_sessao(cfg: dict, desde: datetime, max_paginas: int = 5,
+                               incluir_enviadas: bool = False) -> list[dict] | None:
+    """Como listar_mensagens, mas de todos os chats da conta numa leitura so (a
+    rota sem chatId; cada item traz o seu `chatId`). Existe porque o gateway
+    limita as requisicoes por origem (padrao 10/s, 100/min, 1000/h, somando
+    leituras e envios): ler grupo a grupo, todo minuto, estoura o limite."""
+    return _listar_mensagens(cfg, {}, desde, max_paginas, incluir_enviadas)
+
+
+def _listar_mensagens(cfg: dict, filtro: dict, desde: datetime, max_paginas: int,
+                      incluir_enviadas: bool) -> list[dict] | None:
+    if not configurado(cfg):
         return None
     url = f"{cfg['base_url'].rstrip('/')}/sessions/{cfg['sessao']}/messages"
     corte = desde.timestamp()
     recebidas = []
     for pagina in range(max_paginas):
         try:
-            resp = requests.get(url, params={"chatId": chat_id, "limit": 100, "offset": pagina * 100},
+            resp = requests.get(url, params={**filtro, "limit": 100, "offset": pagina * 100},
                                 headers={"X-API-Key": cfg["api_key"]}, timeout=_TIMEOUT)
             resp.raise_for_status()
             dados = resp.json()

@@ -276,6 +276,61 @@ class TestLeitura(Base):
         self.conn.rollback()
 
 
+class TestLeituraDaSessao(unittest.TestCase):
+    """Uma leitura da conta inteira por rodada: o gateway limita as requisicoes por origem."""
+    DESDE = AGORA - timedelta(minutes=15)
+
+    def leitura(self, da_sessao):
+        self.sessao, self.por_grupo = [], []
+
+        def listar_sessao(cfg, desde, **opcoes):
+            self.sessao.append((desde, opcoes))
+            return da_sessao
+
+        def listar_grupo(cfg, chat_id, desde, **opcoes):
+            self.por_grupo.append(chat_id)
+            return [_bruta("RELIDA", chatId=chat_id)]
+
+        return ov.LeituraDaSessao(listar_sessao=listar_sessao, listar_grupo=listar_grupo)
+
+    def ids(self, mensagens):
+        return [m["waMessageId"] for m in mensagens]
+
+    def test_uma_leitura_serve_todos_os_grupos(self):
+        listar = self.leitura([_bruta("A1", chatId="a@g.us"), _bruta("B1", chatId="b@g.us"),
+                               _bruta("A2", chatId="a@g.us"), _bruta("P1", chatId="5511@c.us")])
+        self.assertEqual(self.ids(listar(CFG, "a@g.us", self.DESDE, incluir_enviadas=True)), ["A1", "A2"])
+        self.assertEqual(self.ids(listar(CFG, "b@g.us", self.DESDE, incluir_enviadas=True)), ["B1"])
+        self.assertEqual(listar(CFG, "c@g.us", self.DESDE, incluir_enviadas=True), [])
+        self.assertEqual((self.sessao, self.por_grupo), ([(self.DESDE, {"incluir_enviadas": True})], []))
+
+    def test_filtra_as_enviadas_e_o_corte_de_cada_chamada(self):
+        antiga = _bruta("A0", chatId="a@g.us", quando=AGORA - timedelta(minutes=10))
+        listar = self.leitura([antiga, _bruta("A1", chatId="a@g.us", direction="outgoing"),
+                               _bruta("B1", chatId="b@g.us", quando=AGORA - timedelta(minutes=10))])
+        self.assertEqual(self.ids(listar(CFG, "a@g.us", self.DESDE)), ["A0"])
+        self.assertEqual(listar(CFG, "b@g.us", AGORA - timedelta(minutes=5), incluir_enviadas=True), [])
+        self.assertEqual(self.por_grupo, [])
+
+    def test_a_releitura_do_mesmo_grupo_vai_ao_gateway_so_por_ele(self):
+        listar = self.leitura([_bruta("A1", chatId="a@g.us")])
+        listar(CFG, "a@g.us", self.DESDE, incluir_enviadas=True)
+        self.assertEqual(self.ids(listar(CFG, "a@g.us", self.DESDE, incluir_enviadas=True)), ["RELIDA"])
+        self.assertEqual((len(self.sessao), self.por_grupo), (1, ["a@g.us"]))
+
+    def test_corte_anterior_ao_da_leitura_da_sessao_vai_por_grupo(self):
+        listar = self.leitura([_bruta("A1", chatId="a@g.us")])
+        listar(CFG, "a@g.us", self.DESDE)
+        self.assertEqual(self.ids(listar(CFG, "b@g.us", self.DESDE - timedelta(hours=1))), ["RELIDA"])
+        self.assertEqual((len(self.sessao), self.por_grupo), (1, ["b@g.us"]))
+
+    def test_gateway_fora_falha_todos_sem_uma_requisicao_por_grupo(self):
+        listar = self.leitura(None)
+        self.assertIsNone(listar(CFG, "a@g.us", self.DESDE))
+        self.assertIsNone(listar(CFG, "b@g.us", self.DESDE))
+        self.assertEqual((len(self.sessao), self.por_grupo), (1, []))
+
+
 class TestEquipe(unittest.TestCase):
     def test_eh_da_equipe_ignora_nono_digito_e_ddi(self):
         config = {"assistente_whatsapp": {"numeros_equipe": ["+55 (11) 99999-0000"]}}
