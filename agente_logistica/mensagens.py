@@ -83,6 +83,18 @@ def _enviar(conn: sqlite3.Connection, config: dict | None, msg: sqlite3.Row,
     return FALHOU, _FALHA_CANAL
 
 
+def cancelar_pendentes(conn: sqlite3.Connection, motivo: str, agora: datetime) -> int:
+    """Marca toda PENDENTE como NAO_ENVIADA, em transacao propria. Devolve quantas."""
+    with conn:
+        ids = [r[0] for r in conn.execute("SELECT id FROM agente_mensagens WHERE situacao = ? ORDER BY id",
+                                          (PENDENTE,))]
+        conn.execute("UPDATE agente_mensagens SET situacao = ?, motivo = ?, resolvida_em = ? WHERE situacao = ?",
+                     (NAO_ENVIADA, motivo, banco.agora_txt(agora), PENDENTE))
+    if ids:
+        logger.info(f"{len(ids)} mensagem(ns) pendente(s) cancelada(s): {ids}")
+    return len(ids)
+
+
 def entregar(conn: sqlite3.Connection, config: dict | None, agora: datetime) -> dict:
     """Processa as PENDENTE, uma vez cada. Chamar fora de transacao."""
     resumo = {"enviadas": 0, "nao_enviadas": 0, "falharam": 0}

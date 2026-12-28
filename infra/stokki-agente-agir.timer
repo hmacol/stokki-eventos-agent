@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-agente-agir.service a cada 15 min (2 min depois da apuracao, que roda :12/:27/:42/:57)
+
+[Timer]
+OnCalendar=*-*-* *:14,29,44,59:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -83,6 +83,22 @@ class Tratativas(unittest.TestCase):
         self.assertEqual(mensagens.tratativas(_config())[0], "trat@g.us")
 
 
+class Cancelar(Base):
+    def test_cancelar_pendentes_marca_com_o_motivo(self):
+        a, b = self._criar("a"), self._criar("b")
+        sombra = self._criar("c", real=False)
+        with self.assertLogs(mensagens.logger, "INFO") as log:
+            self.assertEqual(mensagens.cancelar_pendentes(self.conn, "desligada", AGORA), 2)
+        self.assertFalse(self.conn.in_transaction)
+        for mid in (a, b):
+            linha = self._linha(mid)
+            self.assertEqual((linha["situacao"], linha["motivo"], linha["resolvida_em"]),
+                             (mensagens.NAO_ENVIADA, "desligada", banco.agora_txt(AGORA)))
+        self.assertEqual(self._linha(sombra)["situacao"], mensagens.SOMBRA)
+        self.assertNotIn("atrasado", "\n".join(log.output))
+        self.assertEqual(mensagens.cancelar_pendentes(self.conn, "desligada", AGORA), 0)
+
+
 class Entregar(Base):
     def assertResolvida(self, mid, situacao, motivo=None):
         linha = self._linha(mid)

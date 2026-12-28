@@ -249,6 +249,7 @@ NOMES_DAS_TAREFAS = {
     "avisar-cliente-sem-resposta": "WhatsApp ao cliente que não respondeu o chamado",
     "backup-gcs": "Cópia de segurança diária dos dados",
     "agente-apurar": "Apuração das entregas na data",
+    "agente-agir": "Casos e cobrança das entregas na data",
     "batimento-pedidos": "Batimento diário dos pedidos",
     "backup-horario": "Cópia de segurança de hora em hora",
     "divulgacao-rotas": "Divulgação de rotas nos grupos de WhatsApp de motoristas",

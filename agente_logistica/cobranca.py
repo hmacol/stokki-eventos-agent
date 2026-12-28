@@ -16,15 +16,15 @@ MAX_NOME = 30
 HORA_DIARIA = time(8, 0)
 # 10+ digitos separados so por espaco . - / ( ): CPF, CNPJ ou telefone, com ou sem pontuacao
 _DOCUMENTO_OU_TELEFONE = re.compile(r"\(?\d(?:[\s().\-/]*\d){9,}\)?")
-_HORAS_MARCO = {1: situacao.HORA_MARCO_STOKKI, 2: situacao.HORA_MARCO_PLANEJADO,
-                3: situacao.HORA_MARCO_ROTA, 4: situacao.HORA_MARCO_INICIO}
+HORAS_MARCO = {1: situacao.HORA_MARCO_STOKKI, 2: situacao.HORA_MARCO_PLANEJADO,
+               3: situacao.HORA_MARCO_ROTA, 4: situacao.HORA_MARCO_INICIO}
 
 
 def devidas(agora: datetime, feitas: set[str]) -> list[tuple[str, int | None, date]]:
     """[(chave, marco, dia)] das cobrancas dentro da janela e fora de `feitas`."""
     hoje = agora.date()
     saida = []
-    for marco, hora in _HORAS_MARCO.items():
+    for marco, hora in HORAS_MARCO.items():
         for dia in (hoje, hoje - timedelta(days=1)):   # 22h30 + janela passa da meia-noite
             inicio = datetime.combine(dia, hora)
             if inicio <= agora < inicio + JANELA:

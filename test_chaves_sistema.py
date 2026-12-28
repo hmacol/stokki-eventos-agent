@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
 
 class TesteSemBanco(Base):
     def test_catalogo_tem_55_chaves_e_campos(self):
-        self.assertEqual(len(cs.CATALOGO), 66)
+        self.assertEqual(len(cs.CATALOGO), 68)
         self.assertFalse(cs.ligado({}, "assistente_whatsapp.ativo"))
         self.assertFalse(cs.ligado({}, "assistente_whatsapp.envio_real"))
         self.assertEqual({cs.CATALOGO[f"assistente_whatsapp.{c}"]["grupo"] for c in ("ativo", "envio_real")},
@@ -49,6 +49,17 @@ class TesteSemBanco(Base):
             self.assertEqual(bool(item["efeito_desligar"]), item["confirma_desligar"], caminho)
             self.assertIn(item["grupo"], cs.GRUPOS)
             self.assertIn(item["leitura"], ("bool", "estrito", "texto", "texto_estrito"))
+
+    def test_chaves_do_agente_nascem_desligadas(self):
+        casos, cobranca = "agente_logistica.casos", "agente_logistica.cobranca_tratativas"
+        for caminho in (casos, cobranca):
+            self.assertFalse(cs.ligado({}, caminho), caminho)
+            self.assertEqual(cs.CATALOGO[caminho]["grupo"], "Avisos internos")
+        self.assertIsNone(cs.CATALOGO[casos]["efeito_externo"])
+        self.assertEqual(cs.CATALOGO[cobranca]["efeito_externo"],
+                         "mensagem no grupo Tratativas marcando a Logística")
+        self.assertIn("sem enviar", cs.CATALOGO[casos]["descricao"])
+        self.assertIn("Tratativas", cs.CATALOGO[cobranca]["descricao"])
 
     def test_renomear_grupos_esta_no_grupo_motoristas_depois_da_atualizacao(self):
         r = "atualizacao_motoristas.renomear_grupos"
