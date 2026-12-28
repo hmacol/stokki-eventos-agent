@@ -1413,6 +1413,21 @@ def mudar_data(rascunho_id: int, nova_data: date, usuario: str, motivo: str | No
             "nome": nome, "avisos": avisos}
 
 
+def _cancelar_no_nucleo(vuupt_route_id: int):
+    """A rota deixou de valer: marca no nucleo, que e de onde o app do motorista le
+    (27/12: cancelar e reenviar deixava as duas no app). Best-effort."""
+    try:
+        from nucleo import banco as nucleo_banco
+        from nucleo.rotas import marcar_cancelada_por_vuupt_route_id
+        conn = nucleo_banco.conectar(DB_PATH)
+        try:
+            marcar_cancelada_por_vuupt_route_id(vuupt_route_id, conn=conn)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Rota VUUPT {vuupt_route_id} cancelada, mas não marcada no núcleo: {e}")
+
+
 def descartar_rascunho(rascunho_id: int, *, permitir_enviado: bool = False):
     """As paradas não são apagadas fisicamente aqui de propósito: o
     rascunho passa a status=DESCARTADO, e como o pool de não alocados é
@@ -1431,6 +1446,8 @@ def descartar_rascunho(rascunho_id: int, *, permitir_enviado: bool = False):
         permitidos.append(STATUS_ENVIADO)
     conn = _conectar()
     try:
+        antes = conn.execute("SELECT status, vuupt_route_id FROM rascunhos_rota WHERE id = ?",
+                             (rascunho_id,)).fetchone()
         cursor = conn.execute(
             f"UPDATE rascunhos_rota SET status = ?, atualizado_em = datetime('now','localtime') "
             f"WHERE id = ? AND status IN ({','.join('?' * len(permitidos))})",
@@ -1442,6 +1459,8 @@ def descartar_rascunho(rascunho_id: int, *, permitir_enviado: bool = False):
         conn.commit()
     finally:
         conn.close()
+    if cursor.rowcount and antes["status"] == STATUS_ENVIADO and antes["vuupt_route_id"]:
+        _cancelar_no_nucleo(antes["vuupt_route_id"])
 
 
 def reverter_para_rascunho(rascunho_id: int):
@@ -1495,6 +1514,8 @@ def reverter_para_rascunho(rascunho_id: int):
         conn.commit()
     finally:
         conn.close()
+    if row and row["vuupt_route_id"]:
+        _cancelar_no_nucleo(row["vuupt_route_id"])
 
 
 def reverter_por_vuupt_route_id(vuupt_route_id: int) -> int | None:
