@@ -34,6 +34,43 @@ class TestBanco(unittest.TestCase):
         self.addCleanup(conn.close)
         self.assertIs(conn.row_factory, sqlite3.Row)
 
+    def test_tabelas_da_etapa2_existem(self):
+        conn = banco.conectar(self.db)
+        self.addCleanup(conn.close)
+        nomes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertLessEqual({"agente_estado", "agente_casos", "agente_casos_diario", "agente_cobrancas",
+                              "agente_mensagens"}, nomes)
+
+    def test_banco_antigo_ganha_as_colunas_de_insucesso(self):
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        conn.execute("""CREATE TABLE agente_situacoes (
+            codigo_base TEXT PRIMARY KEY, codigo_ativo TEXT, situacao TEXT NOT NULL,
+            marco INTEGER, motivo TEXT, falta TEXT, falta_ate TEXT,
+            data_vigente TEXT, planejado_para TEXT, sensivel INTEGER NOT NULL DEFAULT 0,
+            embarcador_nome TEXT, embarcador_doc TEXT, destinatario_nome TEXT, destinatario_doc TEXT,
+            regiao TEXT, status_stokki TEXT, vigia_estado TEXT,
+            desde TEXT NOT NULL, atualizado_em TEXT NOT NULL)""")
+        banco.garantir_esquema(conn)
+        banco.garantir_esquema(conn)
+        colunas = {r[1] for r in conn.execute("PRAGMA table_info(agente_situacoes)")}
+        self.assertLessEqual({"insucesso_em", "insucesso_motivo"}, colunas)
+
+    def test_dois_casos_abertos_do_mesmo_pedido_sao_recusados(self):
+        conn = banco.conectar(self.db)
+        self.addCleanup(conn.close)
+
+        def abrir():
+            conn.execute("INSERT INTO agente_casos (codigo_base, trilho, situacao_abertura, ultima_situacao, "
+                         "aberto_em) VALUES ('PS-1', 'INTERNO', 'EM_RISCO', 'EM_RISCO', '2026-12-28 09:00:00')")
+
+        abrir()
+        with self.assertRaises(sqlite3.IntegrityError):
+            abrir()
+        conn.execute("UPDATE agente_casos SET fechado_em = '2026-12-28 10:00:00'")
+        abrir()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM agente_casos").fetchone()[0], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -238,6 +238,15 @@ class TestApurar(unittest.TestCase):
         s = self._situacao("PS-1")
         self.assertEqual((s["situacao"], s["planejado_para"], s["data_vigente"]), ("NO_PRAZO", vigente, vigente))
 
+    def test_situacao_guarda_o_ultimo_insucesso(self):
+        self._parada("PS-1", self._rota("2026-11-10", iniciada="2026-11-10 06:00:00"), "INSUCESSO",
+                     "2026-11-10 08:30:00")
+        self._executar("UPDATE nucleo_paradas SET motivo_texto = 'Local fechado' WHERE codigo = 'PS-1'")
+        self._status("PS-1", "INSUCESSO")
+        apurar.rodar(self.conn, self.agora)
+        self.assertEqual([(s["insucesso_em"], s["insucesso_motivo"]) for s in map(self._situacao, ("PS-1", "PS-2"))],
+                         [("2026-11-10 08:30:00", "Local fechado"), (None, None)])
+
     def test_pausado_vira_sem_data_e_guarda_a_data(self):
         apurar.rodar(self.conn, self.agora)
         self._pausar("PS-1")
