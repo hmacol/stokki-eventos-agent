@@ -2387,6 +2387,7 @@
         <div class="divulgar-atalhos" id="divulgar-atalhos">
           <button type="button" class="divulgar-link" data-tipo="INTERNO">Marcar internos</button>
           <button type="button" class="divulgar-link" data-tipo="ESPORADICO">Marcar esporádicos</button>
+          <button type="button" class="divulgar-link" data-tipo="GRUPOS">Marcar grupos</button>
           <button type="button" class="divulgar-link" id="divulgar-todos">Marcar todos</button>
         </div>
         <div class="divulgar-lista" id="divulgar-lista"></div>
@@ -6881,7 +6882,7 @@
         if (g.marcado) {
           seletor = document.createElement("select");
           seletor.setAttribute("aria-label", `Tipo do grupo ${g.nome}`);
-          [["", "sem tipo"], ["INTERNO", "Internos"], ["ESPORADICO", "Esporádicos"]]
+          [["", "sem tipo"], ["INTERNO", "Internos"], ["ESPORADICO", "Esporádicos"], ["GRUPOS", "Grupos"]]
             .forEach(([valor, rotulo]) => seletor.add(new Option(rotulo, valor)));
           seletor.value = g.tipo;
           seletor.addEventListener("change", async () => {
@@ -6905,7 +6906,7 @@
       texto.style.cssText = "flex:1; min-width:0; font-weight:600;";
       texto.textContent = g.nome;
       const detalhe = document.createElement("small");
-      const nomeTipo = { INTERNO: "Internos", ESPORADICO: "Esporádicos" }[g.tipo];
+      const nomeTipo = { INTERNO: "Internos", ESPORADICO: "Esporádicos", GRUPOS: "Grupos" }[g.tipo];
       detalhe.textContent = divulgar.gerenciando ? (g.marcado ? "grupo de motoristas" : "não recebe divulgação")
         : [nomeTipo, situacaoGrupoDivulgacao(envio)].filter(Boolean).join(" · ");
       texto.appendChild(detalhe);
@@ -6914,7 +6915,7 @@
       lista.appendChild(linha);
     }
     nota.textContent = divulgar.gerenciando
-      ? "Marque só os grupos de motoristas e diga se cada um é de internos ou de esporádicos. Os outros grupos do número nunca recebem divulgação de rota."
+      ? "Marque só os grupos de motoristas e indique o tipo de cada um: internos, esporádicos ou grupos (os gerais de frete). Os outros grupos do número nunca recebem divulgação de rota."
       : "Aparecem aqui os grupos em que o WhatsApp da Fresh Log já está e que a equipe marcou como grupo de motoristas.";
     rotuloEnviarDivulgar();
   }

@@ -309,6 +309,8 @@ class TestDivulgacaoRota(unittest.TestCase):
         self.assertEqual(tipo(), "ESPORADICO")
         dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", False, "hugo")          # desmarcar nao apaga o tipo
         self.assertEqual(tipo(), "ESPORADICO")
+        dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo", tipo="GRUPOS")   # grupo geral de frete
+        self.assertEqual(tipo(), "GRUPOS")
         dv.marcar_grupo(self.conn, "g1@g.us", "Agregados", True, "hugo", tipo="")  # voltar pra "sem tipo"
         self.assertEqual(tipo(), "")
         with self.assertRaises(ValueError):

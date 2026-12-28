@@ -62,7 +62,7 @@ MAX_VISITAS = 5000          # teto do contador de aberturas do link por publicac
 MAX_POR_IP = 3              # reservas (ou entradas na fila) do mesmo IP por publicacao da rota
 MAX_GRUPOS_RODADA = 3       # o gateway espera 20 s entre envios e a rodada e de minuto em minuto
 MAX_TENTATIVAS_GRUPO = 3
-TIPOS_GRUPO = ("INTERNO", "ESPORADICO")   # motoristas da casa e de fora (Hugo, 28/12)
+TIPOS_GRUPO = ("INTERNO", "ESPORADICO", "GRUPOS")   # motoristas da casa, de fora e grupos gerais de frete (Hugo, 28/12)
 
 # reserva
 ATIVA, CADASTRO, CONFIRMADA, EXPIRADA, LIBERADA, ENCERRADA = "ATIVA", "CADASTRO", "CONFIRMADA", "EXPIRADA", "LIBERADA", "ENCERRADA"
