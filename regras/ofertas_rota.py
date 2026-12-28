@@ -329,28 +329,29 @@ def listar_liberacoes_pendentes(agora_utc: str, apenas_agent_ids: set[int] | Non
             (r["rascunho_id"], r["agent_id"])
             for r in conn.execute("SELECT rascunho_id, agent_id FROM ofertas_avisos")
         }
+        pendentes = []
+        for oferta in ofertas:
+            try:
+                elegiveis = json.loads(oferta["agent_ids_elegiveis"] or "[]")
+            except ValueError:
+                continue
+            for e in elegiveis:
+                agent_id = e.get("agent_id") if isinstance(e, dict) else e
+                if agent_id is None or (apenas_agent_ids is not None and agent_id not in apenas_agent_ids):
+                    continue
+                if (oferta["rascunho_id"], agent_id) in avisados:
+                    continue
+                if motorista_lotado(conn, agent_id, oferta["data_alvo"]):
+                    continue
+                visivel = e.get("visivel_a_partir_de") if isinstance(e, dict) else None
+                if visivel and visivel > agora_utc:
+                    continue
+                pendentes.append({
+                    "rascunho_id": oferta["rascunho_id"], "data_alvo": oferta["data_alvo"],
+                    "agent_id": agent_id, "onda": (e.get("onda") if isinstance(e, dict) else 0) or 0,
+                })
     finally:
         conn.close()
-
-    pendentes = []
-    for oferta in ofertas:
-        try:
-            elegiveis = json.loads(oferta["agent_ids_elegiveis"] or "[]")
-        except ValueError:
-            continue
-        for e in elegiveis:
-            agent_id = e.get("agent_id") if isinstance(e, dict) else e
-            if agent_id is None or (apenas_agent_ids is not None and agent_id not in apenas_agent_ids):
-                continue
-            if (oferta["rascunho_id"], agent_id) in avisados:
-                continue
-            visivel = e.get("visivel_a_partir_de") if isinstance(e, dict) else None
-            if visivel and visivel > agora_utc:
-                continue
-            pendentes.append({
-                "rascunho_id": oferta["rascunho_id"], "data_alvo": oferta["data_alvo"],
-                "agent_id": agent_id, "onda": (e.get("onda") if isinstance(e, dict) else 0) or 0,
-            })
     return pendentes
 
 
@@ -369,6 +370,43 @@ def marcar_avisados(itens: list[dict]) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def _linhas(conn: sqlite3.Connection, sql: str, params: tuple) -> list:
+    try:
+        return conn.execute(sql, params).fetchall()
+    except sqlite3.OperationalError:        # tabela/coluna de outro modulo que nao existe nesse banco
+        return []
+
+
+def motorista_lotado(conn: sqlite3.Connection, agent_id: int, data_alvo: str) -> bool:
+    """Ja tem, nesse dia, todas as rotas que o cadastro permite (MAX_ROTAS_DIA, padrao 1): nao ve, nao e
+    avisado e nao pega outra oferta (Hugo, 27/12). Conta rota enviada, rascunho no nome dele (rota
+    atribuida a mao) e escolha ainda nao aplicada, cada rota uma vez. O usuario de teste nunca lota."""
+    if agent_id == AGENT_ID_USUARIO_TESTE:
+        return False
+    rotas = set()
+    for r in _linhas(conn, "SELECT id, rascunho_id FROM nucleo_rotas WHERE agent_id = ? AND data_rota = ? "
+                           "AND status != 'CANCELADA'", (agent_id, data_alvo)):
+        rotas.add(str(r[1] or f"n{r[0]}"))
+    # rascunho nao enviado so vale no lote que o Planejamento mostra; enviado, quem manda e a rota acima
+    for r in _linhas(conn, "SELECT id FROM rascunhos_rota r WHERE agent_id = ? AND data_alvo = ? AND status != 'DESCARTADO' "
+                           "AND CASE WHEN status = 'ENVIADO' "
+                           "THEN NOT EXISTS (SELECT 1 FROM nucleo_rotas n WHERE n.rascunho_id = r.id) "
+                           "ELSE lote_id = (SELECT lote_id FROM rascunhos_rota WHERE data_alvo = r.data_alvo "
+                           "AND status != 'DESCARTADO' ORDER BY criado_em DESC LIMIT 1) END", (agent_id, data_alvo)):
+        rotas.add(str(r[0]))
+    for r in _linhas(conn, "SELECT rascunho_id FROM ofertas_rota WHERE status = 'ESCOLHIDA' AND escolhido_por = ? "
+                           "AND data_alvo = ? AND aplicado_em IS NULL", (agent_id, data_alvo)):
+        rotas.add(str(r[0]))
+    if not rotas:
+        return False
+    maximo = _linhas(conn, "SELECT MAX_ROTAS_DIA FROM bd_motoristas WHERE AGENT_ID_VUUPT = ?", (agent_id,))
+    try:
+        maximo = int(maximo[0][0] or 1) if maximo else 1
+    except (TypeError, ValueError):
+        maximo = 1
+    return len(rotas) >= maximo
 
 
 def contar_escolhidas_no_dia(agent_id: int, data_alvo: str, conn: sqlite3.Connection | None = None) -> int:

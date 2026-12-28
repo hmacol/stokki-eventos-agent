@@ -40,6 +40,7 @@ LINK_APP = "https://app.freshhub.com.br/motorista/abrir/ofertas"
 URL_PAINEL_PADRAO = "https://app.freshhub.com.br/painel"
 TITULO_PUSH = "Rota confirmada"
 TITULO_PUSH_RECUSA = "Rota não confirmada"
+TITULO_PUSH_RETIRADA = "Rota retirada"
 AUTOMATICO = "regra do motorista fixo"      # confirmado_por de quem nao passou por aprovacao
 MINUTOS_RETENTAR = 30                # envio que falhou tenta de novo a cada rodada, ate aqui
 DESFEITA = "desfeita"                # a escolha mudou antes de o comunicado sair
@@ -57,7 +58,7 @@ def _garantir(conn: sqlite3.Connection) -> None:
         push TEXT, whatsapp TEXT, comunicado_em TEXT, recusado_em TEXT, recusado_por TEXT,
         PRIMARY KEY (rascunho_id, agent_id, escolhido_em))""")
     colunas = {c[1] for c in conn.execute("PRAGMA table_info(ofertas_escolhas)")}
-    for coluna in ("recusado_em", "recusado_por"):          # tabela de 24/12 nasceu sem a recusa
+    for coluna in ("recusado_em", "recusado_por", "retirada"):   # tabela de 24/12 nasceu sem a recusa
         if coluna not in colunas:
             conn.execute(f"ALTER TABLE ofertas_escolhas ADD COLUMN {coluna} TEXT")
 
@@ -156,6 +157,11 @@ def texto_recusa(oferta, motorista: dict) -> str:
             f"pela Fresh Log desta vez e voltou para as ofertas.\nOutras rotas aparecem no app, na aba Ofertas: {LINK_APP}")
 
 
+def texto_retirada(oferta, motorista: dict) -> str:
+    return (f"Olá, {_primeiro_nome(motorista)}. A rota de {_dia(oferta['data_alvo'])} que você pegou foi retirada de você "
+            f"pela Fresh Log. Não vá para a coleta dessa rota.\nOutras rotas aparecem no app, na aba Ofertas: {LINK_APP}")
+
+
 def _saida(conn: sqlite3.Connection, rascunho_id: int) -> str | None:
     try:
         r = conn.execute("SELECT start_at FROM rascunhos_rota WHERE id = ?", (rascunho_id,)).fetchone()
@@ -176,6 +182,20 @@ def _confirmar_fixos(conn: sqlite3.Connection, hoje: str) -> None:
         conn.execute(f"UPDATE ofertas_escolhas SET confirmado_em = ?, confirmado_por = ? WHERE {_ONDE} AND confirmado_em IS NULL",
                      (banco.agora(), AUTOMATICO, *_chave(o)))
         logger.info("escolha de oferta: rota %s, agente %s e fixo, confirmado sem aprovacao", o["rascunho_id"], o["escolhido_por"])
+    conn.commit()
+
+
+def _confirmar_presenca(conn: sqlite3.Connection, hoje: str) -> None:
+    """Quem escolhe a rota confirma presenca no dia dela (Hugo, 27/12). Nunca sobrescreve o que ja foi marcado.
+    Motorista com dono de carro fica de fora: a disponibilidade dele quem define e o dono (operacao.alvo_disponibilidade)."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS disponibilidade_motoristas (
+        agent_id INTEGER NOT NULL, data TEXT NOT NULL, disponivel INTEGER NOT NULL, motivo TEXT,
+        atualizado_em TEXT NOT NULL, PRIMARY KEY (agent_id, data))""")
+    for o in _escolhidas(conn, hoje):
+        conn.execute("INSERT OR IGNORE INTO disponibilidade_motoristas (agent_id, data, disponivel, motivo, atualizado_em) "
+                     "SELECT ?, ?, 1, 'Escolheu uma rota', ? WHERE NOT EXISTS "
+                     "(SELECT 1 FROM motoristas WHERE agent_id = ? AND responsavel_agent_id IS NOT NULL)",
+                     (o["escolhido_por"], o["data_alvo"], banco.agora(), o["escolhido_por"]))
     conn.commit()
 
 
@@ -287,6 +307,47 @@ def recusar(conn: sqlite3.Connection, rascunho_id: int, usuario: str, marketplac
     return {"ok": True, "motorista": nome}
 
 
+def desfazer(conn: sqlite3.Connection, rascunho_id: int, usuario: str, marketplace=None) -> dict:
+    """Botao "Desfazer escolha" no card (Hugo, 27/12): tira o motorista mesmo ja confirmado, pra equipe
+    trocar. A rota volta a rascunho sem motorista e sem oferta, ele nao pega de novo e e avisado por
+    push e WhatsApp na proxima rodada do timer. So antes de a rota ser enviada. Commita."""
+    from nucleo import desistencia_oferta, operacao
+    _garantir(conn)
+    o = _oferta(conn, rascunho_id)
+    if o is None or o["status"] != "ESCOLHIDA" or not o["escolhido_por"]:
+        return {"ok": False, "erro": _NINGUEM}
+    agente, chave = o["escolhido_por"], _chave(o)
+    nome = _motorista(conn, agente)["nome"]
+    rota = ofertas_rota_enviada.rota_do_rascunho(conn, rascunho_id)
+    if rota is not None and rota["status"] != banco.ROTA_CANCELADA:
+        return {"ok": False, "erro": f"A rota já foi enviada com {nome}. Troque o motorista pelo seletor do card."}
+    try:
+        if o["aplicado_em"] is None:
+            operacao.cancelar_escolha_oferta(conn, agente, rascunho_id, marketplace=marketplace)
+        else:
+            desistencia_oferta._rascunho(conn, agente, o, marketplace)
+    except OperacaoInvalida as exc:
+        return {"ok": False, "erro": exc.mensagem}
+    conn.execute("UPDATE ofertas_rota SET status = 'CANCELADA', sincronizado_em = NULL WHERE rascunho_id = ?", (rascunho_id,))
+    conn.execute("UPDATE rascunhos_rota SET status = 'RASCUNHO', atualizado_em = datetime('now','localtime') "
+                 "WHERE id = ? AND status = 'OFERTADA'", (rascunho_id,))
+    conn.commit()
+    _tirar_elegivel(conn, rascunho_id, agente, marketplace)
+    conn.execute("INSERT OR IGNORE INTO ofertas_escolhas (rascunho_id, agent_id, escolhido_em) VALUES (?, ?, ?)", chave)
+    # zera o envio: o comunicado de "rota confirmada" pode ja ter saido e este e outro
+    conn.execute("UPDATE ofertas_escolhas SET recusado_em = ?, recusado_por = ?, retirada = '1', push = NULL, "
+                 f"whatsapp = NULL, comunicado_em = NULL WHERE {_ONDE}", (banco.agora(), usuario, *chave))
+    conn.commit()
+    logger.info("escolha de oferta: rota %s, escolha do agente %s desfeita por %s", rascunho_id, agente, usuario)
+    return {"ok": True, "motorista": nome}
+
+
+def _assinatura(e, chave: tuple) -> str:
+    if e and e["retirada"]:
+        return "rota_retirada:%s:%s:%s" % chave
+    return ("rota_recusada:%s:%s:%s" if e and e["recusado_em"] else "rota_confirmada:%s:%s:%s") % chave
+
+
 def foi_recusado(conn: sqlite3.Connection, rascunho_id: int, agent_id) -> bool:
     """A equipe ja recusou esse motorista nesta rota: ele nao pega de novo pelo link dos grupos."""
     try:
@@ -351,7 +412,9 @@ def comunicar(conn: sqlite3.Connection, config: dict | None, enviar_push=None, e
         desfeita = o is None or (not recusa and (o["status"] != "ESCOLHIDA" or _chave(o) != chave))
         if not desfeita:
             d = date.fromisoformat(str(o["data_alvo"])[:10])
-            if recusa:
+            if e["retirada"]:
+                titulo, corpo, texto = TITULO_PUSH_RETIRADA, f"A rota de {d:%d/%m} foi retirada de você. Não vá para a coleta.", texto_retirada(o, m)
+            elif recusa:
                 titulo, corpo, texto = TITULO_PUSH_RECUSA, f"A rota de {d:%d/%m} não foi confirmada desta vez. Veja outras ofertas.", texto_recusa(o, m)
             else:
                 titulo, corpo = TITULO_PUSH, f"Sua rota de {d:%d/%m} está confirmada. Toque para ver."
@@ -376,7 +439,7 @@ def comunicar(conn: sqlite3.Connection, config: dict | None, enviar_push=None, e
                     from notificar_whatsapp import avisar_motorista_oferta as enviar_whatsapp
                 conn.commit()        # o envio espera o intervalo do gateway: nada de transacao aberta
                 whatsapp = enviar_whatsapp(e["rascunho_id"], e["agent_id"], m.get("telefone"), texto, config,
-                                           assinatura=("rota_recusada:%s:%s:%s" if recusa else "rota_confirmada:%s:%s:%s") % chave,
+                                           assinatura=_assinatura(e, chave),
                                            confirmada=True)
                 if whatsapp in _WA_TENTA_DE_NOVO and tenta:
                     whatsapp = None
@@ -401,8 +464,7 @@ def _motivo_whatsapp(conn: sqlite3.Connection, assinatura: str) -> str | None:
 
 
 def _envios(conn: sqlite3.Connection, e, chave: tuple) -> dict:
-    recusa = bool(e and e["recusado_em"])
-    assinatura = ("rota_recusada:%s:%s:%s" if recusa else "rota_confirmada:%s:%s:%s") % chave
+    assinatura = _assinatura(e, chave)
     return {"push": e["push"] if e else None, "whatsapp": e["whatsapp"] if e else None,
             "whatsapp_motivo": _motivo_whatsapp(conn, assinatura) if e and e["whatsapp"] == "nao_enviado" else None,
             "comunicado": bool(e and e["comunicado_em"])}
@@ -443,6 +505,7 @@ def _item(conn: sqlite3.Connection, oferta, agent_id: int, escolhido_em: str, e)
         "confirmado_em": (e["confirmado_em"] or "")[:16] if e else "", "confirmado_por": e["confirmado_por"] if e else None,
         "automatico": bool(e and e["confirmado_por"] == AUTOMATICO),
         "recusado_em": (e["recusado_em"] or "")[:16] if e else "", "recusado_por": e["recusado_por"] if e else None,
+        "retirada": bool(e and e["retirada"]),
         **_envios(conn, e, (oferta["rascunho_id"], agent_id, escolhido_em)),
     }
 
@@ -497,7 +560,9 @@ def rodar(conn: sqlite3.Connection, config: dict | None, modo_teste: bool = Fals
         return stats
     _garantir(conn)
     if not modo_teste:
-        _confirmar_fixos(conn, (agora or datetime.now()).date().isoformat())
+        hoje = (agora or datetime.now()).date().isoformat()
+        _confirmar_presenca(conn, hoje)
+        _confirmar_fixos(conn, hoje)
     stats["equipe"] = avisar_equipe(conn, config, despachar, agora, modo_teste)
     stats["comunicados"] = comunicar(conn, config, enviar_push, enviar_whatsapp, agora, modo_teste)
     return stats

@@ -103,6 +103,8 @@
   .pendentes span b { color: var(--texto-suave); margin-left: 6px; padding: 0 4px; }
   .ctx-corpo { flex: 1; overflow-y: auto; padding: 14px 14px calc(20px + env(safe-area-inset-bottom)); }
   .ctx-corpo .cartao { display: flex; flex-direction: column; gap: 8px; }
+  .ctx-corpo [data-espera-form] { display: flex; flex-direction: column; gap: 8px; }
+  .ctx-corpo [data-espera-form] select, .ctx-corpo [data-espera-form] textarea { font: inherit; font-size: 15px; padding: 10px; border: 1px solid var(--borda); border-radius: 8px; background: var(--superficie); color: inherit; }
   .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
   .kv span:first-child { color: var(--texto-suave); flex: none; } .kv span:last-child { font-weight: 600; text-align: right; word-break: break-word; }
   .kv[data-id] { padding: 6px 0; align-items: center; }
@@ -356,7 +358,7 @@
     }
     acoes += `<button type="button" class="botao secundario" data-acao="enviar-grupo" aria-label="Enviar para um grupo da equipe">→ Grupo</button>`;
     $('conv-info').innerHTML = `
-      <div class="meta"><span class="pill ${c.status}"><i></i>${esc(c.status_rotulo)}</span>${c.de_motorista ? '<span class="tag-mot">Motorista</span>' : ''}<span>${esc(c.area_rotulo || '')}</span>${c.pedido_ref ? `<span>${c.de_motorista ? 'Parada' : 'Pedido'} <b class="mono" style="color:var(--texto)">${esc(c.pedido_ref)}</b></span>` : ''}<span>Aberto ${esc(c.quando)} pelo ${c.origem === 'chat' ? (c.de_motorista ? 'app' : 'chat') : (c.origem === 'email' ? 'e-mail' : 'portal')}</span>${c.atendente ? `<span>Com ${esc(c.atendente)}${c.assumido_em ? ' desde ' + c.assumido_em.slice(11, 16) : ''}</span>` : ''}</div>
+      <div class="meta"><span class="pill ${c.status}"><i></i>${esc(c.status_rotulo)}</span>${c.de_motorista ? '<span class="tag-mot">Motorista</span>' : ''}<span>${esc(c.area_rotulo || '')}</span>${c.pedido_ref ? `<span>${c.de_motorista ? 'Parada' : 'Pedido'} <b class="mono" style="color:var(--texto)">${esc(c.pedido_ref)}</b></span>` : ''}<span>Aberto ${esc(c.quando)} pelo ${c.origem === 'chat' ? (c.de_motorista ? 'app' : 'chat') : (c.origem === 'email' ? 'e-mail' : c.origem === 'whatsapp' ? 'WhatsApp (responder no grupo)' : 'portal')}</span>${c.atendente ? `<span>Com ${esc(c.atendente)}${c.assumido_em ? ' desde ' + c.assumido_em.slice(11, 16) : ''}</span>` : ''}</div>
       <div class="acoes">${acoes}</div>`;
     const partes = [];
     if (c.resumo_assistente) partes.push(`<div class="resumo"><div class="t">Resumo do assistente</div><div><span style="color:var(--texto-suave)">Área:</span> <b>${esc(c.area_rotulo || '-')}</b> · <span style="color:var(--texto-suave)">Pedido:</span> <b class="mono">${esc(c.pedido_ref || '-')}</b></div><div>${esc(c.resumo_assistente)}</div></div>`);
@@ -464,8 +466,51 @@
         (e.pedagio_pendente ? kv('Pedágio pendente', `<b style="color:var(--rodando-texto)">${real(e.pedagio_pendente)}</b>`) : '') +
         (cx.tarifa ? kv('Tarifa', `${real(cx.tarifa.valor_base)} + ${cx.tarifa.km_franquia} km`) : '') + `</div>`;
     }
-    return html + outros('Outros chamados deste motorista', cx.outros);
+    return html + (cx.esperas || []).map(cardEspera).join('') + outros('Outros chamados deste motorista', cx.outros);
   }
+
+  // Espera no cliente (18/12): decisão do embarcador registrada pela logística (resposta por telefone ou no grupo).
+  const AVISO_RETORNO = 'O retorno da mercadoria gera cobrança de reentrega conforme a tabela vigente.';
+  function cardEspera(e) {
+    const decisao = e.decisao ? `${esc(e.decisao_rotulo)}${e.decisao_por ? ' · ' + esc(e.decisao_por) : ''}${e.decisao_hora ? ' às ' + esc(e.decisao_hora) : ''}${e.decisao_via === 'PAINEL' ? ' (registrado pela logística)' : ''}` : '';
+    return `<div class="cartao"><span class="rot">Espera no cliente · ${esc(e.estado_rotulo)}</span>` +
+      kv('Embarcador', esc(e.embarcador_curto || '—')) + kv('Pedidos', esc(e.codigos || '—')) + kv('Destinatário', esc(e.destinatario_nome || '—')) +
+      kv('Motivo', esc(e.motivo_rotulo)) +
+      kv('No local', e.minutos_no_local != null ? `há ${e.minutos_no_local} min (desde ${esc(e.inicio_hora)})` : 'chegada não registrada') +
+      kv('Aviso ao embarcador', esc(e.canal_rotulo)) + kv('Cobranças feitas', e.cobrancas || 0) +
+      (decisao ? kv('Decisão', decisao) : '') + (e.decisao_texto ? `<div class="nota">“${esc(e.decisao_texto)}”</div>` : '') +
+      (e.estado === 'ABERTA' ? `<button type="button" class="botao secundario" data-espera-abrir="${e.id}">Registrar decisão do embarcador</button>
+        <div class="oculto" data-espera-form="${e.id}">
+          <select data-espera-decisao aria-label="Decisão do embarcador"><option value="" selected>Escolha…</option>${Object.entries(BOOT.decisoes_espera).map(([k, r]) => `<option value="${k}">${esc(r)}</option>`).join('')}</select>
+          <textarea class="oculto" data-espera-texto rows="3" maxlength="500" placeholder="Orientação do embarcador" aria-label="Orientação do embarcador"></textarea>
+          <div class="nota oculto" data-espera-aviso>${esc(AVISO_RETORNO)}</div>
+          <button type="button" class="botao" data-espera-enviar="${e.id}">Registrar</button>
+        </div>` : '') + `</div>`;
+  }
+  $('lateral').addEventListener('click', async e => {
+    const abrirForm = e.target.closest('[data-espera-abrir]');
+    if (abrirForm) { abrirForm.nextElementSibling.classList.toggle('oculto'); return; }
+    const enviar = e.target.closest('[data-espera-enviar]'); if (!enviar || !st.chamado) return;
+    const form = enviar.closest('[data-espera-form]');
+    const decisao = form.querySelector('[data-espera-decisao]').value, texto = form.querySelector('[data-espera-texto]').value.trim();
+    if (!decisao) { alert('Escolha a decisão do embarcador.'); return; }
+    if (decisao === 'OUTRA' && texto.length < 3) { alert('Escreva a orientação do embarcador.'); return; }
+    if (decisao === 'RETORNAR' && !confirm(AVISO_RETORNO + '\n\nConfirmar o retorno da mercadoria?')) return;
+    enviar.disabled = true;
+    try {
+      await api(`/api/atendimento/chamados/${st.chamado.id}/espera/decidir`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ espera_id: Number(enviar.dataset.esperaEnviar), decisao, texto }) });
+      st.contexto = (await api(`/api/atendimento/chamados/${st.chamado.id}`)).contexto; renderLateral();   // fica na tela de contexto
+    } catch (err) {
+      alert(err.message); enviar.disabled = false;
+      if (err.message.startsWith('Esta espera já foi')) api(`/api/atendimento/chamados/${st.chamado.id}`).then(j => { st.contexto = j.contexto; renderLateral(); }).catch(() => {});   // 409: o card passa a mostrar a decisão já registrada
+    }
+  });
+  $('lateral').addEventListener('change', e => {
+    const sel = e.target.closest('[data-espera-decisao]'); if (!sel) return;
+    const form = sel.closest('[data-espera-form]');
+    form.querySelector('[data-espera-texto]').classList.toggle('oculto', sel.value !== 'OUTRA');
+    form.querySelector('[data-espera-aviso]').classList.toggle('oculto', sel.value !== 'RETORNAR');
+  });
 
   function renderLateral() {
     const cx = st.contexto; if (!cx) return;

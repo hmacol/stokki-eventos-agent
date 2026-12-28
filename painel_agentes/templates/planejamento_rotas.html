@@ -3272,6 +3272,7 @@
       </div>
     </div>
     <button id="botao-enviar-todas" type="button" class="botao" style="width:100%;margin-bottom:10px;">Confirmar e enviar todas</button>
+    <button id="botao-enviar-com-motorista" type="button" class="botao" style="width:100%;margin-bottom:10px;background:transparent;color:var(--texto);border:1px solid var(--primaria);" title="Envia só os rascunhos que já têm motorista. Os sem motorista continuam como rascunho.">Enviar somente rotas com motorista</button>
     {# Abas por status (30/08): contagens e comportamento preenchidos no
        JS (initMap) a partir de RASCUNHOS; escondidas sem rascunho. #}
     <div class="abas-rotas" id="abas-rotas" hidden>
@@ -4084,9 +4085,12 @@
     if (!e) return "";
     const dataHora = (s) => s ? escaparHtml(`${s.slice(8, 10)}/${s.slice(5, 7)} às ${s.slice(11, 16)}`) : "";
     const quem = `<strong>${escaparHtml(e.motorista)}</strong>${e.telefone ? ` (${escaparHtml(String(e.telefone))})` : ""}`;
+    // Enviada nao se desfaz aqui: o motorista se troca pelo seletor do card
+    const desfazer = (PODE_EDITAR && rascunho.status !== "ENVIADO")
+      ? `<button type="button" class="botao-desfazer-escolha-oferta perigo" data-rascunho-id="${rascunho.id}" title="Tira este motorista para você escolher outro; ele é avisado por push e WhatsApp">Desfazer escolha</button>` : "";
     if (!e.confirmado_em) {
       return `<div class="oferta-resumo">${quem} pegou esta rota pela oferta${e.escolhido_em ? ` em ${dataHora(e.escolhido_em)}` : ""} e ainda não foi avisado.
-        ${PODE_EDITAR ? `<button type="button" class="botao-confirmar-motorista-oferta" data-rascunho-id="${rascunho.id}" title="Ele recebe o comunicado de rota confirmada por push e WhatsApp, em até 1 minuto">Confirmar motorista</button>` : ""}</div>`;
+        ${PODE_EDITAR ? `<button type="button" class="botao-confirmar-motorista-oferta" data-rascunho-id="${rascunho.id}" title="Ele recebe o comunicado de rota confirmada por push e WhatsApp, em até 1 minuto">Confirmar motorista</button>` : ""} ${desfazer}</div>`;
     }
     const situacao = (v, motivo) => v == null ? "saindo em até 1 minuto"
       : escaparHtml((SITUACAO_COMUNICADO[v] || v) + (motivo ? ` (${motivo})` : ""));
@@ -4094,7 +4098,7 @@
     const reenviar = PODE_EDITAR && e.comunicado && e.whatsapp !== "enviado" && e.whatsapp !== "desfeita";
     return `<div class="oferta-resumo">${quem} confirmado nesta rota${e.confirmado_por ? ` por ${escaparHtml(e.confirmado_por)}` : ""} em ${dataHora(e.confirmado_em)}.
       Comunicado ao motorista: push ${situacao(e.push)} · WhatsApp ${situacao(e.whatsapp, e.whatsapp_motivo)}
-      ${reenviar ? `<button type="button" class="botao-reenviar-comunicado-oferta" data-rascunho-id="${rascunho.id}" title="Tenta de novo só o que não saiu. Se o telefone estava errado, corrija no cadastro do motorista antes.">Reenviar comunicado</button>` : ""}</div>`;
+      ${reenviar ? `<button type="button" class="botao-reenviar-comunicado-oferta" data-rascunho-id="${rascunho.id}" title="Tenta de novo só o que não saiu. Se o telefone estava errado, corrija no cadastro do motorista antes.">Reenviar comunicado</button>` : ""} ${desfazer}</div>`;
   }
 
   async function reenviarComunicadoOferta(rascunhoId, botao) {
@@ -4105,6 +4109,19 @@
       location.reload();
     } catch (e) {
       alert(`Não deu pra reenviar: ${e.message}`);
+      botao.disabled = false; botao.textContent = texto;
+    }
+  }
+
+  async function desfazerEscolhaOferta(rascunhoId, botao) {
+    if (!confirm("Desfazer a escolha deste motorista?\nA rota fica sem motorista e ele é avisado por push e WhatsApp em até 1 minuto.")) return;
+    const texto = botao.textContent;
+    botao.disabled = true; botao.textContent = "Desfazendo...";
+    try {
+      await postJSON("/api/planejamento/desfazer-escolha-oferta", { rascunho_id: rascunhoId });
+      location.reload();
+    } catch (e) {
+      alert(`Não deu pra desfazer: ${e.message}`);
       botao.disabled = false; botao.textContent = texto;
     }
   }
@@ -6661,9 +6678,9 @@
   function resumoAvisoTexto(aviso) {
     if (!aviso) return "";
     const linhas = [];
-    if (aviso.whatsapp_evolution) linhas.push(`${aviso.whatsapp_evolution} avisado(s) por WhatsApp.`);
-    if (aviso.email) linhas.push(`${aviso.email} avisado(s) por e-mail.`);
-    if (aviso.sem_contato) linhas.push(`${aviso.sem_contato} sem WhatsApp/e-mail cadastrado -- veja o texto pra copiar/colar em dados/mensagens_whatsapp_ofertas.txt.`);
+    if (aviso.whatsapp) linhas.push(`${aviso.whatsapp} motorista(s) recebem o WhatsApp em até 2 minutos.`);
+    if (aviso.aguardando_onda) linhas.push(`${aviso.aguardando_onda} ficam para as próximas ondas e são avisados quando a vez chegar.`);
+    if (aviso.sem_whatsapp && aviso.sem_whatsapp.length) linhas.push(`Sem WhatsApp: ${aviso.sem_whatsapp.join(", ")}. Texto para copiar em dados/mensagens_whatsapp_ofertas.txt.`);
     return linhas.length ? "\n\nAviso: " + linhas.join(" ") : "";
   }
 
@@ -7254,6 +7271,7 @@
     const { rascunhoIds, botaoOrigem } = confirmarEnvioPendente;
     document.getElementById("modal-confirmar-envio").classList.remove("aberto");
     confirmarEnvioPendente = null;
+    const textoOriginal = botaoOrigem ? botaoOrigem.textContent : "";
     if (botaoOrigem) { botaoOrigem.disabled = true; botaoOrigem.textContent = "Enviando..."; }
     try {
       const resp = await postJSON("/api/planejamento/confirmar-envio", { rascunho_ids: rascunhoIds });
@@ -7321,7 +7339,7 @@
       location.reload();
     } catch (e) {
       alert(`Falha ao confirmar envio: ${e.message}`);
-      if (botaoOrigem) { botaoOrigem.disabled = false; botaoOrigem.textContent = "Confirmar e enviar"; }
+      if (botaoOrigem) { botaoOrigem.disabled = false; botaoOrigem.textContent = textoOriginal; }
     }
   }
 
@@ -9253,7 +9271,7 @@
       // menu-risco some inteiro (só tem ações de escrita); menu-lote
       // fica -- Salvar PDF/Imprimir são leitura; menu-motoristas fica
       // só com "Copiar escala pro WhatsApp" (leitura, Hugo 09/09).
-      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-alocar-confirmados", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
+      ["botao-nova-rota", "botao-disponibilidade-motoristas", "botao-alocar-motoristas", "botao-alocar-confirmados", "botao-desalocar-motoristas", "botao-avisar-escala", "botao-publicar-ofertas-lote", "botao-despublicar-ofertas-lote", "botao-enviar-todas", "botao-enviar-com-motorista", "menu-risco", "botao-cancelar-todas", "botao-descartar-todas", "barra-selecao-rotas"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
       });
@@ -9658,6 +9676,8 @@
         abrirCarroDivulgar(Number(e.target.dataset.rascunhoId));
       } else if (e.target.classList.contains("botao-confirmar-motorista-oferta")) {
         confirmarMotoristaOferta(Number(e.target.dataset.rascunhoId), e.target);
+      } else if (e.target.classList.contains("botao-desfazer-escolha-oferta")) {
+        desfazerEscolhaOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-reenviar-comunicado-oferta")) {
         reenviarComunicadoOferta(Number(e.target.dataset.rascunhoId), e.target);
       } else if (e.target.classList.contains("botao-despublicar-oferta")) {
@@ -9841,6 +9861,11 @@
     document.getElementById("botao-enviar-todas").addEventListener("click", (e) => {
       const idsPendentes = RASCUNHOS.filter(r => r.status === "RASCUNHO").map(r => r.id);
       confirmarEnvio(idsPendentes, e.target);
+    });
+    document.getElementById("botao-enviar-com-motorista").addEventListener("click", (e) => {
+      const ids = RASCUNHOS.filter(r => r.status === "RASCUNHO" && r.agent_id).map(r => r.id);
+      if (!ids.length) { alert("Nenhum rascunho com motorista para enviar."); return; }
+      confirmarEnvio(ids, e.target);
     });
     document.getElementById("botao-cancelar-todas").addEventListener("click", (e) => {
       const idsEnviados = RASCUNHOS.filter(r => r.status === "ENVIADO").map(r => r.id);

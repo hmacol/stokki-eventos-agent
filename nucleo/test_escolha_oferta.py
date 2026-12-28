@@ -75,6 +75,50 @@ class TestEscolhaOferta(unittest.TestCase):
     def _linha(self):
         return dict(self.conn.execute("SELECT * FROM ofertas_escolhas WHERE rascunho_id = ?", (ROTA,)).fetchone())
 
+    # ── desfazer a escolha (Hugo, 27/12) ──
+    def _preparar_desfazer(self, confirmar=True):
+        for col in ("nome TEXT", "status TEXT", "agent_id INTEGER", "vehicle_id INTEGER", "motorista_nome TEXT", "atualizado_em TEXT"):
+            self.conn.execute(f"ALTER TABLE rascunhos_rota ADD COLUMN {col}")
+        self.conn.execute("UPDATE rascunhos_rota SET nome = 'Rota 1', status = 'RASCUNHO', agent_id = ?, motorista_nome = 'joao'", (AGENTE,))
+        self._escolher()
+        self.conn.execute("UPDATE ofertas_rota SET aplicado_em = 'x', agent_ids_elegiveis = ?", (json.dumps([AGENTE, OUTRO]),))
+        self.conn.commit()
+        self._rodar()
+        if confirmar:
+            eo.confirmar(self.conn, ROTA, "hugo")
+            self._rodar()
+        self.pushes.clear()
+        self.whats.clear()
+
+    def test_desfazer_confirmado_libera_a_rota_e_avisa_o_motorista(self):
+        self._preparar_desfazer()
+        self.assertEqual(eo.desfazer(self.conn, ROTA, "hugo"), {"ok": True, "motorista": "joao da silva"})
+        r = self.conn.execute("SELECT status, agent_id, motorista_nome FROM rascunhos_rota").fetchone()
+        self.assertEqual(tuple(r), ("RASCUNHO", None, None))
+        o = self.conn.execute("SELECT status, agent_ids_elegiveis, sincronizado_em FROM ofertas_rota").fetchone()
+        self.assertEqual((o[0], json.loads(o[1]), o[2]), ("CANCELADA", [OUTRO], None))
+        self.assertTrue(eo.foi_recusado(self.conn, ROTA, AGENTE))
+        self._rodar()
+        self.assertEqual((len(self.pushes), len(self.whats)), (1, 1))
+        self.assertIn("retirada", self.whats[0]["texto"])
+        self.assertTrue(self.whats[0]["assinatura"].startswith("rota_retirada:"))
+        self._rodar()
+        self.assertEqual((len(self.pushes), len(self.whats)), (1, 1))
+
+    def test_desfazer_antes_de_confirmar_tambem_avisa(self):
+        self._preparar_desfazer(confirmar=False)
+        self.assertTrue(eo.desfazer(self.conn, ROTA, "hugo")["ok"])
+        self._rodar()
+        self.assertEqual(len(self.whats), 1)
+
+    def test_nao_desfaz_rota_em_envio(self):
+        self._preparar_desfazer()
+        self.conn.execute("UPDATE rascunhos_rota SET status = 'ENVIADO'")
+        self.conn.commit()
+        r = eo.desfazer(self.conn, ROTA, "hugo")
+        self.assertFalse(r["ok"])
+        self.assertEqual(self.conn.execute("SELECT status FROM ofertas_rota").fetchone()[0], "ESCOLHIDA")
+
     # ── aviso a equipe ──
     def test_oferta_aberta_nao_avisa_ninguem(self):
         self.assertEqual(self._rodar(), {"equipe": 0, "comunicados": 0})
@@ -376,6 +420,36 @@ class TestEscolhaOferta(unittest.TestCase):
         self.assertEqual(self._rodar(), {"equipe": 0, "comunicados": 0})
         self.assertEqual(eo.situacao_dos_cards(self.conn, [ROTA]), {})
         self.assertFalse(eo.confirmar(self.conn, ROTA, "hugom")["ok"])
+
+    # ── escolher confirma presenca (Hugo, 27/12) ──
+    def _presencas(self):
+        return [tuple(r) for r in self.conn.execute("SELECT agent_id, data, disponivel FROM disponibilidade_motoristas")]
+
+    def test_escolher_confirma_presenca_no_dia_da_rota(self):
+        self._escolher()
+        self._rodar()
+        self._rodar()
+        self.assertEqual(self._presencas(), [(AGENTE, self.data, 1)])
+
+    def test_escolha_nao_sobrescreve_indisponivel_marcado_depois(self):
+        self._escolher()
+        self._rodar()
+        self.conn.execute("UPDATE disponibilidade_motoristas SET disponivel = 0")
+        self._rodar()
+        self.assertEqual(self._presencas(), [(AGENTE, self.data, 0)])
+
+    def test_motorista_com_dono_de_carro_nao_confirma_sozinho(self):
+        self.conn.execute("UPDATE motoristas SET responsavel_agent_id = ? WHERE agent_id = ?", (OUTRO, AGENTE))
+        self._escolher()
+        self._rodar()
+        self.assertEqual(self._presencas(), [])
+
+    def test_modo_teste_nao_grava_presenca(self):
+        self._escolher()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self._rodar(modo_teste=True)
+        self.assertFalse(self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'disponibilidade_motoristas'").fetchone()
+                         and self._presencas())
 
 
 if __name__ == "__main__":

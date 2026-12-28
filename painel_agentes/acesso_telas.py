@@ -81,6 +81,7 @@ TELAS = [
     ("ondas", "Ondas", "Galpão", [r"^/ondas$", r"^/api/ondas(/|$)"]),
     ("operadores", "Operadores", "Cadastros", [r"^/operadores$", r"^/api/operadores(/|$)"]),
     ("atendimento", "Atendimento", "Clientes", [r"^/atendimento(/|$)", r"^/api/atendimento/"]),
+    ("assistente_casos", "Assistente WhatsApp", "Clientes", [r"^/assistente/casos(/\d+)?$"]),
     ("adesao_portal", "Adesão ao portal", "Consultas", [r"^/adesao-portal$"]),
     ("motoristas", "Motoristas", "Cadastros", [r"^/motoristas$", r"^/adesao-motoristas$", r"^/api/motoristas(/|$)"]),
     ("veiculos", "Veículos", "Cadastros", [r"^/veiculos$"]),

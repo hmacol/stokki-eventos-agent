@@ -348,6 +348,22 @@ class TestProcessador(unittest.TestCase):
         self.assertEqual(self._linha(cid)["vuupt_senha_digitos"], 8)
         self.assertNotIn(CPF[:8], self.motorista.call_args.args[2].replace("CPF: " + CPF, ""))
 
+    def test_senha_vazada_cai_no_cpf_completo(self):
+        cid = self._enviado()
+        recusa = ErroVuupt("POST /users: HTTP 422", 422,
+                           '{"errors":{"password":["Esta senha aparece em vazamentos"]}}')
+        self.vuupt.falhas["criar_agente"] = [recusa, recusa]
+        self.assertEqual(self._processar(cid)["situacao"], "concluido")
+        self.assertEqual([p["senha"] for p in self.vuupt.posts_agente], [CPF[:6], CPF[:8], CPF])
+        self.assertEqual(self._linha(cid)["vuupt_senha_digitos"], 11)
+
+    def test_resposta_da_vuupt_fica_no_erro(self):
+        cid = self._enviado()
+        self.vuupt.falhas["criar_agente"] = [ErroVuupt("POST /users: HTTP 422", 422,
+                                                       '{"errors":{"phone_number":["em uso"]}}')]
+        self.assertEqual(self._processar(cid)["situacao"], "pendente")
+        self.assertIn("em uso", self._linha(cid)["ultimo_erro"])
+
     def test_conflito_telefone(self):
         self.vuupt.agentes.append({"id": 321, "name": "Fulano", "email": "f@x.com", "phone_number": "+5511998765432"})
         cid = self._enviado()

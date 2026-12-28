@@ -53,6 +53,7 @@ if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
 import chaves_sistema
+from regras import ofertas_rota
 from nucleo import banco, ponte_vuupt
 
 logger = logging.getLogger(__name__)
@@ -455,7 +456,8 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
     for o in conn.execute("SELECT * FROM nucleo_ofertas_rota WHERE data_rota >= ? AND status IN (?, ?, ?) ORDER BY data_rota, id",
                           (date.today().isoformat(), ABERTA, ESCOLHIDA, APLICADA)).fetchall():
         minha = o["status"] in (ESCOLHIDA, APLICADA) and o["escolhido_por"] == agent_id
-        aberta = o["status"] == ABERTA and agent_id != o["agent_original"] and not _recusado(o, agent_id)
+        aberta = (o["status"] == ABERTA and agent_id != o["agent_original"] and not _recusado(o, agent_id)
+                  and not ofertas_rota.motorista_lotado(conn, agent_id, o["data_rota"]))
         if not (minha or aberta):
             continue
         resumo = json.loads(o["resumo_json"] or "{}")
@@ -481,6 +483,8 @@ def escolher(conn: sqlite3.Connection, agent_id: int, rota_id: int) -> str | Non
     if not o or agent_id == o["agent_original"] or _recusado(o, agent_id):
         return "Essa rota não está disponível pra você."
     rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (rota_id,)).fetchone()
+    if rota and ofertas_rota.motorista_lotado(conn, agent_id, rota["data_rota"]):
+        return "Você já tem rota nesse dia. Rota confirmada não se troca."
     veiculo = motivo_veiculo(conn, rota, agent_id) if rota else None
     if veiculo:
         return veiculo

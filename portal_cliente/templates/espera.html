@@ -1,0 +1,80 @@
+{% extends "base_acesso.html" %}
+{% block titulo %}Motorista aguardando{% endblock %}
+{% block conteudo %}
+<style>
+  .caixa { max-width: 560px; }
+  .ok { background: #E7F7F1; color: #08734F; font-size: 13.5px; font-weight: 600; padding: 10px 12px; border-radius: 7px; margin-bottom: 12px; }
+  .dados { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 12px; font-size: 13.5px; }
+  .dados dt { color: var(--texto-suave); }
+  .dados dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .no-local { background: #FFF4E0; color: #8A5300; font-size: 14px; font-weight: 700; padding: 10px 12px; border-radius: 7px; margin: 0 0 16px; }
+  h2.secao { font-size: 14px; color: var(--primaria); margin: 20px 0 8px; }
+  .fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 0 0 16px; }
+  .fotos a { display: block; }
+  .fotos img { width: 100%; height: 100px; object-fit: cover; border-radius: 7px; border: 1px solid var(--borda); display: block; }
+  button { width: 100%; padding: 13px; border-radius: 7px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; margin-top: 10px; }
+  button.principal { padding: 14px; margin-top: 0; }
+  button.neutro { background: #fff; color: var(--primaria); border: 2px solid var(--borda); }
+  button.perigo { background: #fff; color: var(--erro); border: 2px solid var(--erro); }
+  .lado-a-lado { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .lado-a-lado button { margin-top: 10px; }
+  label.secao-label { display: block; font-weight: 700; font-size: 14px; color: var(--primaria); margin: 20px 0 8px; }
+  textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 7px; font-size: 15px; font-family: inherit; min-height: 80px; }
+  .aviso { background: #FDEBEA; color: var(--erro); font-size: 14px; font-weight: 600; padding: 12px; border-radius: 7px; margin-bottom: 14px; }
+  a.voltar { display: block; text-align: center; margin-top: 14px; color: var(--texto-suave); font-size: 14px; font-weight: 600; }
+</style>
+
+<h1>Motorista aguardando no destinatário</h1>
+
+{% if erro %}<div class="erro" role="alert">{{ erro }}</div>{% endif %}
+
+<dl class="dados">
+  <dt>{{ rotulo_pedidos }}</dt><dd>{{ pedidos }}</dd>
+  {% if destinatario %}<dt>Destinatário</dt><dd>{{ destinatario }}</dd>{% endif %}
+  <dt>Motivo</dt><dd>{{ motivo }}</dd>
+</dl>
+{% if minutos is not none %}<div class="no-local">Motorista no local há {{ minutos }} min</div>{% endif %}
+
+{% if fotos %}
+<h2 class="secao">Fotos enviadas pelo motorista</h2>
+<div class="fotos">
+  {% for f in fotos %}
+  <a href="{{ f.url }}" target="_blank" rel="noopener"><img src="{{ f.url }}" alt="Foto enviada pelo motorista" loading="lazy"></a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if not aberta %}
+{% if nao_registrada %}<div class="erro" role="alert">Sua resposta não foi registrada: esta espera já não aguardava decisão. Veja abaixo o que ficou registrado.</div>{% endif %}
+{% for frase in registro %}<div class="ok" role="status">{{ frase }}</div>{% endfor %}
+{% elif confirmar %}
+<form method="post" action="{{ url_for('espera_decidir', token=token) }}">
+  <div class="aviso" role="alert">O motorista será orientado a retornar com a mercadoria. Esta decisão é final.</div>
+  <input type="hidden" name="nome" value="{{ nome }}">
+  <input type="hidden" name="decisao" value="retornar">
+  <input type="hidden" name="confirmo_retorno" value="1">
+  <button type="submit" class="perigo">Confirmar retorno</button>
+</form>
+<a class="voltar" href="{{ url_for('espera_pagina', token=token) }}">Voltar</a>
+{% else %}
+<form method="post" action="{{ url_for('espera_decidir', token=token) }}">
+  <button type="submit" disabled hidden aria-hidden="true"></button>
+  <label for="nome">Seu nome</label>
+  <input type="text" id="nome" name="nome" minlength="3" maxlength="80" required autocomplete="name" value="{{ nome }}">
+
+  <h2 class="secao">O que o motorista deve fazer?</h2>
+  <button type="submit" name="decisao" value="resolvido" class="principal">Já resolvi com o destinatário, vão receber agora</button>
+  <div class="lado-a-lado">
+    <button type="submit" name="decisao" value="aguardar_15" class="neutro">Aguardar mais 15 min</button>
+    <button type="submit" name="decisao" value="aguardar_30" class="neutro">Aguardar mais 30 min</button>
+  </div>
+  <button type="submit" name="decisao" value="retornar" class="perigo">Pode retornar com a mercadoria</button>
+
+  <label for="texto" class="secao-label">Outra orientação</label>
+  <textarea id="texto" name="texto" maxlength="500" placeholder="Escreva aqui o que o motorista deve fazer">{{ texto }}</textarea>
+  <button type="submit" name="decisao" value="outra" class="neutro">Enviar outra orientação</button>
+</form>
+{% endif %}
+
+<p class="suave">Dúvidas: fale com a Fresh Log pelo chat do portal.</p>
+{% endblock %}

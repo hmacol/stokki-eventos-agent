@@ -189,6 +189,7 @@ def _elegibilidade_sublote(
     api_key: str | None = None,
     ajustes_disponibilidade: dict[int, dict] | None = None,
     folga_fiorino_cx: int = 0,
+    exigir_confirmacao: bool = True,
 ):
     """Filtro de elegibilidade compartilhado por selecionar_motorista_equitativo
     (escolhe 1) e contar_motoristas_elegiveis (só quer o tamanho, pra ordenar
@@ -213,7 +214,7 @@ def _elegibilidade_sublote(
 
     # Confirmacao de presenca (Hugo, 07/12): com a chave ligada, quem nao
     # confirmou o dia seguinte fica de fora; sem linha na tabela = nao confirmou.
-    exige_confirmacao = confirmacao_exigida(data_rota)
+    exige_confirmacao = exigir_confirmacao and confirmacao_exigida(data_rota)
 
     def _disponivel_no_dia(m: MotoristaPreferencias) -> bool:
         ajuste = ajustes_disponibilidade.get(m.agent_id) if ajustes_disponibilidade else None
@@ -283,9 +284,13 @@ def listar_motoristas_elegiveis(
     critérios de selecionar_motorista_equitativo, sem escolher 1) --
     usado pelo marketplace de rotas (Hugo, 22/08): publicar uma rota
     pra escolha aberta precisa saber QUEM pode vê-la, não só quantos.
+
+    Nao exige a confirmacao de presenca (Hugo, 27/12): quem nao confirmou
+    recebe a oferta, e escolher a rota confirma (nucleo/escolha_oferta.py).
+    "Indisponivel" marcado no dia continua de fora.
     """
     elegiveis, _, _, _ = _elegibilidade_sublote(
         sublote, data_rota, motoristas, contagem_alocacoes_dia, api_key, ajustes_disponibilidade,
-        folga_fiorino_cx=folga_fiorino_cx,
+        folga_fiorino_cx=folga_fiorino_cx, exigir_confirmacao=False,
     )
     return elegiveis

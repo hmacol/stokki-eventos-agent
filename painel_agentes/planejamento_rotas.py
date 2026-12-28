@@ -2124,6 +2124,13 @@ def _folga_fiorino_rascunho(rascunho: dict) -> int:
     return FOLGA_CAIXAS_ROTA_FRACA if rascunho.get("recebeu_rota_fraca") else 0
 
 
+def _caixas_para_carro(parada: dict) -> int | None:
+    """Pro tamanho do carro vale o MAIOR entre etiquetas e gravado (Hugo, 27/12: PS-47218 tinha 3
+    etiquetas para 338 volumes e a rota de VUC foi ofertada a Fiorino)."""
+    valores = [v for v in (parada.get("volume_caixas"), parada.get("volume_caixas_gravado")) if v is not None]
+    return max(valores) if valores else None
+
+
 def _sublote_para_elegibilidade(paradas: list[dict], mapa_tipos_carga: dict | None = None) -> list[dict]:
     """Formato mínimo que a elegibilidade (alocacao_motoristas) espera,
     usado pelo "Alocar motoristas" e pelo marketplace -- 'address' pra
@@ -2136,7 +2143,7 @@ def _sublote_para_elegibilidade(paradas: list[dict], mapa_tipos_carga: dict | No
         mapa_tipos_carga = carregar_tipos_carga_por_sender(rascunhos_rota.DB_PATH)
     sublote = []
     for p in paradas:
-        s = {"address": p["endereco"], "dimension_3": p["volume_caixas"], "sender_id": p.get("sender_id")}
+        s = {"address": p["endereco"], "dimension_3": _caixas_para_carro(p), "sender_id": p.get("sender_id")}
         marcar_tipo_carga(s, mapa_tipos_carga)
         sublote.append(s)
     return sublote
@@ -2170,6 +2177,8 @@ def publicar_oferta_rascunho(rascunho_id: int) -> dict:
     from regras.prioridade_ofertas import priorizar, resumo_ondas
     from alocacao_motoristas import listar_motoristas_elegiveis
     from rodizio_sp import sublote_em_area_rodizio
+    from roteirizacao_dados import caixas_e_enderecos
+    from regras.tipo_veiculo import classificar_tipo_veiculo_com_folga
 
     rascunho = rascunhos_rota.buscar_rascunho(rascunho_id)
     if not rascunho:
@@ -2204,6 +2213,10 @@ def publicar_oferta_rascunho(rascunho_id: int) -> dict:
         return {"ok": False, "erro": "Nenhum motorista elegível pra essa rota -- ninguém veria a oferta."}
 
     resumo = montar_resumo_oferta(rascunho["paradas"], gmaps_key)
+    caixas_carro = sum(_caixas_para_carro(p) or 0 for p in rascunho["paradas"])
+    if classificar_tipo_veiculo_com_folga(*caixas_e_enderecos(sublote),
+                                          folga_fiorino_cx=_folga_fiorino_rascunho(rascunho)):
+        resumo["total_caixas"] = caixas_carro      # rota de carro grande nao pode sair como "3 caixas"
 
     # Mesmo critério de área de _elegibilidade_sublote (só dia útil tem
     # rodízio); geocodificação vem do cache, já aquecida pela chamada de

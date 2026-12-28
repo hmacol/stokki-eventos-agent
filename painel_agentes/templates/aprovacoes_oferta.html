@@ -97,7 +97,7 @@
   function resolvidaHtml(i) {
     const recusada = !!i.recusado_em;
     const situacao = (v, motivo) => v == null ? "saindo em até 1 minuto" : esc((SITUACAO[v] || v) + (motivo ? ` (${motivo})` : ""));
-    const quem = recusada ? `Recusado por ${esc(i.recusado_por || "equipe")} em ${esc(dataHora(i.recusado_em))}`
+    const quem = recusada ? `${i.retirada ? "Escolha desfeita" : "Recusado"} por ${esc(i.recusado_por || "equipe")} em ${esc(dataHora(i.recusado_em))}`
       : i.automatico ? `Confirmado sozinho em ${esc(dataHora(i.confirmado_em))}: motorista fixo não passa por aprovação`
       : `Confirmado por ${esc(i.confirmado_por || "equipe")} em ${esc(dataHora(i.confirmado_em))}`;
     const reenviar = PODE_DECIDIR && !recusada && i.comunicado && i.whatsapp !== "enviado" && i.whatsapp !== "desfeita";

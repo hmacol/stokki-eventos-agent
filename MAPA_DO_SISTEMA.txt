@@ -984,6 +984,15 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                                              08h-20h; --modo-teste)
  07..19:10 (1h)              stokki-embarcadores-novos       embarcadores_stokki.py (pré-cadastro + convite;
                                                              --modo-teste)
+ a cada minuto               espera-cliente                  nucleo/espera_cliente_rotina.py (motorista esperando
+                                                             no cliente: cobra o embarcador aos 7/14 min, escala
+                                                             aos 21, reabre no prazo, encerra; --modo-teste;
+                                                             NOVO, UNIT NÃO INSTALADA na VPS, instalar no deploy)
+ a cada minuto (:30)         assistente-whatsapp             nucleo/assistente_whatsapp.py (lê os grupos de
+                                                             WhatsApp vinculados e acorda o agente por caso;
+                                                             precisa de assistente_whatsapp.ativo; só envia com
+                                                             assistente_whatsapp.envio_real; --modo-teste; NOVO,
+                                                             UNIT NÃO INSTALADA na VPS, instalar no deploy)
 
  infra/sequencia_tarde.sh (16h desde 05/10, para no 1º erro):
    executar_tudo.py -> verificar_pedidos_duplicados_vuupt.py ->
@@ -1130,7 +1139,7 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                               carregar_embarcadores filtra, mas se tirar todo mundo a
                               lista inteira vale. Edita no portal (Notificações) e no
                               painel (/notificacoes, editor do embarcador).
- chaves_sistema.py             Catálogo das 59 chaves liga/desliga (rótulo, grupo, padrão,
+ chaves_sistema.py             Catálogo das 60 chaves liga/desliga (rótulo, grupo, padrão,
                                efeito externo) e a decisão única de cada uma:
                                TELA > CONFIG > PADRÃO (ligado(config, caminho)).
                                A leitura não cria o banco nem tabela (em banco WAL pode
@@ -1232,6 +1241,10 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                gateway fora), grupo (GET /groups/{id}: name, locked,
                                participants) e renomear_grupo (PUT /groups/{id}/subject; falha
                                volta "sem_permissao" 403 ou "incerto" 503). Nunca levantam.
+                               Leitura (25/12, assistente WhatsApp): listar_mensagens (GET
+                               /messages; filtra data/direcao aqui; None = falhou) e
+                               telefone_do_lid (contacts/<lid>/phone).
+                               Testes: test_integracao_openwa_leitura.py.
  notificar_whatsapp.py         Aviso curto no grupo interno de WhatsApp: falha de
                                job, não expedidos, resumo das rotinas (erro ou
                                lista sempre_avisar) e insucessos novos de entrega
@@ -1256,6 +1269,14 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
                                teto próprio pagamentos_pontuais.teto_diario (padrão 30), não
                                gasta o teto interno; trava e grupo em
                                painel_agentes/pagamentos_pontuais.py.
+                               Espera no cliente (18/12, avisar_espera): teto próprio espera_cliente.teto_diario (padrão 150);
+                               a unit stokki-espera-cliente tem nome em NOMES_DAS_TAREFAS.
+                               Assistente do WhatsApp (25/12, avisar_assistente): origem assistente_whatsapp, teto próprio
+                               assistente_whatsapp.teto_diario; mesma trava de destino da espera no cliente, e os
+                               grupos de assistente_whatsapp.grupos_piloto recebem no próprio grupo
+                               só com a chave do assistente ligada (não depende de espera_cliente.ativo).
+                               despachar(mencoes=) marca pessoas pelo número. envio_real_no_grupo diz se o aviso sai no
+                               próprio grupo (fonte única: trava, leitura dos grupos e regra dos 21 min).
  resumo_email_whatsapp.py      Timer 07:15-08:45: acha por IMAP o e-mail "Resumo do
                                e-mail · DD/MM" (escrito pela rotina na nuvem
                                "Resumo diario do Gmail (7h)", claude.ai/code/routines)
@@ -1741,6 +1762,8 @@ trava_classificacao.py     CNPJ sem nível não entra em rota (ver "Trava de cla
                           fica só no log do romaneio, o motorista não vê.
 documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  avisar_motoristas_rotas.py  Texto WhatsApp/e-mail + confirmações.
+                           28/12: o botao Publicar do planejamento nao envia WhatsApp (nem pela Evolution);
+                           quem manda a oferta e nucleo/push_ofertas.py (OpenWA, 2 min). Teste: test_aviso_oferta.py.
  sincronizar_respostas_confirmacao.py  Puxa respostas da página pública.
  notificar_agendamento_pendente.py, notificar_agendamento_dia_fixo.py,
  notificar_area_nao_atendida.py (+ fingerprint_area_nao_atendida.py)
@@ -1990,7 +2013,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            ABERTO A TODO MOTORISTA COM LOGIN desde 24/12 (oferta_detalhe.ABERTO_A_TODOS; False volta tudo
                            pro usuario de teste, agent 28438, oferta_detalhe.PILOTO): alarme sonoro no app com rota
                            nova (src/alarmeOferta.ts + assets/alarme-oferta.wav; tres toques com 1 s de pausa, abrir a aba Ofertas cala), "Ver rota completa" (app/oferta/[id].tsx:
-                           valor, texto de pedagio e descarga, endereco de cada parada e mapa; API
+                           valor, texto de pedagio e descarga, endereco de cada parada e mapa (src/mapa/MapaOferta.tsx;
+                           na web/iPhone o MapaOferta.web.tsx nao desenha mapa: react-native-maps deixa a tela branca); API
                            GET /api/ofertas/<id>/detalhe, nucleo/oferta_detalhe.py) e WhatsApp de rota nova com valor e link
                            direto (/motorista/abrir/oferta/<id>, push_ofertas.whatsapp_motoristas: uma vez por publicacao
                            e motorista que ve a oferta, depois do push). O WhatsApp so vai a todos com
@@ -2087,7 +2111,16 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            rota confirmada. MENSAGEM DOS GRUPOS E PAGINA DO LINK NAO MOSTRAM DATA DE PAGAMENTO (Hugo, 25/12): na
                            pagina ela so aparece depois do cadastro enviado (esporadico) ou da rota confirmada (ai se sabe quem e).
                            So rota de hoje em diante. Nao cobre a oferta de rota ja enviada (ofertas_rota_enviada.py tem
-                           o Confirmar/Recusar dela). Testes: nucleo/test_escolha_oferta.py.
+                           o Confirmar/Recusar dela).
+                           "Desfazer escolha" no card (27/12, desfazer): tira o motorista mesmo confirmado, so antes
+                           de a rota ser enviada, e avisa por push e WhatsApp. O tamanho do carro na oferta e na
+                           alocacao usa o maior entre etiquetas e caixas gravadas (test_oferta_veiculo.py).
+                           Quem ja tem rota no dia (ate MAX_ROTAS_DIA) nao ve, nao e avisado e nao pega outra
+                           oferta (27/12, regras/ofertas_rota.motorista_lotado; nucleo/test_rota_no_dia.py). Testes: nucleo/test_escolha_oferta.py.
+                          27/12: PRESENCA -- a oferta chega tambem a quem nao confirmou o dia (listar_motoristas_elegiveis nao exige;
+                          "indisponivel" marcado segue fora) e escolher a rota confirma: o mesmo timer grava disponivel = 1 em
+                          disponibilidade_motoristas, sem sobrescrever o que ja foi marcado. Desfazer a escolha NAO tira a presenca.
+                          "Alocar motoristas" continua exigindo a confirmacao. Motorista com dono de carro (responsavel_agent_id) nao tem presenca gravada.
  api_motorista.py         API Flask (porta 8073). Link de atualização (atrás de atualizacao_motoristas.ativo,
                            senão 503): GET /atualizar/<token> (página, mesmo cadastro_motorista.html em modo
                            atualizar; token ruim = 404 sem dizer o motivo) e POST /api/atualizacao/<token>/
@@ -2195,6 +2228,61 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  recalcular_km_rotas.py    Backfill de km.
  chamados_motorista.py     Chat "Ajuda" -> fila /atendimento do painel.
  assistente_motorista.py   Triagem com Claude.
+                           Espera no cliente (18/12): "Que tipo de ajuda você precisa?", lista de motivos, acionar_espera
+                           (chamados_motorista.py) e chips espera:*; só com espera_cliente.ativo.
+ espera_cliente.py         Espera do motorista no cliente (18/12; chave espera_cliente.ativo, DESLIGADA): tabelas esperas_cliente*,
+                           motivos, abrir/decidir/encerrar e pendencias (cobrança aos 7 e 14 min, escalada aos 21). Não envia nada.
+ espera_cliente_avisos.py  Textos e envios: grupo do WhatsApp do embarcador, e-mail de reserva, chat e grupo do motorista,
+                           escalada à logística (grupo_logistica_id).
+ espera_cliente_rotina.py  Rotina de 1 min (timer stokki-espera-cliente): primeiro aviso atrasado, cobranças 7/14, escalada 21,
+                           reabertura no prazo, encerramento e pergunta dos 30 min; --modo-teste só lista.
+ assistente_whatsapp.py    Assistente do WhatsApp (chave assistente_whatsapp.ativo, DESLIGADA; sem a chave
+                           assistente_whatsapp.envio_real é sombra: só registra o que diria). Rotina de 1 min refeita em
+                           27/12 (timer stokki-assistente-whatsapp): lê as mensagens novas, separa por caso (triar),
+                           acorda o agente uma vez por caso (rodar_caso), trata os lembretes vencidos (relógio do
+                           embarcador, Tratativas, portaria, acompanhamento 30 min depois de a equipe assumir) e
+                           encerra o que acabou. Só envia a grupo lido na rodada ou ao Tratativas, que fica com os
+                           últimos 20 envios do dia. Possível resposta (fala sem dono certo
+                           ou grupo que ficou sem leitura) ou fala da equipe: o relógio não libera, pede à equipe.
+                           --modo-teste só conta as mensagens
+                           novas por papel. Config (seção assistente_whatsapp): numeros_equipe, grupos_piloto,
+                           grupos_sombra, tratativas, teto_gasto_dia_usd (5), teto_diario. Teste: test_assistente_whatsapp.py.
+ ouvidos_whatsapp.py       Quais grupos são lidos, leitura dos últimos 15 min de cada um (a repetida sai pelo registro do
+                           tratado; o cursor por grupo ainda é gravado, mas a leitura não parte mais dele), mensagem do
+                           gateway normalizada e telefone de quem mandou (tabelas ouvidos_*). Teste: test_ouvidos_whatsapp.py.
+ casos_whatsapp.py         Estado do agente do assistente (26/12): casos (parada, pergunta interna, demanda de embarcador),
+                           eventos, lembretes e gasto do dia com a IA (tabelas assistente_*). Não envia nada.
+                           Teste: test_casos_whatsapp.py.
+ regras_assistente.py      Texto de regras do agente do assistente (27/12): o inicial é o anexo A do desenho; cada edição
+                          vira linha nova em assistente_regras (histórico) e vale a última. Não envia nada.
+                          Teste: test_regras_assistente.py.
+ tempos_assistente.py      Relógio do agente do assistente (26/12): quando cobrar o embarcador (7/14 min; fila nível 3 a
+                           cada 30 min e nível 4 a cada 1 h) e quando o motorista pode ser liberado sem resposta (21).
+                           Funções puras. Teste: test_tempos_assistente.py.
+ travas_assistente.py      Travas do agente do assistente (26/12), conferidas antes de virar envio: palavra de cobranca
+                           ao embarcador, ordem final por base (retorno e parcial só com a palavra do embarcador
+                           ou a orientação da equipe, citada em oração inteira),
+                           horário 7h-19h e teto por caso. Funções puras. Teste: test_travas_assistente.py.
+ ferramentas_assistente.py Ferramentas do agente do assistente (27/12). Consultas: motorista, rota, pedido, ofertas e
+                           despesas, só do dono do grupo do caso; pedido sai sem telefone nem dinheiro; negada devolve
+                           {"recusado": motivo}. Nível, horário e dias saem da mesma planilha e ajustes do planejamento.
+                           Ações: mensagem ao motorista e ao embarcador, ordem final, aviso ao Tratativas (marca o
+                           responsável), demanda, lembrete e encerramento, com travas e relógio; sem envio_real (sombra)
+                           só registra o que faria. Tudo por executar(). Config (assistente_whatsapp): tratativas,
+                           teto_mensagens_caso.
+                           Testes: test_ferramentas_consulta.py, test_ferramentas_acao.py.
+ agente_whatsapp.py        A IA do agente do assistente (27/12): triar (modelo barato separa as mensagens novas de um grupo em
+                           ignorar, caso aberto ou caso novo) e rodar_caso (laço com as ferramentas, instruções fixas + texto
+                           de regras no system, ficha do caso no turno do usuário, custo somado no gasto do dia, nota final
+                           interna). Falha vira ErroAgente. Config: anthropic.api_key, assistente_whatsapp.modelo e
+                           modelo_triagem. Teste: test_agente_whatsapp.py.
+ provas_assistente.py      Casos de prova do assistente (27/12): vinte situações do agente, uma por regra do Hugo, e quatro da
+                           triagem, rodadas com a IA DE VERDADE (paga, US$ 2 a 3 a rodada completa) em sombra, num banco
+                           temporário; imprime PASSOU/FALHOU com motivo e custo, e sai com 1 se algum falhar. --so nome,nome;
+                           --eventos mostra a sequência também de quem passou. Manual, sem timer. Exige a biblioteca anthropic.
+                           Teste (IA falsa): test_provas_assistente.py.
+ grupos_embarcadores.py    Grupo do WhatsApp de cada embarcador: sugerir pelo nome e confirmar (embarcadores_grupos_whatsapp).
+                           Testes: test_espera_cliente*.py, test_grupos_embarcadores.py.
  validacao_fotos.py        Nitidez + Claude conferindo NF/recibo (DESLIGADA; liga em
                            api_motorista.validacao_fotos.ativo). 20/11: Haiku 5.5,
                            Canhoteira FreshLog pela linha do PS, foto que nao e
@@ -2424,6 +2512,8 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
                            Testes:
                            test_pedidos_parados_registro.py.
  atendimento_chamados.py   Tela /atendimento (chamados do portal e do app).
+                           Espera no cliente (18/12): cards de espera no chamado e POST
+                           /api/atendimento/chamados/<id>/espera/decidir (logística registra a decisão do embarcador).
  grupos_equipe.py          Aba "Grupos" do /atendimento (19/10): grupos internos
                            da equipe, abertos a todos do Atendimento, só texto,
                            não lidas + aviso sonoro (só com o painel aberto),
@@ -2508,6 +2598,9 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
                            (+GCS best-effort), tabela demandas_anexos; criar_de_sistema pro
                            Encaminhar de Pedidos Parados (origem pedidos_parados, não duplica).
  contadores_menu.py        Badges do menu lateral ('demandas' é por usuário).
+ assistente_casos.py       Consultas das telas /assistente/casos (27/12): casos do assistente do WhatsApp com os eventos
+                           em três blocos; traduz as siglas, não mostra telefone como autor nem nome e não grava nada. Rotas em
+                           painel_agentes.py (total/logistica/atendimento). Teste: test_assistente_casos.py.
  entregas_na_data.py       Tela "Entregas na data" (agente de logística): camada fina sobre agente_logistica
                            (consulta, datas, sensiveis, ficha); quem calcula é a apuração de 15 min. Rotas por
                            registrar(app, ...): GET /entregas-na-data e POSTs /api/entregas-na-data/... (corrigir
@@ -2560,6 +2653,10 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
    /vigia                     vigia_pedidos.html (lista do vigia, só leitura;
                               aba ?aba=fechamento = _vigia_fechamento.html,
                               batimento com botão Tratar)
+   /assistente/casos          assistente_casos.html (lista: abertos, hoje, todos; selo "sombra") e
+                              /assistente/casos/<id> = assistente_caso.html (conversa, o que a equipe
+                              recebeu, o que ele consultou e decidiu); só leitura; total, logistica,
+                              atendimento
    /entregas-na-data          entregas_na_data.html (pedidos em risco de perder a data
                               devida, percentual entregue na data; aba ?aba=antigos =
                               atrasados há mais de 30 dias; aba ?aba=sensiveis =
@@ -2603,6 +2700,8 @@ cadastros_tabelas.py / cadastros_definicoes.py  Cadastros por tela (20/12): Camp
                               com o link de definir PIN pros e-mails do cadastro
                               (gerenciar_clientes.enviar_convite), inativa/reativa e
                               exclui; só clientes_portal, via portal_cliente/auth_cliente.py)
+                              Grupo do WhatsApp de cada embarcador (18/12): GET /api/embarcadores/grupos (sugestões) e
+                              POST /api/embarcadores/grupos/confirmar (nucleo/grupos_embarcadores.py; só grava o confirmado).
    /notificacoes              notificacoes.html + notificacoes_tela.py (só total: liga,
                               pilota ou desliga os envios a embarcador/transportadora;
                               geral, tipo, exceção, piloto, histórico, e-mails do
@@ -2917,6 +3016,9 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
                            Templates ciencia.html e ciencia_erro.html. Só age de verdade com
                            ENVIAR na tela Notificações ou no cliente teste; senão simula
                            (faixa "modo piloto"). Funciona com alteracao_entrega desligada.
+ link_espera.py           /espera/<token> (48 h), /espera/<token>/decidir e /espera/<token>/foto/<arquivo>: página pública
+                           (sem login) onde o embarcador diz o que o motorista faz na espera no cliente. Templates
+                           espera.html e espera_erro.html. Aviso por nucleo/espera_cliente_avisos.py. Testes: test_link_espera.py.
  consulta_transportadora_web.py  /transportadora/<token>: embarcador responde (retirada, redespacho,
                            entrega) sobre transportadora nova, sem login; template consulta_transportadora.html.
  bloqueio_area.py          Bloqueio de área não atendida. Classificar a transportadora do XML
@@ -3347,6 +3449,20 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    notificacoes_whatsapp     notificar_whatsapp.py (teto diário, repetição, falhas;
                              origem cliente_sem_resposta = aviso direto ao embarcador;
                              motorista_atualizacao e motorista_atualizacao_piloto = link de atualização)
+   esperas_cliente, esperas_cliente_paradas, esperas_cliente_decisoes, esperas_cliente_envios, esperas_cliente_perguntas
+                             nucleo/espera_cliente.py (garantir_tabelas, 18/12): a espera (estado, ciclo, cobranças),
+                             pedidos/paradas dela, decisões do embarcador, envios por etapa e a pergunta dos 30 min.
+                             Coluna pergunta de esperas_cliente = a dúvida do motorista levada ao embarcador
+   ouvidos_cursor, ouvidos_lidos, ouvidos_mensagens, ouvidos_contatos
+                             nucleo/ouvidos_whatsapp.py (garantir_tabelas, 25/12): até onde cada grupo foi lido, o que foi
+                             tratado (sem o texto, que fica nos eventos do caso) e o
+                             cache @lid -> telefone. ouvidos_lidos = até quando cada grupo foi lido por inteiro
+   assistente_casos, assistente_eventos, assistente_lembretes, assistente_gasto
+                             nucleo/casos_whatsapp.py (garantir_tabelas, 26/12): o caso do agente do assistente, o que
+                             aconteceu nele, os lembretes agendados e o custo/nº de chamadas à IA por dia
+   assistente_regras         nucleo/regras_assistente.py (27/12): o texto de regras que o Hugo edita, uma linha por
+                            versão (texto, usuário, quando)
+   embarcadores_grupos_whatsapp  nucleo/grupos_embarcadores.py: grupo confirmado de cada embarcador (sender_id único)
    agendamentos_pedido, redespacho_pendente   raiz (agendamento/redespacho)
    tratativas_pedido         tratativas.py
    torre_excecoes_tratadas, torre_rotas_encerradas, torre_entregas_manuais
@@ -3523,10 +3639,18 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
    marca Cancelado (portal_cliente/dados_cliente.cancelados_na_stokki).
  - documentos_pedido/selecionar_pedidos.py repete regra do pipeline.py.
  - O `niveis` do menu lateral precisa bater com o @requer_auth da rota.
+ - Assistente do WhatsApp (chave assistente_whatsapp.ativo DESLIGADA): só lê grupo vinculado (e o Tratativas).
+   Sem assistente_whatsapp.envio_real (sombra) lê só os grupos_sombra e não envia nada; com ela, exige
+   tratativas (grupo_id, logistica, atendimento) no config e encerra os casos abertos em sombra; de volta à sombra,
+   encerra os abertos com envio real (desfecho ENVIO_REAL_DESLIGADO, sem avisar ninguém). Grupo de grupos_piloto só escapa
+   da trava de destino com a chave do assistente ligada. Trava em número e grupos_piloto vazio = nenhum
+   grupo lido; numeros_equipe vazio = a rotina sai como desligada, com o motivo. Na espera no cliente, aos 21 min o motorista só
+   é mandado seguir se a leitura do grupo do embarcador na hora não traz mensagem do cliente.
+   Nenhuma mensagem ao cliente fala em cobrança ou reentrega.
  - Envio real para clientes/motoristas é desligado por padrão; ligar pela tela
    /notificacoes (o config vale enquanto o tipo não tem linha na tela). Ligar é
    decisão do Hugo.
- - Chaves do catálogo de chaves_sistema.py (59 liga/desliga): regra TELA > CONFIG > PADRÃO.
+ - Chaves do catálogo de chaves_sistema.py (60 liga/desliga): regra TELA > CONFIG > PADRÃO.
    Depois de mexida na tela /liberacoes, o config NÃO vale mais para aquela chave até
    "Voltar a seguir o config" (apaga a linha da tabela chaves_sistema). Sem linha ou sem
    tabela = vale o config como sempre valeu.
@@ -3690,3 +3814,25 @@ alterar_entrega.py        Regra pura da alteração de entrega pelo cliente (que
        StokkiSession, não faz login próprio. Unit/timer infra/cadastrar-produtos-stokki.* NÃO habilitar antes da
        chave e da homologação do roteiro Playwright (stokki/criar_produto.py).
 
+ - Ajuda por espera no cliente (18/12, ramo espera-cliente; chave espera_cliente.ativo DESLIGADA, liga em /liberacoes):
+     * Config, seção espera_cliente (ausente = nada é enviado): forcar_destino_whatsapp (ausente = não envia; número =
+       piloto, tudo vai pra ele; "" = envio REAL) e forcar_destino_email (ausente = não envia; endereço = piloto; "" = real);
+       agentes_piloto (agent_id dos motoristas que entram no fluxo enquanto não for envio real); teto_diario (padrão 150,
+       próprio; a cópia de piloto conta no mesmo balde de 150/dia). Grupo da logística: whatsapp_notificacoes.grupo_logistica_id
+       (sem ele, o grupo interno grupo_id); a mensagem à logística segue a mesma trava e o mesmo teto das outras.
+     * Mexeu na seção espera_cliente do config? motorista-api e portal-cliente só leem o config na subida: reiniciar os
+       dois logo depois de editar, principalmente ao VOLTAR pro piloto (o painel e a rotina leem o config a cada uso).
+     * O robô NÃO lê resposta escrita no grupo: a decisão do embarcador só vale pelo link (/espera/<token>) ou registrada
+       pela logística no /atendimento (espera/decidir).
+     * A rede de segurança da rotina (espera_cliente_rotina.py) só reenvia o primeiro aviso depois de 5 min sem canal,
+       porque a 2ª tentativa com a 1ª ainda enviando cairia em e-mail e escalada falsos (depois de o aviso sair,
+      avisar_inicio não reenvia: confere a linha AVISO/enviado do ciclo atual).
+     * Foto no link público só aparece se foi enviada pelo motorista depois de a espera abrir e se o chamado só tem
+       esperas de um embarcador.
+     * Timer stokki-espera-cliente (a cada minuto): unit NOVA, NÃO INSTALADA na VPS; instalar só no deploy.
+     * A chave também segura o WhatsApp (avisar_espera): desligada, nada sai por WhatsApp nem para espera já aberta;
+       a decisão tomada pelo link ou pelo painel ainda chega no chat do app do motorista.
+     * Espera aberta há mais de 12 h (HORAS_EXPIRA) ou com a rota CONCLUIDA e parada sem baixa encerra calada
+       (encerrada_motivo EXPIRADA): nada ao embarcador, ao motorista nem à logística; o link mostra "encerrada sem decisão".
+     * A lista nova ("Que tipo de ajuda você precisa?") só aparece com a rota EM_ROTA (iniciada); antes, vale a de hoje.
+     * A pergunta dos 30 min não sai em local que já teve espera, em qualquer estado (mesmo encerrada).

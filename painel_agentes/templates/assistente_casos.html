@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block titulo %}Assistente WhatsApp{% endblock %}
+{% block estilo_extra %}
+<style>
+  h1 { font-size: 21px; margin: 0; }
+  .sub { color: var(--texto-suave); font-size: 13px; margin: 5px 0 16px; line-height: 1.45; }
+  .abas { display: flex; gap: 6px; margin: 0 0 16px; border-bottom: 1px solid var(--borda); }
+  .abas a { padding: 8px 14px; text-decoration: none; color: var(--texto-suave); font-weight: 700; font-size: 13px;
+            border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .abas a.ativa { color: var(--texto); border-bottom-color: var(--acento-real); }
+  .lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .lista a { display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(0, 220px); gap: 6px 16px;
+             text-decoration: none; color: var(--texto); background: var(--superficie); border: 1px solid var(--borda);
+             border-radius: 10px; padding: 12px 14px; font-size: 13px; overflow-wrap: anywhere; }
+  .lista a:hover { border-color: var(--texto-suave); }
+  .suave { color: var(--texto-suave); font-size: 12px; margin-top: 3px; }
+  .assunto { font-weight: 700; font-size: 14px; }
+  .selo { display: inline-block; padding: 1px 8px; border-radius: 100px; font-size: 11px; font-weight: 700;
+          background: var(--teste-bg); color: var(--teste-texto); vertical-align: 1px; }
+  .vazio { padding: 34px 20px; text-align: center; color: var(--texto-suave); font-size: 13px; }
+  @media (max-width: 640px) { .lista a { grid-template-columns: minmax(0, 1fr); } }
+</style>
+{% endblock %}
+{% block conteudo %}
+<h1>Assistente WhatsApp</h1>
+<p class="sub">Casos que o assistente acompanhou. Com o selo "sombra", ele só registrou o que diria: nada foi enviado.</p>
+
+<nav class="abas" aria-label="Quais casos mostrar">
+  {% for chave, rotulo in (('abertos', 'Abertos'), ('hoje', 'Hoje'), ('todos', 'Todos')) %}
+  <a href="{{ url_for('assistente_casos', ver=chave) }}" {% if ver == chave %}class="ativa" aria-current="page"{% endif %}>{{ rotulo }}</a>
+  {% endfor %}
+</nav>
+
+{% if casos %}
+<ul class="lista">
+  {% for c in casos %}
+  <li><a href="{{ url_for('assistente_caso', caso_id=c.id) }}">
+    <div>{{ c.aberto_em }}</div>
+    <div>
+      <div class="assunto">{{ c.assunto }} {% if c.sombra %}<span class="selo">sombra</span>{% endif %}</div>
+      {% if c.motorista %}<div class="suave">Motorista: {{ c.motorista }}</div>{% endif %}
+      {% if c.embarcador %}<div class="suave">Embarcador: {{ c.embarcador }}</div>{% endif %}
+      <div class="suave">{{ c.grupo }}{% if c.codigo %} · {{ c.codigo }}{% endif %}</div>
+    </div>
+    <div>
+      <div><b>{{ c.situacao }}</b></div>
+      {% if c.desfecho %}<div class="suave">{{ c.desfecho }}</div>{% endif %}
+    </div>
+  </a></li>
+  {% endfor %}
+</ul>
+{% if casos|length >= limite %}<p class="sub">Mostrando os {{ limite }} mais recentes.</p>{% endif %}
+{% else %}
+<p class="vazio">Nenhum caso {{ {'abertos': 'aberto', 'hoje': 'hoje'}.get(ver, 'registrado ainda') }}.</p>
+{% endif %}
+{% endblock %}

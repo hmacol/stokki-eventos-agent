@@ -1,0 +1,9 @@
+[Unit]
+Description=Stokki Eventos - Espera no cliente: cobranca ao embarcador, escalada, prazo, encerramento e pergunta dos 30 min
+OnFailure=stokki-alerta-falha@%n.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/opt/stokki-eventos
+ExecStart=/opt/stokki-eventos/venv/bin/python /opt/stokki-eventos/nucleo/espera_cliente_rotina.py

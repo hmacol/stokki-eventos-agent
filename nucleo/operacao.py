@@ -31,6 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from nucleo import banco, duplicidade_recibo, nf_pedido, ofertas_rota_enviada, pedidos as nucleo_pedidos, ponte_vuupt, tempos, validacao_fotos
 from nucleo.rotas import registrar_evento
+from regras import ofertas_rota
 
 # Passos da parada no app (Hugo, 26/08): DESLOCAMENTO ("Iniciar deslocamento",
 # grava started_at) -> CHEGADA ("Cheguei no local", grava arrived_at) ->
@@ -1210,6 +1211,9 @@ def _onda_aberta(elegibilidade: dict | None, agora_utc: str) -> bool:
     return not visivel or visivel <= agora_utc
 
 
+JA_TEM_ROTA = "Você já tem rota nesse dia. Rota confirmada não se troca."
+
+
 def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
     if agent_id is None:
         return {"abertas": [], "minhas": []}
@@ -1223,7 +1227,8 @@ def listar_ofertas(conn: sqlite3.Connection, agent_id: int | None) -> dict:
     for o in conn.execute("SELECT * FROM ofertas_rota WHERE data_alvo >= ? ORDER BY data_alvo, id", (hoje,)):
         item = {"rascunho_id": o["rascunho_id"], "data_alvo": o["data_alvo"],
                 "resumo": json.loads(o["resumo_json"] or "{}"), "status": o["status"]}
-        if o["status"] == "ABERTA" and _onda_aberta(_elegibilidade(o, agent_id), agora_utc):
+        if (o["status"] == "ABERTA" and _onda_aberta(_elegibilidade(o, agent_id), agora_utc)
+                and not ofertas_rota.motorista_lotado(conn, agent_id, o["data_alvo"])):
             abertas.append(item)
         elif o["status"] == "ESCOLHIDA" and o["escolhido_por"] == agent_id:
             item["aplicada"] = o["aplicado_em"] is not None
@@ -1279,6 +1284,8 @@ def escolher_oferta(conn: sqlite3.Connection, agent_id: int | None, rascunho_id:
         raise OperacaoInvalida(
             f"Você já escolheu {ja_escolhidas} rota(s) pra esse dia -- é o máximo do seu cadastro. "
             f"Cancele uma escolha se quiser trocar.", 409)
+    if ofertas_rota.motorista_lotado(conn, agent_id, o["data_alvo"]):
+        raise OperacaoInvalida(JA_TEM_ROTA, 409)
     if marketplace is not None:
         from nucleo.marketplace_remoto import SemConexaoMarketplace
         try:

@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispara stokki-assistente-whatsapp.service a cada minuto (grupos de WhatsApp de motoristas e embarcadores)
+
+[Timer]
+OnCalendar=*-*-* *:*:30
+Persistent=false
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
