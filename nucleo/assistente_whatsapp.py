@@ -934,6 +934,7 @@ def rodar(config: dict, *, agora: datetime | None = None, modo_teste: bool = Fal
             r.encerrar_reais()
         if sem_ia:
             r.reenviar_ajudas()
+            r.encerrar_o_que_acabou()   # sem a IA: o caso parado nao espera o gasto do dia voltar para encerrar
             return {"teto_gasto": True, **r.n}
         for grupo in r.grupos.values():
             r.tentar(_rotulo(grupo), r.ler_grupo, grupo)

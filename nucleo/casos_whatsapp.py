@@ -151,17 +151,18 @@ def encerrar(conn, caso_id: int, desfecho: str, agora: datetime) -> None:
 
 def encerrar_parados(conn, agora: datetime) -> list[int]:
     """Encerra o caso sem mensagem de ninguem ha tempos.MIN_SEM_MENSAGEM (caso sem mensagem conta de aberto_em).
-    Fica de fora o que ainda tem algo agendado (lembrete pendente: cobranca do embarcador, prazo de aguardar,
+    Fica de fora o que ainda tem algo agendado (lembrete por vencer: cobranca do embarcador, prazo de aguardar,
     pergunta ao Tratativas), o que falta informar ao embarcador e a parada com rota, que encerra quando a rota
-    termina (a resposta atrasada do embarcador ainda acha o caso). Devolve os ids encerrados."""
+    termina (a resposta atrasada do embarcador ainda acha o caso). O lembrete vencido ha mais que esse mesmo tempo
+    sem ninguem tratar (gasto do dia esgotado, falha que se repete) deixa de segurar. Devolve os ids encerrados."""
     garantir_tabelas(conn)
     limite = ec._txt(agora - timedelta(minutes=tempos.MIN_SEM_MENSAGEM))
     ids = [r[0] for r in conn.execute(
         "SELECT c.id FROM assistente_casos c WHERE (c.tipo IN ('INTERNO', 'EMBARCADOR') OR c.rota_id IS NULL) "
         "AND c.situacao != 'ENCERRADO' AND c.pendente_informar_embarcador = 0 "
-        "AND NOT EXISTS (SELECT 1 FROM assistente_lembretes l WHERE l.caso_id = c.id AND l.feito_em IS NULL) "
-        "AND COALESCE((SELECT MAX(e.quando) FROM assistente_eventos e WHERE e.caso_id = c.id "
-        "AND e.tipo = 'MENSAGEM'), c.aberto_em) <= ? ORDER BY c.id", (limite,)).fetchall()]
+        "AND NOT EXISTS (SELECT 1 FROM assistente_lembretes l WHERE l.caso_id = c.id AND l.feito_em IS NULL "
+        "AND l.quando > ?) AND COALESCE((SELECT MAX(e.quando) FROM assistente_eventos e WHERE e.caso_id = c.id "
+        "AND e.tipo = 'MENSAGEM'), c.aberto_em) <= ? ORDER BY c.id", (limite, limite)).fetchall()]
     for caso_id in ids:
         encerrar(conn, caso_id, "SEM_NOVIDADE", agora)
     return ids

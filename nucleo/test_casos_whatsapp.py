@@ -187,9 +187,17 @@ class TestParados(Base):
         lembrete = casos.agendar_lembrete(self.conn, agendado, T0 + timedelta(hours=2), "relogio do embarcador")
         por_informar = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
         casos.atualizar(self.conn, por_informar, pendente_informar_embarcador=1)
-        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=3)), [])
-        casos.concluir_lembrete(self.conn, lembrete, T0 + timedelta(hours=3))
-        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(hours=3)), [agendado])
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=119)), [])
+        casos.concluir_lembrete(self.conn, lembrete, T0 + timedelta(minutes=119))
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=119)), [agendado])
+
+    def test_lembrete_vencido_ha_60_minutos_que_ninguem_tratou_nao_segura_o_caso(self):
+        """Rotina parada pelo teto de gasto: o lembrete venceu e ficou por fazer."""
+        c = casos.abrir(self.conn, tipo="INTERNO", grupo_id="g1", assunto="x", agora=T0)
+        casos.agendar_lembrete(self.conn, c, T0 + timedelta(minutes=30), "cobrar o Tratativas")
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=89)), [])   # ainda pode ser tratado
+        self.assertEqual(casos.encerrar_parados(self.conn, T0 + timedelta(minutes=90)), [c])
+        self.assertEqual(casos.lembretes_vencidos(self.conn, T0 + timedelta(hours=9)), [])
 
 
 class TestGasto(Base):
