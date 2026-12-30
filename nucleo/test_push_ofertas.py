@@ -179,6 +179,18 @@ class TestPushOfertas(unittest.TestCase):
         self.assertEqual(f(date(2026, 12, 11)), date(2026, 12, 28))   # 26/12 é sábado: segunda
         self.assertEqual(oferta_detalhe.texto_pagamento("2026-12-29"), "segunda-feira, 11/01")
 
+    def test_valor_e_do_carro_da_rota_e_nao_do_motorista(self):
+        def valor():
+            return oferta_detalhe.detalhe(self.conn, 28438, 10)["valor_aproximado"]
+        sem_tipo = valor()                                        # rota sem carro = Fiorino
+        self.conn.execute("UPDATE motoristas SET tipo_veiculo = 'VUC' WHERE agent_id = 28438")
+        self.assertEqual(valor(), sem_tipo)
+        self.conn.execute("UPDATE rascunhos_rota SET tipo_veiculo = 'VUC'")
+        self.conn.execute("UPDATE motoristas SET tipo_veiculo = 'FIORINO' WHERE agent_id = 28438")
+        self.assertGreater(valor(), sem_tipo)
+        with mock.patch("nucleo.divulgacao_rota.carro_escolhido", return_value="FIORINO"):   # a escolha da equipe vence
+            self.assertEqual(valor(), sem_tipo)
+
     def test_publicacao_nao_manda_whatsapp(self):
         # Hugo, 28/12: publicar rota so manda push; WhatsApp e so o "Divulgar em grupos"
         real = {"api_motorista": {"push_ofertas": {"ativo": True}, "rota_sem_aceite": {"forcar_destino_whatsapp": ""}}}

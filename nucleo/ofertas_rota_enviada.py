@@ -148,11 +148,11 @@ def carro_da_rota(conn: sqlite3.Connection, rota) -> str:
     return rotulo_carro(conn, rota["tipo_veiculo"], [p.get("sender_id") for p in _paradas(conn, rota["id"])])
 
 
-def valor_aproximado(conn: sqlite3.Connection, rota, tipo_veiculo: str | None) -> float | None:
-    """Mesma conta do extrato do motorista (nucleo/financeiro.linha_extrato)."""
+def valor_aproximado(conn: sqlite3.Connection, rota) -> float | None:
+    """Valor da oferta: tarifa do carro DA ROTA, nunca o do motorista (Hugo, 30/12). Sem tipo = Fiorino."""
     from regras import km_cobrado, tarifa_motorista
     km = km_cobrado.calcular_km_cobrado(dict(rota), _paradas(conn, rota["id"])).km
-    r = tarifa_motorista.calcular_valor_rota(tipo_veiculo, km, tarifa_motorista.carregar_tarifas(conn))
+    r = tarifa_motorista.calcular_valor_rota(rota["tipo_veiculo"], km, tarifa_motorista.carregar_tarifas(conn))
     return r.valor_total if r else None
 
 
@@ -443,7 +443,6 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
     saida = {"abertas": [], "minhas": []}
     if not _tem_tabela(conn):
         return saida
-    tipo = _tipo_veiculo_do(conn, agent_id)
     for o in conn.execute("SELECT * FROM nucleo_ofertas_rota WHERE data_rota >= ? AND status IN (?, ?, ?) ORDER BY data_rota, id",
                           (date.today().isoformat(), ABERTA, ESCOLHIDA, APLICADA)).fetchall():
         minha = o["status"] in (ESCOLHIDA, APLICADA) and o["escolhido_por"] == agent_id
@@ -455,7 +454,7 @@ def listar_para_motorista(conn: sqlite3.Connection, agent_id: int) -> dict:
         rota = conn.execute("SELECT * FROM nucleo_rotas WHERE id = ?", (o["rota_id"],)).fetchone()
         if minha and o["status"] == APLICADA and rota and deixou_a_rota(conn, rota, agent_id):
             continue
-        valor = valor_aproximado(conn, rota, tipo) if rota else None
+        valor = valor_aproximado(conn, rota) if rota else None
         if valor is not None:
             resumo["valor_aproximado"] = _brl(valor)
         if rota:
@@ -551,7 +550,7 @@ def dados_pagina(conn: sqlite3.Connection, oferta) -> dict:
         tarde = conn.execute(
             "SELECT MIN(janela_inicio) FROM nucleo_paradas WHERE rota_id = ? AND situacao != ? AND janela_inicio >= ?",
             (rota["id"], banco.PARADA_CANCELADA, JANELA_TARDE)).fetchone()[0]
-    valor = valor_aproximado(conn, rota, _tipo_veiculo_do(conn, oferta["agent_original"])) if rota else None
+    valor = valor_aproximado(conn, rota) if rota else None
     encerrada = oferta["status"] != ABERTA or str(oferta["data_rota"]) < date.today().isoformat()
     return {
         "dia": f"{oferta['data_rota'][8:10]}/{oferta['data_rota'][5:7]}",

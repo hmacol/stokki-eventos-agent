@@ -462,10 +462,11 @@ equipe fez, com divergências, e o Hugo não o revisou. Só entram regras que el
 ### 13. IA, custo e onde roda
 
 - Conta Anthropic do projeto (`anthropic.api_key`), biblioteca `anthropic` (entra no venv).
-- Triagem: `claude-haiku-5-5`. Agente: `claude-opus-5-6` no piloto, trocável por config para
-  `claude-sonnet-5-6` **(escolha minha: o Hugo gostou dos dois; a diferença estimada é de US$ 30 a 50
-  por mês e o agente decide sobre mercadoria de cliente)**. O Opus 5.6 exige retenção de dados de 30
-  dias na conta; já funcionou na conta do Hugo.
+- Triagem: `claude-haiku-5-5`. Agente: `claude-sonnet-5-6`, trocável por config
+  (`assistente_whatsapp.modelo`). **Decisão do Hugo em 30/12/2026: Sonnet como único modelo do agente
+  por ora**, depois de três dias de sombra com o teto de gasto acabando cedo e das provas por modelo
+  (Sonnet 24 de 24 pela metade do preço do Opus). O piloto começou com `claude-opus-5-6`; alternar o
+  modelo pela complexidade ficou para depois.
 - Roda na VPS, dentro da rotina do assistente: o laço de ferramentas é do próprio programa (Messages
   API), porque as ferramentas leem o banco local e o gateway. Ferramentas com esquema estrito, parte
   fixa das instruções em cache, tratamento de recusa e de resposta fora do esquema como na bancada

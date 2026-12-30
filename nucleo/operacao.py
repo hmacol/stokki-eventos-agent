@@ -1220,6 +1220,8 @@ def _carro_do_rascunho(conn: sqlite3.Connection, rascunho_id: int) -> str:
     if _tem_tabela(conn, "rascunhos_rota"):
         linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (rascunho_id,)).fetchone()
         tipo = dict(linha).get("tipo_veiculo") if linha else None
+    from nucleo import divulgacao_rota
+    tipo = divulgacao_rota.carro_escolhido(conn, rascunho_id) or tipo      # o mesmo carro do valor
     if _tem_tabela(conn, "rascunhos_parada"):
         senders = [dict(p).get("sender_id") for p in conn.execute("SELECT * FROM rascunhos_parada WHERE rascunho_id = ?", (rascunho_id,))]
     return rotulo_carro(conn, tipo, senders)

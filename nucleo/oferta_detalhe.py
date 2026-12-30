@@ -81,11 +81,6 @@ def piloto(agent_id) -> bool:
     return agent_id is not None and (ABERTO_A_TODOS or agent_id in PILOTO)
 
 
-def _tipo_veiculo(conn: sqlite3.Connection, agent_id: int, da_rota: str | None) -> str:
-    m = conn.execute("SELECT tipo_veiculo FROM motoristas WHERE agent_id = ?", (agent_id,)).fetchone()
-    return (m["tipo_veiculo"] if m and m["tipo_veiculo"] else None) or da_rota or TIPO_VEICULO_SEM_CADASTRO
-
-
 def _valor(conn: sqlite3.Connection, rota: dict, paradas: list[dict], tipo_veiculo: str):
     """(valor, KmCobrado): a mesma conta do extrato do motorista."""
     from regras import km_cobrado, tarifa_motorista
@@ -185,6 +180,7 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_
         rota, paradas = dict(rota), _paradas_rota(conn, rota["id"])
         saida = saida_para_motorista(rota.get("start_at"))
         caminho = trajeto_rota.trajeto(conn, rota["id"], api_key)["pontos"]
+        tipo = rota.get("tipo_veiculo")
     else:
         linha = conn.execute("SELECT * FROM rascunhos_rota WHERE id = ?", (oferta_id,)).fetchone()
         if linha is None:
@@ -193,7 +189,9 @@ def detalhe(conn: sqlite3.Connection, agent_id: int | None, oferta_id: int, api_
         saida = saida_para_motorista(rota.get("start_at"))
         km_ruas, caminho = _km_e_caminho_rascunho(conn, oferta_id, paradas, api_key)
         rota.update(km_ruas)
-    valor, k = _valor(conn, rota, paradas, _tipo_veiculo(conn, agent_id, rota.get("tipo_veiculo")))
+        from nucleo import divulgacao_rota
+        tipo = divulgacao_rota.carro_escolhido(conn, oferta_id) or rota.get("tipo_veiculo")
+    valor, k = _valor(conn, rota, paradas, tipo or TIPO_VEICULO_SEM_CADASTRO)   # carro da rota, nunca o do motorista (Hugo, 30/12)
     return {
         "rascunho_id": oferta_id, "data_alvo": oferta["data_alvo"], "saida": saida,
         "minha": any(o["rascunho_id"] == oferta_id for o in lista["minhas"]),   # ja escolhida: a tela tira o "Quero esta rota"

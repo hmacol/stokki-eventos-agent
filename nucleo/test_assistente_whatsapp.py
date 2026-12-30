@@ -2182,6 +2182,15 @@ class TestTeto(Base):
         self.rodar(24 * 60, envio_real=True, teto_gasto_dia_usd=1)
         self.assertEqual(len(self.enviados), 2)
 
+    def test_com_o_gasto_do_dia_esgotado_o_caso_parado_ainda_encerra(self):
+        parado, recente = self.caso_aberto("g-mot"), self.caso_aberto("g-mot")
+        casos.agendar_lembrete(self.conn, parado, T0 + timedelta(minutes=30), fer.MOTIVO_ACOMPANHAR)   # nao foi tratado
+        casos.registrar_evento(self.conn, recente, "MENSAGEM", T0 + timedelta(minutes=40), papel="MOTORISTA")
+        casos.somar_gasto(self.conn, T0.date(), 5.0)
+        r = self.rodar(90)
+        self.assertEqual((r["teto_gasto"], r["encerrados"], self.cliente.chamadas), (True, 1, 0))
+        self.assertEqual((self.obter(parado)["desfecho"], self.obter(recente)["situacao"]), ("SEM_NOVIDADE", "ABERTO"))
+
     def test_abaixo_do_teto_segue(self):
         casos.somar_gasto(self.conn, T0.date(), 4.99)
         self.assertNotIn("teto_gasto", self.rodar())

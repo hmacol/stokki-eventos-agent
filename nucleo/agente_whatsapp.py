@@ -19,7 +19,7 @@ from nucleo import casos_whatsapp as casos, ferramentas_assistente as fer, regra
 from nucleo.assistente_motorista import _cliente_anthropic
 from nucleo.ferramentas_assistente import Contexto
 
-MODELO_PADRAO = "claude-opus-5-6"
+MODELO_PADRAO = "claude-sonnet-5-6"   # Hugo, 30/12/2026: unico modelo do agente por ora (24 de 24 nas provas, metade do preco)
 MODELO_TRIAGEM_PADRAO = "claude-haiku-5-5"
 MAX_VOLTAS = 15
 TIMEOUT_S = 120.0    # os 45 s do assistente do app sao curtos para uma volta com ferramentas

@@ -1,5 +1,6 @@
 import unittest
 from datetime import date, datetime
+from unittest.mock import patch
 
 from nucleo import pedir_confirmacao_presenca as p
 from regras.disponibilidade_motoristas import confirmacao_exigida
@@ -26,6 +27,18 @@ class TestPedir(unittest.TestCase):
         def despachar(*a, **k):
             raise AssertionError("nao devia enviar")
         self.assertEqual(p.pedir({}, hoje=date(2026, 12, 11), despachar=despachar, achar_grupo=lambda: None), "sem_grupo")
+
+    def test_acha_o_grupo_pelo_nome_no_gateway(self):
+        grupos = [{"id": "outro@g.us", "name": "Rotas FRESHLOG antigo"}, {"id": "g@g.us", "name": "Rotas  FreshLog"}]
+        chamadas = []
+        def despachar(config, origem, tipo, texto, assinatura, modo_teste=False, grupo_id=None):
+            chamadas.append(grupo_id)
+            return "enviado"
+        with patch("integracao_openwa.listar_grupos", return_value=grupos):
+            self.assertEqual(p.pedir({}, hoje=date(2026, 12, 11), despachar=despachar), "enviado")
+        cfg = {"api_motorista": {"rota_sem_aceite": {"grupo_id": "fixo@g.us"}}}
+        p.pedir(cfg, hoje=date(2026, 12, 11), despachar=despachar)
+        self.assertEqual(chamadas, ["g@g.us", "fixo@g.us"])
 
 
 class TestDiasSemRota(unittest.TestCase):
