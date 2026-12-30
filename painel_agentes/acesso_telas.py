@@ -96,6 +96,7 @@ TELAS = [
     ("clientes_agenda", "Clientes AGENDA", "Cadastros", [r"^/clientes-agenda$", r"^/api/clientes-agenda/"]),
     ("cadastro_clientes", "Clientes", "Cadastros", [r"^/cadastros/clientes$", r"^/api/cadastros/clientes(/|$)"]),
     ("transportadoras", "Transportadoras", "Cadastros", [r"^/transportadoras$", r"^/api/transportadoras(/|$)"]),
+    ("cadastro_cidades_atendidas", "Cidades atendidas", "Cadastros", [r"^/cadastros/cidades-atendidas$", r"^/api/cadastros/cidades-atendidas(/|$)"]),
     ("cadastro_motivos_ocorrencia", "Motivos de ocorrência", "Cadastros", [r"^/cadastros/motivos-ocorrencia$", r"^/api/cadastros/motivos-ocorrencia(/|$)"]),
     ("cadastro_corte_roteirizacao", "Corte da roteirização", "Cadastros", [r"^/cadastros/corte-roteirizacao$", r"^/api/cadastros/corte-roteirizacao(/|$)"]),
     ("cadastro_checklists_modelo", "Modelos de checklist", "Cadastros", [r"^/cadastros/checklists-modelo$", r"^/api/cadastros/checklists-modelo(/|$)"]),

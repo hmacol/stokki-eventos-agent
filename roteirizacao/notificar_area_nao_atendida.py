@@ -29,6 +29,7 @@ from pathlib import Path
 _RAIZ_PROJETO = Path(__file__).parent.parent
 sys.path.insert(0, str(_RAIZ_PROJETO))
 
+from regras import cidades_atendidas  # noqa: E402
 from email_utils import envelope_html, enviar_email, COR_PRIMARIA, COR_DESTAQUE, COR_TEXTO, COR_BORDA, COR_FUNDO
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,9 @@ def classificar_pedido(servico: dict, api_key: str | None, coords_sp,
                        extrair_cidade_fn, extrair_uf_fn, dia_fixo_da_cidade_fn,
                        obter_coordenadas_fn, distancia_km_fn, raio_grande_sp_km: float) -> str | None:
     """
+    Quem manda é a lista de Cadastros > Cidades atendidas (regras/
+    cidades_atendidas.py). Sem lista ou sem cidade no endereço, vale:
+
     Retorna None se o pedido está OK (numa região com dia fixo -- já
     tratado por regioes_dia_fixo.py -- ou dentro do raio da Grande SP,
     entrega normal sem restrição). Retorna TIPO_SP_NAO_ATENDIDO se está
@@ -54,10 +58,16 @@ def classificar_pedido(servico: dict, api_key: str | None, coords_sp,
     remetente à toa por falta de dado).
     """
     cidade = extrair_cidade_fn(servico)
+    uf = extrair_uf_fn(servico)
+    atendida = cidades_atendidas.situacao(cidade, uf) if cidade else None
+    if atendida is not None:
+        if atendida:
+            return None
+        return TIPO_FORA_SP if uf and uf != "SP" else TIPO_SP_NAO_ATENDIDO
+
     if cidade and dia_fixo_da_cidade_fn(cidade) is not None:
         return None  # já numa região definida, tratado em outro lugar
 
-    uf = extrair_uf_fn(servico)
     if uf and uf != "SP":
         return TIPO_FORA_SP
 

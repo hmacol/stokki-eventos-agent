@@ -10,8 +10,13 @@ em AREAS_MENU (_menu_lateral_nav.html).
 """
 import json
 import re
+import sys
+from pathlib import Path
 
 from cadastros_tabelas import Cadastro, Campo, ErroCadastro
+
+sys.path.append(str(Path(__file__).parent.parent))   # append: nao pode passar na frente de painel_agentes
+from regras import cidades_atendidas  # noqa: E402
 
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -95,7 +100,20 @@ TARIFAS_MOTORISTA = Cadastro(
     ),
     ordem="tipo_veiculo", pode_excluir=False, carimbo_agora=("atualizado_em",))
 
-CADASTROS = (MOTIVOS_OCORRENCIA, CORTE_ROTEIRIZACAO, CHECKLISTS_MODELO, TARIFAS_MOTORISTA)
+CIDADES_ATENDIDAS = Cadastro(
+    slug="cidades-atendidas", tabela="cidades_atendidas", chave="id", chave_automatica=True,
+    titulo="Cidades atendidas",
+    descricao="Cidades onde a Fresh Log entrega. Fora desta lista o portal barra o envio e a roteirização "
+              "deixa o pedido de fora.",
+    campos=(
+        Campo("cidade", "Cidade", obrigatorio=True, dica="Nome como no endereço, ex.: Atibaia"),
+        Campo("uf", "UF", tipo="opcoes", obrigatorio=True, opcoes=cidades_atendidas.UFS, padrao="SP"),
+        Campo("ativa", "Ativa", tipo="sim_nao", padrao=True),
+        Campo("observacoes", "Observações", tipo="multilinha"),
+    ),
+    ordem="uf, cidade", preparar=cidades_atendidas.garantir)
+
+CADASTROS = (CIDADES_ATENDIDAS, MOTIVOS_OCORRENCIA, CORTE_ROTEIRIZACAO, CHECKLISTS_MODELO, TARIFAS_MOTORISTA)
 
 
 def por_slug(slug: str) -> Cadastro:

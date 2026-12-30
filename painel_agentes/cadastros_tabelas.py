@@ -31,6 +31,7 @@ class Campo:
     opcoes: tuple = ()
     editavel: bool = True   # False: aparece na lista, mas a tela nao grava
     dica: str = ""
+    padrao: object = None   # valor com que o formulario de inclusao ja abre
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class Cadastro:
     carimbo_agora: tuple = ()      # colunas preenchidas com a data/hora da alteracao
     carimbo_usuario: tuple = ()    # colunas preenchidas com quem alterou
     validar: object = None         # validar(registro_mesclado: dict) -> None; levanta ErroCadastro
+    preparar: object = None        # preparar() -> None; roda ao abrir a tela (cria a tabela que falta)
 
 
 def conectar() -> sqlite3.Connection:
@@ -243,7 +245,7 @@ def descrever(cad) -> dict:
         "chave": cad.chave, "chave_automatica": cad.chave_automatica,
         "pode_criar": cad.pode_criar, "pode_excluir": cad.pode_excluir,
         "campos": [{"nome": c.nome, "rotulo": c.rotulo, "tipo": c.tipo, "obrigatorio": c.obrigatorio,
-                    "opcoes": list(c.opcoes), "editavel": c.editavel, "dica": c.dica} for c in cad.campos],
+                    "opcoes": list(c.opcoes), "editavel": c.editavel, "dica": c.dica, "padrao": c.padrao} for c in cad.campos],
     }
 
 
@@ -257,6 +259,8 @@ def registrar(app, requer_auth, exige_mesma_origem, usuario_atual, cadastros) ->
         base = cad.slug.replace("-", "_")
 
         def pagina():
+            if cad.preparar:
+                cad.preparar()
             return render_template("cadastro_tabela.html", cad=descrever(cad), urls={
                 "lista": url_for(f"api_cadastro_{base}"), "salvar": url_for(f"api_cadastro_{base}_salvar"),
                 "excluir": url_for(f"api_cadastro_{base}_excluir"), "historico": url_for(f"api_cadastro_{base}_historico")})

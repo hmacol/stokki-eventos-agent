@@ -162,6 +162,9 @@ class TestMotor(unittest.TestCase):
 
 # DDL das tabelas na producao (VPS, 19-20/12/2026)
 DDL_PRODUCAO = {
+    "cidades_atendidas": """CREATE TABLE cidades_atendidas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, cidade TEXT NOT NULL COLLATE NOCASE, uf TEXT NOT NULL DEFAULT 'SP',
+        ativa INTEGER NOT NULL DEFAULT 1, observacoes TEXT, UNIQUE (cidade, uf))""",
     "motivos_ocorrencia": """CREATE TABLE motivos_ocorrencia (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         vuupt_failed_reason_id INTEGER UNIQUE,

@@ -129,7 +129,7 @@ function abrirForm(i) {
   editando = i === undefined ? null : itens[i];
   document.getElementById("dlg-titulo").textContent = (editando ? "Editar: " : "Novo: ") + CAD.titulo;
   document.getElementById("campos").innerHTML = CAD.campos.filter(c => c.editavel).map(c =>
-    campoHtml(c, editando ? editando[c.nome] : null, !!editando && c.nome === CAD.chave)).join("");
+    campoHtml(c, editando ? editando[c.nome] : c.padrao, !!editando && c.nome === CAD.chave)).join("");
   document.getElementById("erro-form").textContent = "";
   document.getElementById("dlg").showModal();
 }

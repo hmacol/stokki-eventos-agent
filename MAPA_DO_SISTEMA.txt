@@ -166,6 +166,11 @@ Acoes da tela /pedidos (Reenvio, Cancelar, Endereco, Agendar) painel_agentes/aco
  Nivel/horario/dias dos clientes (25/12) .... painel_agentes/clientes_cadastro.py + templates/cadastro_clientes.html;
                                              /cadastros/clientes (total, operador, logistica). Revisao em lote; grava
                                              em ajustes_complexidade_cliente (mesma do botao direito do Planejamento).
+Cidades atendidas (30/12) ................. /cadastros/cidades-atendidas (so nivel total) + regras/cidades_atendidas.py
+                                             (tabela cidades_atendidas). Decide a area em classificar_pedido (portal,
+                                             roteirizacao, Planejamento). A tabela nasce preenchida no 1o acesso a tela;
+                                             antes disso, ou vazia, vale dia fixo + raio de 35 km. Nao muda: filtro
+                                             "fora de SP + Grande SP" do Planejamento, km cobrado, pagina /cliente/regioes.
 Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py (motor) + cadastros_definicoes.py (4 telas)
                                              /cadastros/<slug>: motivos-ocorrencia, corte-roteirizacao, checklists-modelo,
                                              tarifas-motorista (so nivel total, area Cadastros do menu). Historico de quem mudou em
