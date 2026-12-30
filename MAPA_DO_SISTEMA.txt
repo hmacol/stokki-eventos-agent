@@ -2200,7 +2200,9 @@ documentacao_rota.py      Prepara o romaneio em segundo plano ao criar rota.
  templates/cadastro_motorista.html  Página pública do link: 3 passos pelo celular (dados,
                            veículo, 5 documentos reduzidos no navegador); retoma de onde
                            parou (localStorage + /situacao).
- financeiro.py             Extrato do motorista. Valor combinado por rota vence a tarifa
+ financeiro.py             Extrato do motorista. Tarifa pelo carro DA ROTA (carro_pago, Hugo 30/12,
+                           historico incluido); rota sem carro = o do motorista, ou Fiorino se
+                           pegou por oferta. Valor combinado por rota vence a tarifa
                            (nucleo_rotas.valor_combinado + motivo; grava pelo CLI
                            -m nucleo.financeiro --rota N --valor X --motivo "..."
                            ou --limpar).
