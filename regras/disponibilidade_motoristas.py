@@ -27,6 +27,8 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from regras.feriados import eh_dia_util
+
 _RAIZ = Path(__file__).parent.parent
 _DB_PATH = _RAIZ / "dados" / "dados.db"
 
@@ -63,11 +65,25 @@ HORA_FIM_CONFIRMACAO_HOJE = 12
 DIAS_SEM_ROTA = frozenset({date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 31), date(2027, 1, 1)})
 
 
+def dia_com_rota(d: date) -> bool:
+    """Dia util (sem fim de semana nem feriado) e fora de DIAS_SEM_ROTA."""
+    return eh_dia_util(d) and d not in DIAS_SEM_ROTA
+
+
+def proximo_dia_com_rota(d: date) -> date:
+    """Primeiro dia com rota DEPOIS de `d` (sexta -> segunda)."""
+    d += timedelta(days=1)
+    while not dia_com_rota(d):
+        d += timedelta(days=1)
+    return d
+
+
 def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date | None = None,
                         agora: datetime | None = None) -> bool:
     """True quando a rota de `data_alvo` so aceita motorista que confirmou
     presenca (Hugo, 07/12): a chave `disponibilidade_confirmacao.exigir` (tela
-    /liberacoes, senao o config) esta ligada e a data e AMANHA, ou HOJE ate as 12h
+    /liberacoes, senao o config) esta ligada e a data e o PROXIMO DIA COM ROTA
+    (Hugo, 30/12: na sexta, a segunda), ou HOJE ate as 12h
     (Hugo, 23/12: a meia-noite a regra desligava e a tela nao mostrava mais quem
     confirmou). Outras datas seguem a escala normal.
     Sem config.yaml ou sem a chave: False (comportamento de sempre)."""
@@ -87,7 +103,7 @@ def confirmacao_exigida(data_alvo: date, config: dict | None = None, hoje: date 
     hoje = hoje or agora.date()
     if data_alvo == hoje:
         return agora.hour < HORA_FIM_CONFIRMACAO_HOJE
-    return data_alvo == hoje + timedelta(days=1)
+    return data_alvo == proximo_dia_com_rota(hoje)
 
 
 def carregar_ajustes_dia(data_alvo: date) -> dict[int, dict]:

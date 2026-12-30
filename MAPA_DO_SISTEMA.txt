@@ -957,9 +957,11 @@ Cadastros editados por tela (20/12) ........ painel_agentes/cadastros_tabelas.py
  2 min após cada rodada      ofertar-rotas-sem-aceite        nucleo/ofertas_rota_enviada.py (rota recusada pelo motorista ou
                                                              ofertada pela equipe: abre na aba Ofertas; publicar nao manda WhatsApp; desligada = sai na hora)
  14h todo dia                pedir-confirmacao-presenca      nucleo/pedir_confirmacao_presenca.py (aviso no grupo Rotas FRESHLOG pedindo
-                                                             confirmar presenca de amanha na aba Agenda do app; com
+                                                             confirmar presenca do proximo dia com rota na aba
+                                                             Agenda do app (sai so em dia com rota; sexta fala de
+                                                             segunda); com
                                                              disponibilidade_confirmacao.exigir=true no config, quem nao
-                                                             confirmou fica fora da alocacao de amanha, e da de hoje ate
+                                                             confirmou fica fora da alocacao dessa data, e da de hoje ate
                                                              as 12h: regras/disponibilidade_motoristas.py)
  a cada 15 min               sincronizar-confirmacoes        roteirizacao/sincronizar_respostas_confirmacao.py
  a cada 15 min               sincronizar-lalamove            nucleo/sincronizar_lalamove.py
