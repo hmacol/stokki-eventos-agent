@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from nucleo import provas_assistente as provas
-from nucleo.test_agente_whatsapp import HAIKU, OPUS, Falso, Uso, estruturado, fim, item, usa
+from nucleo.test_agente_whatsapp import HAIKU, SONNET, Falso, Uso, estruturado, fim, item, usa
 
 CFG = {}
 
@@ -397,7 +397,7 @@ class TestPrograma(unittest.TestCase):
     def test_modelo_padrao(self):
         cliente = Falso([fim("ok")])
         provas.rodar(["vizinho"], CFG, cliente=cliente, saida=lambda *_: None)
-        self.assertEqual(cliente.pedidos[0]["model"], OPUS)
+        self.assertEqual(cliente.pedidos[0]["model"], SONNET)
 
 
 if __name__ == "__main__":

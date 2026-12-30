@@ -20,7 +20,7 @@ from nucleo import test_ferramentas_acao as acao, test_ferramentas_consulta as c
 import demandas   # painel_agentes/, no caminho por ferramentas_assistente
 
 T0 = acao.T0
-OPUS, HAIKU = "claude-opus-5-6", "claude-haiku-5-5"
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
 
 def Uso(entrada=0, saida=0, cache_lido=0, cache_gravado=0):
@@ -119,14 +119,14 @@ class TestLaco(Base):
         pedido = cliente.pedidos[0]
         self.assertEqual(cliente.endpoints, ["beta"])
         self.assertEqual((pedido["model"], pedido["betas"], pedido["fallbacks"], pedido["output_config"]),
-                         (OPUS, ["server-side-fallback-2026-07-01"], "default", {"effort": "medium"}))
+                         (SONNET, ["server-side-fallback-2026-07-01"], "default", {"effort": "medium"}))
         self.assertEqual([f["name"] for f in pedido["tools"]], [f["name"] for f in fer.FERRAMENTAS])
 
     def test_modelo_do_config(self):
-        self.config["assistente_whatsapp"]["modelo"] = "claude-sonnet-5-6"
+        self.config["assistente_whatsapp"]["modelo"] = OPUS
         cliente = Falso([fim("ok")])
         agente.rodar_caso(self.ctx(), "x", cliente=cliente)
-        self.assertEqual(cliente.pedidos[0]["model"], "claude-sonnet-5-6")
+        self.assertEqual(cliente.pedidos[0]["model"], OPUS)
 
     def test_resposta_volta_inteira_e_todos_os_resultados_num_turno_so(self):
         dupla = _resposta("tool_use", _pensamento(), _chamada("consultar_motorista", {}, "t1"),
