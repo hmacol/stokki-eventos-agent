@@ -10,6 +10,7 @@ Uso:
 import argparse
 import logging
 import sys
+import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 MAX_MENSAGEM = 200
+GRUPO_ROTAS = "Rotas FRESHLOG"
 
 
 def texto_pedido(amanha: date) -> str:
@@ -32,14 +34,30 @@ def texto_pedido(amanha: date) -> str:
             "Quem não confirmar fica sem rota.")
 
 
+def grupo_rotas(config: dict) -> str | None:
+    """grupo_id do config, senao o grupo "Rotas FRESHLOG" achado pelo nome no gateway."""
+    fixo = ((config.get("api_motorista") or {}).get("rota_sem_aceite") or {}).get("grupo_id")
+    if fixo:
+        return fixo
+    from integracao_openwa import listar_grupos
+
+    def so_letras(nome) -> str:
+        sem_acento = unicodedata.normalize("NFKD", str(nome or "")).encode("ascii", "ignore").decode()
+        return "".join(c for c in sem_acento.upper() if c.isalnum())
+
+    for g in listar_grupos(config.get("whatsapp_notificacoes") or {}) or []:
+        if isinstance(g, dict) and g.get("id") and so_letras(g.get("name")) == so_letras(GRUPO_ROTAS):
+            return g["id"]
+    return None
+
+
 def pedir(config: dict, hoje: date | None = None, modo_teste: bool = False, despachar=None, achar_grupo=None) -> str:
     """Devolve a situacao do despachar (enviado | nao_enviado | falhou | modo_teste | desligado)
     ou "sem_grupo" quando o grupo Rotas FRESHLOG nao foi achado no gateway."""
     if despachar is None:
         from notificar_whatsapp import despachar
     if achar_grupo is None:
-        from nucleo import ofertas_rota_enviada as of
-        achar_grupo = lambda: of.grupo_rotas(config, of.config_ofertas(config))  # noqa: E731
+        achar_grupo = lambda: grupo_rotas(config)  # noqa: E731
     amanha = (hoje or date.today()) + timedelta(days=1)
     if amanha in DIAS_SEM_ROTA:
         logger.info("Sem rota em %s: pedido de presenca pulado", amanha)
