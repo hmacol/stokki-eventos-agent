@@ -1,6 +1,6 @@
 """Pede, no grupo Rotas FRESHLOG, a confirmacao de presenca pra rota do dia seguinte.
 
-Roda todo dia as 14h (infra/stokki-pedir-confirmacao-presenca.timer). O motorista
+Sai so em dia com rota e fala do proximo (sexta -> segunda). Roda todo dia as 14h (infra/stokki-pedir-confirmacao-presenca.timer). O motorista
 confirma na aba Agenda do app; quem nao confirmar fica fora da alocacao quando a chave
 `disponibilidade_confirmacao.exigir` do config esta ligada (regras/disponibilidade_motoristas.py).
 
@@ -18,7 +18,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
-from regras.disponibilidade_motoristas import DIAS_SEM_ROTA
+from regras.disponibilidade_motoristas import dia_com_rota, proximo_dia_com_rota
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +27,11 @@ MAX_MENSAGEM = 200
 GRUPO_ROTAS = "Rotas FRESHLOG"
 
 
-def texto_pedido(amanha: date) -> str:
+def texto_pedido(alvo: date, hoje: date | None = None) -> str:
     """Inteiro em 200 caracteres (padrao dos avisos de WhatsApp)."""
-    dia = f"{DIAS[amanha.weekday()]} {amanha:%d/%m}"
-    return (f"Rota de amanhã ({dia}): confirme no app, aba Agenda, se você vai rodar. "
+    dia = f"{DIAS[alvo.weekday()]} {alvo:%d/%m}"
+    quando = "Rota de amanhã" if hoje is None or alvo == hoje + timedelta(days=1) else "Próxima rota"
+    return (f"{quando} ({dia}): confirme no app, aba Agenda, se você vai rodar. "
             "Quem não confirmar fica sem rota.")
 
 
@@ -58,19 +59,20 @@ def pedir(config: dict, hoje: date | None = None, modo_teste: bool = False, desp
         from notificar_whatsapp import despachar
     if achar_grupo is None:
         achar_grupo = lambda: grupo_rotas(config)  # noqa: E731
-    amanha = (hoje or date.today()) + timedelta(days=1)
-    if amanha in DIAS_SEM_ROTA:
-        logger.info("Sem rota em %s: pedido de presenca pulado", amanha)
+    hoje = hoje or date.today()
+    if not dia_com_rota(hoje):
+        logger.info("Hoje (%s) nao tem rota: pedido de presenca pulado", hoje)
         return "sem_rota"
+    alvo = proximo_dia_com_rota(hoje)
     grupo = achar_grupo()
     if grupo is None:
         logger.warning("Grupo Rotas FRESHLOG nao encontrado no WhatsApp: pedido de presenca nao saiu")
         return "sem_grupo"
-    texto = texto_pedido(amanha)
+    texto = texto_pedido(alvo, hoje)
     if modo_teste:
         print(f"[modo teste] grupo {grupo}:\n{texto}")
     return despachar(config, "pedir_confirmacao_presenca", "pedido_presenca", texto,
-                     f"presenca:{amanha.isoformat()}", modo_teste=modo_teste, grupo_id=grupo)
+                     f"presenca:{alvo.isoformat()}", modo_teste=modo_teste, grupo_id=grupo)
 
 
 def main(argv: list[str] | None = None) -> int:
