@@ -3,7 +3,7 @@
 agente_logistica/ficha.py
 
 Ficha do pedido: junta num dict tudo o que o sistema sabe de um pedido-base (agente, Stokki, vigia,
-agendamento, rascunho, tentativas, chamados, tratativas, marcas). So faz SELECT, sem rede.
+agendamento, rascunho, tentativas, chamados, tratativas, marcas, casos). So faz SELECT, sem rede.
 
 Cada bloco e lido isolado: tabela ausente conta como vazia, e erro num bloco vira o valor vazio dele,
 com log, sem derrubar os outros.
@@ -12,7 +12,7 @@ import logging
 import sqlite3
 from datetime import date
 
-from agente_logistica import banco, datas
+from agente_logistica import banco, casos, datas
 from agente_logistica.data_devida import ROTULOS_SEM_DATA
 from agente_logistica.sensiveis import DESTINATARIO, EMBARCADOR, chave_documento
 from nucleo import banco as nucleo_banco
@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 
 MAX_TRATATIVAS = 20
 BLOCOS = ("data_devida", "situacao", "desfecho", "stokki", "vigia", "agendamento", "rascunho", "tentativas", "chamados",
-          "tratativas", "canhoto_manual", "marcas", "transportadora", "sensivel")
+          "tratativas", "canhoto_manual", "marcas", "transportadora", "sensivel",
+          "casos")
 
 
 def montar(codigo: str, conn: sqlite3.Connection | None = None, blocos=None) -> dict | None:
@@ -77,11 +78,12 @@ def _montar(conn: sqlite3.Connection, base: str, blocos) -> dict | None:
                         _marcas, ids),
         "transportadora": bloco("transportadora", None, _transportadora),
         "sensivel": bloco("sensivel", {"destinatario": None, "embarcador": None}, _sensivel, situacao, pedidos),
+        "casos": bloco("casos", [], _casos),
     }
     existe = (pedidos or not ficha["stokki"]["desconhecida"] or any(ficha["agendamento"].values())
               or any(ficha["marcas"].values())
               or any(ficha[b] for b in ("data_devida", "situacao", "desfecho", "vigia", "rascunho", "chamados",
-                                        "tratativas", "canhoto_manual", "transportadora"))
+                                        "tratativas", "canhoto_manual", "transportadora", "casos"))
               or ler([], _paradas))   # pedido antigo: so a parada, sem linha em nucleo_pedidos
     return ficha if existe else None
 
@@ -143,6 +145,13 @@ def _situacao(conn, base) -> dict | None:
 
 def _desfecho(conn, base) -> dict | None:
     return _linha(conn, "agente_desfechos", "codigo_base", base)
+
+
+def _casos(conn, base) -> list[dict]:
+    # casos.do_pedido nao trata tabela ausente; _consultar trata
+    if not _consultar(conn, "SELECT 1 FROM agente_casos WHERE codigo_base = ? LIMIT 1", (base,)):
+        return []
+    return casos.do_pedido(conn, base)
 
 
 def _data_devida(conn, base, situacao) -> dict | None:

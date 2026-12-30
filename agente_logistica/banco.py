@@ -12,6 +12,11 @@ Tabelas do agente de logistica em dados/dados.db (todas agente_* ou clientes_sen
   agente_desfechos              Como o pedido terminou (ENTREGUE, CANCELADO, RETIRADO, SEM_REGISTRO).
   clientes_sensiveis            Embarcadores e destinatarios marcados como sensiveis.
   clientes_sensiveis_sugestoes  Sinais que sugerem marcar um cliente como sensivel.
+  agente_estado                 Pares chave/valor do agente.
+  agente_casos                  Caso de acompanhamento de um pedido (no maximo um aberto por codigo base).
+  agente_casos_diario           Diario do caso: abertura, mudancas, cobrancas, ciente, encerramento.
+  agente_cobrancas              Rodadas de cobranca ja feitas (uma por chave).
+  agente_mensagens              Mensagens de cobranca para a equipe e o que houve com cada uma.
 """
 import sqlite3
 import sys
@@ -92,7 +97,43 @@ CREATE TABLE IF NOT EXISTS clientes_sensiveis_sugestoes (
     criado_em TEXT NOT NULL, decidido_por TEXT, decidido_em TEXT,
     UNIQUE(tipo, documento, sinal)
 );
+CREATE TABLE IF NOT EXISTS agente_estado (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agente_casos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_base TEXT NOT NULL,
+    trilho TEXT NOT NULL,                 -- INTERNO | INSUCESSO
+    situacao_abertura TEXT NOT NULL, marco_abertura INTEGER, motivo_abertura TEXT,
+    ultima_situacao TEXT NOT NULL, ultimo_marco INTEGER,
+    aberto_em TEXT NOT NULL, fechado_em TEXT,
+    fecho TEXT,                           -- ENTREGUE_NA_DATA | ENTREGUE_FORA_DA_DATA | ENTREGUE | VOLTOU_AO_PRAZO | SEM_DATA | CANCELADO | RETIRADO | SEM_REGISTRO | ATRASADO_ANTIGO
+    ciente_ate TEXT, ciente_motivo TEXT, ciente_por TEXT, ciente_em TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agente_casos_aberto ON agente_casos(codigo_base) WHERE fechado_em IS NULL;
+CREATE INDEX IF NOT EXISTS idx_agente_casos_base ON agente_casos(codigo_base);
+CREATE TABLE IF NOT EXISTS agente_casos_diario (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, caso_id INTEGER NOT NULL, em TEXT NOT NULL,
+    tipo TEXT NOT NULL,                   -- ABERTURA | SITUACAO | TRILHO | COBRANCA | CIENTE | ENCERRAMENTO
+    texto TEXT NOT NULL, dados TEXT       -- dados: JSON opcional
+);
+CREATE INDEX IF NOT EXISTS idx_agente_diario ON agente_casos_diario(caso_id, id);
+CREATE TABLE IF NOT EXISTS agente_cobrancas (
+    chave TEXT PRIMARY KEY,               -- MARCO<n>:<AAAA-MM-DD> | DIARIA:<AAAA-MM-DD>
+    rodada_em TEXT NOT NULL, qtd_pedidos INTEGER NOT NULL, mensagem_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS agente_mensagens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, chave TEXT NOT NULL UNIQUE, criada_em TEXT NOT NULL,
+    tipo TEXT NOT NULL,                   -- MARCO | DIARIA
+    destino TEXT NOT NULL,                -- LOGISTICA | ATENDIMENTO
+    texto TEXT NOT NULL, qtd_pedidos INTEGER NOT NULL DEFAULT 0,
+    situacao TEXT NOT NULL,               -- PENDENTE | SOMBRA | ENVIADA | NAO_ENVIADA | FALHOU
+    motivo TEXT, resolvida_em TEXT
+);
 """
+
+# colunas que tabelas ja criadas na producao ainda nao tem
+_COLUNAS_NOVAS = (
+    ("agente_situacoes", "insucesso_em", "TEXT"),
+    ("agente_situacoes", "insucesso_motivo", "TEXT"),
+)
 
 
 def conectar(db_path: Path | None = None) -> sqlite3.Connection:
@@ -105,6 +146,13 @@ def conectar(db_path: Path | None = None) -> sqlite3.Connection:
 
 def garantir_esquema(conn: sqlite3.Connection) -> None:
     conn.executescript(ESQUEMA)
+    for tabela, nome, tipo in _COLUNAS_NOVAS:
+        if nome not in {r[1] for r in conn.execute(f"PRAGMA table_info({tabela})")}:
+            try:
+                conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+            except sqlite3.OperationalError as exc:   # outro processo criou depois do PRAGMA
+                if "duplicate column name" not in str(exc):
+                    raise
 
 
 def agora_txt(agora: datetime | None = None) -> str:

@@ -128,6 +128,8 @@ def _gravar_situacao(conn: sqlite3.Connection, fato: dict, situacao: Situacao, v
         "destinatario_nome": fato["destinatario_nome"], "destinatario_doc": fato["destinatario_doc"],
         "regiao": _regiao(fato["endereco"]), "status_stokki": fato["status_stokki"],
         "vigia_estado": fato["vigia_estado"],
+        "insucesso_em": agora_txt(fato["insucesso_em"]) if fato["insucesso_em"] else None,
+        "insucesso_motivo": fato["insucesso_motivo"],
         "desde": agora_txt(agora) if mudou else anterior["desde"], "atualizado_em": agora_txt(agora),
     }
     with conn:

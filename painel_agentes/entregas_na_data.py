@@ -1,20 +1,22 @@
 # -*- coding: utf-8 -*-
 """Tela "Entregas na data": pedidos em risco de perder a data devida (agente de logistica, etapa 1).
 
-Camada fina sobre agente_logistica (consulta, datas, sensiveis, ficha); quem calcula e a apuracao de 15 min.
+Camada fina sobre agente_logistica (consulta, datas, sensiveis, ficha, casos, mensagens); quem calcula e a
+apuracao de 15 min. Nada aqui envia WhatsApp.
 A ficha do topo de /consulta/pedido/<codigo> tambem sai daqui (ficha_da_tela, templates/_ficha_agente.html).
 Rotas por `registrar(app, ...)`, chamado no fim de painel_agentes.py:
   GET  /entregas-na-data                                 (aba, situacao, embarcador, regiao, data, so_sensiveis, q)
-       aba = pedidos (padrao) | antigos (atrasados ha mais de 30 dias) | sensiveis
+       aba = pedidos (padrao) | antigos (atrasados ha mais de 30 dias) | sensiveis | mensagens (do agente)
   POST /api/entregas-na-data/data-devida/<codigo_base>   ({"data": "AAAA-MM-DD", "motivo": "..."})
   POST /api/entregas-na-data/sensiveis                   ({"tipo", "documento", "nome", "motivo"})
   POST /api/entregas-na-data/sensiveis/<id>/desmarcar
   POST /api/entregas-na-data/sugestoes/<id>              ({"aceitar": true|false, "motivo": ""})
+  POST /api/entregas-na-data/casos/<id>/ciente           ({"motivo": "...", "ate": "AAAA-MM-DD"})
 """
 import logging
 import sqlite3
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from flask import g, jsonify, render_template, request, session
@@ -26,7 +28,7 @@ for _p in (_RAIZ, _AQUI):
         sys.path.insert(0, str(_p))
 
 import acesso_telas  # noqa: E402
-from agente_logistica import banco, consulta, datas, ficha, sensiveis  # noqa: E402
+from agente_logistica import banco, casos, consulta, datas, ficha, mensagens, sensiveis  # noqa: E402
 from atendimento_chamados import NIVEIS as NIVEIS_ATENDIMENTO  # noqa: E402
 from atendimento_chamados import ch as chamados  # noqa: E402  (portal_cliente/chamados.py)
 from nucleo import tabela_pedidos  # noqa: E402
@@ -55,7 +57,7 @@ _NIVEIS_CONSULTA = ("total", "operador", "logistica", "leitura", "atendimento")
 BLOCOS_POR_TELA = (
     ("consulta", "/consulta", _NIVEIS_CONSULTA,
      ("stokki", "agendamento", "tentativas", "canhoto_manual", "marcas", "transportadora")),
-    ("entregas_na_data", "/entregas-na-data", NIVEIS_VER, ("data_devida", "situacao", "desfecho", "sensivel")),
+    ("entregas_na_data", "/entregas-na-data", NIVEIS_VER, ("data_devida", "situacao", "desfecho", "sensivel", "casos")),
     ("vigia_pedidos", "/vigia", _NIVEIS_CONSULTA, ("vigia",)),
     ("planejamento", "/planejamento", _NIVEIS_CONSULTA, ("rascunho",)),
     ("historico_tratativas", "/historico-tratativas", _NIVEIS_CONSULTA, ("tratativas",)),
@@ -85,6 +87,15 @@ TRATATIVAS = {
     "DEVOLVIDO_AO_POOL": "Devolvido para nova roteirização", "ENTREGUE_MANUAL": "Entregue (marcado à mão)",
     "INSUCESSO_MANUAL": "Insucesso (marcado à mão)", "VIGIA_DECISAO": "Decisão no Vigia",
     "VIGIA_DECISAO_DESFEITA": "Decisão no Vigia desfeita"}
+
+
+# ── casos e mensagens do agente ───────────────────────────────────────────────
+TRILHOS = {casos.INTERNO: "cobrança interna", casos.INSUCESSO: "insucesso na entrega"}
+# situacao da mensagem -> (classe da pilula, texto); o motivo, quando ha, vai depois de dois-pontos
+SITUACOES_MENSAGEM = {
+    mensagens.SOMBRA: ("SOMBRA", "Sombra: não enviada"), mensagens.ENVIADA: ("ENVIADA", "Enviada"),
+    mensagens.PENDENTE: ("NAO", "Aguardando envio"), mensagens.NAO_ENVIADA: ("NAO", "Não enviada"),
+    mensagens.FALHOU: ("FALHOU", "Falhou")}
 
 
 class _Recusa(ValueError):
@@ -172,7 +183,40 @@ def _limites_da_correcao() -> dict:
     return {"data_min": menor.isoformat(), "data_max": maior.isoformat()}
 
 
-def _linha(item: dict, vigente: str | None, agora: datetime) -> dict:
+def _hora(texto: str | None) -> str:
+    momento = _momento(texto)
+    return f"{momento:%d/%m %Hh%M}" if momento else ""
+
+
+def _ciente_vale(caso) -> bool:
+    return bool(caso["ciente_ate"]) and caso["ciente_ate"] >= _hoje().isoformat()
+
+
+def _estados_dos_casos(conn: sqlite3.Connection) -> dict[str, str]:
+    """{codigo_base: texto curto do caso aberto}, numa consulta so, com a ultima cobranca e a mensagem dela."""
+    estados = {}
+    for r in conn.execute(
+            "SELECT c.codigo_base, c.ciente_ate, d.em, m.situacao AS mensagem FROM agente_casos c "
+            "LEFT JOIN agente_casos_diario d ON d.id = "
+            "(SELECT MAX(id) FROM agente_casos_diario WHERE caso_id = c.id AND tipo = 'COBRANCA') "
+            # json_extract em texto que nao e JSON levanta erro e derrubaria a lista inteira
+            "LEFT JOIN agente_cobrancas k ON k.chave = CASE WHEN json_valid(d.dados) "
+            "THEN json_extract(d.dados, '$.chave') END "
+            "LEFT JOIN agente_mensagens m ON m.id = k.mensagem_id WHERE c.fechado_em IS NULL"):
+        if _ciente_vale(r):
+            texto = f"ciente até {_ddmm(r['ciente_ate'])}"
+        elif r["em"]:
+            em = _momento(r["em"])
+            verbo = {mensagens.ENVIADA: "cobrado", mensagens.SOMBRA: "cobrança em sombra"}.get(
+                r["mensagem"], "cobrança não enviada")
+            texto = f"{verbo} às {em:%Hh%M} de {em:%d/%m}"
+        else:
+            texto = "caso aberto"
+        estados[r["codigo_base"]] = texto
+    return estados
+
+
+def _linha(item: dict, vigente: str | None, agora: datetime, caso: str = "") -> dict:
     """Um pedido pronto pra tela. `vigente` = data que vale agora; a do item e a da ultima apuracao."""
     corrigida = vigente != item["data_vigente"]
     entrada = _momento(item["entrada_em"])
@@ -187,7 +231,7 @@ def _linha(item: dict, vigente: str | None, agora: datetime) -> dict:
         "planejado": _ddmm(item["planejado_para"]) if item["planejado_para"] != vigente else "",
         "motivo": _frase(item["motivo"]), "falta": _frase(item["falta"]), "prazo": _prazo(item["falta_ate"]),
         "stokki": SITUACAO_STOKKI_NAO_PRONTA.get(item["status_stokki"], "").lower(),
-        "stokki_desconhecida": item["status_stokki"] is None,
+        "stokki_desconhecida": item["status_stokki"] is None, "caso": caso,
     }
 
 
@@ -211,7 +255,9 @@ def _dados_pedidos(conn: sqlite3.Connection, filtros: dict, agora: datetime, ant
         return [r[0] for r in conn.execute(
             f"SELECT DISTINCT {coluna} FROM agente_situacoes WHERE {coluna} != '' ORDER BY {coluna}")]
 
-    return {"itens": [_linha(i, vigentes.get(i["codigo_base"], i["data_vigente"]), agora)
+    estados = _estados_dos_casos(conn)
+    return {"itens": [_linha(i, vigentes.get(i["codigo_base"], i["data_vigente"]), agora,
+                             estados.get(i["codigo_base"], ""))
                       for i in consulta.listar(conn, filtros, _hoje())],
             "regioes": distintos("regiao"), "embarcadores": distintos("embarcador_nome")}
 
@@ -226,6 +272,16 @@ def _dados_sensiveis(conn: sqlite3.Connection) -> dict:
     return {"marcados": [cliente(r, "marcado_em") for r in sensiveis.listar(conn)],
             "sugestoes": [{**cliente(r, "criado_em"), "sinal": _frase(sensiveis.ROTULOS.get(r["sinal"], r["sinal"]))}
                           for r in sensiveis.listar_sugestoes(conn)]}
+
+
+def _dados_mensagens(conn: sqlite3.Connection) -> dict:
+    lista = []
+    for m in mensagens.listar(conn):
+        classe, texto = SITUACOES_MENSAGEM.get(m["situacao"], ("NAO", "Situação desconhecida"))
+        lista.append({"quando": _hora(m["criada_em"]), "destino": f"Tratativas · {mensagens.MARCA.get(m['destino'], m['destino'])}",
+                      "classe": classe, "situacao": f"{texto}: {m['motivo']}" if m["motivo"] else texto,
+                      "qtd": m["qtd_pedidos"], "texto": m["texto"]})
+    return {"mensagens": lista}
 
 
 # ── ficha do pedido (/consulta/pedido) ────────────────────────────────────────
@@ -252,7 +308,12 @@ def ficha_da_tela(codigo: str, base: str = "", *, nivel: str, telas) -> dict | N
     if not f:
         return None
     d, s, x = f["data_devida"], f["situacao"], f["desfecho"]
+    lista_casos = _isolado([], _ficha_casos, f["casos"])
     return {
+        "casos": lista_casos, "ciente_min": date.today().isoformat(),
+        "ciente_max": (date.today() + timedelta(days=casos.MAX_DIAS_CIENTE)).isoformat(),
+        "pode_ciente": bool(any(c["aberto"] for c in lista_casos) and "entregas_na_data" in abre
+                            and nivel in NIVEIS_DATA),
         "codigo": f["codigo_base"], "ve_data": "entregas_na_data" in abre, "apurado": bool(d or s or x),
         "pode_corrigir": bool(d and not x and "entregas_na_data" in abre and nivel in NIVEIS_DATA),
         "cliente": _juntar(s["destinatario_nome"], s["embarcador_nome"]) if s else "",
@@ -281,6 +342,18 @@ def _quando(texto: str | None) -> str:
     if not momento:
         return ""
     return f"{momento:%d/%m %H:%M}" if len(str(texto).strip()) > 10 else f"{momento:%d/%m}"   # so data: sem 00:00
+
+
+def _ficha_casos(lista: list[dict]) -> list[dict]:
+    """Do mais novo pro mais antigo, como vem de casos.do_pedido; o diario tambem."""
+    return [{
+        "id": c["id"], "aberto": not c["fechado_em"], "desde": _hora(c["aberto_em"]),
+        "trilho": TRILHOS.get(c["trilho"], ""), "encerrado": _hora(c["fechado_em"]),
+        "encerrado_dia": _ddmm(c["fechado_em"]), "fecho": casos.ROTULO_FECHO.get(c["fecho"], "encerrado"),
+        "ciente": (f"Ciente até {_ddmm(c['ciente_ate'])}: {c['ciente_motivo']} (por {c['ciente_por']})"
+                   if not c["fechado_em"] and _ciente_vale(c) else ""),
+        "diario": [{"quando": _hora(d["em"]), "texto": d["texto"]} for d in reversed(c["diario"])],
+    } for c in lista]
 
 
 def _ficha_situacao(s: dict, d: dict | None) -> dict:
@@ -418,10 +491,10 @@ def _texto(corpo: dict, campo: str, rotulo: str) -> str:
     return valor.strip()
 
 
-def _data(corpo: dict) -> date:
-    texto = _texto(corpo, "data", "data")
+def _data(corpo: dict, campo: str = "data", falta: str = "Informe a nova data devida.") -> date:
+    texto = _texto(corpo, campo, "data")
     if not texto:
-        raise _Recusa("Informe a nova data devida.")
+        raise _Recusa(falta)
     try:
         return datetime.strptime(texto, "%Y-%m-%d").date()
     except ValueError:
@@ -440,7 +513,7 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
             corpo = _corpo()
             conn = conectar()
             return jsonify({"ok": True, **(acao(conn, corpo) or {})})
-        except (_Recusa, datas.ErroData, sensiveis.ErroSensivel) as e:
+        except (_Recusa, datas.ErroData, sensiveis.ErroSensivel, casos.ErroCaso) as e:
             return jsonify({"erro": str(e)}), 400
         finally:
             if conn:
@@ -449,14 +522,15 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
     @app.route("/entregas-na-data")
     @requer_auth(niveis=NIVEIS_VER)
     def entregas_na_data():
-        aba = request.args.get("aba") if request.args.get("aba") in ("antigos", "sensiveis") else "pedidos"
+        aba = request.args.get("aba")
+        aba = aba if aba in ("antigos", "sensiveis", "mensagens") else "pedidos"
         filtros = _filtros(request.args)
         if aba == "antigos":
             filtros["situacao"] = ""   # a aba ja e so de atrasados
         agora = datetime.now()
         conn = conectar()
         try:
-            dados = (_dados_sensiveis(conn) if aba == "sensiveis"
+            dados = (_dados_sensiveis(conn) if aba == "sensiveis" else _dados_mensagens(conn) if aba == "mensagens"
                      else _dados_pedidos(conn, filtros, agora, antigos=aba == "antigos"))
             contagem = consulta.contar(conn, _hoje())
             indicador = consulta.indicador(conn, agora.date())
@@ -484,6 +558,15 @@ def registrar(app, *, requer_auth, exige_mesma_origem):
             if atual and atual["data_vigente"] == nova.isoformat():   # datas.corrigir nao grava nem avisa
                 return {"mudou": False, "mensagem": "A data devida já era essa; nada mudou."}
             return {"mudou": True}
+        return _gravar(acao)
+
+    @app.route("/api/entregas-na-data/casos/<int:caso_id>/ciente", methods=["POST"])
+    @requer_auth(niveis=NIVEIS_DATA)
+    @exige_mesma_origem
+    def api_entregas_na_data_ciente(caso_id):
+        def acao(conn, corpo):
+            motivo = _texto(corpo, "motivo", "motivo")
+            casos.marcar_ciente(conn, caso_id, motivo, _data(corpo, "ate", "Informe até quando."), _por())
         return _gravar(acao)
 
     @app.route("/api/entregas-na-data/sensiveis", methods=["POST"])

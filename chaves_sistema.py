@@ -187,6 +187,9 @@ _LINHAS = (
     (_G_AVI, "Canhoto reprovado espera a validação antes de ir ao cliente",
      "notificacao_entregas.validacao_canhoto.ativo", False,
      "muda o e-mail de entregue ao cliente: canhoto reprovado ou de baixa em grupo deixa de ir anexado"),
+    (_G_AVI, "Agente de logística: casos e mensagens em sombra", "agente_logistica.casos", False, None),
+    (_G_AVI, "Agente de logística: cobrança no grupo Tratativas", "agente_logistica.cobranca_tratativas", False,
+     "mensagem no grupo Tratativas marcando a Logística"),
 )
 
 
@@ -232,6 +235,10 @@ _DESCRICOES = {
         "No planejamento, o envio da rota e a troca de motorista recusam motorista sem carro cadastrado. Desligada, só avisam; o selo \"sem carro\" do card aparece do mesmo jeito. Ligue depois que a lista de motoristas e carros estiver acertada.",
     "agente_logistica.apurar":
         "A cada 15 minutos calcula a data devida e a situação de cada pedido aberto (tela Entregas na data). Só lê o banco e grava nas tabelas do agente; não envia nada.",
+    "agente_logistica.casos":
+        "A cada 15 minutos abre e fecha os casos dos pedidos em risco, escreve o diário e compõe as mensagens de cobrança sem enviar (sombra). Desligada, a rotina não faz nada.",
+    "agente_logistica.cobranca_tratativas":
+        "Envia de verdade a cobrança no grupo Tratativas. Só vale com a chave Agente de logística: casos e mensagens em sombra ligada, e depende também do WhatsApp ligado e do grupo Tratativas configurado.",
     "cadastro_produtos.stokki_ativo":
         "O job de cadastro cria na Stokki os produtos do cadastro próprio que estão aprovados e os marca como já na Stokki. Desligada, os aprovados esperam.",
     "pix_motoristas.ativo":

@@ -255,6 +255,26 @@ class TestFicha(unittest.TestCase):
         s = self._montar()["sensivel"]
         self.assertEqual((s["destinatario"]["motivo"], s["embarcador"]), ("reclamou", None))
 
+    # ── casos ────────────────────────────────────────────────────────────
+
+    def test_bloco_casos_traz_os_casos_com_diario(self):
+        self.assertEqual(self._montar()["casos"], [])
+        caso = dict(codigo_base="PS-1", trilho="INTERNO", situacao_abertura="EM_RISCO", ultima_situacao="EM_RISCO")
+        self._por("agente_casos", id=1, aberto_em="2026-11-01 08:00:00", fechado_em="2026-11-02 08:00:00",
+                  fecho="VOLTOU_AO_PRAZO", **caso)
+        self._por("agente_casos", id=2, aberto_em="2026-11-10 08:00:00", **caso)
+        self._por("agente_casos_diario", caso_id=2, em="2026-11-10 08:00:00", tipo="ABERTURA", texto="Caso aberto")
+        casos = self._montar()["casos"]
+        self.assertEqual([(c["id"], [d["texto"] for d in c["diario"]]) for c in casos], [(2, ["Caso aberto"]), (1, [])])
+
+    def test_sem_o_bloco_casos_nao_consulta(self):
+        comandos = []
+        self.conn.set_trace_callback(comandos.append)
+        f = ficha.montar("PS-1", self.conn, blocos={"stokki"})
+        self.conn.set_trace_callback(None)
+        self.assertEqual(f["casos"], [])
+        self.assertNotIn("agente_casos", " ".join(comandos))
+
     # ── isolamento ───────────────────────────────────────────────────────
 
     def test_tabela_ausente_nao_derruba_os_outros_blocos(self):
